@@ -1093,8 +1093,10 @@ module windows
 
   !> The neighbour list of the atomic environments window
   !> (environ_state), calculated again when what it was made from
-  !> (key*) changes: the neighbours (nat) of the centre in the main
-  !> cell (their lattice vectors do not include the image's), sorted
+  !> (key*) changes (the centre: its cell atom, 0 for a point, which
+  !> has its coordinates in the form in key*x): the neighbours (nat)
+  !> of the centre in the main cell (their lattice vectors do not
+  !> include the image's), sorted
   !> by distance and, within a shell, by non-equivalent atom: cell
   !> atom, lattice vector, shell, distance (bohr), ECoN weight, and
   !> whether it is coordinated to the centre (in the coordination
@@ -1139,6 +1141,7 @@ module windows
      real*8, allocatable :: cshdev(:,:) ! their angle deviations (2,shell), degrees
      integer*8 :: keysys = 0
      integer :: keyiat = 0
+     real*8 :: keyx(3) = 0d0
      integer :: keymode = -1
      integer :: keyshell = 0
      integer :: keyspc = -1
@@ -1150,12 +1153,14 @@ module windows
      integer, allocatable :: eclvec(:,:)
      integer*8 :: ndkeysys = 0
      integer :: ndkeyiat = 0
+     real*8 :: ndkeyx(3) = 0d0
      real*8 :: ndkeytime = -1d0
      integer :: ncoord = 0
      integer, allocatable :: cid(:)
      integer, allocatable :: clvec(:,:)
      integer*8 :: ckeysys = 0
      integer :: ckeyiat = 0
+     real*8 :: ckeyx(3) = 0d0
      integer :: ckeyrule = -1
      real*8 :: ckeytime = -1d0
      real*8 :: ckeybf = -1d0
@@ -1182,12 +1187,14 @@ module windows
 
   !> Per-window state of the atomic environments window (Tools >
   !> Structure Analysis > Atomic Environments; ENVIRON, ECON and COORD
-  !> for one atom): the centre (a cell atom and the lattice vector of
-  !> the image), the form, a pending pick in the view, and the list of
-  !> neighbours.
+  !> for one atom or point): the centre (a cell atom and the lattice
+  !> vector of the image, or a point), the form, a pending pick in the
+  !> view, and the list of neighbours.
   type environ_state
      type(sys_ref) :: sys ! system the form is set up for
-     integer :: idx(4) = 0 ! the centre: cell atom and lattice vector of the image (0 = none yet)
+     integer :: cmode = 0 ! the centre is: 0 = an atom (idx), 1 = a point (xpt)
+     integer :: idx(4) = 0 ! the centre atom: cell atom and lattice vector of the image (0 = none yet)
+     real*8 :: xpt(3) = 0d0 ! the centre point: crystallographic coordinates (a molecule: Cartesian, Å)
      integer :: upmode = 0 ! the neighbours: 0 = up to a distance, 1 = up to a number of shells
      real*8 :: updist = 5d0 ! up to this distance (Å)
      integer(c_int) :: upshell = 3 ! up to this number of shells

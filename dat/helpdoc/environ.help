@@ -3,21 +3,32 @@ keyword: ENVIRON
 manual: structure/#c2-environ
 cite: econ_1979 econ_2016
 
-Shows the environment of one atom of the system in the "System" line: the list of its neighbors
-with their distances and ECoN weights, which of them are coordinated to it, the geometry of each
-shell of coordinated neighbors (with shells as rows), and the radial distributions. It brings
-together, for one atom at a time, what the ENVIRON, ECON, COORD and RDF keywords calculate for
-all of them. The atom and its coordinated neighbors are marked in the view while the window is
-open, and everything is recalculated whenever the atom, the options, the bonds or the geometry
-change. During a dynamics run the window keeps the last values, and updates when the run stops.
+Shows the environment of one atom of the system in the "System" line, or of a point in it: the
+list of its neighbors with their distances and ECoN weights, which of them are coordinated to
+it, the geometry of each shell of coordinated neighbors (with shells as rows), and the radial
+distributions. It brings together, for one atom or point at a time, what the ENVIRON, ECON,
+COORD and RDF keywords calculate. The center and its coordinated neighbors are marked in the
+view while the window is open, and everything is recalculated whenever the center, the options,
+the bonds or the geometry change. During a dynamics run the window keeps the last values, and
+updates when the run stops.
 
 # Center
 
-"Center" is the atom whose environment is shown, in its color in the view: its species, its
-index in the unit cell and, if it is not in the main cell, the lattice vector of its image.
-"Pick" lets you choose it by clicking it in the view; in a crystal, this also chooses which
-image of the atom is marked. A new system starts with its first atom. In the view, the atom
-has an orange halo and its coordinated neighbors have blue halos.
+"Center" is what the environment is shown for: an atom ("Atom") or a point given by its
+coordinates ("Point"). A new system starts with its first atom.
+
+The atom is shown in its color in the view: its species, its index in the unit cell and, if it
+is not in the main cell, the lattice vector of its image. "Pick" lets you choose it by clicking
+it in the view; in a crystal, this also chooses which image of the atom is marked. In the view,
+the atom has an orange halo and its coordinated neighbors have blue halos.
+
+The point is for the sites where there is no atom: an interstitial or adsorption site, the
+middle of a ring or a cage, an empty special position. Its coordinates are crystallographic
+(fractional) in a crystal and Cartesian, in Å, in a molecule; drag the numbers, or double-click
+one to type it. It starts at the atom that was the center, and it has a small orange halo in the
+view. An atom at the point (closer than 0.0005 Å) is not listed. A point has no bonds or
+covalent radius, so its coordinated neighbors are those by ECoN weight, and in the radial
+distribution its curves are named "around point".
 
 # Neighbors
 
@@ -79,11 +90,12 @@ distances is the number of neighbors between them ("Neighbors per Å", left axis
 as far as the list of the Neighbors section (in shells mode, four widths beyond the last shell),
 but it does not follow its "Species": the curves are chosen here.
 
-- "Around": whose neighbors are counted. "Center atom": those of the atom in "Center", with one
-  curve for each species of the neighbors. "All atoms": the mean over the atoms of the
-  structure, with one curve for each ordered pair of species: the curve "O around Ti" is the
-  mean number of O neighbors of a Ti atom, which is not that of the Ti neighbors of an O atom
-  unless there are as many atoms of both.
+- "Around": whose neighbors are counted. "Center atom" ("Center point" if the center is a
+  point): those of the atom or point in "Center", with one curve for each species of the
+  neighbors. "All atoms": the mean over the atoms of the structure, with one curve for each
+  ordered pair of species: the curve "O around Ti" is the mean number of O neighbors of a Ti
+  atom, which is not that of the Ti neighbors of an O atom unless there are as many atoms of
+  both.
 - "Curves": one button per curve with neighbors in the plot, which shows or hides it (with more
   than nine curves, only the total is shown to begin with). The two halves of a button are the
   atom at the center and its neighbors, in their colors in the view, and the curve has the same

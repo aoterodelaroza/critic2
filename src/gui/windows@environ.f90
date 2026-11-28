@@ -33,6 +33,18 @@ submodule (windows) environ
   real(c_float), parameter :: hover_alpha = 0.7_c_float
   real*8, parameter :: halo_scale = 0.85d0
   real*8, parameter :: halo_radmin = 0.5d0
+  ! the centre is (environ_state%cmode)
+  integer, parameter :: cmode_atom = 0
+  integer, parameter :: cmode_point = 1
+  ! a point: the largest coordinate in a crystal (cells), and how
+  ! close to an atom it is at the atom (bohr; the field that gives it
+  ! has single precision)
+  real*8, parameter :: point_fracmax = 10d0
+  real*8, parameter :: point_eps = 1d-3
+  ! coordinated: the rule (environ_state%cnrule)
+  integer, parameter :: cnrule_bonded = 0
+  integer, parameter :: cnrule_covrad = 1
+  integer, parameter :: cnrule_econ = 2
   ! opacity of the background of the rows with coordinated neighbours
   ! in the table (in the color of their halos)
   real(c_float), parameter :: coord_bgalpha = 0.3_c_float
@@ -103,6 +115,13 @@ contains
     logical :: okrdf ! its plot was drawn in this frame
     real(c_double) :: rdflims(6) ! and its axes: distance, neighbours, coordination number (min, max)
     integer :: idum
+    logical :: ispt ! the centre is a point
+    integer :: iatc ! the cell atom at the centre (0 if it is a point)
+    real*8 :: cx(3) ! the centre in the main cell (crystallographic)
+    integer :: clv(3) ! and the lattice vector of its image
+    logical :: changed
+    real*8 :: xlim, speed
+    character(len=:), allocatable :: units, coords
     real*8 :: rhover
     real(c_float) :: hbelow ! height of what is laid out below the table of neighbours
     integer :: atpick(4)
@@ -134,7 +153,7 @@ contains
        w%okmsg = ""
     end if
 
-    ! a new system: the centre goes to the first atom
+    ! a new system: the centre is its first atom
     if (goodsys) then
        if (.not.w%env%sys%is(isys) .or. syschanged) then
           call w%env%sys%set(isys)
@@ -142,6 +161,7 @@ contains
           w%errmsg = ""
           w%okmsg = ""
           call w%table_write_cancel()
+          w%env%cmode = cmode_atom
           w%env%idx = (/1,0,0,0/)
           w%env%ispc = 0
           if (allocated(w%env%rdfshow)) deallocate(w%env%rdfshow)
@@ -185,32 +205,68 @@ contains
     rj1 = 0
     okrdf = .false.
     if (goodsys) then
-       ! the neighbour list, calculated again if anything it depends on changed
-       call update_list()
-
        ! the system
        call iw_text("System",highlight=.true.)
        call iw_text(string(isys) // ": " // trim(sysc(isys)%seed%name),sameline=.true.)
 
-       ! the centre: the atom, and its image in a crystal, in its color in the view
+       ! the centre: an atom or a point
        call iw_text("Center",highlight=.true.,alignframe=.true.)
-       ldum = draw_anchor_button(iview,isys,int(w%env%idx,c_int),"##environcenter",&
-          sameline=.true.,inert=.true.)
-       if (ismol) then
-          call iw_tooltip("Atom whose environment is shown (marked in orange in the view): its&
-             & species and its index in the molecule",ttshown)
+       call iw_combo_simple("##environcmode","Atom" // c_null_char // "Point" // c_null_char,&
+          w%env%cmode,sameline=.true.,changed=changed,&
+          tooltips="The environment of an atom of the system" // c_null_char //&
+          "The environment of a point given by its coordinates: an empty site, the middle of a&
+          & ring or a cage" // c_null_char,ttshown=ttshown)
+       if (changed) then
+          call cancel_pick()
+          call w%table_write_cancel()
+          ! the point starts at the atom
+          if (w%env%cmode == cmode_point) w%env%xpt = point_at_atom()
+       end if
+       if (w%env%cmode == cmode_atom) then
+          ! the atom, and its image in a crystal, in its color in the view
+          ldum = draw_anchor_button(iview,isys,int(w%env%idx,c_int),"##environcenter",&
+             sameline=.true.,inert=.true.)
+          if (ismol) then
+             call iw_tooltip("Atom whose environment is shown (marked in orange in the view): its&
+                & species and its index in the molecule",ttshown)
+          else
+             call iw_tooltip("Atom whose environment is shown (marked in orange in the view): its&
+                & species, its index in the unit cell and, if it is not in the main cell, the&
+                & lattice vector of its image",ttshown)
+          end if
+          if (iw_button("Pick##environpick",sameline=.true.,disabled=w%env%picking)) then
+             w%env%picking = .true.
+             w%env%pickview = iview
+             call w%env%pick%arm()
+             call win(iview)%viewmode_set_forced(vm_pick_atom,"Pick the central atom",w%id)
+          end if
+          call iw_tooltip("Pick the atom in the view",ttshown)
        else
-          call iw_tooltip("Atom whose environment is shown (marked in orange in the view): its&
-             & species, its index in the unit cell and, if it is not in the main cell, the&
-             & lattice vector of its image",ttshown)
+          ! the point, within reach of the atoms: a far point makes
+          ! the searches very long
+          if (ismol) then
+             associate(c => sys(isys)%c)
+               xlim = maxval(max(abs(c%molx0),abs(c%x2c((/1d0,1d0,1d0/)) + c%molx0))) * bohrtoa
+             end associate
+             speed = 0.01d0
+             units = "(Å)"
+             coords = "Cartesian coordinates in Å, within the cell of the molecule"
+          else
+             xlim = point_fracmax
+             speed = 0.002d0
+             units = "(fractional)"
+             coords = "crystallographic coordinates"
+          end if
+          changed = iw_dragfloat_real8(units // "##environpoint",x3=w%env%xpt,speed=speed,min=-xlim,&
+             max=xlim,decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+          call iw_tooltip("Point whose environment is shown (marked in orange in the view): its " //&
+             coords // ". An atom at the point is not listed",ttshown)
+          if (changed) call w%table_write_cancel()
        end if
-       if (iw_button("Pick##environpick",sameline=.true.,disabled=w%env%picking)) then
-          w%env%picking = .true.
-          w%env%pickview = iview
-          call w%env%pick%arm()
-          call win(iview)%viewmode_set_forced(vm_pick_atom,"Pick the central atom",w%id)
-       end if
-       call iw_tooltip("Pick the atom in the view",ttshown)
+
+       ! the neighbour list, calculated again if anything it depends on changed
+       call set_center()
+       call update_list()
 
        ! what is laid out below the table of neighbours, which takes
        ! the rest of the window: the radial distribution (its header
@@ -285,6 +341,103 @@ contains
 
   contains
 
+    !> The centre of this frame, from the form: whether it is a point
+    !> (ispt), its cell atom (iatc; 0 for a point), its position in
+    !> the main cell (cx, crystallographic) and the lattice vector of
+    !> its image (clv). A point at an atom has the position of the
+    !> atom.
+    subroutine set_center()
+      use param, only: icrd_crys
+      integer :: id, lv(3)
+
+      associate(c => sys(isys)%c)
+        ispt = (w%env%cmode == cmode_point)
+        if (.not.ispt) then
+           iatc = w%env%idx(1)
+           cx = c%atcel(iatc)%x
+           clv = w%env%idx(2:4)
+        else
+           iatc = 0
+           if (ismol) then
+              cx = c%c2x(w%env%xpt / bohrtoa - c%molx0)
+              clv = 0
+           else
+              clv = floor(w%env%xpt)
+              cx = w%env%xpt - clv
+           end if
+           ! a point at an atom, to the precision of its field, is at
+           ! the atom: the searches leave the atom out
+           id = c%identify_atom(cx,icrd_crys,lvec=lv,distmax=point_eps)
+           if (id > 0) then
+              cx = c%atcel(id)%x
+              clv = clv + lv
+           end if
+        end if
+      end associate
+
+    end subroutine set_center
+
+    !> Whether the centre is the one of a key of the list: the same
+    !> cell atom (kiat) or, if it is a point (kiat = 0), the same
+    !> coordinates in the form (kx; not cx, which changes with the cell
+    !> of a molecule in a dynamics run). An atom that moved is a
+    !> change of geometry.
+    function same_center(kiat,kx) result(same)
+      integer, intent(in) :: kiat
+      real*8, intent(in) :: kx(3)
+      logical :: same
+
+      same = (kiat == iatc)
+      if (same .and. ispt) same = all(kx == w%env%xpt)
+
+    end function same_center
+
+    !> The position of the centre atom of the form as the coordinates
+    !> of a point: crystallographic (those of its image), or
+    !> Cartesian in Å in a molecule.
+    function point_at_atom() result(x)
+      real*8 :: x(3)
+
+      associate(c => sys(isys)%c)
+        if (ismol) then
+           x = (c%x2c(c%atcel(w%env%idx(1))%x) + c%molx0) * bohrtoa
+        else
+           x = c%atcel(w%env%idx(1))%x + w%env%idx(2:4)
+        end if
+      end associate
+
+    end function point_at_atom
+
+    !> Position of the centre in the scene (as atpos).
+    function cenpos() result(x)
+      real*8 :: x(3)
+
+      associate(c => sys(isys)%c)
+        x = c%x2c(cx + clv)
+        if (ismol) x = x + c%molx0
+      end associate
+
+    end function cenpos
+
+    !> The centre, for the titles of the files: the cell atom, or the
+    !> point and its coordinates.
+    function center_title() result(str)
+      character(len=:), allocatable :: str
+
+      if (.not.ispt) then
+         str = "atom " // string(iatc)
+      else
+         str = "the point (" // string(w%env%xpt(1),'f',decimal=4) // " " //&
+            string(w%env%xpt(2),'f',decimal=4) // " " // string(w%env%xpt(3),'f',decimal=4) // ")"
+         if (ismol) then
+            str = str // " in Cartesian coordinates (ang)"
+         else
+            str = str // " in crystallographic coordinates"
+         end if
+      end if
+
+    end function center_title
+
     !> Calculate what the window shows about the centre, each part
     !> again only if anything it depends on changed: the ECoN (the
     !> atom and the geometry), the coordination set (also the rule and
@@ -304,14 +457,18 @@ contains
       real*8, allocatable :: dist(:)
       logical, allocatable :: inec(:)
       real*8, allocatable :: econ1(:), nd(:), nd1(:) ! the rest of the ECoN: not shown
-      integer :: i, j, k, iat
+      integer :: i, j, k, irule
       real*8 :: time
       logical :: newcoord, newlist, newsearch, newgeom
 
-      iat = w%env%idx(1)
+      ! a point has no bonds or radius: its coordination is by weight
+      irule = w%env%cnrule
+      if (ispt) irule = cnrule_econ
+
       associate(c => sys(isys)%c, ls => w%env%ls)
         if (sysc(isys)%md_run) then
-           if (ls%ndkeysys /= w%env%sys%uid .or. ls%ndkeyiat /= iat) ls = environ_list()
+           if (ls%ndkeysys /= w%env%sys%uid .or. .not.same_center(ls%ndkeyiat,ls%ndkeyx)) &
+              ls = environ_list()
            ls%mdstale = .true.
            return
         end if
@@ -328,13 +485,15 @@ contains
         ! integer CN of ECON); the other stages depend on the geometry
         ! too, so they follow when it changes
         time = sysc(isys)%timelastchange_geometry
-        if (ls%ndkeysys /= w%env%sys%uid .or. ls%ndkeyiat /= iat .or. ls%ndkeytime /= time) then
+        if (ls%ndkeysys /= w%env%sys%uid .or. .not.same_center(ls%ndkeyiat,ls%ndkeyx) .or.&
+           ls%ndkeytime /= time) then
            ls%ndkeysys = w%env%sys%uid
-           ls%ndkeyiat = iat
+           ls%ndkeyiat = iatc
+           ls%ndkeyx = w%env%xpt
            ls%ndkeytime = time
            if (allocated(ls%econ)) deallocate(ls%econ)
            allocate(ls%econ(0:c%nspc),econ1(0:c%nspc),nd(0:c%nspc),nd1(0:c%nspc))
-           call c%econ_atom(c%atcel(iat)%x,ls%econ,econ1,nd,nd1,eid,dist,lvec)
+           call c%econ_atom(cx,ls%econ,econ1,nd,nd1,eid,dist,lvec)
            ls%dav = nd(0)
            allocate(inec(size(eid)))
            inec = .false.
@@ -347,20 +506,21 @@ contains
         ! (rule 1 reads the radii and bond factor of the system, which
         ! the geometry window edits before they are applied)
         time = max(sysc(isys)%timelastchange_geometry,sysc(isys)%timelastchange_rebond)
-        newcoord = (ls%ckeysys /= w%env%sys%uid .or. ls%ckeyiat /= iat .or.&
-           ls%ckeyrule /= w%env%cnrule .or. ls%ckeytime /= time)
-        if (.not.newcoord .and. w%env%cnrule == 1) then
+        newcoord = (ls%ckeysys /= w%env%sys%uid .or. .not.same_center(ls%ckeyiat,ls%ckeyx) .or.&
+           ls%ckeyrule /= irule .or. ls%ckeytime /= time)
+        if (.not.newcoord .and. irule == cnrule_covrad) then
            newcoord = (ls%ckeybf /= sysc(isys)%bondfactor)
            if (.not.newcoord) newcoord = any(ls%ckeyrcov /= sysc(isys)%atmcov(c%spc(1:c%nspc)%z))
         end if
         if (newcoord) then
            ls%ckeysys = w%env%sys%uid
-           ls%ckeyiat = iat
-           ls%ckeyrule = w%env%cnrule
+           ls%ckeyiat = iatc
+           ls%ckeyx = w%env%xpt
+           ls%ckeyrule = irule
            ls%ckeytime = time
            ls%ckeybf = sysc(isys)%bondfactor
            ls%ckeyrcov = sysc(isys)%atmcov(c%spc(1:c%nspc)%z)
-           call coordination_set(iat)
+           call coordination_set(irule)
         end if
 
         ! the neighbour list (newsearch: also the neighbours of the
@@ -368,7 +528,7 @@ contains
         ! on how far it goes or on its species; newgeom: also those
         ! around all atoms, which do not depend on the centre either)
         newgeom = (ls%keysys /= w%env%sys%uid .or. ls%keytime /= time)
-        newsearch = newgeom .or. (ls%keyiat /= iat)
+        newsearch = newgeom .or. .not.same_center(ls%keyiat,ls%keyx)
         newlist = newsearch .or. (ls%keymode /= w%env%upmode) .or. (ls%keyspc /= w%env%ispc)
         if (.not.newlist) then
            if (w%env%upmode == 0) newlist = (ls%keydist /= w%env%updist)
@@ -376,14 +536,15 @@ contains
         end if
         if (newlist) then
            ls%keysys = w%env%sys%uid
-           ls%keyiat = iat
+           ls%keyiat = iatc
+           ls%keyx = w%env%xpt
            ls%keymode = w%env%upmode
            ls%keyspc = w%env%ispc
            ls%keytime = time
            ls%keydist = w%env%updist
            ls%keyshell = w%env%upshell
 
-           ! the list, around the atom in the main cell (an unallocated
+           ! the list, around the centre in the main cell (an unallocated
            ! criterion is an absent argument)
            if (w%env%upmode == 0) then
               up2d = w%env%updist / bohrtoa
@@ -391,7 +552,7 @@ contains
               up2sh = w%env%upshell
            end if
            if (w%env%ispc > 0) ispc0 = w%env%ispc
-           call c%list_near_atoms(c%atcel(iat)%x,icrd_crys,.true.,ls%nat,ls%eid,ls%dist,ls%lvec,ls%ishell,&
+           call c%list_near_atoms(cx,icrd_crys,.true.,ls%nat,ls%eid,ls%dist,ls%lvec,ls%ishell,&
               up2d=up2d,up2sh=up2sh,ispc0=ispc0,nozero=.true.)
 
            ! within a shell (the same distance), by non-equivalent atom
@@ -478,7 +639,7 @@ contains
         allocate(ls%cshape(2,nsh),ls%cshdev(2,nsh),xv(3,ls%nat))
         ls%cshape = 0
         ls%cshdev = 0d0
-        xc = atpos(w%env%idx(1),(/0,0,0/))
+        xc = cenpos()
 
         ! the list is sorted by shell: gather the coordinated neighbours
         ! of each run
@@ -519,14 +680,13 @@ contains
       use param, only: icrd_crys
       integer, allocatable :: eid(:), nsp(:)
       real*8, allocatable :: dist(:)
-      integer :: i, j, k, kk, b, n, k0, k1, iat, nc, nbin, ic, nat, npts
+      integer :: i, j, k, kk, b, n, k0, k1, nc, nbin, ic, nat, npts
       real*8 :: sig, dk, fac, rb, cum, wt, e0, e1
 
       real*8, parameter :: dh0 = 1d-3 ! bin width of the histograms (Å)
       integer, parameter :: maxbin = 1000000 ! at most this many bins in all, with wider bins
       integer, parameter :: maxtot = 1000000 ! at most this many points in all the curves
 
-      iat = w%env%idx(1)
       associate(c => sys(isys)%c, ls => w%env%ls)
         ls%rkeysigma = w%env%rdfsigma
         if (ls%rmode /= w%env%rdfmode) ls%rsearch = -1d0
@@ -562,7 +722,7 @@ contains
 
            if (w%env%rdfmode == rdf_center) then
               ! the neighbours of the centre, sorted, kept for the marks
-              call c%list_near_atoms(c%atcel(iat)%x,icrd_crys,.true.,ls%nrdf,ls%rid,ls%rdist,ls%rlvec,&
+              call c%list_near_atoms(cx,icrd_crys,.true.,ls%nrdf,ls%rid,ls%rdist,ls%rlvec,&
                  up2d=ls%rsearch/bohrtoa,nozero=.true.)
               ls%rdist = ls%rdist * bohrtoa
               do i = 1, ls%nrdf
@@ -696,7 +856,8 @@ contains
     end subroutine rdf_curve_atoms
 
     !> Name of the atoms a curve of the radial distribution is about:
-    !> species is, or the centre (is = 0; with its cell index if long).
+    !> species is, or the centre (is = 0; an atom with its cell index
+    !> if long, or the point).
     function rdf_atom_name(is,long) result(str)
       integer, intent(in) :: is
       logical, intent(in) :: long
@@ -705,9 +866,11 @@ contains
       associate(c => sys(isys)%c)
         if (is > 0) then
            str = trim(c%spc(is)%name)
+        elseif (ispt) then
+           str = "point"
         else
-           str = trim(c%spc(c%atcel(w%env%idx(1))%is)%name)
-           if (long) str = str // " " // string(w%env%idx(1))
+           str = trim(c%spc(c%atcel(iatc)%is)%name)
+           if (long) str = str // " " // string(iatc)
         end if
       end associate
 
@@ -716,7 +879,7 @@ contains
     !> Color of the atoms a curve of the radial distribution is about
     !> (species is, or the centre if is = 0): theirs in the view (of
     !> the first atom of the species, if they differ), or that of the
-    !> element.
+    !> element; that of the text for a point.
     function rdf_atom_color(is) result(col)
       use systems, only: atlisttype_species, atlisttype_ncel_frac
       use gui_main, only: ColorElement
@@ -727,13 +890,19 @@ contains
       real(c_float) :: rgb(3)
       logical :: have
 
+      ! a point has the color of the text
+      if (is == 0 .and. ispt) then
+         col = g%Style%Colors(ImGuiCol_Text+1)
+         return
+      end if
+
       associate(c => sys(isys)%c)
         if (is > 0) then
            have = atom_view_rgb(iview,isys,atlisttype_species,is,rgb)
            iz = c%spc(is)%z
         else
-           have = atom_view_rgb(iview,isys,atlisttype_ncel_frac,w%env%idx(1),rgb)
-           iz = c%spc(c%atcel(w%env%idx(1))%is)%z
+           have = atom_view_rgb(iview,isys,atlisttype_ncel_frac,iatc,rgb)
+           iz = c%spc(c%atcel(iatc)%is)%z
         end if
         if (.not.have) rgb = ColorElement(:,iz)
         col = ImVec4(rgb(1),rgb(2),rgb(3),1._c_float)
@@ -1115,9 +1284,11 @@ contains
       end if
       associate(ls => w%env%ls)
         write (lu,'("# ",A)') table_title("Radial distribution",isys)
-        if (w%env%rdfmode == rdf_center) then
+        if (w%env%rdfmode == rdf_center .and. ispt) then
+           write (lu,'("# Around ",A,", one curve per species of the neighbors")') center_title()
+        elseif (w%env%rdfmode == rdf_center) then
            write (lu,'("# Around atom ",A," (cell atom ",A,"), one curve per species of the neighbors")') &
-              rdf_atom_name(0,.false.), string(w%env%idx(1))
+              rdf_atom_name(0,.false.), string(iatc)
         else
            write (lu,'("# Mean around the atoms of each species (and of all, in the total)")')
         end if
@@ -1193,11 +1364,14 @@ contains
       integer :: i, nc, ncn, nmark, ntl
       real*8 :: sig
       logical :: changed
+      character(len=:), allocatable :: opt
 
       call iw_text("Around",alignframe=.true.)
-      call iw_combo_simple("##environrdfmode","Center atom" // c_null_char // "All atoms" //&
+      opt = "Center atom"
+      if (ispt) opt = "Center point"
+      call iw_combo_simple("##environrdfmode",opt // c_null_char // "All atoms" //&
          c_null_char,w%env%rdfmode,sameline=.true.,changed=changed,&
-         tooltips="The neighbors of the atom in 'Center': one curve per species of the&
+         tooltips="The neighbors of the atom or point in 'Center': one curve per species of the&
          & neighbors" // c_null_char //&
          "The mean over the atoms of the structure: one curve per pair of species, the&
          & neighbors of one around an atom of the other" // c_null_char,&
@@ -1276,39 +1450,40 @@ contains
 
     end subroutine draw_rdf_section
 
-    !> The coordination set of cell atom iat by the rule of the form.
+    !> The coordination set of the centre by rule irule (cnrule_*; a
+    !> point has only the last).
     !> Bonded: the bonds of the atom in the system; covalent radii:
     !> the atoms closer than the bond factor times the sum of the
     !> covalent radii (those of the system, used for its bonds); ECoN
     !> weight: the atoms with a weight of at least econ_wmin.
-    subroutine coordination_set(iat)
+    subroutine coordination_set(irule)
       use param, only: icrd_crys
-      integer, intent(in) :: iat
+      integer, intent(in) :: irule
       integer :: i, n
       real*8, allocatable :: up2dsp(:,:)
       real*8 :: rcov
 
       associate(c => sys(isys)%c, ls => w%env%ls)
-        if (w%env%cnrule == 0) then
+        if (irule == cnrule_bonded) then
            ! bonded
            n = 0
-           if (allocated(c%nstar)) n = c%nstar(iat)%ncon
+           if (allocated(c%nstar)) n = c%nstar(iatc)%ncon
            if (allocated(ls%cid)) deallocate(ls%cid,ls%clvec)
            allocate(ls%cid(n),ls%clvec(3,n))
            do i = 1, n
-              ls%cid(i) = c%nstar(iat)%idcon(i)
-              ls%clvec(:,i) = c%nstar(iat)%lcon(:,i)
+              ls%cid(i) = c%nstar(iatc)%idcon(i)
+              ls%clvec(:,i) = c%nstar(iatc)%lcon(:,i)
            end do
            ls%ncoord = n
-        elseif (w%env%cnrule == 1) then
+        elseif (irule == cnrule_covrad) then
            ! covalent radii
            allocate(up2dsp(c%nspc,2))
            up2dsp(:,1) = 0d0
-           rcov = sysc(isys)%atmcov(c%spc(c%atcel(iat)%is)%z)
+           rcov = sysc(isys)%atmcov(c%spc(c%atcel(iatc)%is)%z)
            do i = 1, c%nspc
               up2dsp(i,2) = sysc(isys)%bondfactor * (rcov + sysc(isys)%atmcov(c%spc(i)%z))
            end do
-           call c%list_near_atoms(c%atcel(iat)%x,icrd_crys,.false.,ls%ncoord,eid=ls%cid,lvec=ls%clvec,&
+           call c%list_near_atoms(cx,icrd_crys,.false.,ls%ncoord,eid=ls%cid,lvec=ls%clvec,&
               up2dsp=up2dsp,nozero=.true.)
         else
            ! ECoN weight: from the ECoN stage
@@ -1326,19 +1501,19 @@ contains
     !> with one row per neighbor or per shell.
     subroutine draw_neigh_section()
       use crystalmod, only: econ_wmin
-      integer :: i
+      integer :: i, iopt
       logical :: changed
       character(len=:), allocatable :: s
 
       call iw_text("Up to",alignframe=.true.)
       call iw_combo_simple("##environupmode","Distance (Å)" // c_null_char // "Shells" //&
          c_null_char,w%env%upmode,sameline=.true.)
-      call iw_tooltip("List the neighbors up to a distance from the atom, or up to a number&
+      call iw_tooltip("List the neighbors up to a distance from the center, or up to a number&
          & of shells (atoms at the same distance)",ttshown)
       if (w%env%upmode == 0) then
          ldum = iw_dragfloat_real8("##environupdist",x1=w%env%updist,speed=0.02d0,min=0.1d0,&
             max=50d0,decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-         call iw_tooltip("Largest distance from the atom to the neighbors in the list",ttshown)
+         call iw_tooltip("Largest distance from the center to the neighbors in the list",ttshown)
       else
          ldum = iw_intstepper("##environupshell",w%env%upshell,minval=1_c_int,maxval=100_c_int,&
             sameline=.true.)
@@ -1361,21 +1536,34 @@ contains
             s = string(w%env%ls%econ(w%env%ispc),'f',decimal=4)
       end if
       call iw_text(s,sameline=.true.)
-      call iw_tooltip("Effective coordination number of the atom with the neighbors of the&
+      call iw_tooltip("Effective coordination number of the center with the neighbors of the&
          & species in 'Species' (all of them, or one): each counts with a weight that decays&
          & with its distance relative to their mean weighted distance (iterated, as ECON)",ttshown)
 
       call iw_text("Coordinated",alignframe=.true.)
-      call iw_combo_simple("##environcnrule","Bonded" // c_null_char // "Covalent radii" //&
-         c_null_char // "ECoN weight" // c_null_char,w%env%cnrule,sameline=.true.,&
-         tooltips="The neighbors bonded to the atom (as the bonds of the system)" // c_null_char //&
-         "The neighbors closer than the bond factor times the sum of the covalent radii&
-         & (those of the system, used for its bonds)" // c_null_char //&
-         "The neighbors whose weight in the ECoN of the atom is at least " //&
-         string(econ_wmin,'f',decimal=1) // c_null_char,&
-         ttshown=ttshown)
-      call iw_tooltip("Which neighbors are coordinated to the atom: they are marked in blue in&
-         & the view and in the table, which gives their geometry with shells as rows",ttshown)
+      if (ispt) then
+         ! a point: by weight (the rule for the atoms is kept)
+         iopt = 0
+         call igBeginDisabled(.true._c_bool)
+         call iw_combo_simple("##environcnrulept","ECoN weight" // c_null_char,iopt,sameline=.true.)
+         call igEndDisabled()
+         call iw_tooltip("Which neighbors are coordinated to the point: those whose weight in its&
+            & ECoN is at least " // string(econ_wmin,'f',decimal=1) // " (a point has no bonds or&
+            & covalent radius, so the other rules do not apply). They are marked in blue in the&
+            & view and in the table, which gives their geometry with shells as rows",ttshown,&
+            whendisabled=.true.)
+      else
+         call iw_combo_simple("##environcnrule","Bonded" // c_null_char // "Covalent radii" //&
+            c_null_char // "ECoN weight" // c_null_char,w%env%cnrule,sameline=.true.,&
+            tooltips="The neighbors bonded to the atom (as the bonds of the system)" // c_null_char //&
+            "The neighbors closer than the bond factor times the sum of the covalent radii&
+            & (those of the system, used for its bonds)" // c_null_char //&
+            "The neighbors whose weight in the ECoN of the atom is at least " //&
+            string(econ_wmin,'f',decimal=1) // c_null_char,&
+            ttshown=ttshown)
+         call iw_tooltip("Which neighbors are coordinated to the atom: they are marked in blue in&
+            & the view and in the table, which gives their geometry with shells as rows",ttshown)
+      end if
 
       call iw_text("Rows",alignframe=.true.,gap=.true.)
       call iw_combo_simple("##environrows","Atoms" // c_null_char // "Shells" // c_null_char,&
@@ -1387,7 +1575,7 @@ contains
       call iw_tooltip("What a row of the table is. The neighbors of the row under the mouse are&
          & marked in yellow in the view",ttshown)
       call iw_helpermark("The rows with a blue background are the neighbors coordinated to the&
-         & atom, by the rule in 'Coordinated'; they have blue halos in the view. With shells as&
+         & center, by the rule in 'Coordinated'; they have blue halos in the view. With shells as&
          & rows, a row is blue if any of its atoms is coordinated.")
       ! a table waiting to be written to a file is not the one shown now
       if (changed) call w%table_write_cancel()
@@ -1418,7 +1606,7 @@ contains
          if (igIsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) then
             str = "Closest ideal shape to the coordinated neighbors listed in this shell (of any&
                & kind), and the root mean square difference between their sorted angles at the&
-               & atom and those of the shape (zero for a perfect match; distances do not count)"
+               & center and those of the shape (zero for a perfect match; distances do not count)"
             if (w%env%ls%cshape(2,ish) > 0) str = str // ". Next closest: " // shape_label(ish,2)
             call iw_tooltip(str,ttshown)
          end if
@@ -1542,7 +1730,7 @@ contains
               if (setcol(ic_cidx)) &
                  call iw_cell_right(string(j))
               if (setcol(ic_lvec)) &
-                 call iw_text(lvec_string(ls%lvec(:,i1)+w%env%idx(2:4)))
+                 call iw_text(lvec_string(ls%lvec(:,i1)+clv))
               if (setcol(ic_dist)) &
                  call iw_cell_right(string(ls%dist(i1)*bohrtoa,'f',decimal=5))
               if (setcol(ic_wecon)) &
@@ -1555,8 +1743,7 @@ contains
       end do
       call ImGuiListClipper_End(clipper)
       call ImGuiListClipper_destroy(clipper)
-      call w%table_write_end(itable_neigh,table_title("Environment of atom " //&
-         string(w%env%idx(1)),isys))
+      call w%table_write_end(itable_neigh,table_title("Environment of " // center_title(),isys))
       call igEndTable()
 
       ! if the geometry (the last column) does not fit, ask the window
@@ -1620,7 +1807,7 @@ contains
       use representations, only: rep_shape, shapekind_sphere, shapekind_cylinder
       type(rep_shape), allocatable :: shp(:)
       integer :: i, n, i1, i2
-      real*8 :: x0(3)
+      real*8 :: x0(3), rad
 
       if (.not.associated(win(iview)%sc)) return
       if (win(iview)%sc%isinit == 0) return
@@ -1632,9 +1819,10 @@ contains
 
       allocate(shp(1 + w%env%ls%ncoord + 2 * max(i2-i1+1,0) + max(rj1-rj0+1,0)))
       n = 1
-      x0 = atpos(w%env%idx(1),(/0,0,0/))
-      shp(1) = rep_shape(kind=shapekind_sphere,x1=x0,rad=halo_rad(w%env%idx(1)),&
-         rgb=center_rgb,alpha=halo_alpha,rim=.true.)
+      x0 = cenpos()
+      rad = halo_radmin
+      if (.not.ispt) rad = halo_rad(iatc)
+      shp(1) = rep_shape(kind=shapekind_sphere,x1=x0,rad=rad,rgb=center_rgb,alpha=halo_alpha,rim=.true.)
 
       ! the coordinated neighbours
       do i = 1, w%env%ls%ncoord
@@ -1675,7 +1863,7 @@ contains
       integer, intent(in) :: iat, lv(3)
       real*8 :: x(3)
       associate(c => sys(isys)%c)
-        x = c%x2c(c%atcel(iat)%x + lv + w%env%idx(2:4))
+        x = c%x2c(c%atcel(iat)%x + lv + clv)
         if (ismol) x = x + c%molx0
       end associate
     end function atpos

@@ -649,7 +649,7 @@ contains
 
     ! starting cutoff: in a molecule, the farthest atom
     if (c%ismolecule) then
-       if (c%ncel <= 1) return
+       if (c%ncel < 1) return
        up2d0 = 0d0
        do i = 1, c%ncel
           up2d0 = max(up2d0,norm2(c%x2c(c%atcel(i)%x - x0)))
