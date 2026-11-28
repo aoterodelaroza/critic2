@@ -33,6 +33,11 @@ const int const_ImAxis_Y3 = ImAxis_Y3;
 // enum ImPlotStairsFlags_
 const int const_ImPlotStairsFlags_None = ImPlotStairsFlags_None;
 const int const_ImPlotStairsFlags_Shaded = ImPlotStairsFlags_Shaded;
+// enum ImPlotLegendFlags_
+const int const_ImPlotLegendFlags_NoButtons = ImPlotLegendFlags_NoButtons;
+const int const_ImPlotLegendFlags_Outside = ImPlotLegendFlags_Outside;
+// enum ImPlotLocation_
+const int const_ImPlotLocation_NorthEast = ImPlotLocation_NorthEast;
 // enum ImPlotCond_
 const int const_ImPlotCond_Always = ImPlotCond_Always;
 const int const_ImPlotCond_Once = ImPlotCond_Once;

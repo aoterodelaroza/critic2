@@ -1108,12 +1108,19 @@ module windows
   !> neighbours with a weight of at least econ_wmin: cell atom,
   !> lattice vector); the coordination set of the centre by the rule
   !> of the form (ncoord atoms: cell atom, lattice vector); the
-  !> radial distribution (the neighbours of the species of the list
-  !> up to rsearch, at least rmax plus four widths, whose
-  !> gaussians reach into the plot: cell atom, lattice vector,
-  !> distance in Å; the broadened neighbour count on a grid, in Å and
-  !> 1/Å; and the running coordination number as a staircase, in Å;
-  !> rrefit = fit the axes of the plot to them). mdstale: the values
+  !> radial distributions, around the centre or the mean around the
+  !> atoms of the structure (rmode, as environ_state%rdfmode), one
+  !> curve per species of the neighbours or per ordered pair of
+  !> species: the neighbours up to rsearch, at least rmax plus four
+  !> widths, whose gaussians reach into the plot (those of the centre:
+  !> cell atom, lattice vector, distance in Å; and for each curve
+  !> their number in bins of the distance of width rdh, in Å:
+  !> rhist(bin,curve)); the weight of each curve in the total, rwtot;
+  !> the grid of distances rr (Å), and on it the broadened neighbour counts rg
+  !> (1/Å) and the running coordination numbers rcn, (point,0:curve),
+  !> with the total in curve 0, and whether each curve has no
+  !> neighbours in the plot, rempty; rrefit = fit the axes of the plot
+  !> to them. mdstale: the values
   !> were kept through a dynamics run (calculate them again when it
   !> ends). The list is not among the caches released when the window
   !> stack grows (window_drop_caches): nothing can calculate it again
@@ -1159,10 +1166,14 @@ module windows
      real*8, allocatable :: rdist(:)
      real*8 :: rmax = 0d0
      real*8 :: rsearch = -1d0
+     integer :: rmode = -1
+     real*8 :: rdh = 0d0
+     real*8, allocatable :: rhist(:,:)
+     real*8, allocatable :: rwtot(:)
      real(c_double), allocatable :: rr(:)
-     real(c_double), allocatable :: rg(:)
-     real(c_double), allocatable :: sx(:)
-     real(c_double), allocatable :: sy(:)
+     real(c_double), allocatable :: rg(:,:)
+     real(c_double), allocatable :: rcn(:,:)
+     logical, allocatable :: rempty(:)
      logical :: rrefit = .false.
      real*8 :: rkeysigma = -1d0
      logical :: mdstale = .false.
@@ -1184,6 +1195,9 @@ module windows
      integer :: rows = 0 ! a row of the table: 0 = a neighbour, 1 = a group (shell and atom)
      integer :: cnrule = 0 ! coordinated: 0 = bonded, 1 = covalent radii, 2 = ECoN weight
      real*8 :: rdfsigma = 0.05d0 ! width of the gaussians of the radial distribution (Å)
+     integer :: rdfmode = 0 ! the radial distribution is around: 0 = the centre, 1 = all atoms (mean)
+     logical :: rdfcn = .false. ! plot the running coordination numbers
+     logical, allocatable :: rdfshow(:) ! the curves plotted (0 = the total; none yet if unallocated)
      type(iw_section) :: secneigh ! the neighbors section
      real(c_float) :: widthreq = 0._c_float ! window width already asked for, so it is asked once
      ! pending pick in the view

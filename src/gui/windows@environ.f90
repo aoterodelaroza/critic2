@@ -37,13 +37,29 @@ submodule (windows) environ
   ! in the table (in the color of their halos)
   real(c_float), parameter :: coord_bgalpha = 0.3_c_float
 
-  ! the radial distribution: points of the curve, and height of the
-  ! plot (lines)
+  ! the radial distribution: points of the curves (at least and at
+  ! most; two per width of the gaussians in between), height of the
+  ! plot (lines), and the most curves that are all shown to begin
+  ! with (if more, only the total)
   integer, parameter :: rdf_npts = 501
+  integer, parameter :: rdf_maxpts = 4001
   integer, parameter :: rdf_nlines = 10
+  integer, parameter :: rdf_maxshown = 9
   ! margin of the neighbour search beyond what the plot needs (Å), so
   ! dragging the width does not search on every frame
   real*8, parameter :: rdf_margin = 1d0
+  ! what the radial distribution is around (environ_state%rdfmode):
+  ! the centre, or all the atoms of the structure (0 and 1, the
+  ! options of the combo)
+  integer, parameter :: rdf_center = 0
+  ! the curves: opacity of the area and of the button of a hidden
+  ! curve, and weights of the line of the count and of the two lines
+  ! of the coordination number
+  real(c_float), parameter :: rdf_fillalpha = 0.5_c_float
+  real(c_float), parameter :: rdf_dimalpha = 0.3_c_float
+  real(c_float), parameter :: rdf_lineweight = 1.5_c_float
+  real(c_float), parameter :: rdf_cnweight = 3._c_float
+  real(c_float), parameter :: rdf_cnweight_in = 1.4_c_float
 
   ! what a row of the table is (environ_state%rows; 0 = a neighbour)
   integer, parameter :: rows_shells = 1
@@ -74,7 +90,7 @@ contains
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_separatortext_height, iw_highlight_selectable, iw_cell_right,&
-       iw_combo_simple, iw_intstepper, iw_helpermark
+       iw_combo_simple, iw_intstepper, iw_helpermark, iw_checkbox
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
@@ -83,6 +99,7 @@ contains
     logical :: doquit, goodsys, syschanged, ismol, ldum, noatoms
     integer :: isys, iview, istat, iwrite, nrow, ncol, ihover
     integer :: rj0, rj1 ! the neighbours of the radial distribution near the mouse
+    type(ImVec4), allocatable :: rdfcol(:) ! colors of its atoms: the centre (0) and the species
     real*8 :: rhover
     real(c_float) :: hbelow ! height of what is laid out below the table of neighbours
     integer :: atpick(4)
@@ -122,6 +139,7 @@ contains
           call w%table_write_cancel()
           w%env%idx = (/1,0,0,0/)
           w%env%ispc = 0
+          if (allocated(w%env%rdfshow)) deallocate(w%env%rdfshow)
           w%env%ls = environ_list()
        end if
     end if
@@ -245,7 +263,7 @@ contains
       real*8, allocatable :: econ1(:), nd(:), nd1(:) ! the rest of the ECoN: not shown
       integer :: i, j, k, iat
       real*8 :: time
-      logical :: newcoord, newlist, newsearch
+      logical :: newcoord, newlist, newsearch, newgeom
 
       iat = w%env%idx(1)
       associate(c => sys(isys)%c, ls => w%env%ls)
@@ -303,10 +321,12 @@ contains
         end if
 
         ! the neighbour list (newsearch: also the neighbours of the
-        ! radial distribution, which do not depend on how far it goes)
-        newsearch = (ls%keysys /= w%env%sys%uid .or. ls%keyiat /= iat .or.&
-           ls%keyspc /= w%env%ispc .or. ls%keytime /= time)
-        newlist = newsearch .or. (ls%keymode /= w%env%upmode)
+        ! radial distribution around the centre, which do not depend
+        ! on how far it goes or on its species; newgeom: also those
+        ! around all atoms, which do not depend on the centre either)
+        newgeom = (ls%keysys /= w%env%sys%uid .or. ls%keytime /= time)
+        newsearch = newgeom .or. (ls%keyiat /= iat)
+        newlist = newsearch .or. (ls%keymode /= w%env%upmode) .or. (ls%keyspc /= w%env%ispc)
         if (.not.newlist) then
            if (w%env%upmode == 0) newlist = (ls%keydist /= w%env%updist)
            if (w%env%upmode == 1) newlist = (ls%keyshell /= w%env%upshell)
@@ -376,7 +396,7 @@ contains
         ! the radial distribution goes with the list (calculated
         ! where it is drawn)
         if (newlist) ls%rkeysigma = -1d0
-        if (newsearch) ls%rsearch = -1d0
+        if (newgeom .or. (newsearch .and. w%env%rdfmode == rdf_center)) ls%rsearch = -1d0
 
         ! coordinated: in the coordination set; and the shapes of the
         ! coordinated neighbours of each shell
@@ -437,23 +457,37 @@ contains
 
     end subroutine shell_shapes
 
-    !> The radial distribution around the centre (of the species of
-    !> the list): the count of neighbours broadened with gaussians of
-    !> unit area, and the running coordination number, up to the end
-    !> of the list (beyond its last shell by four widths, in shells
-    !> mode). The neighbours are searched four widths further, for the
-    !> gaussians that reach into the plot, plus a margin; they are
-    !> searched again only if the centre, the species, the geometry or
-    !> the bonds changed, or the plot needs them further.
+    !> The radial distributions: around the centre (rdfmode 0), one
+    !> curve per species (curve j = the neighbours of species j), or
+    !> the mean around the atoms of each species in the structure
+    !> (rdfmode 1), one curve per ordered pair of species (curve
+    !> (i-1)*nspc+j = the neighbours of species j around an atom of
+    !> species i). Each curve is the count of neighbours broadened with
+    !> gaussians of unit area, with its running coordination number;
+    !> curve 0 is the total: all the neighbours of the centre, or of
+    !> the average atom. They go up to the end of the list (beyond its
+    !> last shell by four widths, in shells mode). The neighbours are
+    !> searched four widths further, for the gaussians that reach into
+    !> the plot, plus a margin, and counted in a histogram of the
+    !> distance for each curve; they are searched again only if the
+    !> centre, the geometry, the bonds or what the plot is around
+    !> changed, or the plot needs them further.
     subroutine radial_distribution()
-      use param, only: icrd_crys, pi
-      integer, allocatable :: ispc0
-      integer :: i, k, n, k0, k1, iat
-      real*8 :: sig, dk, fac
+      use param, only: icrd_crys
+      integer, allocatable :: eid(:), nsp(:)
+      real*8, allocatable :: dist(:)
+      integer :: i, j, k, kk, b, n, k0, k1, iat, nc, nbin, ic, nat, npts
+      real*8 :: sig, dk, fac, rb, cum, wt, e0, e1
+
+      real*8, parameter :: dh0 = 1d-3 ! bin width of the histograms (Å)
+      integer, parameter :: maxbin = 1000000 ! at most this many bins in all, with wider bins
+      integer, parameter :: maxtot = 1000000 ! at most this many points in all the curves
 
       iat = w%env%idx(1)
       associate(c => sys(isys)%c, ls => w%env%ls)
         ls%rkeysigma = w%env%rdfsigma
+        if (ls%rmode /= w%env%rdfmode) ls%rsearch = -1d0
+        ls%rmode = w%env%rdfmode
 
         ! the range of the plot (Å)
         sig = w%env%rdfsigma
@@ -465,129 +499,489 @@ contains
            ls%rmax = 1d0
         end if
 
-        ! the neighbours (Å)
+        ! the neighbours, counted by distance (Å)
         if (ls%rsearch < ls%rmax + 4d0 * sig) then
            ls%rsearch = ls%rmax + 4d0 * sig + rdf_margin
-           if (w%env%ispc > 0) ispc0 = w%env%ispc
-           call c%list_near_atoms(c%atcel(iat)%x,icrd_crys,.true.,ls%nrdf,ls%rid,ls%rdist,ls%rlvec,&
-              up2d=ls%rsearch/bohrtoa,ispc0=ispc0,nozero=.true.)
-           ls%rdist = ls%rdist * bohrtoa
-        end if
+           nc = rdf_ncurve()
+           ls%rdh = max(dh0,ls%rsearch * real(nc,8) / real(maxbin,8))
+           nbin = int(ls%rsearch / ls%rdh) + 1
+           if (allocated(ls%rhist)) deallocate(ls%rhist)
+           if (allocated(ls%rwtot)) deallocate(ls%rwtot)
+           allocate(ls%rhist(nbin,nc),ls%rwtot(nc),nsp(c%nspc))
+           ls%rhist = 0d0
 
-        ! the broadened count, adding each gaussian where it is not
-        ! negligible
-        if (allocated(ls%rr)) deallocate(ls%rr,ls%rg)
-        allocate(ls%rr(rdf_npts),ls%rg(rdf_npts))
-        dk = ls%rmax / real(rdf_npts-1,8)
-        do k = 1, rdf_npts
+           ! the atoms of each species
+           nsp = 0
+           do i = 1, c%ncel
+              j = c%atcel(i)%is
+              nsp(j) = nsp(j) + 1
+           end do
+
+           if (w%env%rdfmode == rdf_center) then
+              ! the neighbours of the centre, sorted, kept for the marks
+              call c%list_near_atoms(c%atcel(iat)%x,icrd_crys,.true.,ls%nrdf,ls%rid,ls%rdist,ls%rlvec,&
+                 up2d=ls%rsearch/bohrtoa,nozero=.true.)
+              ls%rdist = ls%rdist * bohrtoa
+              do i = 1, ls%nrdf
+                 b = min(int(ls%rdist(i) / ls%rdh) + 1,nbin)
+                 j = c%atcel(ls%rid(i))%is
+                 ls%rhist(b,j) = ls%rhist(b,j) + 1d0
+              end do
+              ls%rwtot = 1d0
+           else
+              ! the neighbours of each non-equivalent atom, which stands
+              ! for mult of the nsp atoms of its species
+              ls%nrdf = 0
+              do k = 1, c%nneq
+                 i = c%at(k)%is
+                 wt = real(c%at(k)%mult,8) / real(nsp(i),8)
+                 call c%list_near_atoms(c%at(k)%x,icrd_crys,.false.,nat,eid,dist,&
+                    up2d=ls%rsearch/bohrtoa,nozero=.true.)
+                 do n = 1, nat
+                    b = min(int(dist(n) * bohrtoa / ls%rdh) + 1,nbin)
+                    ic = (i-1) * c%nspc + c%atcel(eid(n))%is
+                    ls%rhist(b,ic) = ls%rhist(b,ic) + wt
+                 end do
+              end do
+              ! the average atom is of species i with probability nsp(i)/ncel
+              do i = 1, c%nspc
+                 ls%rwtot((i-1)*c%nspc+1:i*c%nspc) = real(nsp(i),8) / real(c%ncel,8)
+              end do
+           end if
+        end if
+        nbin = size(ls%rhist,1)
+        nc = size(ls%rhist,2)
+
+        ! the broadened counts, adding each gaussian where it is not
+        ! negligible, and the running coordination numbers: at each
+        ! point, the neighbours up to it. A point has the mean of the
+        ! gaussian over its step of the grid, so the areas are right
+        ! and no peak is missed where the grid is coarser than the
+        ! gaussians (a long range with a small width, or many curves)
+        if (allocated(ls%rr)) deallocate(ls%rr,ls%rg,ls%rcn,ls%rempty)
+        npts = min(max(ceiling(2d0 * ls%rmax / sig) + 1,rdf_npts),rdf_maxpts,&
+           max(maxtot / (nc+1),rdf_npts))
+        allocate(ls%rr(npts),ls%rg(npts,0:nc),ls%rcn(npts,0:nc),ls%rempty(nc))
+        dk = ls%rmax / real(npts-1,8)
+        do k = 1, npts
            ls%rr(k) = real(k-1,8) * dk
         end do
         ls%rg = 0d0
-        fac = 1d0 / (sig * sqrt(2d0 * pi))
-        do i = 1, ls%nrdf
-           k0 = max(floor((ls%rdist(i) - 5d0*sig) / dk) + 1,1)
-           k1 = min(ceiling((ls%rdist(i) + 5d0*sig) / dk) + 1,rdf_npts)
-           do k = k0, k1
-              ls%rg(k) = ls%rg(k) + fac * exp(-0.5d0 * ((ls%rr(k) - ls%rdist(i))/sig)**2)
+        ls%rcn = 0d0
+        fac = 1d0 / (sig * sqrt(2d0))
+        do ic = 1, nc
+           cum = 0d0
+           k = 1
+           do b = 1, nbin
+              if (ls%rhist(b,ic) <= 0d0) cycle
+              rb = (real(b,8) - 0.5d0) * ls%rdh
+              do while (k <= npts)
+                 if (ls%rr(k) >= rb) exit
+                 ls%rcn(k,ic) = cum
+                 k = k + 1
+              end do
+              cum = cum + ls%rhist(b,ic)
+              k0 = max(floor((rb - 5d0*sig) / dk) + 1,1)
+              k1 = min(ceiling((rb + 5d0*sig) / dk) + 1,npts)
+              if (k0 > k1) cycle ! too far beyond the end of the plot
+              e0 = erf((ls%rr(k0) - 0.5d0*dk - rb) * fac)
+              do kk = k0, k1
+                 e1 = erf((ls%rr(kk) + 0.5d0*dk - rb) * fac)
+                 ls%rg(kk,ic) = ls%rg(kk,ic) + ls%rhist(b,ic) * 0.5d0 * (e1 - e0) / dk
+                 e0 = e1
+              end do
            end do
+           if (k <= npts) ls%rcn(k:npts,ic) = cum
+           ls%rempty(ic) = (maxval(ls%rg(:,ic)) <= 0d0)
+           ls%rg(:,0) = ls%rg(:,0) + ls%rwtot(ic) * ls%rg(:,ic)
+           ls%rcn(:,0) = ls%rcn(:,0) + ls%rwtot(ic) * ls%rcn(:,ic)
         end do
-
-        ! the running coordination number: zero at the atom, one more
-        ! at each neighbour, to the end of the plot
-        n = count(ls%rdist(1:ls%nrdf) <= ls%rmax)
-        if (allocated(ls%sx)) deallocate(ls%sx,ls%sy)
-        allocate(ls%sx(n+2),ls%sy(n+2))
-        ls%sx(1) = 0d0
-        ls%sy(1) = 0d0
-        do i = 1, n
-           ls%sx(i+1) = ls%rdist(i)
-           ls%sy(i+1) = real(i,8)
-        end do
-        ls%sx(n+2) = ls%rmax
-        ls%sy(n+2) = real(n,8)
         ls%rrefit = .true.
       end associate
 
     end subroutine radial_distribution
 
+    !> Number of curves of the radial distribution, besides the total:
+    !> one per species around the centre, or one per ordered pair of
+    !> species.
+    function rdf_ncurve() result(nc)
+      integer :: nc
+
+      nc = sys(isys)%c%nspc
+      if (w%env%rdfmode /= rdf_center) nc = nc * nc
+
+    end function rdf_ncurve
+
+    !> Whether the list has the radial distributions that the form
+    !> asks for (always, after radial_distribution; they may be those
+    !> of another choice, or none, during a dynamics run).
+    function rdf_hasdata() result(ok)
+      logical :: ok
+
+      ok = allocated(w%env%ls%rr) .and. w%env%ls%rmode == w%env%rdfmode
+      if (ok) ok = (ubound(w%env%ls%rg,2) == rdf_ncurve())
+
+    end function rdf_hasdata
+
+    !> Whether curve ic of the radial distribution is left out of the
+    !> plot and of the buttons: it has no neighbours in the range of
+    !> the plot (never the total).
+    function rdf_left_out(ic) result(out)
+      integer, intent(in) :: ic
+      logical :: out
+
+      out = .false.
+      if (ic > 0 .and. rdf_hasdata()) out = w%env%ls%rempty(ic)
+
+    end function rdf_left_out
+
+    !> The atoms of curve ic > 0 of the radial distribution: the
+    !> neighbours are of species ib, around the centre (ia = 0) or
+    !> around the atoms of species ia.
+    subroutine rdf_curve_atoms(ic,ia,ib)
+      integer, intent(in) :: ic
+      integer, intent(out) :: ia, ib
+
+      if (w%env%rdfmode == rdf_center) then
+         ia = 0
+         ib = ic
+      else
+         ia = (ic-1) / sys(isys)%c%nspc + 1
+         ib = mod(ic-1,sys(isys)%c%nspc) + 1
+      end if
+
+    end subroutine rdf_curve_atoms
+
+    !> Name of the atoms a curve of the radial distribution is about:
+    !> species is, or the centre (is = 0; with its cell index if long).
+    function rdf_atom_name(is,long) result(str)
+      integer, intent(in) :: is
+      logical, intent(in) :: long
+      character(len=:), allocatable :: str
+
+      associate(c => sys(isys)%c)
+        if (is > 0) then
+           str = trim(c%spc(is)%name)
+        else
+           str = trim(c%spc(c%atcel(w%env%idx(1))%is)%name)
+           if (long) str = str // " " // string(w%env%idx(1))
+        end if
+      end associate
+
+    end function rdf_atom_name
+
+    !> Color of the atoms a curve of the radial distribution is about
+    !> (species is, or the centre if is = 0): theirs in the view (of
+    !> the first atom of the species, if they differ), or that of the
+    !> element.
+    function rdf_atom_color(is) result(col)
+      use systems, only: atlisttype_species, atlisttype_ncel_frac
+      use gui_main, only: ColorElement
+      integer, intent(in) :: is
+      type(ImVec4) :: col
+
+      integer :: iz
+      real(c_float) :: rgb(3)
+      logical :: have
+
+      associate(c => sys(isys)%c)
+        if (is > 0) then
+           have = atom_view_rgb(iview,isys,atlisttype_species,is,rgb)
+           iz = c%spc(is)%z
+        else
+           have = atom_view_rgb(iview,isys,atlisttype_ncel_frac,w%env%idx(1),rgb)
+           iz = c%spc(c%atcel(w%env%idx(1))%is)%z
+        end if
+        if (.not.have) rgb = ColorElement(:,iz)
+        col = ImVec4(rgb(1),rgb(2),rgb(3),1._c_float)
+      end associate
+
+    end function rdf_atom_color
+
+    !> Name of curve ic of the radial distribution, for the legend and
+    !> the tooltips: whose neighbours, and around whom.
+    function rdf_curve_name(ic) result(str)
+      integer, intent(in) :: ic
+      character(len=:), allocatable :: str
+
+      integer :: ia, ib
+
+      if (ic > 0) then
+         call rdf_curve_atoms(ic,ia,ib)
+         str = rdf_atom_name(ib,.false.) // " around " // rdf_atom_name(ia,.true.)
+      elseif (w%env%rdfmode == rdf_center) then
+         str = "All around " // rdf_atom_name(0,.true.)
+      else
+         str = "All around all"
+      end if
+
+    end function rdf_curve_name
+
+    !> The buttons that show and hide the curves of the radial
+    !> distribution, which are also their key: "Total", and for each
+    !> other curve the atom at the centre and its neighbours, in their
+    !> colors; none for the curves with no neighbours in the plot.
+    !> They wrap to the width of the window: returns the
+    !> number of lines they take. If not draw, only count the lines
+    !> (at the start of a line, as when drawing).
+    subroutine rdf_toggles(draw,nlines)
+      use utils, only: iw_textwidth, iw_atom_button
+      logical, intent(in) :: draw
+      integer, intent(out) :: nlines
+
+      integer :: ic, ia, ib
+      real(c_float) :: x, wd, wmax, pad
+      type(ImVec2) :: avail
+      type(ImVec4) :: col
+      character(len=:), allocatable :: na, nb, tip
+      logical :: newline, clicked, ch, dimmed
+
+      call igGetContentRegionAvail(avail)
+      wmax = avail%x
+      pad = 2._c_float * g%Style%FramePadding%x
+      if (draw) call iw_text("Curves",alignframe=.true.)
+      x = iw_textwidth("Curves")
+      nlines = 1
+      do ic = 0, rdf_ncurve()
+         if (rdf_left_out(ic)) cycle
+
+         ! the width of the button, and whether it goes to a new line
+         if (ic == 0) then
+            wd = iw_textwidth("Total") + pad
+         else
+            call rdf_curve_atoms(ic,ia,ib)
+            na = rdf_atom_name(ia,.false.)
+            nb = rdf_atom_name(ib,.false.)
+            wd = iw_textwidth(na) + iw_textwidth(nb) + 2._c_float * pad
+         end if
+         newline = (x + g%Style%ItemSpacing%x + wd > wmax)
+         if (newline) then
+            nlines = nlines + 1
+            x = wd
+         else
+            x = x + g%Style%ItemSpacing%x + wd
+         end if
+         if (.not.draw) cycle
+
+         ! the button: dimmed if the curve is hidden (not its tooltip)
+         if (.not.newline) call igSameLine(0._c_float,-1._c_float)
+         dimmed = .not.w%env%rdfshow(ic)
+         if (dimmed) call igPushStyleVar_Float(ImGuiStyleVar_Alpha,rdf_dimalpha * g%Style%Alpha)
+         if (ic == 0) then
+            tip = rdf_curve_name(ic) // ": the neighbors of all species. Click to show or hide&
+               & the curve"
+            clicked = iw_button("Total##environrdftotal")
+         else
+            tip = rdf_curve_name(ic) // ". Click to show or hide the curve"
+            call igBeginGroup()
+            col = rdfcol(ia)
+            clicked = iw_atom_button(na // "##environrdfa" // string(ic),(/col%x,col%y,col%z/),.true.)
+            call igSameLine(0._c_float,0._c_float)
+            col = rdfcol(ib)
+            ch = iw_atom_button(nb // "##environrdfb" // string(ic),(/col%x,col%y,col%z/),.true.)
+            clicked = clicked .or. ch
+            call igEndGroup()
+         end if
+         if (dimmed) call igPopStyleVar(1_c_int)
+         call iw_tooltip(tip,ttshown)
+         if (clicked) then
+            w%env%rdfshow(ic) = .not.w%env%rdfshow(ic)
+            w%env%ls%rrefit = .true.
+         end if
+      end do
+
+    end subroutine rdf_toggles
+
+    !> Whether neighbour i of the centre in the radial distribution
+    !> (ls%rid) is in a curve that is shown.
+    function rdf_marked(i) result(ok)
+      integer, intent(in) :: i
+      logical :: ok
+
+      ok = w%env%rdfshow(0)
+      if (.not.ok) ok = w%env%rdfshow(sys(isys)%c%atcel(w%env%ls%rid(i))%is)
+
+    end function rdf_marked
+
     !> Height of the body of the radial distribution section, as
-    !> draw_rdf_section lays it out: the width, the plot and the line
-    !> below it; the width alone if there is nothing to plot (a
-    !> dynamics run that started on another atom).
+    !> draw_rdf_section lays it out: the form, the buttons of the
+    !> curves, the plot and the line below it; the form alone if there
+    !> is nothing to plot (a dynamics run that started with other
+    !> distributions). Called at the start of a line.
     function rdf_body_height() result(h)
       real(c_float) :: h
 
-      if (sysc(isys)%md_run .and. .not.allocated(w%env%ls%rr)) then
+      integer :: ntl
+
+      if (sysc(isys)%md_run .and. .not.rdf_hasdata()) then
          h = iw_calcheight(1,0)
       else
-         h = iw_calcheight(rdf_nlines+1,1)
+         call rdf_toggles(.false.,ntl)
+         h = iw_calcheight(rdf_nlines+1+ntl,1)
       end if
 
     end function rdf_body_height
 
-    !> The radial distribution section: the width of the gaussians,
-    !> and the plot of the broadened count and the running
-    !> coordination number, calculated again if the list or the width
-    !> changed (not during a dynamics run). Sets rhover to the
-    !> distance under the mouse (Å), if it is on the plot, and rj0:rj1
-    !> to the neighbours within two widths of it.
+    !> The radial distribution section: what it is around, the width
+    !> of the gaussians, whether the coordination numbers are plotted,
+    !> the buttons of the curves, and the plot: for each curve shown,
+    !> the broadened count (the line in the color of the atom at the
+    !> centre, the area in the color of its neighbours) and its
+    !> running coordination number (a line of both colors). They are
+    !> calculated again if the list, the width or the form changed (not
+    !> during a dynamics run). Sets rhover to the distance under the
+    !> mouse (Å), if it is on the plot of the centre, and rj0:rj1 to
+    !> its neighbours within two widths of it.
     subroutine draw_rdf_section()
-      character(kind=c_char,len=:), allocatable, target :: strp, strx, stry
+      character(kind=c_char,len=:), allocatable, target :: strp, strc, strx, stry
       type(ImVec2) :: szp
-      real(c_double) :: xm, ym
-      integer :: n, ncn
+      type(ImVec4) :: cola, colb
+      real(c_double) :: xm, ym, y1max, y2max
+      integer :: i, ic, nc, ncn, nmark, ntl, ia, ib
+      integer(c_int) :: npts
       real*8 :: sig
+      logical :: changed
 
-      call iw_text("Width (Å)",alignframe=.true.)
+      call iw_text("Around",alignframe=.true.)
+      call iw_combo_simple("##environrdfmode","Center atom" // c_null_char // "All atoms" //&
+         c_null_char,w%env%rdfmode,sameline=.true.,changed=changed,&
+         tooltips="The neighbors of the atom in 'Center': one curve per species of the&
+         & neighbors" // c_null_char //&
+         "The mean over the atoms of the structure: one curve per pair of species, the&
+         & neighbors of one around an atom of the other" // c_null_char,&
+         ttshown=ttshown)
+      call iw_tooltip("Whose neighbors the plot counts",ttshown)
+      if (changed .and. allocated(w%env%rdfshow)) deallocate(w%env%rdfshow)
+      call iw_text("Width (Å)",alignframe=.true.,gap=.true.)
       ldum = iw_dragfloat_real8("##environrdfsigma",x1=w%env%rdfsigma,speed=0.002d0,min=0.005d0,&
          max=1d0,decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
       call iw_tooltip("Standard deviation of the gaussian (of unit area) that broadens each&
-         & neighbor, so the area under the curve is the number of neighbors",ttshown)
-      if (.not.sysc(isys)%md_run .and. w%env%ls%rkeysigma /= w%env%rdfsigma) &
-         call radial_distribution()
-      if (.not.allocated(w%env%ls%rr)) return
+         & neighbor, so the area under a curve is a number of neighbors",ttshown)
+      if (iw_checkbox("Coordination number",w%env%rdfcn,labelleft=.true.,gap=.true.)) &
+         w%env%ls%rrefit = .true.
+      call iw_tooltip("Plot the running coordination number of each curve (right axis), in the&
+         & colors of the curve: the neighbors closer than each distance, of the species and&
+         & around the atom that the key of the curve gives",ttshown)
 
-      n = size(w%env%ls%sx)
+      if (.not.sysc(isys)%md_run) then
+         if (w%env%ls%rkeysigma /= w%env%rdfsigma .or. w%env%ls%rmode /= w%env%rdfmode) &
+            call radial_distribution()
+      end if
+      if (.not.rdf_hasdata()) return
+
+      ! the curves, all shown to begin with unless they are too many
+      ! (then only the total), and the colors of their atoms
+      nc = rdf_ncurve()
+      if (allocated(w%env%rdfshow)) then
+         if (ubound(w%env%rdfshow,1) /= nc) deallocate(w%env%rdfshow)
+      end if
+      if (.not.allocated(w%env%rdfshow)) then
+         allocate(w%env%rdfshow(0:nc))
+         w%env%rdfshow = (nc <= rdf_maxshown)
+         w%env%rdfshow(0) = .true.
+      end if
+      if (allocated(rdfcol)) deallocate(rdfcol)
+      allocate(rdfcol(0:sys(isys)%c%nspc))
+      do i = 0, sys(isys)%c%nspc
+         rdfcol(i) = rdf_atom_color(i)
+      end do
+      call rdf_toggles(.true.,ntl)
+
+      npts = size(w%env%ls%rr,1)
       szp%x = -1._c_float
       szp%y = iw_calcheight(rdf_nlines,0)
       strp = "##environrdfplot" // c_null_char
-      if (ipBeginPlot(c_loc(strp),szp,ImPlotFlags_NoTitle)) then
-         strx = "Distance (Å)" // c_null_char
-         stry = "Neighbors per Å" // c_null_char
-         call ipSetupAxes(c_loc(strx),c_loc(stry),ImPlotAxisFlags_None,ImPlotAxisFlags_None)
-         stry = "Coordination number" // c_null_char
-         call ipSetupAxis(ImAxis_Y2,c_loc(stry),ImPlotAxisFlags_AuxDefault)
-         if (w%env%ls%rrefit) then
-            call ipSetupAxisLimits(ImAxis_X1,0._c_double,w%env%ls%rmax,ImPlotCond_Always)
-            call ipSetupAxisLimits(ImAxis_Y1,0._c_double,1.05d0*max(maxval(w%env%ls%rg),1d-10),&
-               ImPlotCond_Always)
-            call ipSetupAxisLimits(ImAxis_Y2,0._c_double,1.05d0*max(w%env%ls%sy(n),1d0),&
-               ImPlotCond_Always)
-            w%env%ls%rrefit = .false.
-         end if
+      associate(ls => w%env%ls)
+        if (ipBeginPlot(c_loc(strp),szp,ImPlotFlags_NoTitle)) then
+           strx = "Distance (Å)" // c_null_char
+           stry = "Neighbors per Å" // c_null_char
+           call ipSetupAxes(c_loc(strx),c_loc(stry),ImPlotAxisFlags_None,ImPlotAxisFlags_None)
+           if (w%env%rdfcn) then
+              stry = "Coordination number" // c_null_char
+              call ipSetupAxis(ImAxis_Y2,c_loc(stry),ImPlotAxisFlags_AuxDefault)
+           end if
+           ! the legend (the coordination numbers) beside the plot,
+           ! not over the curves, and only a key: the buttons above
+           ! show and hide the curves
+           call ipSetupLegend(ImPlotLocation_NorthEast,&
+              ior(ImPlotLegendFlags_Outside,ImPlotLegendFlags_NoButtons))
+           if (ls%rrefit) then
+              y1max = 0d0
+              y2max = 1d0
+              do ic = 0, nc
+                 if (.not.w%env%rdfshow(ic)) cycle
+                 y1max = max(y1max,maxval(ls%rg(:,ic)))
+                 y2max = max(y2max,ls%rcn(npts,ic))
+              end do
+              if (y1max <= 0d0) y1max = 1d0
+              call ipSetupAxisLimits(ImAxis_X1,0._c_double,ls%rmax,ImPlotCond_Always)
+              call ipSetupAxisLimits(ImAxis_Y1,0._c_double,1.05d0*y1max,ImPlotCond_Always)
+              if (w%env%rdfcn) &
+                 call ipSetupAxisLimits(ImAxis_Y2,0._c_double,1.05d0*y2max,ImPlotCond_Always)
+              ls%rrefit = .false.
+           end if
 
-         call ipSetAxes(ImAxis_X1,ImAxis_Y1)
-         strp = "Neighbors##environrdfcurve" // c_null_char
-         call ipPlotLine(c_loc(strp),c_loc(w%env%ls%rr),c_loc(w%env%ls%rg),int(rdf_npts,c_int),&
-            ImPlotLineFlags_None,0_c_int)
-         call ipSetAxes(ImAxis_X1,ImAxis_Y2)
-         strp = "Coordination number##environrdfcn" // c_null_char
-         call ipPlotStairs(c_loc(strp),c_loc(w%env%ls%sx),c_loc(w%env%ls%sy),int(n,c_int),&
-            ImPlotStairsFlags_None,0_c_int)
+           ! the curves, the total first (below the others). The
+           ! counts have no name, so they are not in the legend: their
+           ! key is the buttons, which have both colors. The two lines
+           ! of a coordination number share its name, so they are one
+           ! entry in the legend, in the color of the last one drawn:
+           ! that of the neighbours (###: the same plot item whatever
+           ! the name says)
+           do ic = 0, nc
+              if (.not.w%env%rdfshow(ic) .or. rdf_left_out(ic)) cycle
+              strp = "##environrdf" // string(ic) // c_null_char
+              if (ic > 0) then
+                 call rdf_curve_atoms(ic,ia,ib)
+                 cola = rdfcol(ia)
+                 colb = rdfcol(ib)
+                 ! the area, with no line. Steps, not a shaded line:
+                 ! ImPlot divides by zero where a shaded line is flat,
+                 ! and the debug build traps it
+                 call ipSetAxes(ImAxis_X1,ImAxis_Y1)
+                 call ipSetNextLineStyle(ImVec4(cola%x,cola%y,cola%z,0._c_float),1._c_float)
+                 call ipSetNextFillStyle(colb,rdf_fillalpha)
+                 call ipPlotStairs(c_loc(strp),c_loc(ls%rr),c_loc(ls%rg(1,ic)),npts,&
+                    ImPlotStairsFlags_Shaded,0_c_int)
+              else
+                 cola = g%Style%Colors(ImGuiCol_Text+1)
+                 colb = cola
+              end if
+              if (w%env%rdfcn) then
+                 ! a line in the color of the neighbours inside a
+                 ! wider one in the color of the atom at the centre
+                 strc = "CN: " // rdf_curve_name(ic) // "###environrdfcn" // string(ic) // c_null_char
+                 call ipSetAxes(ImAxis_X1,ImAxis_Y2)
+                 if (ic > 0) then
+                    call ipSetNextLineStyle(cola,rdf_cnweight)
+                    call ipPlotStairs(c_loc(strc),c_loc(ls%rr),c_loc(ls%rcn(1,ic)),npts,&
+                       ImPlotStairsFlags_None,0_c_int)
+                 end if
+                 call ipSetNextLineStyle(colb,rdf_cnweight_in)
+                 call ipPlotStairs(c_loc(strc),c_loc(ls%rr),c_loc(ls%rcn(1,ic)),npts,&
+                    ImPlotStairsFlags_None,0_c_int)
+              end if
+              call ipSetAxes(ImAxis_X1,ImAxis_Y1)
+              call ipSetNextLineStyle(cola,rdf_lineweight)
+              call ipPlotLine(c_loc(strp),c_loc(ls%rr),c_loc(ls%rg(1,ic)),npts,&
+                 ImPlotLineFlags_None,0_c_int)
+           end do
 
-         ! the distance under the mouse, within the range of the
-         ! curves (the plot can be zoomed out beyond it)
-         if (ipIsPlotHovered()) then
-            call ipGetPlotMousePos(xm,ym)
-            rhover = min(max(real(xm,8),0d0),w%env%ls%rmax)
-         end if
-         call ipEndPlot()
-      end if
+           ! the distance under the mouse, within the range of the
+           ! curves (the plot can be zoomed out beyond it)
+           if (w%env%rdfmode == rdf_center) then
+              if (ipIsPlotHovered()) then
+                 call ipGetPlotMousePos(xm,ym)
+                 rhover = min(max(real(xm,8),0d0),ls%rmax)
+              end if
+           end if
+           call ipEndPlot()
+        end if
 
-      ! what is under the mouse: the neighbours within two widths
-      ! (rj0:rj1; the list is sorted) and the coordination number
-      if (rhover >= 0d0) then
-         associate(ls => w%env%ls)
+        ! what is under the mouse: the neighbours within two widths
+        ! (rj0:rj1; the list is sorted), those in the curves shown,
+        ! and their coordination number
+        if (rhover >= 0d0) then
            sig = w%env%rdfsigma
            do while (rj0 <= ls%nrdf)
               if (ls%rdist(rj0) >= rhover - 2d0 * sig) exit
@@ -598,13 +992,23 @@ contains
               if (ls%rdist(rj1+1) > rhover + 2d0 * sig) exit
               rj1 = rj1 + 1
            end do
-           ncn = count(ls%rdist(1:ls%nrdf) <= rhover)
-         end associate
-         call iw_text("At " // string(rhover,'f',decimal=3) // " Å: " // string(rj1-rj0+1) //&
-            " neighbors within 2 widths (yellow), CN " // string(ncn))
-      else
-         call iw_text("Hover the plot to mark the neighbors at a distance",disabled=.true.)
-      end if
+           nmark = 0
+           do i = rj0, rj1
+              if (rdf_marked(i)) nmark = nmark + 1
+           end do
+           ncn = 0
+           do i = 1, ls%nrdf
+              if (ls%rdist(i) > rhover) exit
+              if (rdf_marked(i)) ncn = ncn + 1
+           end do
+           call iw_text("At " // string(rhover,'f',decimal=3) // " Å: " // string(nmark) //&
+              " neighbors within 2 widths (yellow), CN " // string(ncn))
+        elseif (w%env%rdfmode == rdf_center) then
+           call iw_text("Hover the plot to mark the neighbors at a distance",disabled=.true.)
+        else
+           call iw_text("Each curve is the mean over the atoms of its species",disabled=.true.)
+        end if
+      end associate
 
     end subroutine draw_rdf_section
 
@@ -990,6 +1394,7 @@ contains
       ! the neighbours near the distance under the mouse in the plot
       if (rhover >= 0d0) then
          do i = rj0, rj1
+            if (.not.rdf_marked(i)) cycle
             n = n + 1
             shp(n) = rep_shape(kind=shapekind_sphere,x1=atpos(w%env%ls%rid(i),w%env%ls%rlvec(:,i)),&
                rad=halo_rad(w%env%ls%rid(i)),rgb=hover_rgb,alpha=hover_alpha,rim=.true.)

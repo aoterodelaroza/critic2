@@ -33,6 +33,12 @@ extern "C" const int const_ImAxis_Y3;
 // enum ImPlotFlags_
 extern "C" const int const_ImPlotStairsFlags_None;
 extern "C" const int const_ImPlotStairsFlags_Shaded;
+// enum ImPlotLegendFlags_
+extern "C" const int const_ImPlotLegendFlags_NoButtons;
+extern "C" const int const_ImPlotLegendFlags_Outside;
+// enum ImPlotLocation_
+extern "C" const int const_ImPlotLocation_NorthEast;
+// enum ImPlotCond_
 extern "C" const int const_ImPlotCond_Always;
 extern "C" const int const_ImPlotCond_Once;
 extern "C" const int const_ImPlotScale_Linear;

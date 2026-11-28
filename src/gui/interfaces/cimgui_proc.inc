@@ -2950,6 +2950,12 @@ subroutine ipSetAxes(x_axis,y_axis) bind(c,name="ipSetAxes")
   integer(c_int), value :: x_axis
   integer(c_int), value :: y_axis
 end subroutine ipSetAxes
+! void ipSetupLegend(ImPlotLocation location, ImPlotLegendFlags flags);
+subroutine ipSetupLegend(location,flags) bind(c,name="ipSetupLegend")
+  import c_int
+  integer(c_int), value :: location
+  integer(c_int), value :: flags
+end subroutine ipSetupLegend
 ! void ipPlotLine(const char* label_id, const double* xs, const double* ys, int count, ImPlotLineFlags flags, int offset);
 subroutine ipPlotLine(label_id,xs,ys,count,flags,offset) bind(c,name="ipPlotLine")
   import c_ptr, c_int
@@ -2991,6 +2997,12 @@ subroutine ipSetNextLineStyle(col,weight) bind(c,name="ipSetNextLineStyle")
   type(ImVec4), intent(in), value :: col
   real(c_float), value :: weight
 end subroutine ipSetNextLineStyle
+! void ipSetNextFillStyle(const ImVec4 col, float alpha);
+subroutine ipSetNextFillStyle(col,alpha) bind(c,name="ipSetNextFillStyle")
+  import c_float, ImVec4
+  type(ImVec4), intent(in), value :: col
+  real(c_float), value :: alpha
+end subroutine ipSetNextFillStyle
 ! void SetNextMarkerStyle(ImPlotMarker marker, float size, const ImVec4 fill, float weight, const ImVec4 outline);
 subroutine ipSetNextMarkerStyle(marker,size,fill,weight,outline) bind(c,name="ipSetNextMarkerStyle")
   import c_int, c_float, ImVec4

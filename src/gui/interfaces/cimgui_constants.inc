@@ -993,6 +993,12 @@
   ! enum ImPlotFlags_
   integer(c_int), bind(C,name="const_ImPlotStairsFlags_None") :: ImPlotStairsFlags_None
   integer(c_int), bind(C,name="const_ImPlotStairsFlags_Shaded") :: ImPlotStairsFlags_Shaded
+  ! enum ImPlotLegendFlags_
+  integer(c_int), bind(C,name="const_ImPlotLegendFlags_NoButtons") :: ImPlotLegendFlags_NoButtons
+  integer(c_int), bind(C,name="const_ImPlotLegendFlags_Outside") :: ImPlotLegendFlags_Outside
+  ! enum ImPlotLocation_
+  integer(c_int), bind(C,name="const_ImPlotLocation_NorthEast") :: ImPlotLocation_NorthEast
+  ! enum ImPlotCond_
   integer(c_int), bind(C,name="const_ImPlotCond_Always") :: ImPlotCond_Always
   integer(c_int), bind(C,name="const_ImPlotCond_Once") :: ImPlotCond_Once
   integer(c_int), bind(C,name="const_ImPlotScale_Linear") :: ImPlotScale_Linear

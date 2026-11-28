@@ -81,6 +81,9 @@ CIMGUI_API void ipSetupAxis(ImAxis axis, const char* label, ImPlotAxisFlags flag
 CIMGUI_API void ipSetAxes(ImAxis x_axis, ImAxis y_axis){
   ImPlot::SetAxes(x_axis,y_axis);
 }
+CIMGUI_API void ipSetupLegend(ImPlotLocation location, ImPlotLegendFlags flags){
+  ImPlot::SetupLegend(location,flags);
+}
 CIMGUI_API void ipPlotLine(const char* label_id, const double* xs, const double* ys, int count, ImPlotLineFlags flags, int offset){
   ImPlot::PlotLine(label_id,xs,ys,count,flags,offset,sizeof(double));
 }
@@ -99,6 +102,9 @@ CIMGUI_API void ipGetPlotCurrentLimits(double *xmin,double *xmax,double *ymin,do
 }
 CIMGUI_API void ipSetNextLineStyle(const ImVec4 col, float weight){
   ImPlot::SetNextLineStyle(col,weight);
+}
+CIMGUI_API void ipSetNextFillStyle(const ImVec4 col, float alpha){
+  ImPlot::SetNextFillStyle(col,alpha);
 }
 CIMGUI_API void ipSetNextMarkerStyle(ImPlotMarker marker, float size, const ImVec4 fill, float weight, const ImVec4 outline){
   ImPlot::SetNextMarkerStyle(marker,size,fill,weight,outline);
