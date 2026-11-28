@@ -67,7 +67,8 @@ contains
        w%purpose == wpurp_dialog_savecpfile.or.w%purpose == wpurp_dialog_savetablefile.or.&
        w%purpose == wpurp_dialog_saveobjfile.or.w%purpose == wpurp_dialog_savegpathsfile.or.&
        w%purpose == wpurp_dialog_savemapfile.or.w%purpose == wpurp_dialog_savegridfile.or.&
-       w%purpose == wpurp_dialog_savencifiles.or.w%purpose == wpurp_dialog_savekpathfile) then
+       w%purpose == wpurp_dialog_savencifiles.or.w%purpose == wpurp_dialog_savekpathfile.or.&
+       w%purpose == wpurp_dialog_saverdffile) then
        ! file dialogs => quit if the caller window is gone
        doquit = (idp == 0)
     end if
@@ -211,8 +212,8 @@ contains
              w%purpose == wpurp_dialog_savecpfile.or.w%purpose == wpurp_dialog_savetablefile.or.&
              w%purpose == wpurp_dialog_savegpathsfile.or.w%purpose == wpurp_dialog_savemapfile.or.&
              w%purpose == wpurp_dialog_savegridfile.or.w%purpose == wpurp_dialog_savencifiles.or.&
-             w%purpose == wpurp_dialog_savekpathfile) then
-             !! save dialogs: image, structure, CPs, gradient paths, plane map image, grid, NCI files, table !!
+             w%purpose == wpurp_dialog_savekpathfile.or.w%purpose == wpurp_dialog_saverdffile) then
+             !! save dialogs: image, structure, CPs, gradient paths, plane map image, grid, NCI files, table, k-path, radial distribution !!
              cstr = IGFD_GetFilePathName(w%dptr)
              call C_F_string_alloc(cstr,name)
              call c_free(cstr)
@@ -230,6 +231,11 @@ contains
                 ! (its okfile is the root of the files it writes)
                 win(idp)%nc%pngset = .true.
                 win(idp)%nc%pngfile = trim(name)
+             elseif (w%purpose == wpurp_dialog_savemapfile .and. win(idp)%type == wintype_environ) then
+                ! the image of the radial distribution of the atomic
+                ! environments window (its okfile is the data file)
+                win(idp)%env%pngset = .true.
+                win(idp)%env%pngfile = trim(name)
              else
                 win(idp)%okfile_set = .true.
                 win(idp)%okfile = trim(name)

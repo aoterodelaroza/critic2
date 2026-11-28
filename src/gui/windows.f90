@@ -1198,6 +1198,8 @@ module windows
      integer :: rdfmode = 0 ! the radial distribution is around: 0 = the centre, 1 = all atoms (mean)
      logical :: rdfcn = .false. ! plot the running coordination numbers
      logical, allocatable :: rdfshow(:) ! the curves plotted (0 = the total; none yet if unallocated)
+     logical :: pngset = .false. ! the file dialog gave the image file of the plot: write it
+     character(kind=c_char,len=:), allocatable :: pngfile ! the image file of the plot
      type(iw_section) :: secneigh ! the neighbors section
      real(c_float) :: widthreq = 0._c_float ! window width already asked for, so it is asked once
      ! pending pick in the view
@@ -1568,8 +1570,8 @@ module windows
      integer(c_int) :: purpose ! the purpose of the dialog
      logical :: molcubic = .false. ! whether to read the cell as cubic in a molecule
      real(c_float) :: rborder = real(rborder_def,c_float) ! border for the cell in a molecule
-     real(c_float) :: imgscale = 4._c_float ! scale of the exported image (plane map, NCI plot)
-     real(c_float) :: szmap(2) = 0._c_float ! size of the plot in its window (plane map, NCI plot)
+     real(c_float) :: imgscale = 4._c_float ! scale of the exported image (plane map, NCI plot, radial distribution)
+     real(c_float) :: szmap(2) = 0._c_float ! size of the plot in its window (plane map, NCI plot, radial distribution)
   end type dialog_userdata
 
   ! Wrapper class to handle ImGui windows
@@ -1889,7 +1891,7 @@ module windows
      ! point properties window
      type(point_state) :: pt ! the form, pick, and the report at the point
      type(line_state) :: ln ! the endpoints, curves, pick, and values of the line profile
-     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plot of the NCI plot window
+     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot and atomic environments windows
      type(cube_state) :: cu ! the quantity, region, and grid of the cube window
      type(nci_state) :: nc ! the form, fragments, and results of the NCI plot window
      ! help window
@@ -2163,6 +2165,7 @@ module windows
   integer, parameter, public :: wpurp_dialog_savegridfile = 18
   integer, parameter, public :: wpurp_dialog_savencifiles = 19
   integer, parameter, public :: wpurp_dialog_savekpathfile = 20
+  integer, parameter, public :: wpurp_dialog_saverdffile = 21
   ! largest size of the font atlas glyphs of an image for print (pixels; ipPrintContextCreate)
   real(c_float), parameter :: print_bakemax = 128._c_float
 

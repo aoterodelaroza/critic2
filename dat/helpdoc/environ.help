@@ -100,3 +100,11 @@ With the center atom, hover the plot to mark in the view, in yellow, the neighbo
 widths of the distance under the mouse, among those in the curves shown; the line below the plot
 gives their number and the coordination number at that distance. Unlike the RDF keyword, these
 are numbers of neighbors, not normalized by the density or by 4πr².
+
+"Export Data..." writes the curves shown in the plot to a text file: a commented header that
+says what they are, then one line for each distance (in Å) with the neighbors per Å and the
+coordination number of each curve, whether or not the coordination numbers are plotted. "Save
+Plot..." saves the plot to a PNG image, black on white, with the axes as they are in the window
+(zoom and pan first) and the scale chosen in the file dialog; in the image the curves are named
+in the legend, since the buttons are not part of it, and the colors too light to show on white
+(hydrogen) are darkened.

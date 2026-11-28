@@ -100,6 +100,9 @@ contains
     integer :: isys, iview, istat, iwrite, nrow, ncol, ihover
     integer :: rj0, rj1 ! the neighbours of the radial distribution near the mouse
     type(ImVec4), allocatable :: rdfcol(:) ! colors of its atoms: the centre (0) and the species
+    logical :: okrdf ! its plot was drawn in this frame
+    real(c_double) :: rdflims(6) ! and its axes: distance, neighbours, coordination number (min, max)
+    integer :: idum
     real*8 :: rhover
     real(c_float) :: hbelow ! height of what is laid out below the table of neighbours
     integer :: atpick(4)
@@ -128,6 +131,7 @@ contains
     if (w%firstpass) then
        w%env = environ_state()
        w%errmsg = ""
+       w%okmsg = ""
     end if
 
     ! a new system: the centre goes to the first atom
@@ -136,10 +140,18 @@ contains
           call w%env%sys%set(isys)
           call cancel_pick()
           w%errmsg = ""
+          w%okmsg = ""
           call w%table_write_cancel()
           w%env%idx = (/1,0,0,0/)
           w%env%ispc = 0
           if (allocated(w%env%rdfshow)) deallocate(w%env%rdfshow)
+          ! the files of the radial distribution are named after the
+          ! system; a file that a dialog gave for the previous one
+          ! (while the window was hidden) is not written
+          if (allocated(w%env%pngfile)) deallocate(w%env%pngfile)
+          if (allocated(w%okfile)) deallocate(w%okfile)
+          w%okfile_set = .false.
+          w%env%pngset = .false.
           w%env%ls = environ_list()
        end if
     end if
@@ -171,6 +183,7 @@ contains
     rhover = -1d0
     rj0 = 1
     rj1 = 0
+    okrdf = .false.
     if (goodsys) then
        ! the neighbour list, calculated again if anything it depends on changed
        call update_list()
@@ -205,7 +218,11 @@ contains
        hbelow = g%Style%ItemSpacing%y + iw_separatortext_height(plain=.true.) +&
           g%Style%ItemSpacing%y + rdf_body_height()
        if (sysc(isys)%md_run) hbelow = hbelow + g%Style%ItemSpacing%y + igGetTextLineHeight()
-       if (len_trim(w%errmsg) > 0) hbelow = hbelow + g%Style%ItemSpacing%y + igGetTextLineHeight()
+       if (len_trim(w%errmsg) > 0) then
+          hbelow = hbelow + g%Style%ItemSpacing%y + message_height(w%errmsg)
+       elseif (len_trim(w%okmsg) > 0) then
+          hbelow = hbelow + g%Style%ItemSpacing%y + message_height(w%okmsg)
+       end if
 
        ! the neighbours
        call iw_separatortext("Neighbors (" // string(w%env%ls%nat) // ")",w%env%secneigh)
@@ -218,18 +235,44 @@ contains
        ! the centre and its neighbours in the anchor view
        call draw_markers()
 
-       ! the error message from writing the tables; the values wait
-       ! for the end of a dynamics run
+       ! the files of the radial distribution that the dialogs asked for
+       if (w%okfile_set) call export_rdf_data()
+       if (w%env%pngset) call export_rdf_plot()
+
+       ! the message from writing the tables and the files; the
+       ! values wait for the end of a dynamics run
        if (sysc(isys)%md_run) call iw_text("The environment is not updated while a dynamics run&
           & is active",danger=.true.,wrap=.true.)
-       if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
+       if (len_trim(w%errmsg) > 0) then
+          call iw_text(w%errmsg,danger=.true.,wrap=.true.)
+       elseif (len_trim(w%okmsg) > 0) then
+          call iw_text(w%okmsg,wrap=.true.)
+       end if
     end if
 
     if (noatoms) call iw_text("This system has no atoms",danger=.true.)
 
-    ! bottom row: close
-    call iw_setpos_bottomright(len("Close"),1)
-    if (iw_button("Close")) doquit = .true.
+    ! the answers of the dialogs are taken, also if there was nothing
+    ! to write
+    w%okfile_set = .false.
+    w%env%pngset = .false.
+
+    ! bottom row: the files of the radial distribution, close
+    call iw_setpos_bottomright(len("Export Data...") + len("Save Plot...") + len("Close"),3)
+    if (iw_button("Export Data...##environrdfdata",disabled=.not.okrdf)) then
+       if (.not.allocated(w%okfile)) w%okfile = rdf_default_file("dat")
+       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_saverdffile,idparent=w%id,orraise=-1)
+    end if
+    call iw_tooltip("Write the curves shown in the radial distribution plot to a text file: the&
+       & distance and, for each curve, the neighbors per Å and the coordination number",ttshown,&
+       whendisabled=.true.)
+    if (iw_button("Save Plot...##environrdfplotpng",sameline=.true.,disabled=.not.okrdf)) then
+       if (.not.allocated(w%env%pngfile)) w%env%pngfile = rdf_default_file("png")
+       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
+    end if
+    call iw_tooltip("Save the radial distribution plot, with its axes as shown, to a PNG image&
+       & file",ttshown,whendisabled=.true.)
+    if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding
     if (iw_close_event(w%focused(),okcloses=.false.)) doquit = .true.
@@ -822,23 +865,332 @@ contains
 
     end function rdf_body_height
 
-    !> The radial distribution section: what it is around, the width
-    !> of the gaussians, whether the coordination numbers are plotted,
-    !> the buttons of the curves, and the plot: for each curve shown,
+    !> Height of a message of the window, wrapped at its width (a
+    !> message with a file name is often longer than a line).
+    function message_height(msg) result(h)
+      character(len=*), intent(in) :: msg
+      real(c_float) :: h
+
+      character(kind=c_char,len=:), allocatable, target :: str1
+      type(ImVec2) :: sz, szavail
+
+      call igGetContentRegionAvail(szavail)
+      str1 = trim(msg) // c_null_char
+      call igCalcTextSize(sz,c_loc(str1),c_null_ptr,.false._c_bool,szavail%x)
+      h = sz%y
+
+    end function message_height
+
+    !> The plot of the radial distributions: for each curve shown,
     !> the broadened count (the line in the color of the atom at the
-    !> centre, the area in the color of its neighbours) and its
-    !> running coordination number (a line of both colors). They are
-    !> calculated again if the list, the width or the form changed (not
-    !> during a dynamics run). Sets rhover to the distance under the
-    !> mouse (Å), if it is on the plot of the centre, and rj0:rj1 to
-    !> its neighbours within two widths of it.
-    subroutine draw_rdf_section()
+    !> centre, the area in the color of its neighbours) and, if they
+    !> are asked for, its running coordination number (a line of both
+    !> colors). In the window (not forprint), it sets rhover to the
+    !> distance under the mouse (Å), if it is on the plot of the
+    !> centre, and records the size of the plot (w%smap%szmap) and its
+    !> axes (rdflims) for the image. With forprint, the plot is drawn
+    !> for the image (export_rdf_plot): at that size and with those
+    !> axes, with the curves named in the legend (the buttons are not
+    !> in the image) and its colors darkened where they would not
+    !> show on white.
+    subroutine draw_rdf_plot(forprint)
+      logical, intent(in) :: forprint
+
       character(kind=c_char,len=:), allocatable, target :: strp, strc, strx, stry
       type(ImVec2) :: szp
       type(ImVec4) :: cola, colb
-      real(c_double) :: xm, ym, y1max, y2max
-      integer :: i, ic, nc, ncn, nmark, ntl, ia, ib
-      integer(c_int) :: npts
+      real(c_double) :: xm, ym, y1max, y2max, d1, d2
+      integer :: ic, nc, ia, ib
+      integer(c_int) :: npts, flags
+
+      nc = rdf_ncurve()
+      npts = size(w%env%ls%rr,1)
+      flags = ImPlotFlags_NoTitle
+      if (forprint) then
+         flags = ior(flags,ImPlotFlags_NoInputs)
+         szp = ImVec2(w%smap%szmap(1),w%smap%szmap(2))
+      else
+         szp%x = -1._c_float
+         szp%y = iw_calcheight(rdf_nlines,0)
+      end if
+      strp = "##environrdfplot" // c_null_char
+      associate(ls => w%env%ls)
+        if (ipBeginPlot(c_loc(strp),szp,flags)) then
+           strx = "Distance (Å)" // c_null_char
+           stry = "Neighbors per Å" // c_null_char
+           call ipSetupAxes(c_loc(strx),c_loc(stry),ImPlotAxisFlags_None,ImPlotAxisFlags_None)
+           if (w%env%rdfcn) then
+              stry = "Coordination number" // c_null_char
+              call ipSetupAxis(ImAxis_Y2,c_loc(stry),ImPlotAxisFlags_AuxDefault)
+           end if
+           ! the legend (the coordination numbers) beside the plot,
+           ! not over the curves, and only a key: the buttons above
+           ! show and hide the curves
+           call ipSetupLegend(ImPlotLocation_NorthEast,&
+              ior(ImPlotLegendFlags_Outside,ImPlotLegendFlags_NoButtons))
+           if (forprint) then
+              call ipSetupAxisLimits(ImAxis_X1,rdflims(1),rdflims(2),ImPlotCond_Always)
+              call ipSetupAxisLimits(ImAxis_Y1,rdflims(3),rdflims(4),ImPlotCond_Always)
+              if (w%env%rdfcn) &
+                 call ipSetupAxisLimits(ImAxis_Y2,rdflims(5),rdflims(6),ImPlotCond_Always)
+           elseif (ls%rrefit) then
+              y1max = 0d0
+              y2max = 1d0
+              do ic = 0, nc
+                 if (.not.w%env%rdfshow(ic)) cycle
+                 y1max = max(y1max,maxval(ls%rg(:,ic)))
+                 y2max = max(y2max,ls%rcn(npts,ic))
+              end do
+              if (y1max <= 0d0) y1max = 1d0
+              call ipSetupAxisLimits(ImAxis_X1,0._c_double,ls%rmax,ImPlotCond_Always)
+              call ipSetupAxisLimits(ImAxis_Y1,0._c_double,1.05d0*y1max,ImPlotCond_Always)
+              if (w%env%rdfcn) &
+                 call ipSetupAxisLimits(ImAxis_Y2,0._c_double,1.05d0*y2max,ImPlotCond_Always)
+              ls%rrefit = .false.
+           end if
+
+           ! the curves, the total first (below the others). In the
+           ! window the counts have no name, so they are not in the
+           ! legend: their key is the buttons, which have both colors.
+           ! The parts of a count share its name, and so do the two
+           ! lines of a coordination number, so each is one entry in
+           ! the legend, in the color of the last part drawn (###: the
+           ! same plot item whatever the name says)
+           do ic = 0, nc
+              if (.not.w%env%rdfshow(ic) .or. rdf_left_out(ic)) cycle
+              if (forprint) then
+                 strp = rdf_curve_name(ic) // "###environrdf" // string(ic) // c_null_char
+              else
+                 strp = "##environrdf" // string(ic) // c_null_char
+              end if
+              if (ic > 0) then
+                 call rdf_curve_atoms(ic,ia,ib)
+                 cola = rdfcol(ia)
+                 colb = rdfcol(ib)
+                 if (forprint) then
+                    cola = rdf_print_color(cola)
+                    colb = rdf_print_color(colb)
+                 end if
+                 ! the area, with no line. Steps, not a shaded line:
+                 ! ImPlot divides by zero where a shaded line is flat,
+                 ! and the debug build traps it
+                 call ipSetAxes(ImAxis_X1,ImAxis_Y1)
+                 call ipSetNextLineStyle(ImVec4(cola%x,cola%y,cola%z,0._c_float),1._c_float)
+                 call ipSetNextFillStyle(colb,rdf_fillalpha)
+                 call ipPlotStairs(c_loc(strp),c_loc(ls%rr),c_loc(ls%rg(1,ic)),npts,&
+                    ImPlotStairsFlags_Shaded,0_c_int)
+              else
+                 ! the total, in the color of the text (black in the image)
+                 cola = g%Style%Colors(ImGuiCol_Text+1)
+                 if (forprint) cola = ImVec4(0._c_float,0._c_float,0._c_float,1._c_float)
+                 colb = cola
+                 if (forprint) then
+                    ! its entry in the legend before that of its
+                    ! coordination number, as the area does for the
+                    ! others (a line of one point: nothing is drawn)
+                    call ipSetNextLineStyle(cola,rdf_lineweight)
+                    call ipPlotLine(c_loc(strp),c_loc(ls%rr),c_loc(ls%rg(1,ic)),1_c_int,&
+                       ImPlotLineFlags_None,0_c_int)
+                 end if
+              end if
+              if (w%env%rdfcn) then
+                 ! a line in the color of the neighbours inside a
+                 ! wider one in the color of the atom at the centre
+                 strc = "CN: " // rdf_curve_name(ic) // "###environrdfcn" // string(ic) // c_null_char
+                 call ipSetAxes(ImAxis_X1,ImAxis_Y2)
+                 if (ic > 0) then
+                    call ipSetNextLineStyle(cola,rdf_cnweight)
+                    call ipPlotStairs(c_loc(strc),c_loc(ls%rr),c_loc(ls%rcn(1,ic)),npts,&
+                       ImPlotStairsFlags_None,0_c_int)
+                 end if
+                 call ipSetNextLineStyle(colb,rdf_cnweight_in)
+                 call ipPlotStairs(c_loc(strc),c_loc(ls%rr),c_loc(ls%rcn(1,ic)),npts,&
+                    ImPlotStairsFlags_None,0_c_int)
+              end if
+              call ipSetAxes(ImAxis_X1,ImAxis_Y1)
+              call ipSetNextLineStyle(cola,rdf_lineweight)
+              call ipPlotLine(c_loc(strp),c_loc(ls%rr),c_loc(ls%rg(1,ic)),npts,&
+                 ImPlotLineFlags_None,0_c_int)
+              if (forprint .and. ic > 0) then
+                 ! the entry of the count in the legend in the color of
+                 ! the neighbours, as that of its coordination number
+                 ! (a line of one point: nothing is drawn)
+                 call ipSetNextLineStyle(colb,rdf_lineweight)
+                 call ipPlotLine(c_loc(strp),c_loc(ls%rr),c_loc(ls%rg(1,ic)),1_c_int,&
+                    ImPlotLineFlags_None,0_c_int)
+              end if
+           end do
+
+           if (.not.forprint) then
+              ! the distance under the mouse, within the range of the
+              ! curves (the plot can be zoomed out beyond it)
+              if (w%env%rdfmode == rdf_center) then
+                 if (ipIsPlotHovered()) then
+                    call ipGetPlotMousePos(xm,ym)
+                    rhover = min(max(real(xm,8),0d0),ls%rmax)
+                 end if
+              end if
+
+              ! the axes, for the image
+              call ipSetAxes(ImAxis_X1,ImAxis_Y1)
+              call ipGetPlotCurrentLimits(rdflims(1),rdflims(2),rdflims(3),rdflims(4))
+              if (w%env%rdfcn) then
+                 call ipSetAxes(ImAxis_X1,ImAxis_Y2)
+                 call ipGetPlotCurrentLimits(d1,d2,rdflims(5),rdflims(6))
+              end if
+              okrdf = .true.
+           end if
+           call ipEndPlot()
+           if (.not.forprint) then
+              call igGetItemRectSize(szp)
+              w%smap%szmap = (/szp%x,szp%y/)
+           end if
+        end if
+      end associate
+
+    end subroutine draw_rdf_plot
+
+    !> A color of the plot of the radial distributions for its image:
+    !> darkened if it is too light to show on white (hydrogen, the
+    !> light grays), keeping its hue.
+    function rdf_print_color(col) result(colp)
+      use gui_main, only: lumweights
+      type(ImVec4), intent(in) :: col
+      type(ImVec4) :: colp
+
+      real(c_float) :: lum
+      real(c_float), parameter :: lummax = 0.6_c_float ! the largest luminance on white
+
+      colp = col
+      lum = dot_product(lumweights,(/col%x,col%y,col%z/))
+      if (lum > lummax) colp = ImVec4(col%x*lummax/lum,col%y*lummax/lum,col%z*lummax/lum,col%w)
+
+    end function rdf_print_color
+
+    !> Default name of a file of the radial distribution with
+    !> extension ext: the root of the file of the system and _rdf.
+    function rdf_default_file(ext) result(file)
+      character(len=*), intent(in) :: ext
+      character(kind=c_char,len=:), allocatable :: file
+
+      file = okfile_default(isys,"structure",ext)
+      file = file(1:len(file)-len(ext)-1) // "_rdf." // ext
+
+    end function rdf_default_file
+
+    !> Write the curves shown in the plot of the radial distributions
+    !> to the text file w%okfile, which the file dialog gave: a
+    !> commented header that says what they are, then a line for each
+    !> distance (Å) with the neighbours per Å and the running
+    !> coordination number of each curve.
+    subroutine export_rdf_data()
+      use tools_io, only: fopen_write, fclose, uout
+      integer :: lu, ic, k, n
+      integer, allocatable :: idc(:)
+
+      w%errmsg = ""
+      w%okmsg = ""
+      if (.not.okrdf) then
+         w%errmsg = "There is no radial distribution to write"
+         return
+      end if
+
+      ! the curves shown
+      allocate(idc(rdf_ncurve()+1))
+      n = 0
+      do ic = 0, rdf_ncurve()
+         if (.not.w%env%rdfshow(ic) .or. rdf_left_out(ic)) cycle
+         n = n + 1
+         idc(n) = ic
+      end do
+      if (n == 0) then
+         w%errmsg = "No curve is shown in the radial distribution: nothing was written"
+         return
+      end if
+
+      lu = fopen_write(w%okfile,errstop=.false.)
+      if (lu < 0) then
+         w%errmsg = "Could not open file: " // trim(w%okfile)
+         return
+      end if
+      associate(ls => w%env%ls)
+        write (lu,'("# ",A)') table_title("Radial distribution",isys)
+        if (w%env%rdfmode == rdf_center) then
+           write (lu,'("# Around atom ",A," (cell atom ",A,"), one curve per species of the neighbors")') &
+              rdf_atom_name(0,.false.), string(w%env%idx(1))
+        else
+           write (lu,'("# Mean around the atoms of each species (and of all, in the total)")')
+        end if
+        write (lu,'("# Each neighbor is a gaussian of unit area with standard deviation (ang): ",A)') &
+           string(ls%rkeysigma,'f',decimal=4)
+        write (lu,'("# Column 1: distance (ang)")')
+        do k = 1, n
+           write (lu,'("# Columns ",A,", ",A,": neighbors per ang and coordination number, ",A)') &
+              string(2*k), string(2*k+1), rdf_curve_name(idc(k))
+        end do
+        do k = 1, size(ls%rr,1)
+           write (lu,'(*(1X,ES18.10))') ls%rr(k), (ls%rg(k,idc(ic)), ls%rcn(k,idc(ic)),ic=1,n)
+        end do
+      end associate
+      call fclose(lu)
+      write (uout,'("* Radial distribution (",A," curves) written to: ",A/)') string(n), trim(w%okfile)
+      w%okmsg = "Radial distribution data written to: " // trim(w%okfile)
+      call okfile_save_dir(w%okfile)
+
+    end subroutine export_rdf_data
+
+    !> Save the plot of the radial distributions to the PNG file
+    !> w%env%pngfile, which the file dialog gave, for a publication:
+    !> drawn again in a separate ImGui context, black on white, at
+    !> its size and with its axes in the window, and rendered into a
+    !> framebuffer w%smap%imgscale times larger (see export_map in
+    !> the editrep_plane submodule).
+    subroutine export_rdf_plot()
+      use gui_main, only: shader_version, font_ranges
+      use tools_io, only: uout
+      type(c_ptr) :: pc, dd
+      character(kind=c_char,len=:), allocatable, target :: str
+      integer(c_int) :: npix(2)
+      real(c_float) :: wsz(2), xs
+      integer :: i
+
+      w%errmsg = ""
+      w%okmsg = ""
+      if (.not.okrdf .or. any(w%smap%szmap <= 0._c_float)) then
+         w%errmsg = "There is no plot to save"
+         return
+      end if
+
+      ! the plot in the print context (two frames: the plot lays
+      ! itself out in the first)
+      call print_image_size(w%smap%szmap,w%smap%imgscale,wsz,xs,npix)
+      str = shader_version
+      pc = ipPrintContextCreate(igGetFontSize(),xs,print_bakemax,font_dejavu_base85_ptr,c_loc(font_ranges),c_loc(str))
+      do i = 1, 2
+         call ipPrintFrameBegin(pc,wsz(1),wsz(2))
+         call draw_rdf_plot(.true.)
+         dd = ipPrintFrameEnd()
+      end do
+      call print_image_write(dd,npix,w%env%pngfile,w%errmsg)
+      call ipPrintContextDestroy(pc)
+      if (len(w%errmsg) == 0) then
+         write (uout,'("* Radial distribution image (",A,"x",A," pixels) written to: ",A/)') string(npix(1)),&
+            string(npix(2)), trim(w%env%pngfile)
+         w%okmsg = "Radial distribution image written to: " // trim(w%env%pngfile)
+         call okfile_save_dir(w%env%pngfile)
+      end if
+
+    end subroutine export_rdf_plot
+
+    !> The radial distribution section: what it is around, the width
+    !> of the gaussians, whether the coordination numbers are plotted,
+    !> the buttons of the curves, the plot (draw_rdf_plot) and the
+    !> line below it. The distributions are calculated again if the
+    !> list, the width or the form changed (not during a dynamics
+    !> run). Sets rj0:rj1 to the neighbours of the centre within two
+    !> widths of the distance under the mouse.
+    subroutine draw_rdf_section()
+      integer :: i, nc, ncn, nmark, ntl
       real*8 :: sig
       logical :: changed
 
@@ -887,97 +1239,9 @@ contains
       end do
       call rdf_toggles(.true.,ntl)
 
-      npts = size(w%env%ls%rr,1)
-      szp%x = -1._c_float
-      szp%y = iw_calcheight(rdf_nlines,0)
-      strp = "##environrdfplot" // c_null_char
+      call draw_rdf_plot(.false.)
+
       associate(ls => w%env%ls)
-        if (ipBeginPlot(c_loc(strp),szp,ImPlotFlags_NoTitle)) then
-           strx = "Distance (Å)" // c_null_char
-           stry = "Neighbors per Å" // c_null_char
-           call ipSetupAxes(c_loc(strx),c_loc(stry),ImPlotAxisFlags_None,ImPlotAxisFlags_None)
-           if (w%env%rdfcn) then
-              stry = "Coordination number" // c_null_char
-              call ipSetupAxis(ImAxis_Y2,c_loc(stry),ImPlotAxisFlags_AuxDefault)
-           end if
-           ! the legend (the coordination numbers) beside the plot,
-           ! not over the curves, and only a key: the buttons above
-           ! show and hide the curves
-           call ipSetupLegend(ImPlotLocation_NorthEast,&
-              ior(ImPlotLegendFlags_Outside,ImPlotLegendFlags_NoButtons))
-           if (ls%rrefit) then
-              y1max = 0d0
-              y2max = 1d0
-              do ic = 0, nc
-                 if (.not.w%env%rdfshow(ic)) cycle
-                 y1max = max(y1max,maxval(ls%rg(:,ic)))
-                 y2max = max(y2max,ls%rcn(npts,ic))
-              end do
-              if (y1max <= 0d0) y1max = 1d0
-              call ipSetupAxisLimits(ImAxis_X1,0._c_double,ls%rmax,ImPlotCond_Always)
-              call ipSetupAxisLimits(ImAxis_Y1,0._c_double,1.05d0*y1max,ImPlotCond_Always)
-              if (w%env%rdfcn) &
-                 call ipSetupAxisLimits(ImAxis_Y2,0._c_double,1.05d0*y2max,ImPlotCond_Always)
-              ls%rrefit = .false.
-           end if
-
-           ! the curves, the total first (below the others). The
-           ! counts have no name, so they are not in the legend: their
-           ! key is the buttons, which have both colors. The two lines
-           ! of a coordination number share its name, so they are one
-           ! entry in the legend, in the color of the last one drawn:
-           ! that of the neighbours (###: the same plot item whatever
-           ! the name says)
-           do ic = 0, nc
-              if (.not.w%env%rdfshow(ic) .or. rdf_left_out(ic)) cycle
-              strp = "##environrdf" // string(ic) // c_null_char
-              if (ic > 0) then
-                 call rdf_curve_atoms(ic,ia,ib)
-                 cola = rdfcol(ia)
-                 colb = rdfcol(ib)
-                 ! the area, with no line. Steps, not a shaded line:
-                 ! ImPlot divides by zero where a shaded line is flat,
-                 ! and the debug build traps it
-                 call ipSetAxes(ImAxis_X1,ImAxis_Y1)
-                 call ipSetNextLineStyle(ImVec4(cola%x,cola%y,cola%z,0._c_float),1._c_float)
-                 call ipSetNextFillStyle(colb,rdf_fillalpha)
-                 call ipPlotStairs(c_loc(strp),c_loc(ls%rr),c_loc(ls%rg(1,ic)),npts,&
-                    ImPlotStairsFlags_Shaded,0_c_int)
-              else
-                 cola = g%Style%Colors(ImGuiCol_Text+1)
-                 colb = cola
-              end if
-              if (w%env%rdfcn) then
-                 ! a line in the color of the neighbours inside a
-                 ! wider one in the color of the atom at the centre
-                 strc = "CN: " // rdf_curve_name(ic) // "###environrdfcn" // string(ic) // c_null_char
-                 call ipSetAxes(ImAxis_X1,ImAxis_Y2)
-                 if (ic > 0) then
-                    call ipSetNextLineStyle(cola,rdf_cnweight)
-                    call ipPlotStairs(c_loc(strc),c_loc(ls%rr),c_loc(ls%rcn(1,ic)),npts,&
-                       ImPlotStairsFlags_None,0_c_int)
-                 end if
-                 call ipSetNextLineStyle(colb,rdf_cnweight_in)
-                 call ipPlotStairs(c_loc(strc),c_loc(ls%rr),c_loc(ls%rcn(1,ic)),npts,&
-                    ImPlotStairsFlags_None,0_c_int)
-              end if
-              call ipSetAxes(ImAxis_X1,ImAxis_Y1)
-              call ipSetNextLineStyle(cola,rdf_lineweight)
-              call ipPlotLine(c_loc(strp),c_loc(ls%rr),c_loc(ls%rg(1,ic)),npts,&
-                 ImPlotLineFlags_None,0_c_int)
-           end do
-
-           ! the distance under the mouse, within the range of the
-           ! curves (the plot can be zoomed out beyond it)
-           if (w%env%rdfmode == rdf_center) then
-              if (ipIsPlotHovered()) then
-                 call ipGetPlotMousePos(xm,ym)
-                 rhover = min(max(real(xm,8),0d0),ls%rmax)
-              end if
-           end if
-           call ipEndPlot()
-        end if
-
         ! what is under the mouse: the neighbours within two widths
         ! (rj0:rj1; the list is sorted), those in the curves shown,
         ! and their coordination number
