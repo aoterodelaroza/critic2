@@ -1,7 +1,34 @@
-## labels: regression quick
-## check: 045_comparevc-final.res -a1e-5
-## check: 045_comparevc-final.xy -a1e-5
+## check: 045_comparevc-final.res -a5e-3
+## check: 045_comparevc-final.xy -a1e-2
+## delete: 045_comparevc_gen.scf.in
+## labels: regression quick nodata
 
-crystal library diamond
-comparevc . ../zz_source/qe-6.5/graphite/graph.scf.in write 045_comparevc-final.res
-comparevc vcpwdf . ../zz_source/qe-6.5/graphite/graph.scf.in
+# variable-cell comparison (vcgpwdf, global minimization): urea with a
+# deformed cell (a +4%, c -4%) against urea. The deformation is
+# recovered (DIFF = 0), so the final structure has the cell of urea
+# (5.5650 5.5650 4.6840 90 90 90). The tolerances of the checks are
+# those of the minimization.
+crystal library urea
+write 045_comparevc_gen.scf.in
+crystal
+    cell  10.9369789  10.9369789   8.4974181  90.00000  90.00000  90.00000
+    neq   0.00000000   0.50000000   0.32600000         C
+    neq   0.50000000   0.00000000   0.67400000         C
+    neq   0.00000000   0.50000000   0.59530000         O
+    neq   0.50000000   0.00000000   0.40470000         O
+    neq   0.14590000   0.64590000   0.17660000         N
+    neq   0.35410000   0.14590000   0.82340000         N
+    neq   0.85410000   0.35410000   0.17660000         N
+    neq   0.64590000   0.85410000   0.82340000         N
+    neq   0.25750000   0.75750000   0.28270000         H
+    neq   0.24250000   0.25750000   0.71730000         H
+    neq   0.74250000   0.24250000   0.28270000         H
+    neq   0.75750000   0.74250000   0.71730000         H
+    neq   0.14410000   0.64410000   0.96200000         H
+    neq   0.35590000   0.14410000   0.03800000         H
+    neq   0.85590000   0.35590000   0.96200000         H
+    neq   0.64410000   0.85590000   0.03800000         H
+endcrystal
+
+comparevc . 045_comparevc_gen.scf.in write 045_comparevc-final.res
+comparevc vcpwdf . 045_comparevc_gen.scf.in

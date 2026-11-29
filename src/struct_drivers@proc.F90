@@ -1473,7 +1473,7 @@ contains
     use citations, only: cite_print, cite_gpwdf_2024, cite_degelder_2001, cite_emd_2000, cite_amd_2022
     use systemmod, only: system
     use crystalmod, only: crystal, xrpd_lambda_def, xrpd_peaklist, xrpd_alpha_def,&
-       xrpd_sigma_def, crosscorr_gaussian, xrpd_th2ini_def, xrpd_fpol_def,&
+       xrpd_sigma_def, crosscorr_gaussian, xrpd_fpol_def,&
        xrpd_th2_change_lambda, xrpd_th2_max, xrpd_default_th2_range, xrpd_lambda_eps
     use crystalseedmod, only: struct_detect_read_format, struct_detect_ismol, crystalseed
     use global, only: doguess, eval_next, dunit0, iunit, iunitname0
@@ -1792,6 +1792,12 @@ contains
        write (uout,'("# Using cross-correlated radial distribution functions (RDF).")')
        write (uout,'("# Two structures are exactly equal if their difference = 0.")')
        if (xend < 0d0) xend = rend0
+       if (xend <= triangle_alpha) then
+          doguess = doguess0
+          call ferror('struct_compare','XEND must be larger than ' // string(triangle_alpha,'f',decimal=1) //&
+             ' bohr in the RDF comparison',faterr,syntax=.true.)
+          return
+       end if
        difstr = "DIFF"
     elseif (imethod == imethod_amd) then
        write (uout,'("# Using average minimum distances (AMD) in bohr.")')
@@ -2044,11 +2050,15 @@ contains
        if (imethod == imethod_powder) then
           h = (xendr-xinir) / real(npts-1,8)
        else
-          h = (xend-xrpd_th2ini_def) / real(npts-1,8)
+          ! the RDF grid goes from 0 to xend
+          h = xend / real(npts-1,8)
        end if
        do i = 1, ns
           if (singleatom(i) < 0) then
              xnorm(i) = crosscorr_triangle(h,iha(:,i),iha(:,i),triangle_alpha)
+             if (.not.(xnorm(i) > 0d0)) &
+                call ferror("struct_compare","the pattern is zero in the comparison range for structure " //&
+                   string(i) // ": " // slabel(i),faterr)
           end if
        end do
        xnorm = sqrt(abs(xnorm))
@@ -2100,10 +2110,7 @@ contains
              ! calculate the powder diffraction pattern
              call c(i)%powder(0,th2ini,xend,lambda,xrpd_fpol_def,npts=npts,sigma=sigma,ishard=.false.,&
                 th2p=th2p,ip=ip,discardp=emd_discardp)
-
-             ! normalize
              n = size(ip,1)
-             ip(1:n) = ip(1:n) / sum(ip(1:n))
              th2p(1:n) = th2p(1:n) * 180d0 / pi
           end if
 
@@ -2125,6 +2132,15 @@ contains
              deallocate(xaux)
           end if
           call check_discard(i,ndis,n)
+
+          ! normalize: the EMD compares distributions with the same
+          ! total intensity
+          nor = sum(ip(1:n))
+          if (.not.(nor > 0d0)) &
+             call ferror("struct_compare","no intensity in pattern " // string(i) // ": " // slabel(i),faterr)
+          if (any(ip(1:n) < 0d0)) &
+             call ferror("struct_compare","negative intensities in pattern " // string(i) // ": " // slabel(i),faterr)
+          ip(1:n) = ip(1:n) / nor
 
           ! write it down
           if (n > size(th2a,1)) then

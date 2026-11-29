@@ -15,17 +15,17 @@
   ... finished comparing patterns
    Molecule       neopentane    019_compare_molecules_gen.xyz ../zz_source/g16A.03/benzene/benzene.wfn ../zz_source/g16A.03/benzene/benzene.wfx ../zz_source/g16A.03/benzene/benzene.fchk 
      DIFF              1               2               3               4               5        
-  neopentane       0.0000000       0.0000000       0.1028311       0.1028311       0.1028311      
-  019_compare_molecules_gen.xyz  0.0000000       0.0000000       0.1028311       0.1028311       0.1028311      
-  ../zz_source/g16A.03/benzene/benzene.wfn  0.1028311       0.1028311       0.0000000       0.0000000       0.0000000      
-  ../zz_source/g16A.03/benzene/benzene.wfx  0.1028311       0.1028311       0.0000000       0.0000000       0.0000000      
-  ../zz_source/g16A.03/benzene/benzene.fchk  0.1028311       0.1028311       0.0000000       0.0000000       0.0000000      
-  ../zz_source/g16A.03/benzene/benzene.log  0.1028314       0.1028314       0.0000000       0.0000000       0.0000000      
+  neopentane       0.0000000       0.0000000       0.1425325       0.1425325       0.1425325      
+  019_compare_molecules_gen.xyz  0.0000000       0.0000000       0.1425325       0.1425325       0.1425325      
+  ../zz_source/g16A.03/benzene/benzene.wfn  0.1425325       0.1425325       0.0000000       0.0000000       0.0000000      
+  ../zz_source/g16A.03/benzene/benzene.wfx  0.1425325       0.1425325       0.0000000       0.0000000       0.0000000      
+  ../zz_source/g16A.03/benzene/benzene.fchk  0.1425325       0.1425325       0.0000000       0.0000000       0.0000000      
+  ../zz_source/g16A.03/benzene/benzene.log  0.1425331       0.1425331       0.0000000       0.0000000       0.0000000      
 
    Molecule     ../zz_source/g16A.03/benzene/benzene.log 
      DIFF              6        
-  neopentane       0.1028314      
-  019_compare_molecules_gen.xyz  0.1028314      
+  neopentane       0.1425331      
+  019_compare_molecules_gen.xyz  0.1425331      
   ../zz_source/g16A.03/benzene/benzene.wfn  0.0000000      
   ../zz_source/g16A.03/benzene/benzene.wfx  0.0000000      
   ../zz_source/g16A.03/benzene/benzene.fchk  0.0000000      

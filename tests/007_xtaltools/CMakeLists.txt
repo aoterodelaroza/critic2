@@ -54,7 +54,7 @@ set(TESTS
 ## peak fitting, which require the NLOPT library
 if (NLOPT_FOUND)
   set(TESTS ${TESTS}
-    045_comparevc            ## comparevc keyword (vcgpwdf, needs nlopt)
+    045_comparevc            ## comparevc keyword (vcgpwdf, global, final structure; needs nlopt)
     047_xrpd                 ## xrpd keyword (peak fitting, needs nlopt)
     049_comparevc_methods    ## comparevc keyword, vcpwdf/vcgpwdf (needs nlopt)
     055_comparevc_lambda     ## comparevc keyword, wavelength other than the default (needs nlopt)
