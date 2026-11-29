@@ -168,6 +168,7 @@ module crystalmod
   real*8, parameter, public :: xrpd_sigma_def = 0.05d0
   real*8, parameter, public :: xrpd_th2ini_def = 5d0
   real*8, parameter, public :: xrpd_th2end_def = 50d0
+  real*8, parameter, public :: xrpd_th2margin_def = 1d-2 ! margin around the first and last peaks of a list (degrees at xrpd_lambda_def)
   real*8, parameter, public :: xrpd_besteps_def_safe = 1d-4
   real*8, parameter, public :: xrpd_besteps_def_quick = 1d-3
   integer, parameter, public :: xrpd_maxfeval_def_safe = 10000
@@ -587,7 +588,8 @@ module crystalmod
   type xrpd_peaklist
      integer :: npeak = 0 ! number of peaks
      logical :: haveth2limits = .false. ! whether th2ini and th2end are available
-     logical :: haveradiation = .false. ! whether lambda and fpol are available
+     logical :: havelambda = .false. ! whether lambda is available
+     logical :: havefpol = .false. ! whether fpol is available
      logical :: havehvec = .false. ! whether hvec data (hkl indices) are available
      logical :: havegradients = .false. ! whether the gradients of th2 and ip are available
      logical :: havepeakshape = .false. ! whether the fwhm and gau/lor coefs are available
@@ -607,6 +609,9 @@ module crystalmod
      procedure :: from_peaks_file => xrpd_peaks_from_peaks_file
      procedure :: from_profile_file => xrpd_peaks_from_profile_file
      procedure :: change_lambda => xrpd_peaks_change_lambda
+     procedure :: get_range => xrpd_peaks_get_range
+     procedure :: get_radiation => xrpd_peaks_get_radiation
+     procedure :: restrict => xrpd_peaks_restrict
      procedure :: write => xrpd_write_to_file
      procedure :: calculate_profile => xrpd_calculate_profile
   end type xrpd_peaklist
@@ -2200,6 +2205,20 @@ module crystalmod
        real*8, intent(in) :: lambda0, lambda1
        integer, intent(out), optional :: ndiscard
      end subroutine xrpd_peaks_change_lambda
+     module subroutine xrpd_peaks_get_range(p,lambda,th2ini,th2end)
+       class(xrpd_peaklist), intent(in) :: p
+       real*8, intent(in) :: lambda
+       real*8, intent(out) :: th2ini, th2end
+     end subroutine xrpd_peaks_get_range
+     module subroutine xrpd_peaks_get_radiation(p,lambda,fpol)
+       class(xrpd_peaklist), intent(in) :: p
+       real*8, intent(inout) :: lambda, fpol
+     end subroutine xrpd_peaks_get_radiation
+     module subroutine xrpd_peaks_restrict(p,th2ini,th2end,ndrop)
+       class(xrpd_peaklist), intent(inout) :: p
+       real*8, intent(in) :: th2ini, th2end
+       integer, intent(out), optional :: ndrop
+     end subroutine xrpd_peaks_restrict
      module subroutine xrpd_write_to_file(p,file)
        class(xrpd_peaklist), intent(in) :: p
        character*(*), intent(in) :: file

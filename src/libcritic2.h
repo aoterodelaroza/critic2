@@ -151,8 +151,11 @@ void c2_profile_background(const char *xyfile,const char *xyback,const char *xyc
 // the angles in p2; the patterns are compared at constant
 // interplanar distance, so alpha means the same for any lambda.
 // fpol = polarization correction factor (0 = unpolarized, 0.95 =
-// synchrotron). If alpha, lambda, fpol < 0, use default values.
-// Returns -1 on error.
+// synchrotron). If alpha < 0, use the default value. If lambda or
+// fpol < 0, use the value in p2 (from the peaks file or from the
+// calculation of its pattern) or, if it has none, the default. The
+// 2*theta range of the comparison is given by the limits in p2 or,
+// if it has none, by its first and last peaks. Returns -1 on error.
 double c2_compare_gpwdf(crystal *c1,xrpd_peaklist *p2,double alpha,double lambda,double fpol);
 
 // Compare crystal c1 and set of XRPD peaks p2 using variable-cell

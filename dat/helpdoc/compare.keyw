@@ -2,6 +2,6 @@ COMPARE {.|file1.s} {.|file2.s} [{.|file3.s} ...]
 COMPARE ... [MOLECULE|CRYSTAL]
 COMPARE ... [REDUCE eps.r] [NOH]
 COMPARE ... [GPWDF|POWDER|RDF|AMD|EMD] [TH2INI t2i.r] [XEND xend.r]
-            [LAMBDA l.r] [SIGMA sigma.r] [ALPHA alpha.r]
+            [LAMBDA l.r] [FPOL fpol.r] [SIGMA sigma.r] [ALPHA alpha.r]
             [NORM 1|2|INF] ## crystals
 COMPARE ... [SORTED|RDF|ULLMANN|UMEYAMA]  ## molecules

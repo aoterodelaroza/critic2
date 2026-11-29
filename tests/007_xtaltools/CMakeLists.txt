@@ -58,6 +58,7 @@ if (NLOPT_FOUND)
     047_xrpd                 ## xrpd keyword (peak fitting, needs nlopt)
     049_comparevc_methods    ## comparevc keyword, vcpwdf/vcgpwdf (needs nlopt)
     055_comparevc_lambda     ## comparevc keyword, wavelength other than the default (needs nlopt)
+    056_compare_peaks        ## compare/comparevc with peaks files: range and radiation from the file (needs nlopt)
     )
 endif()
 

@@ -492,7 +492,8 @@ contains
 
     p%npeak = 0
     p%haveth2limits = .false.
-    p%haveradiation = .false.
+    p%havelambda = .false.
+    p%havefpol = .false.
     p%havehvec = .false.
     p%havegradients = .false.
     p%havepeakshape = .false.
@@ -536,10 +537,10 @@ contains
     integer :: i
     real*8 :: lambda, hvec(3)
     real*8 :: int, intg(6), th2, th2g(6), th2ini, th2end, smax, imax
-    integer :: hmax, hcell, h, k, l
+    integer :: hmax, hcell, h, k, l, hlim(3)
     logical :: again
     integer, allocatable :: io(:)
-    real*8 :: grtensor(3,3), ar(3)
+    real*8 :: grtensor(3,3), ar(3), gmin2, gmax2, dh2
     integer, allocatable :: hvecini(:,:)
     integer :: nhvecini
 
@@ -564,7 +565,8 @@ contains
     p%th2end = th2end0
     th2ini = th2ini0 * pi / 180d0
     th2end = th2end0 * pi / 180d0
-    p%haveradiation = .true.
+    p%havelambda = .true.
+    p%havefpol = .true.
     p%lambda = lambda0
     p%fpol = fpol
 
@@ -599,7 +601,33 @@ contains
     hmax = 2*ceiling(2*smax/lambda/minval(ar))
 
     ! calculate the intensities
-    if (.not.usehvecp) then
+    if (.not.usehvecp .and. present(gg)) then
+       ! Variable-cell evaluation: all the reflections in the 2*theta
+       ! range for the cell given by gg. A reciprocal lattice vector
+       ! with length up to gmax has |h_i| <= |a_i| * gmax, with a_i
+       ! the lattice vectors. Screen by length before calculating the
+       ! intensity (the exact test is in run_function_body).
+       p%npeak = 0
+       gmax2 = (2d0 * smax / lambda)**2
+       gmin2 = (2d0 * sin(th2ini/2d0) / lambda)**2
+       do i = 1, 3
+          hlim(i) = floor(2d0 * smax / lambda * sqrt(gg(i,i))) + 1
+       end do
+       do h = -hlim(1), hlim(1)
+          do k = -hlim(2), hlim(2)
+             do l = -hlim(3), hlim(3)
+                if (h == 0 .and. k == 0 .and. l == 0) cycle
+                dh2 = grtensor(1,1) * h * h + grtensor(2,2) * k * k + grtensor(3,3) * l * l + &
+                   2d0 * (grtensor(1,2) * h * k + grtensor(1,3) * h * l + grtensor(2,3) * k * l)
+                if (dh2 > gmax2 * (1d0 + 1d-8) .or. dh2 < gmin2 * (1d0 - 1d-8)) cycle
+                hvec = real((/h,k,l/),8)
+                call run_function_body()
+                if (len_trim(errmsg) > 0) return
+                if (int > ieps) call store_peak()
+             end do
+          end do
+       end do
+    elseif (.not.usehvecp) then
        p%npeak = 0
        hcell = 0
        again = .true.
@@ -619,37 +647,12 @@ contains
                    ! sum the peak
                    if (int > ieps) then
                       again = .true.
-                      p%npeak = p%npeak + 1
-                      if (p%npeak > size(p%th2,1)) then
-                         call realloc(p%th2,2*p%npeak)
-                         call realloc(p%ip,2*p%npeak)
-                         call realloc(p%hvec,3,2*p%npeak)
-                         if (calcderivs) then
-                            call realloc(p%th2g,6,2*p%npeak)
-                            call realloc(p%ipg,6,2*p%npeak)
-                         end if
-                      end if
-                      p%th2(p%npeak) = th2
-                      p%ip(p%npeak) = int
-                      p%hvec(1,p%npeak) = h
-                      p%hvec(2,p%npeak) = k
-                      p%hvec(3,p%npeak) = l
-                      if (calcderivs) then
-                         p%th2g(:,p%npeak) = th2g
-                         p%ipg(:,p%npeak) = intg
-                      end if
+                      call store_peak()
                    end if
                 end do
              end do
           end do
        end do
-       call realloc(p%th2,p%npeak)
-       call realloc(p%ip,p%npeak)
-       call realloc(p%hvec,3,p%npeak)
-       if (calcderivs) then
-          call realloc(p%th2g,6,p%npeak)
-          call realloc(p%ipg,6,p%npeak)
-       end if
     else
        p%hvec = hvecini
        do i = 1, p%npeak
@@ -663,6 +666,16 @@ contains
              p%ipg(:,i) = intg
           end if
        end do
+    end if
+    if (.not.usehvecp) then
+       ! shrink the arrays to the number of peaks
+       call realloc(p%th2,p%npeak)
+       call realloc(p%ip,p%npeak)
+       call realloc(p%hvec,3,p%npeak)
+       if (calcderivs) then
+          call realloc(p%th2g,6,p%npeak)
+          call realloc(p%ipg,6,p%npeak)
+       end if
     end if
 
     ! sort the peaks
@@ -690,6 +703,30 @@ contains
     if (calcderivs) p%ipg = p%ipg / imax * 100d0
 
   contains
+    !> Add the current reflection (hvec, th2, int, and gradients) to
+    !> the list.
+    subroutine store_peak()
+
+      p%npeak = p%npeak + 1
+      if (p%npeak > size(p%th2,1)) then
+         call realloc(p%th2,2*p%npeak)
+         call realloc(p%ip,2*p%npeak)
+         call realloc(p%hvec,3,2*p%npeak)
+         if (calcderivs) then
+            call realloc(p%th2g,6,2*p%npeak)
+            call realloc(p%ipg,6,2*p%npeak)
+         end if
+      end if
+      p%th2(p%npeak) = th2
+      p%ip(p%npeak) = int
+      p%hvec(:,p%npeak) = nint(hvec)
+      if (calcderivs) then
+         p%th2g(:,p%npeak) = th2g
+         p%ipg(:,p%npeak) = intg
+      end if
+
+    end subroutine store_peak
+
     subroutine run_function_body()
       use param, only: cscatt, c2scatt
       real*8 :: xfac, ffacg(6), esthlam, afac, mcorr, mcorrg(6)
@@ -835,10 +872,11 @@ contains
     lu = fopen_read(file)
     do while (getline(lu,line))
        if (line(1:1) == "@") then
-          ! interpret special keywords
+          ! interpret special keywords (unknown keywords are ignored)
           lp = 1
           word = getword(line,lp)
           word = lower(word)
+          ok = .true.
           if (word == "@th2ini") then
              ok = isreal(p%th2ini,line,lp)
              readat(1) = .true.
@@ -854,6 +892,7 @@ contains
           end if
           if (.not.ok) then
              errmsg = "Error reading keyword symbol: " // word
+             call fclose(lu)
              return
           end if
           cycle
@@ -864,6 +903,7 @@ contains
        ok = ok .and. isreal(r2,line,lp)
        if (.not.ok) then
           errmsg = "invalid input in peaks file"
+          call fclose(lu)
           return
        end if
        p%npeak = p%npeak + 1
@@ -898,8 +938,33 @@ contains
     if (allocated(p%cgau)) call realloc(p%cgau,p%npeak)
 
     ! process at symbols
-    p%haveth2limits = (readat(1) .and. readat(2))
-    p%haveradiation = (readat(3) .and. readat(4))
+    if (readat(1) .neqv. readat(2)) then
+       errmsg = "@th2ini and @th2end must be given together in peaks file: " // trim(file)
+       return
+    end if
+    p%haveth2limits = readat(1)
+    p%havelambda = readat(3)
+    p%havefpol = readat(4)
+    if (p%haveth2limits) then
+       p%th2ini = max(p%th2ini,0d0)
+       p%th2end = min(p%th2end,180d0)
+       if (p%th2ini >= p%th2end) then
+          errmsg = "invalid @th2ini/@th2end in peaks file: " // trim(file)
+          return
+       end if
+    end if
+    if (p%havelambda) then
+       if (p%lambda <= 0d0) then
+          errmsg = "invalid @lambda in peaks file: " // trim(file)
+          return
+       end if
+    end if
+    if (p%havefpol) then
+       if (p%fpol < 0d0 .or. p%fpol > 1d0) then
+          errmsg = "invalid @fpol in peaks file: " // trim(file)
+          return
+       end if
+    end if
 
     ! sort the peaks
     allocate(io(p%npeak))
@@ -1357,8 +1422,8 @@ contains
     call p%end()
     p%npeak = npeaks
     p%haveth2limits = .true.
-    p%th2ini = x(1)
-    p%th2end = x(n)
+    p%th2ini = max(x(1),0d0)
+    p%th2end = min(x(n),180d0)
     p%havepeakshape = .true.
     allocate(p%th2(npeaks))
     allocate(p%ip(npeaks))
@@ -1454,8 +1519,10 @@ contains
   !> angstrom. The intensities are not modified. The angle gradients,
   !> the peak widths, and the 2*theta limits are transformed
   !> accordingly, if available. The reflections that are not
-  !> observable with lambda1 are moved to 180 degrees and given zero
-  !> intensity; their number is returned in ndiscard, if present.
+  !> observable with lambda1 are moved to 180 degrees, given zero
+  !> intensity, and removed from the list (npeak is reduced; they are
+  !> the last ones because the peaks are sorted). Their number is
+  !> returned in ndiscard, if present.
   module subroutine xrpd_peaks_change_lambda(p,lambda0,lambda1,ndiscard)
     class(xrpd_peaklist), intent(inout) :: p
     real*8, intent(in) :: lambda0, lambda1
@@ -1488,6 +1555,7 @@ contains
           if (p%havepeakshape) p%fwhm(i) = dx * p%fwhm(i)
        end if
     end do
+    p%npeak = p%npeak - nd
     if (present(ndiscard)) ndiscard = nd
 
     ! transform the limits
@@ -1499,9 +1567,119 @@ contains
        if (x < 0d0) x = th2max
        p%th2end = x
     end if
-    if (p%haveradiation) p%lambda = lambda1
+    if (p%havelambda) p%lambda = lambda1
 
   end subroutine xrpd_peaks_change_lambda
+
+  !> Return the 2*theta range (th2ini to th2end, degrees) covered by
+  !> the peak list p, measured with wavelength lambda (angstrom). If
+  !> the list has limits, return them. Otherwise, the range goes from
+  !> the first to the last peak plus a margin of xrpd_th2margin_def
+  !> degrees at the reference wavelength (xrpd_lambda_def), that is,
+  !> the same margin in interplanar distance regardless of lambda. The
+  !> peaks must be sorted.
+  module subroutine xrpd_peaks_get_range(p,lambda,th2ini,th2end)
+    class(xrpd_peaklist), intent(in) :: p
+    real*8, intent(in) :: lambda
+    real*8, intent(out) :: th2ini, th2end
+
+    real*8 :: x
+
+    th2ini = 0d0
+    th2end = 0d0
+    if (p%haveth2limits) then
+       th2ini = p%th2ini
+       th2end = p%th2end
+       return
+    end if
+    if (p%npeak == 0) return
+
+    ! first peak
+    th2ini = -1d0
+    call xrpd_th2_change_lambda(p%th2(1),lambda,xrpd_lambda_def,x)
+    if (x >= 0d0) &
+       call xrpd_th2_change_lambda(max(x - xrpd_th2margin_def,0d0),xrpd_lambda_def,lambda,th2ini)
+    if (th2ini < 0d0) th2ini = max(p%th2(1) - xrpd_th2margin_def,0d0)
+
+    ! last peak
+    th2end = -1d0
+    call xrpd_th2_change_lambda(p%th2(p%npeak),lambda,xrpd_lambda_def,x)
+    if (x >= 0d0) &
+       call xrpd_th2_change_lambda(min(x + xrpd_th2margin_def,180d0),xrpd_lambda_def,lambda,th2end)
+    if (th2end < 0d0) th2end = min(p%th2(p%npeak) + xrpd_th2margin_def,180d0)
+
+  end subroutine xrpd_peaks_get_range
+
+  !> Fill in the wavelength (lambda, angstrom) and the polarization
+  !> factor (fpol) of the radiation if they are negative: use the
+  !> values in the peak list p or, if it has none, the defaults.
+  module subroutine xrpd_peaks_get_radiation(p,lambda,fpol)
+    class(xrpd_peaklist), intent(in) :: p
+    real*8, intent(inout) :: lambda, fpol
+
+    if (lambda < 0d0) then
+       lambda = xrpd_lambda_def
+       if (p%havelambda) lambda = p%lambda
+    end if
+    if (fpol < 0d0) then
+       fpol = xrpd_fpol_def
+       if (p%havefpol) fpol = p%fpol
+    end if
+
+  end subroutine xrpd_peaks_get_radiation
+
+  !> Remove from the peak list p the peaks outside the 2*theta range
+  !> th2ini to th2end (degrees), and set this range as the limits of
+  !> the list. If ndrop is present, return the number of peaks removed.
+  module subroutine xrpd_peaks_restrict(p,th2ini,th2end,ndrop)
+    use types, only: realloc
+    class(xrpd_peaklist), intent(inout) :: p
+    real*8, intent(in) :: th2ini, th2end
+    integer, intent(out), optional :: ndrop
+
+    integer :: i, k
+
+    k = 0
+    do i = 1, p%npeak
+       if (p%th2(i) < th2ini .or. p%th2(i) > th2end) cycle
+       k = k + 1
+       if (k == i) cycle
+       p%th2(k) = p%th2(i)
+       p%ip(k) = p%ip(i)
+       if (p%havehvec) p%hvec(:,k) = p%hvec(:,i)
+       if (p%havegradients) then
+          p%th2g(:,k) = p%th2g(:,i)
+          p%ipg(:,k) = p%ipg(:,i)
+       end if
+       if (p%havepeakshape) then
+          p%fwhm(k) = p%fwhm(i)
+          p%cgau(k) = p%cgau(i)
+       end if
+    end do
+    if (present(ndrop)) ndrop = p%npeak - k
+
+    ! shrink the arrays
+    if (k < p%npeak) then
+       call realloc(p%th2,k)
+       call realloc(p%ip,k)
+       if (p%havehvec) call realloc(p%hvec,size(p%hvec,1),k)
+       if (p%havegradients) then
+          call realloc(p%th2g,size(p%th2g,1),k)
+          call realloc(p%ipg,size(p%ipg,1),k)
+       end if
+       if (p%havepeakshape) then
+          call realloc(p%fwhm,k)
+          call realloc(p%cgau,k)
+       end if
+       p%npeak = k
+    end if
+
+    ! set the limits
+    p%haveth2limits = .true.
+    p%th2ini = th2ini
+    p%th2end = th2end
+
+  end subroutine xrpd_peaks_restrict
 
   !> Write the peak list to a file.
   module subroutine xrpd_write_to_file(p,file)
@@ -1514,21 +1692,25 @@ contains
 
     lu = fopen_write(file)
     write (lu,'("## List of peaks")')
-    write (lu,'("## 2*theta   Area   FWHM   gau/lor")')
+    if (p%havepeakshape) then
+       write (lu,'("## 2*theta   Area   FWHM   gau/lor")')
+    else
+       write (lu,'("## 2*theta   Area")')
+    end if
     if (p%haveth2limits) then
        write (lu,'("@th2ini ",A)') string(p%th2ini,'f',decimal=8)
        write (lu,'("@th2end ",A)') string(p%th2end,'f',decimal=8)
     end if
-    if (p%haveradiation) then
+    if (p%havelambda) &
        write (lu,'("@lambda ",A)') string(p%lambda,'f',decimal=8)
+    if (p%havefpol) &
        write (lu,'("@fpol ",A)') string(p%fpol,'f',decimal=8)
-    end if
     do ip = 1, p%npeak
        str = string(p%th2(ip),'f',decimal=10) // " " // string(p%ip(ip),'f',decimal=10)
        if (p%havepeakshape) then
           str = str // " " // string(p%fwhm(ip),'f',decimal=10) // " " // string(p%cgau(ip),'f',decimal=10)
           if (p%havehvec) then
-             str = str // string(p%hvec(1,ip)) // " " // string(p%hvec(2,ip)) // " " // string(p%hvec(3,ip))
+             str = str // " " // string(p%hvec(1,ip)) // " " // string(p%hvec(2,ip)) // " " // string(p%hvec(3,ip))
           end if
        end if
        write (lu,'(A)') str
@@ -2230,28 +2412,34 @@ contains
     lastval = -1d0
     bestval = 1.1d0
     nbesteval = 0
-    th2ini = p2%th2(1) - 1d-2
-    th2end = p2%th2(p2%npeak) + 1d-2
+
+    ! The 2*theta range of the comparison: the limits of the pattern
+    ! or, if it has none, its first and last peaks plus a margin. The
+    ! reflections that are not observable at the reference wavelength
+    ! are not compared. The peaks of the pattern outside the range are
+    ! removed, and they are not calculated for the crystal.
+    call p2%get_range(lambda,th2ini,th2end)
+    th2end = min(th2end,xrpd_th2_max(lambda))
+    p2r = p2
+    call p2r%restrict(th2ini,th2end,ndiscard)
+    if (p2r%npeak == 0) then
+       errmsg = 'No peaks in the 2*theta range of the pattern (' // string(th2ini,'f',decimal=4) //&
+          ' to ' // string(th2end,'f',decimal=4) // ')'
+       return
+    end if
+    if (ndiscard > 0 .and. verbose) then
+       call ferror("gaussian_compare","discarded " // string(ndiscard) // " peaks of the pattern outside " //&
+          "the 2*theta range (" // string(th2ini,'f',decimal=4) // " to " // string(th2end,'f',decimal=4) //&
+          ")",warning)
+    end if
 
     ! The comparison is done with the angles at the reference
     ! wavelength (same interplanar distances), so alpha and sigma have
-    ! the same meaning regardless of lambda. The reflections that are
-    ! not observable at the reference wavelength are not compared:
-    ! they are the last in p2 (remove them) and they are not
-    ! calculated for the crystal.
-    p2r = p2
-    call p2r%change_lambda(lambda,xrpd_lambda_def,ndiscard)
-    if (ndiscard == p2r%npeak) then
+    ! the same meaning regardless of lambda.
+    call p2r%change_lambda(lambda,xrpd_lambda_def)
+    if (p2r%npeak == 0) then
        errmsg = 'No peaks in the pattern with d > lambda_ref/2'
        return
-    end if
-    if (ndiscard > 0) then
-       p2r%npeak = p2r%npeak - ndiscard
-       th2end = min(th2end,xrpd_th2_max(lambda))
-       if (verbose) then
-          call ferror("gaussian_compare","discarded " // string(ndiscard) // " peaks with d < " //&
-             string(0.5d0*xrpd_lambda_def,'f',decimal=4) // " ang in the pattern",warning)
-       end if
     end if
     if (verbose) &
        write (uout,'("# step    DIFF        -- cell parameters --")')
@@ -2410,8 +2598,14 @@ contains
       end if
 
       ! only recompute peak pattern for crystal 1
-      call p1%from_crystal(c1,th2ini,th2end,lambda,fpol,.true.,.true.,errmsg,gg)
+      call p1%from_crystal(c1,th2ini,th2end,lambda,fpol,.false.,.true.,errmsg,gg)
       if (len_trim(errmsg) > 0) goto 999
+      if (p1%npeak == 0) then
+         ! no reflections in the range for this cell: no overlap
+         val = 1d0
+         if (need_gradient /= 0) grad = 0d0
+         return
+      end if
       call p1%change_lambda(lambda,xrpd_lambda_def)
       call crosscorr_gaussian(p1,p1,alpha,sigma,dfg11,errmsg,.true.,dfgg11)
       if (len_trim(errmsg) > 0) goto 999

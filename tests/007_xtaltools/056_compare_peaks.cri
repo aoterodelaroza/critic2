@@ -1,0 +1,56 @@
+## grep: 056_compare_peaks.cro '^\+ DIFF'
+## check: 056_compare_peaks.cro -a1e-5
+## delete: 056_compare_peaks_gen.dat 056_compare_peaks_gen.gnu
+## delete: 056_compare_peaks_gen_l.peaks 056_compare_peaks_gen_l3.peaks 056_compare_peaks_gen_cu.peaks
+## labels: regression quick nodata
+
+# comparison of a crystal with lists of peaks that carry their 2*theta
+# range, wavelength and polarization: peaks of urea, compared with
+# urea with a deformed cell (a +2%, c -3%)
+crystal library urea
+powder lambda 0.1617 fpol 0.95 th2ini 0.5 th2end 5.2 root 056_compare_peaks_gen peaks 056_compare_peaks_gen_l.peaks
+powder lambda 0.1617 fpol 0.95 th2ini 0.5 th2end 3.0 root 056_compare_peaks_gen peaks 056_compare_peaks_gen_l3.peaks
+powder th2ini 5 th2end 50 root 056_compare_peaks_gen peaks 056_compare_peaks_gen_cu.peaks
+crystal
+    cell  10.7266524  10.7266524   8.5859329  90.00000  90.00000  90.00000
+    neq   0.00000000   0.50000000   0.32600000         C
+    neq   0.50000000   0.00000000   0.67400000         C
+    neq   0.00000000   0.50000000   0.59530000         O
+    neq   0.50000000   0.00000000   0.40470000         O
+    neq   0.14590000   0.64590000   0.17660000         N
+    neq   0.35410000   0.14590000   0.82340000         N
+    neq   0.85410000   0.35410000   0.17660000         N
+    neq   0.64590000   0.85410000   0.82340000         N
+    neq   0.25750000   0.75750000   0.28270000         H
+    neq   0.24250000   0.25750000   0.71730000         H
+    neq   0.74250000   0.24250000   0.28270000         H
+    neq   0.75750000   0.74250000   0.71730000         H
+    neq   0.14410000   0.64410000   0.96200000         H
+    neq   0.35590000   0.14410000   0.03800000         H
+    neq   0.85590000   0.35590000   0.96200000         H
+    neq   0.64410000   0.85590000   0.03800000         H
+endcrystal
+
+# comparevc: radiation and range from the file; the same, given in the input
+comparevc . 056_compare_peaks_gen_l.peaks sp
+comparevc . 056_compare_peaks_gen_l.peaks sp lambda 0.1617 fpol 0.95 th2ini 0.5 th2end 5.2
+
+# comparevc: part of the range, given in the input or in the file
+comparevc . 056_compare_peaks_gen_l.peaks sp th2end 3.0
+comparevc . 056_compare_peaks_gen_l3.peaks sp
+
+# comparevc: the deformation is recovered (DIFF = 0)
+comparevc . 056_compare_peaks_gen_l.peaks
+
+# compare: same as above
+compare . 056_compare_peaks_gen_l.peaks
+compare . 056_compare_peaks_gen_l.peaks lambda 0.1617 fpol 0.95 th2ini 0.5 xend 5.2
+compare . 056_compare_peaks_gen_l.peaks xend 3.0
+compare . 056_compare_peaks_gen_l3.peaks
+
+# compare: two lists of the same crystal with different wavelengths
+compare 056_compare_peaks_gen_l.peaks 056_compare_peaks_gen_cu.peaks
+
+# compare: other methods
+compare . 056_compare_peaks_gen_l.peaks powder
+compare . 056_compare_peaks_gen_l.peaks emd
