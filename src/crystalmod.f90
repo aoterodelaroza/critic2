@@ -168,7 +168,7 @@ module crystalmod
   real*8, parameter, public :: xrpd_sigma_def = 0.05d0
   real*8, parameter, public :: xrpd_th2ini_def = 5d0
   real*8, parameter, public :: xrpd_th2end_def = 50d0
-  real*8, parameter, public :: xrpd_th2margin_def = 1d-2 ! margin around the first and last peaks of a list (degrees at xrpd_lambda_def)
+  real*8, parameter, public :: xrpd_th2margin_def = 0.5d0 ! margin around the first and last peaks of a list (degrees at xrpd_lambda_def)
   real*8, parameter, public :: xrpd_besteps_def_safe = 1d-4
   real*8, parameter, public :: xrpd_besteps_def_quick = 1d-3
   integer, parameter, public :: xrpd_maxfeval_def_safe = 10000
