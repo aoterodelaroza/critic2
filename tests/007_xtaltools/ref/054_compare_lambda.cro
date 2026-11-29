@@ -1,0 +1,77 @@
+* WRITE espresso file: 054_compare_lambda_gen.scf.in
+
+* COMPARE: compare structures
+  Crystal 1 : <current>
+  Crystal 2 : 054_compare_lambda_gen.scf.in
+# Using cross-correlated Gaussian powder diffraction patterns (GPWDF).
+# Please cite:
+#  A. Otero-de-la-Roza, J. Appl. Cryst. 57 (2024) 1401-1414. (doi:10.1107/S1600576724007489)
+# Two structures are exactly equal if their difference = 0.
+  ... calculating pattern 1 of 2.
+  ... finished calculating patterns
+  ... comparing pattern 1 of 2.
+  ... finished comparing patterns
++ DIFF = 8.226824E-01
+
+* COMPARE: compare structures
+  Crystal 1 : <current>
+  Crystal 2 : 054_compare_lambda_gen.scf.in
+# Using cross-correlated Gaussian powder diffraction patterns (GPWDF).
+# Please cite:
+#  A. Otero-de-la-Roza, J. Appl. Cryst. 57 (2024) 1401-1414. (doi:10.1107/S1600576724007489)
+# Two structures are exactly equal if their difference = 0.
+# Wavelength (ang): 0.161700
+# Initial and final 2*theta: 0.5246 5.0847
+# Peak comparison width (FWHM, degrees): 0.4984 at the reference wavelength (1.5406 ang)
+#   equivalent to 0.0509 at lambda = 0.1617 ang and 2*theta = 2.8047
+  ... calculating pattern 1 of 2.
+  ... finished calculating patterns
+  ... comparing pattern 1 of 2.
+  ... finished comparing patterns
++ DIFF = 8.180801E-01
+
+* COMPARE: compare structures
+  Crystal 1 : <current>
+  Crystal 2 : 054_compare_lambda_gen.scf.in
+# Using cross-correlated POWDER diffraction patterns.
+# Please cite:
+#  R. de Gelder, R. Wehrens, and J. A. Hageman, J. Comput. Chem. 22 (2001) 273-289. (doi:10.1002/1096-987X(200102)22:3<273::AID-JCC1001>3.0.CO;2-0)
+# Two structures are exactly equal if their difference = 0.
+  ... calculating pattern 1 of 2.
+  ... finished calculating patterns
+  ... comparing pattern 1 of 2.
+  ... finished comparing patterns
++ DIFF = 3.895888E-01
+
+* COMPARE: compare structures
+  Crystal 1 : <current>
+  Crystal 2 : 054_compare_lambda_gen.scf.in
+# Using cross-correlated POWDER diffraction patterns.
+# Please cite:
+#  R. de Gelder, R. Wehrens, and J. A. Hageman, J. Comput. Chem. 22 (2001) 273-289. (doi:10.1002/1096-987X(200102)22:3<273::AID-JCC1001>3.0.CO;2-0)
+# Two structures are exactly equal if their difference = 0.
+# Wavelength (ang): 0.161700
+# Initial and final 2*theta: 0.5246 5.0847
+  ... calculating pattern 1 of 2.
+  ... finished calculating patterns
+  ... comparing pattern 1 of 2.
+  ... finished comparing patterns
++ DIFF = 3.892371E-01
+
+* COMPARE: compare structures
+  Crystal 1 : <current>
+  Crystal 2 : 054_compare_lambda_gen.scf.in
+# Using cross-correlated Gaussian powder diffraction patterns (GPWDF).
+# Please cite:
+#  A. Otero-de-la-Roza, J. Appl. Cryst. 57 (2024) 1401-1414. (doi:10.1107/S1600576724007489)
+# Two structures are exactly equal if their difference = 0.
+# Wavelength (ang): 0.161700
+# Initial and final 2*theta: 1.0000 4.0000
+# Peak comparison width (FWHM, degrees): 0.2552 at the reference wavelength (1.5406 ang)
+#   equivalent to 0.0262 at lambda = 0.1617 ang and 2*theta = 2.5000
+  ... calculating pattern 1 of 2.
+  ... finished calculating patterns
+  ... comparing pattern 1 of 2.
+  ... finished comparing patterns
++ DIFF = 9.351921E-01
+

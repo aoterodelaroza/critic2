@@ -47,6 +47,7 @@ set(TESTS
   051_bz_special             ## bz keyword, special k-points
   052_newcell_orient         ## newcell orient keyword (planes and directions)
   053_newcell_origin         ## newcell origin keyword (atom, cm, center, inversion)
+  054_compare_lambda         ## compare keyword, gpwdf/powder with a wavelength other than the default
   )
 
 ## these tests use the variable-cell comparison (COMPAREVC/vcgpwdf) and XRPD
@@ -56,6 +57,7 @@ if (NLOPT_FOUND)
     045_comparevc            ## comparevc keyword (vcgpwdf, needs nlopt)
     047_xrpd                 ## xrpd keyword (peak fitting, needs nlopt)
     049_comparevc_methods    ## comparevc keyword, vcpwdf/vcgpwdf (needs nlopt)
+    055_comparevc_lambda     ## comparevc keyword, wavelength other than the default (needs nlopt)
     )
 endif()
 

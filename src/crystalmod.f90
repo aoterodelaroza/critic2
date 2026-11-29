@@ -157,8 +157,12 @@ module crystalmod
   ! coordination number
   real*8, parameter, public :: econ_wmin = 0.5d0
 
-  ! Defaults for powder X-ray diffraction routines
+  ! Defaults for powder X-ray diffraction routines. xrpd_lambda_def is
+  ! also the reference wavelength for the pattern comparisons: the
+  ! peak widths (alpha, sigma) and the default 2*theta range are
+  ! angles at this wavelength.
   real*8, parameter, public :: xrpd_lambda_def = 1.5406d0
+  real*8, parameter, public :: xrpd_lambda_eps = 1d-10 ! two wavelengths are the same if closer than this
   real*8, parameter, public :: xrpd_fpol_def = 0d0
   real*8, parameter, public :: xrpd_alpha_def = 0.5d0
   real*8, parameter, public :: xrpd_sigma_def = 0.05d0
@@ -602,6 +606,7 @@ module crystalmod
      procedure :: from_crystal => xrpd_peaks_from_crystal_powder
      procedure :: from_peaks_file => xrpd_peaks_from_peaks_file
      procedure :: from_profile_file => xrpd_peaks_from_profile_file
+     procedure :: change_lambda => xrpd_peaks_change_lambda
      procedure :: write => xrpd_write_to_file
      procedure :: calculate_profile => xrpd_calculate_profile
   end type xrpd_peaklist
@@ -615,6 +620,10 @@ module crystalmod
   public :: search_lattice
   public :: pointgroup_info
   public :: pointgroup_symbol
+  public :: xrpd_th2_change_lambda
+  public :: xrpd_th2_max
+  public :: xrpd_default_th2_range
+  public :: xrpd_kernel_fwhm
   public :: crosscorr_gaussian
   public :: vcpwdf_compare
   public :: gaussian_compare
@@ -2186,6 +2195,11 @@ module crystalmod
        real*8, intent(inout), allocatable, optional :: yorig(:)
        real*8, intent(inout), allocatable, optional :: ycalc(:)
      end subroutine xrpd_peaks_from_profile_file
+     module subroutine xrpd_peaks_change_lambda(p,lambda0,lambda1,ndiscard)
+       class(xrpd_peaklist), intent(inout) :: p
+       real*8, intent(in) :: lambda0, lambda1
+       integer, intent(out), optional :: ndiscard
+     end subroutine xrpd_peaks_change_lambda
      module subroutine xrpd_write_to_file(p,file)
        class(xrpd_peaklist), intent(in) :: p
        character*(*), intent(in) :: file
@@ -2208,6 +2222,23 @@ module crystalmod
        integer, intent(out) :: holo
        integer, intent(out) :: laue
      end subroutine pointgroup_info
+     elemental module subroutine xrpd_th2_change_lambda(th2,lambda0,lambda1,x,dxdth2)
+       real*8, intent(in) :: th2, lambda0, lambda1
+       real*8, intent(out) :: x
+       real*8, intent(out), optional :: dxdth2
+     end subroutine xrpd_th2_change_lambda
+     pure module function xrpd_th2_max(lambda) result(th2max)
+       real*8, intent(in) :: lambda
+       real*8 :: th2max
+     end function xrpd_th2_max
+     pure module subroutine xrpd_default_th2_range(lambda,th2ini,th2end)
+       real*8, intent(in) :: lambda
+       real*8, intent(out) :: th2ini, th2end
+     end subroutine xrpd_default_th2_range
+     pure module function xrpd_kernel_fwhm(alpha,sigma) result(fwhm)
+       real*8, intent(in) :: alpha, sigma
+       real*8 :: fwhm
+     end function xrpd_kernel_fwhm
      module subroutine crosscorr_gaussian(p1,p2,alpha,sigma,d12,errmsg,calcderivs,d12g)
        type(xrpd_peaklist), intent(in) :: p1, p2
        real*8, intent(in) :: alpha, sigma
@@ -2230,7 +2261,7 @@ module crystalmod
        logical, intent(in), optional :: verbose
      end subroutine vcpwdf_compare
      module subroutine gaussian_compare(c1,p2,imode,diff,errmsg,seedout,verbose0,alpha0,&
-        lambda0,fpol0,maxfeval0,besteps0,max_elong_def0,max_ang_def0)
+        lambda0,fpol0,maxfeval0,besteps0,max_elong_def0,max_ang_def0,sigma0)
        use crystalseedmod, only: crystalseed
        type(crystal), intent(in) :: c1
        type(xrpd_peaklist), intent(in) :: p2
@@ -2246,6 +2277,7 @@ module crystalmod
        real*8, intent(in), optional :: besteps0
        real*8, intent(in), optional :: max_elong_def0
        real*8, intent(in), optional :: max_ang_def0
+       real*8, intent(in), optional :: sigma0
      end subroutine gaussian_compare
      module function david_sivia_calculate_background(n,x,y,errmsg,nknot) result(yb)
        integer, intent(in) :: n

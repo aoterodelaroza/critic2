@@ -572,7 +572,7 @@ contains
     th2ini = th2ini0 * pi / 180d0
     th2end = th2end0 * pi / 180d0
     p%haveradiation = .true.
-    p%lambda = lambda
+    p%lambda = lambda0
     p%fpol = fpol
 
     ! grtensor and ar
@@ -694,7 +694,7 @@ contains
     ! normalize the intensities (highest peak is 100)
     imax = maxval(p%ip)
     p%ip = p%ip / imax * 100d0
-    if (calcderivs) p%ipg = p%ipg / imax
+    if (calcderivs) p%ipg = p%ipg / imax * 100d0
 
   contains
     subroutine run_function_body()
@@ -919,6 +919,14 @@ contains
     if (allocated(p%fwhm)) p%fwhm = p%fwhm(io)
     if (allocated(p%cgau)) p%cgau = p%cgau(io)
     deallocate(io)
+
+    ! check the angles
+    if (p%npeak > 0) then
+       if (p%th2(1) < 0d0 .or. p%th2(p%npeak) >= 180d0) then
+          errmsg = "invalid 2*theta in peaks file (must be between 0 and 180 degrees): " // trim(file)
+          return
+       end if
+    end if
 
   end subroutine xrpd_peaks_from_peaks_file
 
@@ -1447,6 +1455,61 @@ contains
 #endif
   end subroutine xrpd_peaks_from_profile_file
 
+  !> Change the reflection angles in the peak list p from those
+  !> observed with wavelength lambda0 to those of the same reflections
+  !> (same interplanar distances) with wavelength lambda1, both in
+  !> angstrom. The intensities are not modified. The angle gradients,
+  !> the peak widths, and the 2*theta limits are transformed
+  !> accordingly, if available. The reflections that are not
+  !> observable with lambda1 are moved to 180 degrees and given zero
+  !> intensity; their number is returned in ndiscard, if present.
+  module subroutine xrpd_peaks_change_lambda(p,lambda0,lambda1,ndiscard)
+    class(xrpd_peaklist), intent(inout) :: p
+    real*8, intent(in) :: lambda0, lambda1
+    integer, intent(out), optional :: ndiscard
+
+    integer :: i, nd
+    real*8 :: x, dx
+
+    real*8, parameter :: th2max = 180d0
+
+    ! nothing to do if the wavelengths are the same
+    if (present(ndiscard)) ndiscard = 0
+    if (abs(lambda0 - lambda1) < xrpd_lambda_eps) return
+
+    ! transform the peaks
+    nd = 0
+    do i = 1, p%npeak
+       call xrpd_th2_change_lambda(p%th2(i),lambda0,lambda1,x,dx)
+       if (x < 0d0) then
+          nd = nd + 1
+          p%th2(i) = th2max
+          p%ip(i) = 0d0
+          if (p%havegradients) then
+             p%th2g(:,i) = 0d0
+             p%ipg(:,i) = 0d0
+          end if
+       else
+          p%th2(i) = x
+          if (p%havegradients) p%th2g(:,i) = dx * p%th2g(:,i)
+          if (p%havepeakshape) p%fwhm(i) = dx * p%fwhm(i)
+       end if
+    end do
+    if (present(ndiscard)) ndiscard = nd
+
+    ! transform the limits
+    if (p%haveth2limits) then
+       call xrpd_th2_change_lambda(p%th2ini,lambda0,lambda1,x)
+       if (x < 0d0) x = th2max
+       p%th2ini = x
+       call xrpd_th2_change_lambda(p%th2end,lambda0,lambda1,x)
+       if (x < 0d0) x = th2max
+       p%th2end = x
+    end if
+    if (p%haveradiation) p%lambda = lambda1
+
+  end subroutine xrpd_peaks_change_lambda
+
   !> Write the peak list to a file.
   module subroutine xrpd_write_to_file(p,file)
     use tools_io, only: fopen_write, fclose, string
@@ -1546,11 +1609,88 @@ contains
 
   end subroutine xrpd_calculate_profile
 
+  !> Convert the angle th2 (2*theta, degrees) of a reflection observed
+  !> with wavelength lambda0 into the angle x (degrees) at which the
+  !> same reflection (same interplanar distance) appears with
+  !> wavelength lambda1. If the reflection is not observable with
+  !> lambda1 (d <= lambda1/2), return x < 0. If dxdth2 is present,
+  !> return the derivative of x with respect to th2.
+  elemental module subroutine xrpd_th2_change_lambda(th2,lambda0,lambda1,x,dxdth2)
+    use param, only: pi
+    real*8, intent(in) :: th2, lambda0, lambda1
+    real*8, intent(out) :: x
+    real*8, intent(out), optional :: dxdth2
+
+    real*8 :: th, sx
+
+    ! same wavelength: the angle is not modified
+    if (abs(lambda0 - lambda1) < xrpd_lambda_eps) then
+       x = th2
+       if (present(dxdth2)) dxdth2 = 1d0
+       return
+    end if
+
+    th = 0.5d0 * th2 * pi / 180d0
+    sx = lambda1 / lambda0 * sin(th)
+    if (abs(sx) >= 1d0) then
+       x = -1d0
+       if (present(dxdth2)) dxdth2 = 0d0
+       return
+    end if
+    x = 2d0 * asin(sx) * 180d0 / pi
+    if (present(dxdth2)) dxdth2 = lambda1 / lambda0 * cos(th) / sqrt(1d0 - sx * sx)
+
+  end subroutine xrpd_th2_change_lambda
+
+  !> Highest angle (2*theta, degrees) with wavelength lambda (angstrom)
+  !> of the reflections that are observable with the reference
+  !> wavelength (xrpd_lambda_def), i.e. those with interplanar
+  !> distance d > xrpd_lambda_def/2.
+  pure module function xrpd_th2_max(lambda) result(th2max)
+    real*8, intent(in) :: lambda
+    real*8 :: th2max
+
+    call xrpd_th2_change_lambda(180d0,xrpd_lambda_def,lambda,th2max)
+    if (th2max < 0d0) th2max = 180d0
+
+  end function xrpd_th2_max
+
+  !> Default 2*theta range (degrees) for a powder pattern calculated
+  !> with wavelength lambda (angstrom): the angles of the reflections
+  !> that appear at the limits of the default range (xrpd_th2ini_def
+  !> to xrpd_th2end_def) with the reference wavelength
+  !> (xrpd_lambda_def). If the wavelength is too long to observe any
+  !> reflection in the default range, return th2ini < 0.
+  pure module subroutine xrpd_default_th2_range(lambda,th2ini,th2end)
+    real*8, intent(in) :: lambda
+    real*8, intent(out) :: th2ini, th2end
+
+    call xrpd_th2_change_lambda(xrpd_th2ini_def,xrpd_lambda_def,lambda,th2ini)
+    call xrpd_th2_change_lambda(xrpd_th2end_def,xrpd_lambda_def,lambda,th2end)
+    if (th2end < 0d0) th2end = 180d0
+
+  end subroutine xrpd_default_th2_range
+
+  !> Full width at half maximum (degrees) of the kernel used by
+  !> crosscorr_gaussian to compare two peaks, exp(-pi*z*(th2_1-th2_2)^2)
+  !> with z = 1 / (alpha^2 + 4*pi*sigma^2).
+  pure module function xrpd_kernel_fwhm(alpha,sigma) result(fwhm)
+    use param, only: pi
+    real*8, intent(in) :: alpha, sigma
+    real*8 :: fwhm
+
+    fwhm = 2d0 * sqrt(log(2d0) * (alpha**2 + 4d0 * pi * sigma**2) / pi)
+
+  end function xrpd_kernel_fwhm
+
   ! Calculate the Gaussian cross-correlation between the peak patterns
   ! p1 and p2 with Gaussian triangle function width alpha and
   ! Gaussian width sigma, and output the value in d12. If calcderivs
   ! is present and true, calculate the derivatives wrt the metric
-  ! tensor of p1 in d12g (requires p1%havegradients).
+  ! tensor of p1 in d12g (requires p1%havegradients). The widths are
+  ! in the same units as the angles in p1 and p2: to compare patterns
+  ! measured with a wavelength other than xrpd_lambda_def using the
+  ! default widths, convert both with change_lambda first.
   module subroutine crosscorr_gaussian(p1,p2,alpha,sigma,d12,errmsg,calcderivs,d12g)
     use param, only: pi
     type(xrpd_peaklist), intent(in) :: p1, p2
@@ -1993,8 +2133,11 @@ contains
   ! seed for the deformed c1 structure is returned in seedout.
   ! Optional input arguments:
   ! - verbose0 = write messages to output
-  ! - alpha0 = width of the triangle Gaussian function
-  ! - lambda0 = wavefunction of the light in angstrom
+  ! - alpha0 = width of the triangle Gaussian function (degrees of
+  !   2*theta at the reference wavelength, xrpd_lambda_def)
+  ! - sigma0 = Gaussian width of the peaks (same units as alpha0)
+  ! - lambda0 = wavelength of the radiation in angstrom, for the
+  !   calculated pattern and for the angles in p2
   ! - fpol0 = polarization factor
   ! - maxfeval0 = maximum number of evaluations before stopping
   ! - besteps0 = in global minimization, do not reset the eval
@@ -2003,10 +2146,10 @@ contains
   ! - max_elong_def0 = maximum cell length deformation
   ! - max_ang_def0 = maximum angle deformation (degrees)
   module subroutine gaussian_compare(c1,p2,imode,diff,errmsg,seedout,verbose0,alpha0,&
-     lambda0,fpol0,maxfeval0,besteps0,max_elong_def0,max_ang_def0)
+     lambda0,fpol0,maxfeval0,besteps0,max_elong_def0,max_ang_def0,sigma0)
     use crystalseedmod, only: crystalseed
 #ifdef HAVE_NLOPT
-    use tools_io, only: uout, string
+    use tools_io, only: uout, string, ferror, warning
     use tools_math, only: m_x2c_from_cellpar, det3
     use nlopt_f, only: NLOPT_LD_SLSQP, NLOPT_G_MLSL_LDS
 #endif
@@ -2024,6 +2167,7 @@ contains
     real*8, intent(in), optional :: besteps0
     real*8, intent(in), optional :: max_elong_def0
     real*8, intent(in), optional :: max_ang_def0
+    real*8, intent(in), optional :: sigma0
 
     ! bail out if NLOPT is not available
 #ifndef HAVE_NLOPT
@@ -2038,11 +2182,12 @@ contains
     real*8 :: dfg22, x(6), xorig(6), vorig, grad(6), x2c(3,3), omega
     integer*8 :: opt, lopt
     integer :: ires, maxfeval
-    real*8 :: lb(6), ub(6), th2ini, th2end, alpha, lambda, besteps
+    real*8 :: lb(6), ub(6), th2ini, th2end, alpha, sigma, lambda, besteps
     real*8 :: max_elong_def, max_ang_def, fpol
     logical :: iresok
     logical :: verbose
-    type(xrpd_peaklist) :: p1
+    type(xrpd_peaklist) :: p1, p2r
+    integer :: ndiscard
 
     ! global block
     integer :: neval
@@ -2070,6 +2215,8 @@ contains
     ! process the input options
     alpha = xrpd_alpha_def
     if (present(alpha0)) alpha = alpha0
+    sigma = xrpd_sigma_def
+    if (present(sigma0)) sigma = sigma0
     lambda = xrpd_lambda_def
     if (present(lambda0)) lambda = lambda0
     maxfeval = xrpd_maxfeval_def_safe
@@ -2092,12 +2239,37 @@ contains
     nbesteval = 0
     th2ini = p2%th2(1) - 1d-2
     th2end = p2%th2(p2%npeak) + 1d-2
+
+    ! The comparison is done with the angles at the reference
+    ! wavelength (same interplanar distances), so alpha and sigma have
+    ! the same meaning regardless of lambda. The reflections that are
+    ! not observable at the reference wavelength are not compared:
+    ! they are the last in p2 (remove them) and they are not
+    ! calculated for the crystal.
+    p2r = p2
+    call p2r%change_lambda(lambda,xrpd_lambda_def,ndiscard)
+    if (ndiscard == p2r%npeak) then
+       errmsg = 'No peaks in the pattern with d > lambda_ref/2'
+       return
+    end if
+    if (ndiscard > 0) then
+       p2r%npeak = p2r%npeak - ndiscard
+       th2end = min(th2end,xrpd_th2_max(lambda))
+       if (verbose) then
+          call ferror("gaussian_compare","discarded " // string(ndiscard) // " peaks with d < " //&
+             string(0.5d0*xrpd_lambda_def,'f',decimal=4) // " ang in the pattern",warning)
+       end if
+    end if
     if (verbose) &
        write (uout,'("# step    DIFF        -- cell parameters --")')
 
     call p1%from_crystal(c1,th2ini,th2end,lambda,fpol,.false.,.false.,errmsg)
     if (len_trim(errmsg) > 0) return
-    call crosscorr_gaussian(p2,p2,alpha,xrpd_sigma_def,dfg22,errmsg,.false.)
+    if (p1%npeak == 0) then
+       errmsg = 'The crystal has no reflections in the 2*theta range of the pattern (is the wavelength correct?)'
+       return
+    end if
+    call crosscorr_gaussian(p2r,p2r,alpha,sigma,dfg22,errmsg,.false.)
     if (len_trim(errmsg) > 0) return
 
     x(1:3) = c1%aa
@@ -2161,7 +2333,7 @@ contains
           end if
        end if
        if (.not.iresok .and. ires < 0) then
-          errmsg = "Error during the minimization process"
+          if (len_trim(errmsg) == 0) errmsg = "Error during the minimization process"
           return
        end if
 
@@ -2200,6 +2372,7 @@ contains
        end if
     else
        call diff_fun(diff,6,x,grad,0,1.)
+       if (len_trim(errmsg) > 0) return
     end if
 
   contains
@@ -2215,7 +2388,7 @@ contains
       real*8 :: dd, ddg(6)
       real*8 :: dfg11, dfgg11(6), dfg12, dfgg12(6)
       integer :: i, ires
-      character(len=:), allocatable :: str, errmsg
+      character(len=:), allocatable :: str
 
       neval = neval + 1
       a = x(1)
@@ -2246,9 +2419,10 @@ contains
       ! only recompute peak pattern for crystal 1
       call p1%from_crystal(c1,th2ini,th2end,lambda,fpol,.true.,.true.,errmsg,gg)
       if (len_trim(errmsg) > 0) goto 999
-      call crosscorr_gaussian(p1,p1,alpha,xrpd_sigma_def,dfg11,errmsg,.true.,dfgg11)
+      call p1%change_lambda(lambda,xrpd_lambda_def)
+      call crosscorr_gaussian(p1,p1,alpha,sigma,dfg11,errmsg,.true.,dfgg11)
       if (len_trim(errmsg) > 0) goto 999
-      call crosscorr_gaussian(p1,p2,alpha,xrpd_sigma_def,dfg12,errmsg,.true.,dfgg12)
+      call crosscorr_gaussian(p1,p2r,alpha,sigma,dfg12,errmsg,.true.,dfgg12)
       if (len_trim(errmsg) > 0) goto 999
 
       dd = dfg12 / sqrt(dfg11 * dfg22)
@@ -2296,8 +2470,10 @@ contains
       return
 999   continue
 
+      ! error (errmsg is from the host): stop the minimization, if any
+      val = 1d0
       iresok = .false.
-      call nlo_set_force_stop(ires, opt, -1)
+      if (imode /= imode_sp) call nlo_set_force_stop(ires, opt, -1)
 
     end subroutine diff_fun
 #endif

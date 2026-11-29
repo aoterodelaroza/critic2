@@ -89,8 +89,10 @@ void c2_destroy_crystal(crystal *cr);
 
 // Calculate the XRPD peak positions from the crystal structure.
 // Limit the peaks to the 2theta range th2ini (default: 5) to th2end
-// (default: 50. lambda is the wavelength in angstrom (default:
-// 1.5406). fpol is the polarization correction factor (0 =
+// (default: 50). lambda is the wavelength in angstrom (default:
+// 1.5406). If lambda is not the default, the default range is the
+// one with the same reflections as 5 to 50 at the default
+// wavelength. fpol is the polarization correction factor (0 =
 // unpolarized, 0.95 = synchrotron, default: 0). If th2ini, th2end,
 // lambda, fpol < 0, use default values. Returns NULL on error.
 xrpd_peaklist *c2_peaks_from_crystal(crystal *cr,double th2ini,double th2end,double lambda,
@@ -144,8 +146,11 @@ void c2_profile_background(const char *xyfile,const char *xyback,const char *xyc
 //// (VC-)GPWDF ////
 
 // Compare crystal c1 and set of XRPD peaks p2 using GPWDF. alpha =
-// Gaussian triangle width. lambda = wavelength in angstrom. fpol =
-// polarization correction factor (0 = unpolarized, 0.95 =
+// Gaussian triangle width (degrees of 2*theta for Cu K-alpha).
+// lambda = wavelength in angstrom of the calculated pattern and of
+// the angles in p2; the patterns are compared at constant
+// interplanar distance, so alpha means the same for any lambda.
+// fpol = polarization correction factor (0 = unpolarized, 0.95 =
 // synchrotron). If alpha, lambda, fpol < 0, use default values.
 // Returns -1 on error.
 double c2_compare_gpwdf(crystal *c1,xrpd_peaklist *p2,double alpha,double lambda,double fpol);
@@ -153,8 +158,9 @@ double c2_compare_gpwdf(crystal *c1,xrpd_peaklist *p2,double alpha,double lambda
 // Compare crystal c1 and set of XRPD peaks p2 using variable-cell
 // (VC-)GPWDF. If global, use the global minimization for the best
 // GPWDF; otherwise use only a local minimization. If verbose, print
-// search progress to stdout. alpha = Gaussian triangle
-// width. lambda = wavelength in angstrom. fpol = polarization
+// search progress to stdout. alpha = Gaussian triangle width
+// (degrees of 2*theta for Cu K-alpha). lambda = wavelength in
+// angstrom (see c2_compare_gpwdf). fpol = polarization
 // correction factor (0 = unpolarized, 0.95 = synchrotron). maxfeval
 // = maximum number of function evaluations. besteps = do not
 // restart the feval count if a diff lower than the best diff is

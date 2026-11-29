@@ -17,8 +17,8 @@
 
 ! Implementation of the critic2 C/C++ library.
 submodule (libcritic2) proc
-  use crystalmod, only: xrpd_lambda_def, xrpd_fpol_def, xrpd_alpha_def, xrpd_th2ini_def,&
-     xrpd_th2end_def, xrpd_besteps_def_safe, xrpd_besteps_def_quick, xrpd_maxfeval_def_safe,&
+  use crystalmod, only: xrpd_lambda_def, xrpd_fpol_def, xrpd_alpha_def,&
+     xrpd_default_th2_range, xrpd_besteps_def_safe, xrpd_besteps_def_quick, xrpd_maxfeval_def_safe,&
      xrpd_maxfeval_def_quick, xrpd_max_elong_def_safe, xrpd_max_elong_def_quick,&
      xrpd_max_ang_def_safe, xrpd_max_ang_def_quick
   use iso_c_binding
@@ -296,8 +296,10 @@ contains
 
   !> Calculate the XRPD peak positions from the crystal structure.
   !> Limit the peaks to the 2theta range th2ini (default: 5) to th2end
-  !> (default: 50. lambda is the wavelength in angstrom (default:
-  !> 1.5406). fpol is the polarization correction factor (0 =
+  !> (default: 50). lambda is the wavelength in angstrom (default:
+  !> 1.5406). If lambda is not the default, the default range is the
+  !> one with the same reflections as 5 to 50 at the default
+  !> wavelength. fpol is the polarization correction factor (0 =
   !> unpolarized, 0.95 = synchrotron, default: 0). If th2ini, th2end,
   !> lambda, fpol < 0, use default values. Returns NULL on error.
   module function c2_peaks_from_crystal(cr,th2ini,th2end,lambda,fpol) bind(c,name="c2_peaks_from_crystal")
@@ -309,6 +311,7 @@ contains
     type(crystal), pointer :: crf
     type(xrpd_peaklist), pointer :: pk
     character(len=:), allocatable :: errmsg
+    real*8 :: th2ini0, th2end0
 
     ! consistency checks
     c2_peaks_from_crystal = c_null_ptr
@@ -318,15 +321,20 @@ contains
     if (.not.associated(crf)) return
 
     ! handle default values
-    if (th2ini < 0._c_double) th2ini = xrpd_th2ini_def
-    if (th2end < 0._c_double) th2end = xrpd_th2end_def
     if (lambda < 0._c_double) lambda = xrpd_lambda_def
     if (fpol < 0._c_double) fpol = xrpd_fpol_def
+    call xrpd_default_th2_range(lambda,th2ini0,th2end0)
+    if (th2ini < 0._c_double) th2ini = th2ini0
+    if (th2end < 0._c_double) th2end = th2end0
+    if (th2ini < 0._c_double) return
 
     ! calculate peak positions and return
     allocate(pk)
     call pk%from_crystal(crf,th2ini,th2end,lambda,fpol,.false.,.false.,errmsg)
-    if (len_trim(errmsg) > 0) return
+    if (len_trim(errmsg) > 0) then
+       deallocate(pk)
+       return
+    end if
     c2_peaks_from_crystal = c_loc(pk)
 
   end function c2_peaks_from_crystal
@@ -351,7 +359,10 @@ contains
     allocate(pk)
     call c_f_string_alloc(file,fname)
     call pk%from_peaks_file(fname,errmsg)
-    if (len_trim(errmsg) > 0) return
+    if (len_trim(errmsg) > 0) then
+       deallocate(pk)
+       return
+    end if
     c2_peaks_from_file = c_loc(pk)
 
   end function c2_peaks_from_file
@@ -568,8 +579,11 @@ contains
   end subroutine c2_profile_background
 
   !> Compare crystal c1 and set of XRPD peaks p2 using GPWDF. alpha =
-  !> Gaussian triangle width. lambda = wavelength in angstrom. fpol =
-  !> polarization correction factor (0 = unpolarized, 0.95 =
+  !> Gaussian triangle width (degrees of 2*theta for Cu K-alpha).
+  !> lambda = wavelength in angstrom of the calculated pattern and of
+  !> the angles in p2; the patterns are compared at constant
+  !> interplanar distance, so alpha means the same for any lambda.
+  !> fpol = polarization correction factor (0 = unpolarized, 0.95 =
   !> synchrotron). If alpha, lambda, fpol < 0, use default values.
   !> Returns -1 on error.
   module function c2_compare_gpwdf(c1,p2,alpha,lambda,fpol) bind(c,name="c2_compare_gpwdf")
@@ -611,8 +625,9 @@ contains
   !> Compare crystal c1 and set of XRPD peaks p2 using variable-cell
   !> (VC-)GPWDF. If global, use the global minimization for the best
   !> GPWDF; otherwise use only a local minimization. If verbose, print
-  !> search progress to stdout. alpha = Gaussian triangle
-  !> width. lambda = wavelength in angstrom. fpol = polarization
+  !> search progress to stdout. alpha = Gaussian triangle width
+  !> (degrees of 2*theta for Cu K-alpha). lambda = wavelength in
+  !> angstrom (see c2_compare_gpwdf). fpol = polarization
   !> correction factor (0 = unpolarized, 0.95 = synchrotron). maxfeval
   !> = maximum number of function evaluations. besteps = do not
   !> restart the feval count if a diff lower than the best diff is

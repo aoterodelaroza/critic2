@@ -1,0 +1,39 @@
+## grep: 055_comparevc_lambda.cro '^\+ DIFF'
+## check: 055_comparevc_lambda.cro -a1e-5
+## delete: 055_comparevc_lambda_gen.scf.in
+## labels: regression quick nodata
+
+# variable-cell comparison (vcgpwdf) with a wavelength other than the
+# default: urea with a deformed cell (a +2%, c -3%) against urea
+crystal library urea
+write 055_comparevc_lambda_gen.scf.in
+crystal
+    cell  10.7266524  10.7266524   8.5859329  90.00000  90.00000  90.00000
+    neq   0.00000000   0.50000000   0.32600000         C
+    neq   0.50000000   0.00000000   0.67400000         C
+    neq   0.00000000   0.50000000   0.59530000         O
+    neq   0.50000000   0.00000000   0.40470000         O
+    neq   0.14590000   0.64590000   0.17660000         N
+    neq   0.35410000   0.14590000   0.82340000         N
+    neq   0.85410000   0.35410000   0.17660000         N
+    neq   0.64590000   0.85410000   0.82340000         N
+    neq   0.25750000   0.75750000   0.28270000         H
+    neq   0.24250000   0.25750000   0.71730000         H
+    neq   0.74250000   0.24250000   0.28270000         H
+    neq   0.75750000   0.74250000   0.71730000         H
+    neq   0.14410000   0.64410000   0.96200000         H
+    neq   0.35590000   0.14410000   0.03800000         H
+    neq   0.85590000   0.35590000   0.96200000         H
+    neq   0.64410000   0.85590000   0.03800000         H
+endcrystal
+
+# no deformation (single point), default and short wavelength
+comparevc . 055_comparevc_lambda_gen.scf.in sp
+comparevc . 055_comparevc_lambda_gen.scf.in sp lambda 0.1617
+
+# local and global minimization: the deformation is recovered (DIFF = 0)
+comparevc . 055_comparevc_lambda_gen.scf.in local lambda 0.1617
+comparevc . 055_comparevc_lambda_gen.scf.in lambda 0.1617
+
+# peak widths and polarization
+comparevc . 055_comparevc_lambda_gen.scf.in sp lambda 0.1617 alpha 0.25 sigma 0.03 fpol 0.95

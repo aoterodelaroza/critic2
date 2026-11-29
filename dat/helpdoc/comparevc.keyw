@@ -1,1 +1,6 @@
-COMPAREVC {.|file1.s} {.|file2.s} [THR thr.r] [WRITE] [NOH] [MAXELONG me.r] [MAXANG ma.r]
+COMPAREVC {.|file1.s} {.|file2.s} [SP|LOCAL|GLOBAL] [SAFE|QUICK] [ALPHA alpha.r]
+          [SIGMA sigma.r] [LAMBDA lambda.r] [FPOL fpol.r] [WRITE file.s]
+          [MAXFEVAL maxfeval.i] [BESTEPS besteps.r]
+          [MAXELONG maxelong.r] [MAXANG maxang.r]
+COMPAREVC VCPWDF {.|file1.s} {.|file2.s} [THR thr.r] [WRITE file.s] [NOH] [MAXELONG me.r]
+          [MAXANG ma.r] [MAXVOL mv.r]

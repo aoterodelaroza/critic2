@@ -22,6 +22,7 @@ submodule (struct_drivers) proc
   !xx! private routines
   ! subroutine struct_comparevc_vcpwdf(s,line)
   ! subroutine struct_comparevc_vcgpwdf(s,line)
+  ! subroutine xrpd_print_kernel_info(prefix,alpha,sigma,lambda,th2,p)
 
 contains
 
@@ -1472,14 +1473,15 @@ contains
     use citations, only: cite_print, cite_gpwdf_2024, cite_degelder_2001, cite_emd_2000, cite_amd_2022
     use systemmod, only: system
     use crystalmod, only: crystal, xrpd_lambda_def, xrpd_peaklist, xrpd_alpha_def,&
-       xrpd_sigma_def, crosscorr_gaussian, xrpd_th2ini_def, xrpd_th2end_def, xrpd_fpol_def
+       xrpd_sigma_def, crosscorr_gaussian, xrpd_th2ini_def, xrpd_fpol_def,&
+       xrpd_th2_change_lambda, xrpd_th2_max, xrpd_default_th2_range, xrpd_lambda_eps
     use crystalseedmod, only: struct_detect_read_format, struct_detect_ismol, crystalseed
     use global, only: doguess, eval_next, dunit0, iunit, iunitname0
     use tools_math, only: crosscorr_triangle, rmsd_walker, umeyama_graph_matching,&
        ullmann_graph_matching, emd, synthetic_powder
     use tools_io, only: getword, equal, faterr, ferror, uout, string, ioj_center,&
        ioj_left, string, lower, lgetword, fopen_read, fclose, isreal,&
-       file_read_xy
+       file_read_xy, warning
     use types, only: realloc, vstring
     use param, only: isformat_r_unknown, maxzat, pi
     type(system), intent(in) :: s
@@ -1492,6 +1494,10 @@ contains
     integer :: amd_norm ! 0 = norm-inf (default), 1 = norm-1, 2 = norm-2
     type(crystal), allocatable :: c(:)
     real*8 :: tini, tend, nor, h, xend, sigma, epsreduce, diffmin, diff2, xnorm2, lambda
+    real*8 :: alpha, th2ini, th2ini0, th2end0, xinir, xendr, xinil, xendl, tshift
+    logical :: isreflambda, th2iniset
+    integer :: ndis
+    real*8, allocatable :: xaux(:)
     character*15 :: auxdif(5)
     type(xrpd_peaklist), allocatable :: xp(:)
     real*8, allocatable :: t(:), ih(:), iha(:,:), th2a(:,:)
@@ -1536,8 +1542,11 @@ contains
     lp = 1
     ns = 0
     xend = -1d0
+    th2ini = -1d0
+    isreflambda = .true.
     allocate(fname(10),fname_type(10))
     sigma = xrpd_sigma_def
+    alpha = xrpd_alpha_def
     epsreduce = -1d0
     imol = -1
     amd_norm = 0
@@ -1554,10 +1563,22 @@ contains
              call ferror('struct_compare','incorrect TH2END',faterr,syntax=.true.)
              return
           end if
+       elseif (equal(lword,'th2ini')) then
+          ok = eval_next(th2ini,line,lp)
+          if (.not.ok) then
+             call ferror('struct_compare','incorrect TH2INI',faterr,syntax=.true.)
+             return
+          end if
        elseif (equal(lword,'sigma')) then
           ok = eval_next(sigma,line,lp)
           if (.not.ok) then
              call ferror('struct_compare','incorrect SIGMA',faterr,syntax=.true.)
+             return
+          end if
+       elseif (equal(lword,'alpha')) then
+          ok = eval_next(alpha,line,lp)
+          if (.not.ok) then
+             call ferror('struct_compare','incorrect ALPHA',faterr,syntax=.true.)
              return
           end if
        elseif (equal(lword,'lambda')) then
@@ -1629,6 +1650,10 @@ contains
     end do
     if (ns < 2) &
        call ferror('struct_compare','At least 2 structures are needed for the comparison',faterr)
+    if (lambda <= 0d0 .or. alpha < 0d0 .or. sigma < 0d0 .or. alpha + sigma <= 0d0) then
+       call ferror('struct_compare','invalid LAMBDA, ALPHA, or SIGMA',faterr,syntax=.true.)
+       return
+    end if
 
     ! no symmetry for new structures
     doguess0 = doguess
@@ -1685,8 +1710,9 @@ contains
           write (uout,'("  ",A," ",A,": ",A)') string(tname), string(i,2), string(fname(i))
           if (ismol) &
              call ferror("struct_compare","reading peaks files only allowed for crystals",faterr)
-          if (imethod /= imethod_emd .and. imethod /= imethod_powder .and. imethod /= imethod_default) &
-             call ferror("struct_compare","reading peaks files only allowed for EMD and POWDER",faterr)
+          if (imethod /= imethod_emd .and. imethod /= imethod_powder .and. imethod /= imethod_gpdwf .and.&
+             imethod /= imethod_default) &
+             call ferror("struct_compare","reading peaks files only allowed for GPWDF, EMD, and POWDER",faterr)
        else
           write (uout,'("  ",A," ",A,": ",A)') string(tname), string(i,2), string(fname(i))
           call struct_crystal_input(fname(i),imol,.false.,.false.,cr0=c(i))
@@ -1739,6 +1765,7 @@ contains
           call seed%strip_hydrogens()
           call c(i)%struct_new(seed,errmsg)
           if (len_trim(errmsg) > 0) then
+             doguess = doguess0
              call ferror('struct_drivers',errmsg,faterr,syntax=.true.)
              return
           end if
@@ -1750,19 +1777,16 @@ contains
        write (uout,'("# Using cross-correlated Gaussian powder diffraction patterns (GPWDF).")')
        call cite_print((/cite_gpwdf_2024/),comment=.true.)
        write (uout,'("# Two structures are exactly equal if their difference = 0.")')
-       if (xend < 0d0) xend = xrpd_th2end_def
        difstr = "DIFF"
     elseif (imethod == imethod_powder) then
        write (uout,'("# Using cross-correlated POWDER diffraction patterns.")')
        call cite_print((/cite_degelder_2001/),comment=.true.)
        write (uout,'("# Two structures are exactly equal if their difference = 0.")')
-       if (xend < 0d0) xend = xrpd_th2end_def
        difstr = "DIFF"
     elseif (imethod == imethod_emd) then
        write (uout,'("# Using discrete powder diffraction patterns and the earth mover''s distance (EMD).")')
        call cite_print((/cite_emd_2000/),comment=.true.)
        write (uout,'("# Two structures are exactly equal if their difference = 0.")')
-       if (xend < 0d0) xend = xrpd_th2end_def
        difstr = "DIFF"
     elseif (imethod == imethod_rdf) then
        write (uout,'("# Using cross-correlated radial distribution functions (RDF).")')
@@ -1785,6 +1809,54 @@ contains
        end if
        write (uout,'("# RMS of the atomic positions in ",A)') iunitname0(iunit)
        difstr = "RMS"
+    end if
+    if (imethod == imethod_gpdwf .or. imethod == imethod_powder .or. imethod == imethod_emd) then
+       ! The 2*theta range (th2ini to xend) is given at the wavelength
+       ! of the patterns (lambda). The patterns are compared using the
+       ! angles of the same reflections at the reference wavelength
+       ! (xinir to xendr), so the peak widths have the same meaning
+       ! regardless of lambda.
+       isreflambda = (abs(lambda - xrpd_lambda_def) < xrpd_lambda_eps)
+       th2iniset = (th2ini >= 0d0)
+       call xrpd_default_th2_range(lambda,th2ini0,th2end0)
+       if (th2ini < 0d0) th2ini = th2ini0
+       if (xend < 0d0) xend = th2end0
+
+       ! the reflections that are not observable at the reference
+       ! wavelength (d < lambda_ref/2) are not compared
+       xendr = xrpd_th2_max(lambda)
+       if (xend > xendr) then
+          xend = xendr
+          call ferror('struct_compare','XEND reduced to ' // string(xend,'f',decimal=4) //&
+             ': reflections with d < ' // string(0.5d0*xrpd_lambda_def,'f',decimal=4) //&
+             ' ang are not compared',warning)
+       end if
+       call xrpd_th2_change_lambda(th2ini,lambda,xrpd_lambda_def,xinir)
+       call xrpd_th2_change_lambda(xend,lambda,xrpd_lambda_def,xendr)
+       if (th2ini < 0d0) then
+          doguess = doguess0
+          call ferror('struct_compare','wavelength too long for the default 2*theta range',faterr,syntax=.true.)
+          return
+       end if
+       if (xinir < 0d0 .or. th2ini >= xend) then
+          doguess = doguess0
+          call ferror('struct_compare','invalid 2*theta range',faterr,syntax=.true.)
+          return
+       end if
+       if (imethod == imethod_powder .and. sigma <= 0d0) then
+          doguess = doguess0
+          call ferror('struct_compare','SIGMA must be positive in the POWDER comparison',faterr,syntax=.true.)
+          return
+       end if
+       if (xendr < 0d0) xendr = 180d0
+       if (.not.isreflambda) &
+          write (uout,'("# Wavelength (ang): ",A)') string(lambda,'f',decimal=6)
+       if (.not.isreflambda .or. th2iniset) then
+          write (uout,'("# Initial and final 2*theta: ",A," ",A)') &
+             string(th2ini,'f',decimal=4), string(xend,'f',decimal=4)
+       end if
+       if (.not.isreflambda .and. imethod == imethod_gpdwf) &
+          call xrpd_print_kernel_info("# ",alpha,sigma,lambda,0.5d0*(th2ini+xend))
     end if
     if (epsreduce > 0d0) then
        write (uout,'("# REDUCE: Only repeated/unique structures will be listed, at difference level: ",A)') &
@@ -1809,23 +1881,29 @@ contains
           if (mod(ncount-1,msg_counter) == 0) &
           write (uout,'("  ... calculating pattern ",A," of ",A,".")') string(ncount), string(ns)
           if (fname_type(i) == fname_current) then
-             call xp(i)%from_crystal(s%c,xrpd_th2ini_def,xend,lambda,xrpd_fpol_def,.false.,.false.,errmsg)
+             call xp(i)%from_crystal(s%c,th2ini,xend,lambda,xrpd_fpol_def,.false.,.false.,errmsg)
           elseif (fname_type(i) == fname_peaks) then
              call xp(i)%from_peaks_file(fname(i),errmsg)
           elseif (fname_type(i) == fname_structure) then
-             call xp(i)%from_crystal(c(i),xrpd_th2ini_def,xend,lambda,xrpd_fpol_def,.false.,.false.,errmsg)
+             call xp(i)%from_crystal(c(i),th2ini,xend,lambda,xrpd_fpol_def,.false.,.false.,errmsg)
           end if
           if (len(errmsg) > 0) then
              call ferror("struct_compare","error calculating pattern" // string(i) // " from file " //&
                 string(fname(i)) // ": " // errmsg,faterr)
           end if
+
+          ! angles at the reference wavelength; the reflections that
+          ! are not observable (the last in the list) are removed
+          call xp(i)%change_lambda(lambda,xrpd_lambda_def,ndis)
+          xp(i)%npeak = xp(i)%npeak - ndis
+          call check_discard(i,ndis,xp(i)%npeak)
        end do
        write (uout,'("  ... finished calculating patterns")')
 
        ! self-correlation
        allocate(xnorm(ns))
        do i = 1, ns
-          call crosscorr_gaussian(xp(i),xp(i),xrpd_alpha_def,sigma,&
+          call crosscorr_gaussian(xp(i),xp(i),alpha,sigma,&
              xnorm(i),errmsg,.false.)
           if (len(errmsg) > 0) &
              call ferror("struct_compare","error calculating Gaussian crosscorrelation",faterr)
@@ -1849,7 +1927,7 @@ contains
              if (epsreduce > 0d0) then
                 if (irepeat(j) > 0) cycle
              end if
-             call crosscorr_gaussian(xp(i),xp(j),xrpd_alpha_def,sigma,xnorm2,lerrs,.false.)
+             call crosscorr_gaussian(xp(i),xp(j),alpha,sigma,xnorm2,lerrs,.false.)
              if (allocated(lerrs)) then
                 if (len_trim(lerrs) > 0) then
                    !$omp critical (errmsg_)
@@ -1876,8 +1954,17 @@ contains
        allocate(iha(npts,ns),singleatom(ns),t(npts))
        singleatom = -1
 
+       if (imethod == imethod_powder .and..not.isreflambda) then
+          ! range for the peak calculation at lambda: include the
+          ! peaks outside the range whose tails are inside
+          tshift = sigma * sqrt(-2d0 * log(1d-25))
+          call xrpd_th2_change_lambda(max(xinir-tshift,1d-2),xrpd_lambda_def,lambda,xinil)
+          call xrpd_th2_change_lambda(min(xendr+tshift,180d0),xrpd_lambda_def,lambda,xendl)
+          if (xendl < 0d0) xendl = 180d0
+       end if
+
        ncount = 0
-       !$omp parallel do private(tini,tend,nor,n) firstprivate(t,ih,th2p,ip) schedule(dynamic)
+       !$omp parallel do private(tini,tend,nor,n,xaux,ndis) firstprivate(t,ih,th2p,ip) schedule(dynamic)
        do i = 1, ns
           !$omp critical (ncount_)
           ncount = ncount + 1
@@ -1888,25 +1975,54 @@ contains
           if (fname_type(i) == fname_peaks) then
              !$omp critical (fileread)
              call file_read_xy(fname(i),n,th2p,ip)
-             call synthetic_powder(xrpd_th2ini_def,xend,npts,sigma,th2p,ip,t,ih)
+             ndis = 0
+             if (.not.isreflambda) then
+                ! angles at the reference wavelength
+                allocate(xaux(n))
+                call xrpd_th2_change_lambda(th2p(1:n),lambda,xrpd_lambda_def,xaux)
+                ndis = count(xaux < 0d0)
+                where (xaux < 0d0) ip(1:n) = 0d0
+                th2p(1:n) = xaux
+                deallocate(xaux)
+             end if
+             call check_discard(i,ndis,n-ndis)
+             call synthetic_powder(xinir,xendr,npts,sigma,th2p,ip,t,ih)
              !$omp end critical (fileread)
              iha(:,i) = ih
 
              ! normalize the integral of abs(ih)
              tini = ih(1)**2
              tend = ih(npts)**2
-             nor = (2d0 * sum(ih(2:npts-1)**2) + tini + tend) * (xend - xrpd_th2ini_def) / 2d0 / real(npts-1,8)
+             nor = (2d0 * sum(ih(2:npts-1)**2) + tini + tend) * (xendr - xinir) / 2d0 / real(npts-1,8)
+             if (.not.(nor > 0d0)) &
+                call ferror("struct_compare","no intensity in the 2*theta range in pattern " // string(i) //&
+                   ": " // slabel(i),faterr)
              iha(:,i) = ih / sqrt(nor)
           else
              ! calculate the powder diffraction pattern
              if (imethod == imethod_powder) then
-                call c(i)%powder(0,xrpd_th2ini_def,xend,lambda,xrpd_fpol_def,npts=npts,sigma=sigma,ishard=.false.,&
-                   t=t,ih=ih)
+                if (isreflambda) then
+                   call c(i)%powder(0,th2ini,xend,lambda,xrpd_fpol_def,npts=npts,sigma=sigma,ishard=.false.,&
+                      t=t,ih=ih)
+                else
+                   ! peaks at lambda, then the profile with the angles
+                   ! at the reference wavelength
+                   call c(i)%powder(1,xinil,xendl,lambda,xrpd_fpol_def,th2p=th2p,ip=ip)
+                   n = size(th2p,1)
+                   allocate(xaux(n))
+                   call xrpd_th2_change_lambda(th2p * 180d0 / pi,lambda,xrpd_lambda_def,xaux)
+                   where (xaux < 0d0) ip = 0d0
+                   call synthetic_powder(xinir,xendr,npts,sigma,xaux,ip,t,ih)
+                   deallocate(xaux)
+                end if
 
                 ! normalize the integral of abs(ih)
                 tini = ih(1)**2
                 tend = ih(npts)**2
-                nor = (2d0 * sum(ih(2:npts-1)**2) + tini + tend) * (xend - xrpd_th2ini_def) / 2d0 / real(npts-1,8)
+                nor = (2d0 * sum(ih(2:npts-1)**2) + tini + tend) * (xendr - xinir) / 2d0 / real(npts-1,8)
+                if (.not.(nor > 0d0)) &
+                   call ferror("struct_compare","no intensity in the 2*theta range in pattern " // string(i) //&
+                      ": " // slabel(i),faterr)
                 iha(:,i) = ih / sqrt(nor)
              else
                 if (c(i)%ncel == 1) then
@@ -1925,7 +2041,11 @@ contains
 
        ! self-correlation
        allocate(xnorm(ns))
-       h =  (xend-xrpd_th2ini_def) / real(npts-1,8)
+       if (imethod == imethod_powder) then
+          h = (xendr-xinir) / real(npts-1,8)
+       else
+          h = (xend-xrpd_th2ini_def) / real(npts-1,8)
+       end if
        do i = 1, ns
           if (singleatom(i) < 0) then
              xnorm(i) = crosscorr_triangle(h,iha(:,i),iha(:,i),triangle_alpha)
@@ -1978,7 +2098,7 @@ contains
           else
              n = 0
              ! calculate the powder diffraction pattern
-             call c(i)%powder(0,xrpd_th2ini_def,xend,lambda,xrpd_fpol_def,npts=npts,sigma=sigma,ishard=.false.,&
+             call c(i)%powder(0,th2ini,xend,lambda,xrpd_fpol_def,npts=npts,sigma=sigma,ishard=.false.,&
                 th2p=th2p,ip=ip,discardp=emd_discardp)
 
              ! normalize
@@ -1987,17 +2107,33 @@ contains
              th2p(1:n) = th2p(1:n) * 180d0 / pi
           end if
 
-          ! write it down
-          if (n > 0) then
-             if (n > size(na,1)) then
-                call realloc(na,2*n)
-                call realloc(th2a,2*n,ns)
-                call realloc(iha,2*n,ns)
-             end if
-             na(i) = n
-             th2a(1:n,i) = th2p(1:n)
-             iha(1:n,i) = ip(1:n)
+          ! angles at the reference wavelength; drop the reflections
+          ! that are not observable
+          ndis = 0
+          if (.not.isreflambda .and. n > 0) then
+             allocate(xaux(n))
+             call xrpd_th2_change_lambda(th2p(1:n),lambda,xrpd_lambda_def,xaux)
+             k = 0
+             do j = 1, n
+                if (xaux(j) < 0d0) cycle
+                k = k + 1
+                th2p(k) = xaux(j)
+                ip(k) = ip(j)
+             end do
+             ndis = n - k
+             n = k
+             deallocate(xaux)
           end if
+          call check_discard(i,ndis,n)
+
+          ! write it down
+          if (n > size(th2a,1)) then
+             call realloc(th2a,2*n,ns)
+             call realloc(iha,2*n,ns)
+          end if
+          na(i) = n
+          th2a(1:n,i) = th2p(1:n)
+          iha(1:n,i) = ip(1:n)
        end do
 
        ! calculate the distance between diffraction patterns
@@ -2138,7 +2274,7 @@ contains
     else
        do i = 0, (ns-1)/5
           write (uout,'(99(A," "))') string(tname,15,ioj_center), &
-             (string(c(5*i+j)%origin_label(),15,ioj_center),j=1,min(5,ns-i*5))
+             (string(slabel(5*i+j),15,ioj_center),j=1,min(5,ns-i*5))
           write (uout,'(99(A," "))') string(difstr,15,ioj_center), &
              (string(5*i+j,15,ioj_center),j=1,min(5,ns-i*5))
           do j = 1, ns
@@ -2148,7 +2284,7 @@ contains
                    if (diff(j,5*i+k) < epsreduce) auxdif(k) = string(" not-calculated")
                 end if
              end do
-             write (uout,'("  ",99(A," "))') string(c(j)%origin_label(),15,ioj_left), &
+             write (uout,'("  ",99(A," "))') string(slabel(j),15,ioj_left), &
                 (auxdif(k),k=1,min(5,ns-i*5))
           end do
           write (uout,*)
@@ -2161,14 +2297,14 @@ contains
        write (uout,'("+ List of unique structures (",A,"): ")') string(count(irepeat == 0))
        do i = 1, ns
           if (irepeat(i) == 0) write (uout,'(A,": ",A," with multiplicity ",A)') &
-             string(i), c(i)%origin_label(), string(count(irepeat == i) + 1)
+             string(i), slabel(i), string(count(irepeat == i) + 1)
        end do
        write (uout,*)
 
        write (uout,'("+ List of repeated structures (",A,"): ")') string(ns-count(irepeat == 0))
        do i = 1, ns
           if (irepeat(i) > 0) write (uout,'(A,": ",A," same as ",A,": ",A)') &
-             string(i), c(i)%origin_label(), string(irepeat(i)), c(irepeat(i))%origin_label()
+             string(i), slabel(i), string(irepeat(i)), slabel(irepeat(i))
        end do
        write (uout,*)
 
@@ -2178,6 +2314,34 @@ contains
     ! clean up
     deallocate(diff)
     doguess = doguess0
+
+  contains
+    !> Label for structure i in the output: the origin of the crystal
+    !> or molecule, or the file name if it is a list of peaks.
+    function slabel(i) result(str)
+      integer, intent(in) :: i
+      character(len=:), allocatable :: str
+
+      if (fname_type(i) == fname_peaks) then
+         str = trim(fname(i))
+      else
+         str = c(i)%origin_label()
+      end if
+
+    end function slabel
+
+    !> Warn if ndis peaks with d < lambda_ref/2 were discarded from
+    !> pattern i, and stop if no peaks are left (nleft).
+    subroutine check_discard(i,ndis,nleft)
+      integer, intent(in) :: i, ndis, nleft
+
+      if (ndis > 0) &
+         call ferror("struct_compare","discarded " // string(ndis) // " peaks with d < " //&
+            string(0.5d0*xrpd_lambda_def,'f',decimal=4) // " ang in pattern " // string(i),warning)
+      if (nleft <= 0) &
+         call ferror("struct_compare","no peaks in pattern " // string(i) // ": " // slabel(i),faterr)
+
+    end subroutine check_discard
 
   end subroutine struct_compare
 
@@ -2356,7 +2520,7 @@ contains
     use crystalseedmod, only: crystalseed
     use crystalmod, only: crystal, xrpd_peaklist, xrpd_fpol_def,&
        gaussian_compare, xrpd_alpha_def, xrpd_lambda_def,&
-       xrpd_th2ini_def, xrpd_th2end_def, xrpd_sigma_def
+       xrpd_sigma_def, xrpd_th2_change_lambda, xrpd_default_th2_range, xrpd_th2_max
     use struct_drivers, only: struct_crystal_input
     use tools_io, only: getword, tictac, lgetword, equal, string,&
        fopen_read, fclose, getline, isreal, isinteger, fopen_write, ioj_center
@@ -2373,7 +2537,8 @@ contains
     character(len=:), allocatable :: word, file1, errmsg, writefile
     type(crystal) :: c1, c2
     integer :: imode, lu, maxfeval
-    real*8 :: th2ini, th2end, alpha, lambda, besteps, max_elong, max_ang
+    real*8 :: th2ini, th2end, alpha, sigma, lambda, fpol, besteps, max_elong, max_ang
+    real*8 :: xaux, dxdth2
     logical :: ok, readc2
     type(crystalseed) :: seed
     type(xrpd_peaklist) :: p2
@@ -2420,30 +2585,24 @@ contains
     word = getword(line,lp)
     write (uout,'("  Crystal 2: ",A)') string(word)
     if (word == ".") then
-       th2ini = xrpd_th2ini_def
-       th2end = xrpd_th2end_def
        c2 = s%c
        readc2 = .true.
     elseif (index(word,".peaks") > 0 .and. len(word) - index(word,".peaks") == 6) then
        call p2%from_peaks_file(word,errmsg)
        if (len_trim(errmsg) > 0) &
           call ferror("struct_comparevc_vcgpwdf",errmsg,faterr)
-       th2ini = p2%th2(1) - 1d-2
-       th2end = p2%th2(p2%npeak) + 1d-2
        readc2 = .false.
     else
        ! read crystal structure 2
-       th2ini = xrpd_th2ini_def
-       th2end = xrpd_th2end_def
        call struct_crystal_input(word,0,.false.,.false.,cr0=c2)
        readc2 = .true.
     end if
-    write (uout,'("  Initial and final 2*theta: ",A," ",A)') &
-       string(th2ini,'f',decimal=4), string(th2end,'f',decimal=4)
 
     ! read additional options
     call set_quick_params()
     alpha = xrpd_alpha_def
+    sigma = xrpd_sigma_def
+    fpol = xrpd_fpol_def
     writefile = ""
     imode = imode_global
     do while (.true.)
@@ -2462,6 +2621,18 @@ contains
           ok = isreal(alpha,line,lp)
           if (.not.ok) then
              call ferror("struct_comparevc_vcgpwdf","invalid alpha in gaucomp",faterr,syntax=.true.)
+             return
+          end if
+       elseif (equal(word,'sigma')) then
+          ok = isreal(sigma,line,lp)
+          if (.not.ok) then
+             call ferror("struct_comparevc_vcgpwdf","invalid sigma in gaucomp",faterr,syntax=.true.)
+             return
+          end if
+       elseif (equal(word,'fpol')) then
+          ok = isreal(fpol,line,lp)
+          if (.not.ok) then
+             call ferror("struct_comparevc_vcgpwdf","invalid fpol in gaucomp",faterr,syntax=.true.)
              return
           end if
        elseif (equal(word,'maxfeval')) then
@@ -2501,17 +2672,41 @@ contains
        end if
     end do
 
+    if (lambda <= 0d0 .or. alpha < 0d0 .or. sigma < 0d0 .or. alpha + sigma <= 0d0 .or.&
+       fpol < 0d0 .or. fpol > 1d0) then
+       call ferror("struct_comparevc_vcgpwdf","invalid LAMBDA, ALPHA, SIGMA, or FPOL",faterr,syntax=.true.)
+       return
+    end if
+
+    ! 2*theta range: the peaks in the file (up to the last reflection
+    ! that is observable at the reference wavelength) or the angles at
+    ! this wavelength equivalent to the default range
+    if (readc2) then
+       call xrpd_default_th2_range(lambda,th2ini,th2end)
+       if (th2ini < 0d0) then
+          call ferror("struct_comparevc_vcgpwdf","wavelength too long for the default 2*theta range",&
+             faterr,syntax=.true.)
+          return
+       end if
+    else
+       th2ini = p2%th2(1) - 1d-2
+       th2end = min(p2%th2(p2%npeak) + 1d-2,xrpd_th2_max(lambda))
+    end if
+    write (uout,'("  Initial and final 2*theta: ",A," ",A)') &
+       string(th2ini,'f',decimal=4), string(th2end,'f',decimal=4)
+    call xrpd_print_kernel_info("  ",alpha,sigma,lambda,0.5d0*(th2ini+th2end),p2)
+
     ! pre-calculation
     if (readc2) then
-       call p2%from_crystal(c2,th2ini,th2end,lambda,xrpd_fpol_def,.false.,.false.,errmsg)
+       call p2%from_crystal(c2,th2ini,th2end,lambda,fpol,.false.,.false.,errmsg)
        if (len_trim(errmsg) > 0) &
           call ferror("struct_comparevc_vcgpwdf",errmsg,faterr)
     end if
 
     ! run the comparison
     call gaussian_compare(c1,p2,imode,diff,errmsg,seedout=seed,verbose0=.true.,&
-       alpha0=alpha,lambda0=lambda,maxfeval0=maxfeval,besteps0=besteps,&
-       max_elong_def0=max_elong,max_ang_def0=max_ang)
+       alpha0=alpha,lambda0=lambda,fpol0=fpol,maxfeval0=maxfeval,besteps0=besteps,&
+       max_elong_def0=max_elong,max_ang_def0=max_ang,sigma0=sigma)
 
     if (len_trim(errmsg) > 0) &
        call ferror("struct_comparevc_vcgpwdf",errmsg,faterr)
@@ -2535,8 +2730,11 @@ contains
        ! write diffraction patterns to output
        word = trim(fileroot) // "-final.xy"
        lu = fopen_write(word)
-       call c1%powder(0,th2ini,th2end,lambda,xrpd_fpol_def,final_npts,&
-          xrpd_sigma_def,.false.,t=t,ih=ih)
+       ! (the peak width is sigma at the reference wavelength)
+       call xrpd_th2_change_lambda(0.5d0*(th2ini+th2end),lambda,xrpd_lambda_def,xaux,dxdth2)
+       if (xaux < 0d0) dxdth2 = 1d0
+       call c1%powder(0,th2ini,th2end,lambda,fpol,final_npts,&
+          sigma/dxdth2,.false.,t=t,ih=ih)
        write (lu,'("# ",A,A)') string("2*theta",13,ioj_center), string("Intensity",13,ioj_center)
        do i = 1, final_npts
           write (lu,'(A," ",A)') string(t(i),"f",15,7,ioj_center), &
@@ -2569,6 +2767,57 @@ contains
 #endif
 
   end subroutine struct_comparevc_vcgpwdf
+
+  !> Write to the output, in lines starting with prefix, the width of
+  !> the kernel used in the comparison of powder patterns by GPWDF,
+  !> with parameters alpha and
+  !> sigma (degrees at the reference wavelength, xrpd_lambda_def). If
+  !> the wavelength (lambda, angstrom) is not the reference, give
+  !> also the equivalent width at angle th2 (degrees). If the peak
+  !> list p is given and has peak shapes, compare with the median
+  !> width of its peaks (angles in p measured with lambda).
+  subroutine xrpd_print_kernel_info(prefix,alpha,sigma,lambda,th2,p)
+    use crystalmod, only: xrpd_peaklist, xrpd_kernel_fwhm, xrpd_th2_change_lambda,&
+       xrpd_lambda_def
+    use tools, only: qcksort
+    use tools_io, only: uout, string
+    character*(*), intent(in) :: prefix
+    real*8, intent(in) :: alpha, sigma, lambda, th2
+    type(xrpd_peaklist), intent(in), optional :: p
+
+    real*8 :: fwhm, fwhml, fmed, xaux, dxdth2
+    real*8, allocatable :: faux(:)
+
+    real*8, parameter :: ratio_warn = 10d0
+
+    ! the kernel width, at the reference wavelength and at lambda
+    fwhm = xrpd_kernel_fwhm(alpha,sigma)
+    call xrpd_th2_change_lambda(th2,lambda,xrpd_lambda_def,xaux,dxdth2)
+    if (xaux < 0d0) dxdth2 = 1d0
+    fwhml = fwhm / dxdth2
+    write (uout,'(A,"Peak comparison width (FWHM, degrees): ",A," at the reference wavelength (",A," ang)")') &
+       prefix, string(fwhm,'f',decimal=4), string(xrpd_lambda_def,'f',decimal=4)
+    if (abs(dxdth2 - 1d0) > 1d-10) then
+       write (uout,'(A,"  equivalent to ",A," at lambda = ",A," ang and 2*theta = ",A)') &
+          prefix, string(fwhml,'f',decimal=4), string(lambda,'f',decimal=4), string(th2,'f',decimal=4)
+    end if
+
+    ! compare with the peaks in the pattern
+    if (.not.present(p)) return
+    if (.not.p%havepeakshape .or. p%npeak == 0) return
+    faux = p%fwhm(1:p%npeak)
+    call qcksort(faux)
+    fmed = faux((p%npeak+1)/2)
+    write (uout,'(A,"Median width of the peaks in the pattern (FWHM, degrees): ",A)') &
+       prefix, string(fmed,'f',decimal=4)
+    if (fmed <= 0d0) return
+    if (fwhml > ratio_warn * fmed) then
+       write (uout,'(A,"NOTE: the comparison width is ",A," times the median peak width. If the pattern")') &
+          prefix, string(fwhml/fmed,'f',decimal=1)
+       write (uout,'(A,"was not measured with this wavelength, use LAMBDA.")') prefix
+    end if
+
+  end subroutine xrpd_print_kernel_info
 
   !> Calculate the atomic environment of a point or all the
   !> non-equivalent atoms in the unit cell.
