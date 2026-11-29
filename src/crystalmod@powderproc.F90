@@ -308,8 +308,9 @@ contains
   !> the pairs of species given in the ipairs0 array. npairs0 is the
   !> number of selected pairs.
   !>
-  !> If ihat is present, return the RDF for non-equivalent atom i in
-  !> ihat(:,i).
+  !> If ihat is present, return the contribution of non-equivalent
+  !> atom i to the RDF in ihat(:,i) (one half of each of the pairs it
+  !> is in, times its multiplicity; they add up to ih).
   !>
   !> If intpeak is present, use intpeak(i) for the intensity of a peak
   !> associated with non-equivalent atom i, instead of its atomic
@@ -332,14 +333,14 @@ contains
 
     integer :: i, j, k, nat, iz, jz, kz, npairs, iaux
     integer :: idx, mmult, mza
-    real*8 :: int, sigma2, fac, tshift, imax
+    real*8 :: int, sigma2, tshift, imax
     logical :: found
     integer, allocatable :: eid(:), ipairs(:,:)
     real*8, allocatable :: dist(:), ihaux(:)
 
     real*8, parameter :: ieps = 1d-10
 
-    ! set up the chosen pairs (ipairs(1) < ipairs(2))
+    ! set up the chosen pairs (ipairs(1,k) <= ipairs(2,k))
     npairs = 0
     if (present(npairs0) .and. present(ipairs0)) then
        npairs = npairs0
@@ -389,19 +390,17 @@ contains
     ihaux = 0d0
 
     ! calculate the radial distribution function for the crystal
-    ! RDF(r) = sum_i=1...c%nneq sum_j=1...c%env%n sqrt(Zi*Zj) / c%nneq / rij * delta(r-rij)
-    !$omp parallel do private(iz,nat,j,k,kz,jz,idx,found,fac,int,ihaux) &
+    ! RDF(r) = 1/2 * sum_i=1...c%nneq mult_i * sum_j=1...nat sqrt(Zi*Zj) * delta(r-rij)
+    ! (divided by c%ncel * r^2 if the system is a crystal).
+    ! Every pair of atoms is visited twice, once from each atom, and
+    ! contributes one half each time, so the result does not depend on
+    ! the symmetry of the crystal.
+    !$omp parallel do private(iz,nat,j,k,kz,jz,idx,found,int,ihaux) &
     !$omp firstprivate(eid,dist) reduction(+:ih) schedule(dynamic)
     do i = 1, c%nneq
+       ! skip if the species of this atom is not in any of the chosen pairs
        if (npairs > 0) then
-          found = .false.
-          do k = 1, npairs
-             if (ipairs(1,k) == c%at(i)%is) then
-                found = .true.
-                exit
-             end if
-          end do
-          if (.not.found) cycle
+          if (.not.any(ipairs(1:2,1:npairs) == c%at(i)%is)) cycle
        end if
        iz = c%spc(c%at(i)%is)%z
        call c%list_near_atoms(c%at(i)%r,icrd_cart,.true.,nat,eid,dist,up2d=rend+tshift,nozero=.true.)
@@ -415,11 +414,11 @@ contains
           jz = c%spc(kz)%z
           idx = c%atcel(eid(j))%idx
 
-          ! only the chosen atomic pairs generate a peak
+          ! only the chosen pairs of species generate a peak
           if (npairs > 0) then
              found = .false.
              do k = 1, npairs
-                if (ipairs(2,k) == kz) then
+                if (ipairs(1,k) == min(c%at(i)%is,kz) .and. ipairs(2,k) == max(c%at(i)%is,kz)) then
                    found = .true.
                    exit
                 end if
@@ -427,17 +426,11 @@ contains
              if (.not.found) cycle
           end if
 
-          ! factor of 1/2 if this pair will be repeated twice
-          if (i == idx) then
-             fac = 0.5d0
-          else
-             fac = 1d0
-          end if
-
+          ! factor of 1/2: this pair is visited twice
           if (present(intpeak)) then
-             int = fac * sqrt(intpeak(i) * intpeak(idx)) * c%at(i)%mult
+             int = 0.5d0 * sqrt(intpeak(i) * intpeak(idx)) * c%at(i)%mult
           else
-             int = fac * sqrt(real(iz * jz,8)) * c%at(i)%mult
+             int = 0.5d0 * sqrt(real(iz * jz,8)) * c%at(i)%mult
           end if
           ihaux = int * exp(-(t - dist(j))**2 / 2d0 / sigma2)
           ih = ih + ihaux

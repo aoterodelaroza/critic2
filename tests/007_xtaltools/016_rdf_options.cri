@@ -1,8 +1,13 @@
 ## check: 016_rdf_options.cro -a1e-10
 ## check: 016_rdf_options_gen.gnu -a1e-10
 ## check: 016_rdf_options_gen.dat -a1e-10
+## check: 016_rdf_options_hom.dat -a1e-10
+## delete: 016_rdf_options_hom.gnu
 ## labels: regression quick nodata
 
 crystal library urea
 rdf rini 1.0 rend 23.0 sigma 0.1 npts 100 root 016_rdf_options_gen pair c n pair c o hard
 
+# pairs of atoms of the same species; only the chosen pairs (N-N and
+# H-H, not H-N) contribute, each pair once
+rdf rend 15.0 npts 200 root 016_rdf_options_hom pair n n pair h h

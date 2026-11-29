@@ -2031,7 +2031,8 @@ contains
                       ": " // slabel(i),faterr)
                 iha(:,i) = ih / sqrt(nor)
              else
-                if (c(i)%ncel == 1) then
+                if (c(i)%ismolecule .and. c(i)%ncel == 1) then
+                   ! a single atom has no RDF: compare the atomic numbers
                    singleatom(i) = c(i)%spc(c(i)%atcel(1)%is)%z
                 else
                    call c(i)%rdf(0d0,xend,sigma,.false.,npts,t,ih)

@@ -1206,21 +1206,26 @@ contains
     character*(*), intent(in) :: str
     integer :: res
 
-    integer :: i, j, iz
+    integer :: i, iz
     character*(len_trim(str)) :: stri
 
     stri = trim(str)
 
-    ! steps 1 and 2
-    do j = 1, 2
-       do i = 1, c%nspc
-          if (equal(c%spc(i)%name,stri)) then
-             res = i
-             return
-          end if
-       end do
-       if (j == 2) exit
-       stri = lower(stri)
+    ! step 1
+    do i = 1, c%nspc
+       if (equal(c%spc(i)%name,stri)) then
+          res = i
+          return
+       end if
+    end do
+
+    ! step 2
+    stri = lower(stri)
+    do i = 1, c%nspc
+       if (equal(lower(c%spc(i)%name),stri)) then
+          res = i
+          return
+       end if
     end do
 
     ! step 3

@@ -496,8 +496,10 @@ contains
   !> Number of formula units Z in the cell. For a crystal with partial
   !> occupancies, the greatest common divisor of the occupancy-weighted
   !> atom counts per element when they are all near-integer, and 1
-  !> otherwise. For a molecular crystal whose molecules are all the
-  !> same, the number of molecules. For a molecule, 1. Otherwise the
+  !> otherwise. For a molecular crystal, the greatest common divisor
+  !> of the number of molecules of each kind (molecules with the same
+  !> composition are the same kind), which is the number of molecules
+  !> if they are all the same. For a molecule, 1. Otherwise the
   !> greatest common divisor of the atom counts per element, that is,
   !> the multiplicity of the empirical formula.
   module function formula_units(c) result(nz)
@@ -506,11 +508,11 @@ contains
     class(crystal), intent(in) :: c
     integer :: nz
 
-    integer :: i, j, iz, natmol
+    integer :: i, j, k, iz, natmol, nkind
     integer :: nat(maxzat), nat1(maxzat)
+    integer, allocatable :: natkind(:,:), nmolkind(:)
     real*8 :: atcf(maxzat)
     real*8, allocatable :: rnis(:)
-    logical :: same
 
     nz = 1
     if (c%ismolecule) return
@@ -526,28 +528,32 @@ contains
        if (.not.all(abs(atcf - anint(atcf)) < 1d-4)) return
        nat = nint(atcf)
     else
-       ! a molecular crystal made of one kind of molecule: Z is the
-       ! number of molecules
-       same = c%ismol3d .and. c%nmol > 0
-       if (same) then
+       ! a molecular crystal: classify the molecules by composition; Z
+       ! is the greatest common divisor of the number of molecules of
+       ! each kind (the number of molecules, if they are all the same)
+       if (c%ismol3d .and. c%nmol > 0) then
+          allocate(natkind(maxzat,c%nmol),nmolkind(c%nmol))
+          nkind = 0
+          natmol = 0
           do i = 1, c%nmol
              nat1 = 0
              do j = 1, c%mol(i)%nat
                 iz = c%mol(i)%spc(c%mol(i)%at(j)%is)%z
                 if (iz > 0 .and. iz <= maxzat) nat1(iz) = nat1(iz) + 1
              end do
-             if (i == 1) then
-                nat = nat1
-             elseif (any(nat1 /= nat)) then
-                same = .false.
-                exit
+             natmol = natmol + sum(nat1)
+             do k = 1, nkind
+                if (all(nat1 == natkind(:,k))) exit
+             end do
+             if (k > nkind) then
+                nkind = k
+                natkind(:,k) = nat1
+                nmolkind(k) = 0
              end if
+             nmolkind(k) = nmolkind(k) + 1
           end do
-       end if
-       if (same) then
-          natmol = sum(nat)
-          if (natmol > 0 .and. modulo(c%ncel,natmol) == 0) then
-             nz = c%ncel / natmol
+          if (natmol == c%ncel) then
+             nz = gcd(nmolkind(1:nkind),nkind)
              return
           end if
        end if
@@ -2385,11 +2391,7 @@ contains
     write (lu,'("TITL critic2 | ",A)') c%origin_label()
     write (lu,'("CELL 0.71073 ",6(A," "))') (string(c%aa(i)*bohrtoa,'f',12,8),i=1,3), &
        (string(c%bb(j),'f',10,6),j=1,3)
-    if (usesym) then
-       write (lu,'("ZERR ",A," 0.0001 0.0001 0.0001 0.0001 0.0001 0.0001")') string(c%ncel/c%nneq)
-    else
-       write (lu,'("ZERR 1 0.0001 0.0001 0.0001 0.0001 0.0001 0.0001")')
-    end if
+    write (lu,'("ZERR ",A," 0.0001 0.0001 0.0001 0.0001 0.0001 0.0001")') string(c%formula_units())
     if (usesym) then
        ! identify lattice type
        ilatt = 0
