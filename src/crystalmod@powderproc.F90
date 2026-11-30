@@ -21,6 +21,8 @@ submodule (crystalmod) powderproc
 
   !xx! private procedures
   ! function loglike_bayes(t)
+  ! subroutine nlopt_errmsg(ires,errmsg)
+  ! function profile_noise(n,y) result(sigma)
 
 contains
 
@@ -1003,8 +1005,25 @@ contains
   !>   are not used if pkinput is given).
   !> - xorig/yorig: return the pattern profile read from the file.
   !> - ycalc: return the fitted pattern.
+  !> - lambda0: wavelength of the pattern (angstrom). If present,
+  !>   positive, and different from the reference (xrpd_lambda_def),
+  !>   the pattern is fitted using the angles of the reflections at the
+  !>   reference wavelength, so the widths used by the fit (fwhmmax0
+  !>   and the internal defaults) mean the same for any wavelength. The
+  !>   areas of the peaks are not affected, and the peak list, xorig,
+  !>   yorig, ycalc, and rms are given in the angles of the pattern.
+  !>   The points beyond the highest angle observable with the
+  !>   reference wavelength are not used.
+  !> - fwhmmax0: maximum FWHM of a peak (degrees at the reference
+  !>   wavelength if lambda0 is used). If absent or not positive, use
+  !>   the default (0.6).
+  !> - dropbroad0: if present and true, the components whose FWHM is at
+  !>   the maximum are not included in the peak list (they are part of
+  !>   ycalc).
+  !> - nbroad, fbroad: number of components whose FWHM is at the
+  !>   maximum and fraction of the total area they carry.
   module subroutine xrpd_peaks_from_profile_file(p,xyfile,rms,errmsg,verbose0,&
-     ymax_detect0,nadj0,pkinput,xorig,yorig,ycalc)
+     ymax_detect0,nadj0,pkinput,xorig,yorig,ycalc,lambda0,fwhmmax0,dropbroad0,nbroad,fbroad)
 #ifdef HAVE_NLOPT
     use param, only: pi
     use tools, only: qcksort
@@ -1023,21 +1042,31 @@ contains
     real*8, intent(inout), allocatable, optional :: xorig(:)
     real*8, intent(inout), allocatable, optional :: yorig(:)
     real*8, intent(inout), allocatable, optional :: ycalc(:)
+    real*8, intent(in), optional :: lambda0
+    real*8, intent(in), optional :: fwhmmax0
+    logical, intent(in), optional :: dropbroad0
+    integer, intent(out), optional :: nbroad
+    real*8, intent(out), optional :: fbroad
 
     ! bail out if NLOPT is not available
 #ifndef HAVE_NLOPT
     errmsg = "xrpd_peaks_from_profile_file can only be used if nlopt is available"
     rms = huge(1d0)
+    if (present(nbroad)) nbroad = 0
+    if (present(fbroad)) fbroad = 0d0
     return
 #else
 
     integer :: ii, i, ip, n, nprm, nprml
     integer, allocatable :: pid(:), io(:)
     real*8, allocatable :: x(:), y(:), pth2(:), phei(:), prm(:), lb(:), ub(:), yfit(:), ysum(:)
-    real*8, allocatable :: yread(:)
+    real*8, allocatable :: yread(:), xnat(:), jac(:)
     real*8 :: fac, minx, maxx, maxy, ssq, maxa, xdif, xshift, ymean
-    logical :: ok
-    integer :: npeaks, npeaks_
+    real*8 :: lambda, fwhm_max, fwhm_max_prefit, th2max, atot, abroad
+    logical :: ok, convert, dropbroad
+    logical, allocatable :: mask(:)
+    integer :: npeaks, npeaks_, nb
+    type(xrpd_peaklist) :: pkin
     integer*8 :: opt
     integer :: ires
     logical :: verbose
@@ -1048,8 +1077,10 @@ contains
     integer, parameter :: fallback_algorithm = NLOPT_LD_MMA
     real*8, parameter :: ftol_eps = 1d-8
     real*8, parameter :: xtol_eps_abs(4) = (/1d-4,1d-8,1d-8,1d-4/) ! 2th, fwhm, eta, Int
-    real*8, parameter :: fwhm_max = 0.6 ! maximum peak FWHM
-    real*8, parameter :: fwhm_max_prefit = 0.1 ! maximum peak FWHM in prefit
+    real*8, parameter :: fwhm_max_def = 0.6 ! maximum peak FWHM (default)
+    real*8, parameter :: fwhm_max_prefit_def = 0.1 ! maximum peak FWHM in prefit
+    real*8, parameter :: fwhm_broad = 0.99d0 ! a component is broad if its FWHM is above this fraction of the maximum
+    real*8, parameter :: fwhm_min = 1d-5 ! minimum peak FWHM
     real*8, parameter :: area_peak_filter = 1d-4
     real*8, parameter :: gamma_default = 0.1d0
     real*8, parameter :: eta_default = 0.0d0
@@ -1063,20 +1094,41 @@ contains
     if (present(ymax_detect0)) ymax_detect = ymax_detect0
     nadj = 2
     if (present(nadj0)) nadj = nadj0
+    fwhm_max = fwhm_max_def
+    if (present(fwhmmax0)) then
+       if (fwhmmax0 > 0d0) fwhm_max = fwhmmax0
+    end if
+    fwhm_max_prefit = min(fwhm_max_prefit_def,fwhm_max)
+    dropbroad = .false.
+    if (present(dropbroad0)) dropbroad = dropbroad0
+    lambda = xrpd_lambda_def
+    if (present(lambda0)) then
+       if (lambda0 > 0d0) lambda = lambda0
+    end if
+    convert = (abs(lambda - xrpd_lambda_def) >= xrpd_lambda_eps)
+    if (present(nbroad)) nbroad = 0
+    if (present(fbroad)) fbroad = 0d0
+    if (fwhm_max <= fwhm_min) then
+       errmsg = "the maximum FWHM is too small"
+       return
+    end if
 
     ! read the pattern
     if (verbose) &
        write (uout,'("+ Reading the pattern from xy file: ",A)') trim(xyfile)
     call file_read_xy(xyfile,n,x,y,errmsg)
     if (len_trim(errmsg) > 0) return
+    if (n < 5) then
+       errmsg = "not enough points in the pattern: " // trim(xyfile)
+       return
+    end if
+    if (any(x(2:n) < x(1:n-1))) then
+       errmsg = "the 2*theta in the pattern must be in increasing order: " // trim(xyfile)
+       return
+    end if
 
     ! make sure there are no negative points in the profile
     y = y - min(minval(y),0d0)
-
-    yread = y
-    minx = minval(x)
-    maxx = maxval(x)
-    maxy = maxval(y)
 
     ! if default ymax_detect, use the median of the data
     if (ymax_detect == -huge(1d0)) then
@@ -1097,7 +1149,52 @@ contains
        deallocate(io,ysum)
     end if
 
+    ! Fit the pattern using the angles of the reflections at the
+    ! reference wavelength: convert the angles of the pattern (xnat)
+    ! to x and scale the intensities by the jacobian (jac), to
+    ! preserve the areas. Without conversion, x = xnat and jac = 1.
+    if (convert) then
+       th2max = xrpd_th2_max(lambda)
+       mask = (x < th2max)
+       if (.not.all(mask)) then
+          if (verbose) &
+             write (uout,'("+ Points beyond the highest 2*theta observable at the reference wavelength (",A,"), not used: ",A)') &
+                string(th2max,'f',decimal=4), string(count(.not.mask))
+          x = pack(x,mask)
+          y = pack(y,mask)
+          n = size(x,1)
+       end if
+       if (n < 5) then
+          errmsg = "not enough points in the pattern at angles observable with the reference wavelength"
+          return
+       end if
+    end if
+    allocate(jac(n))
+    xnat = x
+    call xrpd_th2_change_lambda(xnat,lambda,xrpd_lambda_def,x,jac)
+    y = y / jac
+    if (convert .and. verbose) then
+       write (uout,'("+ Fitting the pattern in the 2*theta at the reference wavelength (ang): ",A)') &
+          string(xrpd_lambda_def,'f',decimal=6)
+       write (uout,'("  2*theta range at the reference wavelength: ",A," ",A)') &
+          string(x(1),'f',decimal=4), string(x(n),'f',decimal=4)
+       write (uout,'("  The angles in the messages of the fit are at the reference wavelength, and those in")')
+       write (uout,'("  the final list of peaks are at the wavelength of the pattern.")')
+    end if
+    yread = y
+    minx = minval(x)
+    maxx = maxval(x)
+    maxy = maxval(y)
+
     if (.not.present(pkinput)) then
+       ! In the fit of detected peaks, the minimum FWHM is the step
+       ! of the pattern: if the maximum is not above it, the broad
+       ! components cannot be told from the rest.
+       if (dropbroad .and. (maxx - minx) / real(n-1,8) >= fwhm_broad * fwhm_max) then
+          errmsg = "broad components cannot be dropped: the maximum FWHM is not larger than the step of the pattern"
+          return
+       end if
+
        ! auto-detect the peaks
        if (verbose) &
           write (uout,'("+ Auto-detecting the peaks")')
@@ -1109,10 +1206,10 @@ contains
        end if
        do i = 3, n-2
           if (nadj == 2) then
-             ok = (y(i) > ymax_detect .and. y(i) > y(i-1) .and. y(i) > y(i-2) .and. y(i) > y(i+1) .and.&
+             ok = (y(i) * jac(i) > ymax_detect .and. y(i) > y(i-1) .and. y(i) > y(i-2) .and. y(i) > y(i+1) .and.&
                 y(i) > y(i+2))
           else
-             ok = (y(i) > ymax_detect .and. y(i) > y(i-1) .and. y(i) > y(i+1))
+             ok = (y(i) * jac(i) > ymax_detect .and. y(i) > y(i-1) .and. y(i) > y(i+1))
           end if
           if (ok) then
              npeaks = npeaks + 1
@@ -1131,6 +1228,10 @@ contains
        call realloc(phei,npeaks)
        if (verbose) &
           write (uout,'("  Peaks detected: ",A)') string(npeaks)
+       if (npeaks == 0) then
+          errmsg = "no peaks detected in the pattern (the intensity cutoff for peak detection may be too high)"
+          return
+       end if
 
        ! sort the peaks from highest to lowest
        allocate(io(npeaks))
@@ -1165,14 +1266,13 @@ contains
 
           ! peak FWHM (gamma)
           nprm = nprm + 1
-          prm(nprm) = gamma_default
-          lb(nprm) = 1d-5
-          ub(nprm) = fwhm_max
+          lb(nprm) = fwhm_min
           if (i <= npeaks/prefit_percentile) then
              ub(nprm) = fwhm_max_prefit
           else
              ub(nprm) = fwhm_max
           end if
+          prm(nprm) = min(gamma_default,ub(nprm))
 
           ! Gaussian/Lorentz coefficient (eta)
           nprm = nprm + 1
@@ -1223,17 +1323,7 @@ contains
 
           ! output message
           if (ires < 0) then
-             if (ires == -1) then
-                errmsg = "FAILURE"
-             elseif (ires == -2) then
-                errmsg = "FAILURE: invalid arguments"
-             elseif (ires == -3) then
-                errmsg = "FAILURE: out of memory"
-             elseif (ires == -4) then
-                errmsg = "FAILURE: roundoff errors limited progress"
-             elseif (ires == -5) then
-                errmsg = "FAILURE: termination forced by user"
-             end if
+             call nlopt_errmsg(ires,errmsg)
              if (verbose) &
                 write (uout,'(A)') errmsg
              return
@@ -1261,7 +1351,7 @@ contains
           ! call fclose(lu)
        end do
        y = yread
-       rms = sqrt(sum((ysum - yread)**2) / real(n,8))
+       rms = sqrt(sum(((ysum - yread) * jac)**2) / real(n,8))
        if (ires < 0) then
           errmsg = "FAILURE in the prefitting stage"
           return
@@ -1297,12 +1387,20 @@ contains
           prm(4*(i-1)+2) = min(max(prm(4*(i-1)+2),lb(4*(i-1)+2)),ub(4*(i-1)+2))
        end do
     else
+       ! the input peaks, at the angles of the fit
+       pkin = pkinput
+       if (convert) call pkin%change_lambda(lambda,xrpd_lambda_def)
+       if (pkin%npeak == 0) then
+          errmsg = "no peaks in the input peak list"
+          return
+       end if
+
        ! sort the peaks from highest to lowest
-       npeaks = pkinput%npeak
+       npeaks = pkin%npeak
        allocate(io(npeaks),phei(npeaks))
        do i = 1, npeaks
           io(i) = i
-          phei(i) = -pkinput%ip(i)
+          phei(i) = -pkin%ip(i)
        end do
        call qcksort(phei,io,1,npeaks)
        deallocate(phei)
@@ -1317,24 +1415,25 @@ contains
           i = io(ii)
           ! peak position (2*theta)
           nprm = nprm + 1
-          prm(nprm) = pkinput%th2(i)
+          prm(nprm) = pkin%th2(i)
           lb(nprm) = prm(nprm) - 2*xshift
           ub(nprm) = prm(nprm) + 2*xshift
 
           ! peak FWHM (gamma)
           nprm = nprm + 1
-          if (pkinput%havepeakshape) then
-             prm(nprm) = pkinput%fwhm(i)
+          if (pkin%havepeakshape) then
+             prm(nprm) = pkin%fwhm(i)
           else
              prm(nprm) = gamma_default
           end if
-          lb(nprm) = 1d-5
+          lb(nprm) = fwhm_min
           ub(nprm) = fwhm_max
+          prm(nprm) = min(max(prm(nprm),lb(nprm)),ub(nprm))
 
           ! Gaussian/Lorentz coefficient (eta)
           nprm = nprm + 1
-          if (pkinput%havepeakshape) then
-             prm(nprm) = pkinput%cgau(i)
+          if (pkin%havepeakshape) then
+             prm(nprm) = pkin%cgau(i)
           else
              prm(nprm) = 0d0
           end if
@@ -1343,7 +1442,7 @@ contains
 
           ! peak area
           nprm = nprm + 1
-          prm(nprm) = pkinput%ip(i)
+          prm(nprm) = pkin%ip(i)
           lb(nprm) = 0d0
           ub(nprm) = (maxx-minx) * maxy
        end do
@@ -1373,7 +1472,7 @@ contains
 
     ! output message
     if (ires < 0) then
-       call errmsg_from_ires()
+       call nlopt_errmsg(ires,errmsg)
        if (verbose) &
           write (uout,'(A)') errmsg
        return
@@ -1398,65 +1497,75 @@ contains
     if (verbose) &
        write (uout,'("+ Number of peaks after final pruning: ",A)') string(npeaks)
 
-    ! peaks to standard output
-    if (verbose) then
-       write (uout,'("+ Final list of peaks:")')
-       maxa = maxval(prm(4:nprm:4))
-       do ip = 1, npeaks
-          write (uout,'("Peak ",A,": center=",A," fwhm=",A," gaussian_ratio=",A," area=",A," norm_area=",A)') &
-             string(ip), string(prm(4*(ip-1)+1),'f',decimal=4), string(prm(4*(ip-1)+2),'f',decimal=4),&
-             string(prm(4*(ip-1)+3),'f',decimal=4), string(prm(4*(ip-1)+4),'f',decimal=4),&
-             string(prm(4*(ip-1)+4)/maxa*100d0,'f',decimal=4)
-       end do
-    end if
-
-    ! calculate final profile and rms
-    call ffit(ssq,nprm,prm,prm,0,0.)
-    rms = sqrt(sum((yfit - yread)**2) / real(n,8))
-    if (verbose) then
-       write (uout,'("+ Finished fitting pattern.")')
-       write (uout,'("+ RMS of the fit (final) = ",A/)') string(rms,'f',decimal=4)
-    end if
-
-    ! output the XRPD peak list
+    ! the peak list, in the angles of the fit; the components whose
+    ! FWHM is at the maximum (broad) are counted and, if requested,
+    ! left out
     call p%end()
-    p%npeak = npeaks
-    p%haveth2limits = .true.
-    p%th2ini = max(x(1),0d0)
-    p%th2end = min(x(n),180d0)
     p%havepeakshape = .true.
     allocate(p%th2(npeaks))
     allocate(p%ip(npeaks))
     allocate(p%fwhm(npeaks))
     allocate(p%cgau(npeaks))
+    nb = 0
+    atot = 0d0
+    abroad = 0d0
+    p%npeak = 0
     do ip = 1, npeaks
-       p%th2(ip) = prm(4*(ip-1)+1)
-       p%fwhm(ip) = prm(4*(ip-1)+2)
-       p%cgau(ip) = prm(4*(ip-1)+3)
-       p%ip(ip) = prm(4*(ip-1)+4)
+       atot = atot + prm(4*(ip-1)+4)
+       if (prm(4*(ip-1)+2) >= fwhm_broad * fwhm_max) then
+          nb = nb + 1
+          abroad = abroad + prm(4*(ip-1)+4)
+          if (dropbroad) cycle
+       end if
+       p%npeak = p%npeak + 1
+       p%th2(p%npeak) = prm(4*(ip-1)+1)
+       p%fwhm(p%npeak) = prm(4*(ip-1)+2)
+       p%cgau(p%npeak) = prm(4*(ip-1)+3)
+       p%ip(p%npeak) = prm(4*(ip-1)+4)
     end do
+    if (present(nbroad)) nbroad = nb
+    if (present(fbroad)) fbroad = abroad / max(atot,tiny(1d0))
+    if (p%npeak == 0) then
+       errmsg = "no peaks left: all the components of the fit have the maximum FWHM"
+       return
+    end if
+    call realloc(p%th2,p%npeak)
+    call realloc(p%ip,p%npeak)
+    call realloc(p%fwhm,p%npeak)
+    call realloc(p%cgau,p%npeak)
+
+    ! back to the angles of the pattern
+    if (convert) call p%change_lambda(xrpd_lambda_def,lambda)
+    p%th2ini = max(xnat(1),0d0)
+    p%th2end = min(xnat(n),180d0)
+    p%haveth2limits = .true.
+
+    ! peaks to standard output
+    if (verbose) then
+       write (uout,'("+ Final list of peaks:")')
+       maxa = maxval(p%ip(1:p%npeak))
+       do ip = 1, p%npeak
+          write (uout,'("Peak ",A,": center=",A," fwhm=",A," gaussian_ratio=",A," area=",A," norm_area=",A)') &
+             string(ip), string(p%th2(ip),'f',decimal=4), string(p%fwhm(ip),'f',decimal=4),&
+             string(p%cgau(ip),'f',decimal=4), string(p%ip(ip),'f',decimal=4),&
+             string(p%ip(ip)/maxa*100d0,'f',decimal=4)
+       end do
+    end if
+
+    ! calculate final profile and rms, in the intensities of the pattern
+    call ffit(ssq,nprm,prm,prm,0,0.)
+    rms = sqrt(sum(((yfit - yread) * jac)**2) / real(n,8))
+    if (verbose) then
+       write (uout,'("+ Finished fitting pattern.")')
+       write (uout,'("+ RMS of the fit (final) = ",A/)') string(rms,'f',decimal=4)
+    end if
 
     ! output the pattern
-    if (present(xorig)) xorig = x
-    if (present(yorig)) yorig = yread
-    if (present(ycalc)) ycalc = yfit
+    if (present(xorig)) xorig = xnat
+    if (present(yorig)) yorig = yread * jac
+    if (present(ycalc)) ycalc = yfit * jac
 
   contains
-    !> Helper routine: get the errormsg from the NLOPT error code.
-    subroutine errmsg_from_ires()
-       if (ires == -1) then
-          errmsg = "FAILURE"
-       elseif (ires == -2) then
-          errmsg = "FAILURE: invalid arguments"
-       elseif (ires == -3) then
-          errmsg = "FAILURE: out of memory"
-       elseif (ires == -4) then
-          errmsg = "FAILURE: roundoff errors limited progress"
-       elseif (ires == -5) then
-          errmsg = "FAILURE: termination forced by user"
-       end if
-    end subroutine errmsg_from_ires
-
     !> Routine for NLOPT optimization. Returns sum of the squares of
     !> the difference in val for a model with nprm parameters in the
     !> vector prm. If need_gradient is non-zero, return the gradient
@@ -1519,16 +1628,17 @@ contains
   !> angstrom. The intensities are not modified. The angle gradients,
   !> the peak widths, and the 2*theta limits are transformed
   !> accordingly, if available. The reflections that are not
-  !> observable with lambda1 are moved to 180 degrees, given zero
-  !> intensity, and removed from the list (npeak is reduced; they are
-  !> the last ones because the peaks are sorted). Their number is
-  !> returned in ndiscard, if present.
+  !> observable with lambda1 are removed from the list: npeak is
+  !> reduced, the observable ones are kept in the same order, and the
+  !> entries after them are set to 180 degrees and zero intensity.
+  !> The number of reflections removed is returned in ndiscard, if
+  !> present.
   module subroutine xrpd_peaks_change_lambda(p,lambda0,lambda1,ndiscard)
     class(xrpd_peaklist), intent(inout) :: p
     real*8, intent(in) :: lambda0, lambda1
     integer, intent(out), optional :: ndiscard
 
-    integer :: i, nd
+    integer :: i, k
     real*8 :: x, dx
 
     real*8, parameter :: th2max = 180d0
@@ -1537,26 +1647,35 @@ contains
     if (present(ndiscard)) ndiscard = 0
     if (abs(lambda0 - lambda1) < xrpd_lambda_eps) return
 
-    ! transform the peaks
-    nd = 0
+    ! transform the peaks; the observable ones (k) are moved to the
+    ! beginning of the list (they already are if the list is sorted)
+    k = 0
     do i = 1, p%npeak
        call xrpd_th2_change_lambda(p%th2(i),lambda0,lambda1,x,dx)
-       if (x < 0d0) then
-          nd = nd + 1
-          p%th2(i) = th2max
-          p%ip(i) = 0d0
-          if (p%havegradients) then
-             p%th2g(:,i) = 0d0
-             p%ipg(:,i) = 0d0
-          end if
-       else
-          p%th2(i) = x
-          if (p%havegradients) p%th2g(:,i) = dx * p%th2g(:,i)
-          if (p%havepeakshape) p%fwhm(i) = dx * p%fwhm(i)
+       if (x < 0d0) cycle
+       k = k + 1
+       p%th2(k) = x
+       p%ip(k) = p%ip(i)
+       if (p%havehvec) p%hvec(:,k) = p%hvec(:,i)
+       if (p%havegradients) then
+          p%th2g(:,k) = dx * p%th2g(:,i)
+          p%ipg(:,k) = p%ipg(:,i)
+       end if
+       if (p%havepeakshape) then
+          p%fwhm(k) = dx * p%fwhm(i)
+          p%cgau(k) = p%cgau(i)
        end if
     end do
-    p%npeak = p%npeak - nd
-    if (present(ndiscard)) ndiscard = nd
+    do i = k+1, p%npeak
+       p%th2(i) = th2max
+       p%ip(i) = 0d0
+       if (p%havegradients) then
+          p%th2g(:,i) = 0d0
+          p%ipg(:,i) = 0d0
+       end if
+    end do
+    if (present(ndiscard)) ndiscard = p%npeak - k
+    p%npeak = k
 
     ! transform the limits
     if (p%haveth2limits) then
@@ -2668,13 +2787,24 @@ contains
 
   !> Calculate the background for a diffraction pattern with n points
   !> given by 2*theta (x) and profile intensity (y) and return it in
-  !> yb(n). The x must be in strict increasing order. The background
-  !> is estimated using robust Bayesian analysis, as proposed in David
+  !> yb(n). The x must be in increasing order. The background is
+  !> estimated using robust Bayesian analysis, as proposed in David
   !> and Sivia, J. Appl. Cryst. 34 (2001) 318. nknot = number of knots
-  !> in the spline (default: 20).
-  module function david_sivia_calculate_background(n,x,y,errmsg,nknot) result(yb)
+  !> in the spline (default: 20). If yamor is given (the pattern of a
+  !> reference, for instance the amorphous phase, at the same x), the
+  !> background is the spline plus the reference times a scale
+  !> factor. The scale factor is scale0, if present and non-negative.
+  !> Otherwise, it is fitted first, together with a spline with a few
+  !> knots. Then, the spline with nknot knots is the background of
+  !> the pattern minus the scaled reference. The scale factor used is
+  !> returned in scale. The standard deviation of a point is the
+  !> square root of its intensity if all the intensities are positive
+  !> (counts). If they are not, or if nocounts is present and true,
+  !> all points have the same deviation, the noise estimated from the
+  !> pattern (minus the scaled reference, if any), which is returned
+  !> in sigma (-1 if the square root of the intensities is used).
+  module function david_sivia_calculate_background(n,x,y,errmsg,nknot,yamor,scale0,scale,nocounts,sigma) result(yb)
     use tools_math, only: splinefit, splineval
-    use tools_io, only: fopen_write, fclose
 #ifdef HAVE_NLOPT
     use nlopt_f, only: NLOPT_LN_PRAXIS
 #endif
@@ -2684,78 +2814,249 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     real*8 :: yb(n)
     integer, intent(in), optional :: nknot
+    real*8, intent(in), optional :: yamor(n)
+    real*8, intent(in), optional :: scale0
+    real*8, intent(out), optional :: scale
+    logical, intent(in), optional :: nocounts
+    real*8, intent(out), optional :: sigma
 #ifndef HAVE_NLOPT
     errmsg = "david_sivia_calculate_background can only be used if nlopt is available"
     yb = 0d0
+    if (present(scale)) scale = 0d0
+    if (present(sigma)) sigma = 0d0
     return
 #else
-    integer :: i, nk
-    real*8, allocatable :: xk(:), yk(:), c(:,:)
-    real*8 :: ssq, yback
-    integer*8 :: opt
-    integer :: ires
+    integer :: i, nk, nkfit
+    real*8, allocatable :: xk(:), yk(:), c(:,:), sig(:), sigt(:), yfit(:), yref(:), yd(:)
+    real*8 :: y0, q, ya0, qa, sc, snoise
+    logical :: doamor, fitscale, counts
 
     integer, parameter :: nknot0 = 20
+    integer, parameter :: nknot_scale = 4 ! number of knots in the fit of the scale factor of the reference
     real*8, parameter :: ftol_eps = 1d-8
+    real*8, parameter :: scale_ini = 0.5d0 ! initial scale factor (reduced units), if the reference and the pattern do not correlate
+    integer, parameter :: nanneal = 6 ! number of steps in the reduction of the deviations down to their final values
+    real*8, parameter :: spread_eps = 1d-12 ! a set of values is constant if its spread is below this, relative to the largest
 
-    ! set up the initial knots and initialize
+    ! initialize
     errmsg = ""
-    nk = nknot0
-    if (present(nknot)) nk = nknot
-
-    ! baseline for the calculation
-    yback = min(minval(y) - 1d-30,0d0)
-
-    allocate(xk(nk),yk(nk))
-    do i = 1, nk
-       xk(i) = x(1) + real(i - 1,8) / real(nk - 1,8) * (x(n) - x(1))
-    end do
-    yk = sum(y) / real(n,8) - yback
-
-    ! optimize
-    call nlo_create(opt, NLOPT_LN_PRAXIS, nk)
-    call nlo_set_ftol_rel(ires, opt, ftol_eps)
-    call nlo_set_min_objective(ires, opt, lsfun, 0)
-    call nlo_optimize(ires, opt, yk, ssq)
-    call nlo_destroy(opt)
-
-    ! output message and destroy
-    if (ires < 0) then
-       if (ires == -1) then
-          errmsg = "FAILURE"
-       elseif (ires == -2) then
-          errmsg = "FAILURE: invalid arguments"
-       elseif (ires == -3) then
-          errmsg = "FAILURE: out of memory"
-       elseif (ires == -4) then
-          errmsg = "FAILURE: roundoff errors limited progress"
-       elseif (ires == -5) then
-          errmsg = "FAILURE: termination forced by user"
-       end if
+    yb = 0d0
+    if (present(scale)) scale = 0d0
+    if (present(sigma)) sigma = -1d0
+    nkfit = nknot0
+    if (present(nknot)) nkfit = nknot
+    if (nkfit < 2) then
+       errmsg = "the number of knots must be at least 2"
        return
     end if
+    if (n < 3) then
+       errmsg = "not enough points in the pattern"
+       return
+    end if
+    if (x(n) <= x(1)) then
+       errmsg = "the 2*theta range of the pattern is zero"
+       return
+    end if
+    allocate(sig(n),sigt(n),yfit(n))
+
+    ! Standard deviations of the points. If the intensities are all
+    ! positive, they are assumed to be counts (the deviation is the
+    ! square root), unless nocounts is used. Otherwise (e.g. a
+    ! normalized pattern, or one from which something has been
+    ! subtracted), the noise is estimated from the pattern.
+    counts = (minval(y) > 0d0)
+    if (present(nocounts)) counts = counts .and. .not.nocounts
+    if (present(sigma) .and. .not.counts) sigma = 0d0
+
+    ! the reference pattern
+    doamor = present(yamor)
+    fitscale = .false.
+    sc = 0d0
+    if (doamor) then
+       fitscale = .true.
+       if (present(scale0)) fitscale = (scale0 < 0d0)
+       if (.not.fitscale) sc = scale0
+    end if
+
+    ! The scale factor of the reference is fitted first, together
+    ! with a spline with only a few knots. With many knots, the
+    ! spline alone can follow the reference, and the scale factor is
+    ! not determined. The fit uses reduced units (zero mean and unit
+    ! spread for the pattern and the reference), in which the spline
+    ! and the scale factor are of the order of one regardless of the
+    ! units and the offset of the two patterns.
+    if (fitscale) then
+       call mean_spread(yamor,ya0,qa)
+       if (qa <= 0d0) then
+          errmsg = "the reference pattern is constant"
+          return
+       end if
+       call mean_spread(y,y0,q)
+       if (q > 0d0) then
+          yfit = (y - y0) / q
+          yref = (yamor - ya0) / qa
+          if (counts) then
+             sigt = sqrt(y) / q
+          else
+             sigt = profile_noise(n,y) / q
+          end if
+          call set_knots(min(nkfit,nknot_scale))
+          allocate(yk(nk+1))
+          yk = 0d0
+          yk(nk+1) = sum(yfit * yref) / real(n,8)
+          if (yk(nk+1) <= 0d0) yk(nk+1) = scale_ini
+          call run_optimization_steps(nk+1)
+          if (len_trim(errmsg) > 0) return
+          sc = abs(yk(nk+1)) * q / qa
+          deallocate(yk)
+       end if
+    end if
+
+    ! The spline, with the reference (if any) at a fixed scale: the
+    ! background of the pattern minus the scaled reference.
+    call set_knots(nkfit)
+    allocate(yk(nk))
+    if (counts .and. .not.doamor) then
+       ! counts and no reference: single minimization, with the
+       ! intensities as given
+       y0 = 0d0
+       q = 1d0
+       yfit = y
+       sig = sqrt(y)
+       yk = sum(y) / real(n,8)
+       call run_optimization(nk)
+    else
+       ! otherwise, in reduced units and in steps
+       if (doamor) then
+          yd = y - sc * yamor
+       else
+          yd = y
+       end if
+       call mean_spread(yd,y0,q)
+       yk = 0d0
+       if (q > 0d0) then
+          yfit = (yd - y0) / q
+          if (counts) then
+             ! the reference is assumed to carry much less noise than the pattern
+             sigt = sqrt(y) / q
+          else
+             snoise = profile_noise(n,yd)
+             sigt = snoise / q
+             if (present(sigma)) sigma = snoise
+          end if
+          call run_optimization_steps(nk)
+       else
+          ! constant: the spline is the constant
+          q = 1d0
+       end if
+    end if
+    if (len_trim(errmsg) > 0) return
 
     ! output the final background pattern
     c = splinefit(nk,xk,yk)
     do i = 1, n
-       yb(i) = splineval(nk,c,x(i))
+       yb(i) = y0 + q * splineval(nk,c,x(i))
     end do
+    if (doamor) yb = yb + sc * yamor
+    if (present(scale)) scale = sc
 
   contains
+    !> Mean (vmean) and spread (vspread, the standard deviation) of
+    !> the n values in v. The spread is zero if the values are the
+    !> same to within rounding errors.
+    subroutine mean_spread(v,vmean,vspread)
+      real*8, intent(in) :: v(n)
+      real*8, intent(out) :: vmean, vspread
+
+      vmean = sum(v) / real(n,8)
+      vspread = sqrt(sum((v - vmean)**2) / real(n,8))
+      if (vspread <= spread_eps * maxval(abs(v))) vspread = 0d0
+
+    end subroutine mean_spread
+
+    !> Set nk equally spaced knots (xk) spanning the range of x.
+    subroutine set_knots(nk_)
+      integer, intent(in) :: nk_
+
+      integer :: k
+
+      nk = nk_
+      if (allocated(xk)) deallocate(xk)
+      allocate(xk(nk))
+      do k = 1, nk
+         xk(k) = x(1) + real(k - 1,8) / real(nk - 1,8) * (x(n) - x(1))
+      end do
+
+    end subroutine set_knots
+
+    !> Minimize the objective function with np parameters, starting
+    !> at yk, for the intensities in yfit with deviations sig. step =
+    !> initial step for all parameters (if not given, the default in
+    !> nlopt, which depends on the starting point). Sets errmsg on
+    !> error.
+    subroutine run_optimization(np,step)
+      integer, intent(in) :: np
+      real*8, intent(in), optional :: step
+
+      integer*8 :: opt
+      integer :: ires
+      real*8 :: ssq
+
+      call nlo_create(opt, NLOPT_LN_PRAXIS, np)
+      call nlo_set_ftol_rel(ires, opt, ftol_eps)
+      if (present(step)) call nlo_set_initial_step1(ires, opt, step)
+      call nlo_set_min_objective(ires, opt, lsfun, 0)
+      call nlo_optimize(ires, opt, yk, ssq)
+      call nlo_destroy(opt)
+      call nlopt_errmsg(ires,errmsg)
+
+    end subroutine run_optimization
+
+    !> Same as run_optimization, in steps. With deviations much
+    !> smaller than the height of the peaks, the objective function
+    !> has many local minima. Therefore, start with the deviations
+    !> (sigt) scaled up to the spread of the intensities (or not
+    !> scaled, if their mean is larger), for which the function is
+    !> smooth, and reduce them in steps down to sigt, following the
+    !> minimum. The initial step of each minimization is the mean
+    !> deviation: the default in nlopt is the smallest non-zero
+    !> parameter, and parameters close to zero are normal here.
+    subroutine run_optimization_steps(np)
+      integer, intent(in) :: np
+
+      integer :: k
+      real*8 :: sbar, ym, sig0, fac
+
+      sbar = sum(sigt) / real(n,8)
+      call mean_spread(yfit,ym,sig0)
+      sig0 = max(sig0,sbar)
+      do k = 0, nanneal
+         fac = (sig0 / sbar)**(real(nanneal - k,8) / real(nanneal,8))
+         sig = sigt * fac
+         call run_optimization(np,sbar * fac)
+         if (len_trim(errmsg) > 0) return
+      end do
+
+    end subroutine run_optimization_steps
+
     subroutine lsfun(val, nin, yin, grad, need_gradient, f_data)
       real*8 :: val, yin(nin), grad(nin)
       integer :: nin, need_gradient
       real :: f_data
 
       integer :: i
-      real*8 :: t, diff
+      real*8 :: t, s, ybi
 
-      c = splinefit(nk,xk,yin)
+      ! the scale factor of the reference, if fitted, is the last parameter
+      c = splinefit(nk,xk,yin(1:nk))
+      s = 0d0
+      if (nin > nk) s = abs(yin(nin))
       val = 0d0
       do i = 1, n
-         t = (y(i) - splineval(nk,c,x(i))) / sqrt(y(i) - yback)
-         diff = loglike_bayes(t)
-         val = val - diff
+         ybi = splineval(nk,c,x(i))
+         if (nin > nk) ybi = ybi + s * yref(i)
+         t = (yfit(i) - ybi) / sig(i)
+         val = val - loglike_bayes(t)
       end do
 
     end subroutine lsfun
@@ -2763,6 +3064,40 @@ contains
   end function david_sivia_calculate_background
 
   !xx! private procedures
+
+  !> Estimate of the standard deviation of the noise in a pattern
+  !> with n points and intensities y, from the second differences of
+  !> consecutive points, which cancel the smooth part of the pattern:
+  !> for independent points with deviation sigma, the second
+  !> difference has deviation sqrt(6)*sigma. The median of the
+  !> absolute values is used, so the peaks have little effect.
+  function profile_noise(n,y) result(sigma)
+    use tools, only: qcksort
+    integer, intent(in) :: n
+    real*8, intent(in) :: y(n)
+    real*8 :: sigma
+
+    integer :: m
+    real*8, allocatable :: d(:)
+
+    real*8, parameter :: mad_to_sigma = 1.4826d0 ! median of |x| to standard deviation, normal distribution
+    real*8, parameter :: sigma_floor = 1d-6 ! minimum, relative to the range of intensities
+
+    sigma = 0d0
+    m = n - 2
+    if (m >= 1) then
+       d = abs(y(1:m) - 2d0 * y(2:m+1) + y(3:m+2))
+       call qcksort(d)
+       if (mod(m,2) == 0) then
+          sigma = 0.5d0 * (d(m/2) + d(m/2+1))
+       else
+          sigma = d(m/2+1)
+       end if
+       sigma = mad_to_sigma * sigma / sqrt(6d0)
+    end if
+    sigma = max(sigma,sigma_floor * (maxval(y) - minval(y)),tiny(1d0))
+
+  end function profile_noise
 
   !> Returns the log(likelihood) function for the robust estimation of
   !> background in a diffraction pattern, from David and Sivia
@@ -2842,5 +3177,26 @@ contains
     end if
 
   end function loglike_bayes
+
+  !> Set the error message (errmsg) from the return code of an NLOPT
+  !> optimization (ires). The message is not changed if the code is
+  !> not one of the failure codes.
+  subroutine nlopt_errmsg(ires,errmsg)
+    integer, intent(in) :: ires
+    character(len=:), allocatable, intent(inout) :: errmsg
+
+    if (ires == -1) then
+       errmsg = "FAILURE"
+    elseif (ires == -2) then
+       errmsg = "FAILURE: invalid arguments"
+    elseif (ires == -3) then
+       errmsg = "FAILURE: out of memory"
+    elseif (ires == -4) then
+       errmsg = "FAILURE: roundoff errors limited progress"
+    elseif (ires == -5) then
+       errmsg = "FAILURE: termination forced by user"
+    end if
+
+  end subroutine nlopt_errmsg
 
 end submodule powderproc

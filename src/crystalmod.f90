@@ -2187,7 +2187,7 @@ module crystalmod
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine xrpd_peaks_from_peaks_file
      module subroutine xrpd_peaks_from_profile_file(p,xyfile,rms,errmsg,verbose0,&
-        ymax_detect0,nadj0,pkinput,xorig,yorig,ycalc)
+        ymax_detect0,nadj0,pkinput,xorig,yorig,ycalc,lambda0,fwhmmax0,dropbroad0,nbroad,fbroad)
        class(xrpd_peaklist), intent(inout) :: p
        character*(*), intent(in) :: xyfile
        real*8, intent(out) :: rms
@@ -2199,6 +2199,11 @@ module crystalmod
        real*8, intent(inout), allocatable, optional :: xorig(:)
        real*8, intent(inout), allocatable, optional :: yorig(:)
        real*8, intent(inout), allocatable, optional :: ycalc(:)
+       real*8, intent(in), optional :: lambda0
+       real*8, intent(in), optional :: fwhmmax0
+       logical, intent(in), optional :: dropbroad0
+       integer, intent(out), optional :: nbroad
+       real*8, intent(out), optional :: fbroad
      end subroutine xrpd_peaks_from_profile_file
      module subroutine xrpd_peaks_change_lambda(p,lambda0,lambda1,ndiscard)
        class(xrpd_peaklist), intent(inout) :: p
@@ -2298,12 +2303,17 @@ module crystalmod
        real*8, intent(in), optional :: max_ang_def0
        real*8, intent(in), optional :: sigma0
      end subroutine gaussian_compare
-     module function david_sivia_calculate_background(n,x,y,errmsg,nknot) result(yb)
+     module function david_sivia_calculate_background(n,x,y,errmsg,nknot,yamor,scale0,scale,nocounts,sigma) result(yb)
        integer, intent(in) :: n
        real*8, intent(in) :: x(n)
        real*8, intent(in) :: y(n)
        character(len=:), allocatable, intent(out) :: errmsg
        integer, intent(in), optional :: nknot
+       real*8, intent(in), optional :: yamor(n)
+       real*8, intent(in), optional :: scale0
+       real*8, intent(out), optional :: scale
+       logical, intent(in), optional :: nocounts
+       real*8, intent(out), optional :: sigma
        real*8 :: yb(n)
      end function david_sivia_calculate_background
      module subroutine struct_detect_write_format(file,isformat)

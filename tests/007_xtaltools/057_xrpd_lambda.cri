@@ -1,0 +1,46 @@
+## grep: 057_xrpd_lambda.cro '^(\+ DIFF|  Scale factor)'
+## check: 057_xrpd_lambda.cro -a1e-6
+## delete: 057_xrpd_lambda_gen.dat 057_xrpd_lambda_gen.gnu
+## delete: 057_xrpd_lambda_gen_am.dat 057_xrpd_lambda_gen_am.gnu
+## delete: 057_xrpd_lambda_gen_bkg.xy 057_xrpd_lambda.peaks 057_xrpd_lambda_fit.dat
+## labels: regression quick nodata
+
+# fit of a powder pattern measured with a short wavelength: the
+# pattern of urea is calculated, fitted, and the list of peaks is
+# compared with the crystal
+crystal library urea
+powder lambda 0.1617 th2ini 0.5 th2end 5.2 npts 941 sigma 0.012 root 057_xrpd_lambda_gen
+
+# fit of the pattern, in the angles at the reference wavelength
+xrpd fit 057_xrpd_lambda_gen.dat 1. lambda 0.1617
+comparevc . 057_xrpd_lambda.peaks sp
+
+# refit, with the wavelength from the peaks file
+xrpd refit 057_xrpd_lambda_gen.dat 057_xrpd_lambda.peaks
+comparevc . 057_xrpd_lambda.peaks sp
+
+# fit with a maximum for the width of the peaks, dropping the broad
+# ones. In the angles at the reference wavelength the width of the
+# peaks grows with the angle: those above 3.5 degrees are at the
+# maximum, and only the first four peaks are left.
+xrpd fit 057_xrpd_lambda_gen.dat 1. lambda 0.1617 fwhmmax 0.2843 dropbroad
+comparevc . 057_xrpd_lambda.peaks sp
+
+# background with a reference pattern (the same crystal, with very
+# broad peaks) and fit of the result. The scale factor is zero: the
+# pattern has no background.
+powder lambda 0.1617 th2ini 0.5 th2end 5.2 npts 941 sigma 0.3 root 057_xrpd_lambda_gen_am
+xrpd background 057_xrpd_lambda_gen.dat 057_xrpd_lambda_gen_bkg.xy 10 amorphous 057_xrpd_lambda_gen_am.dat
+xrpd fit 057_xrpd_lambda_gen_bkg.xy 1. lambda 0.1617
+comparevc . 057_xrpd_lambda.peaks sp
+
+# same, with a given scale factor
+xrpd background 057_xrpd_lambda_gen.dat 057_xrpd_lambda_gen_bkg.xy 10 amorphous 057_xrpd_lambda_gen_am.dat scale 0.01
+
+# background with the noise estimated from the pattern
+xrpd background 057_xrpd_lambda_gen.dat 057_xrpd_lambda_gen_bkg.xy 10 nocounts
+xrpd fit 057_xrpd_lambda_gen_bkg.xy 1. lambda 0.1617
+comparevc . 057_xrpd_lambda.peaks sp
+
+# background of the reference pattern with itself as reference: scale factor of one
+xrpd background 057_xrpd_lambda_gen_am.dat 057_xrpd_lambda_gen_bkg.xy 10 nocounts amorphous 057_xrpd_lambda_gen_am.dat

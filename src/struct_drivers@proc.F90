@@ -7619,20 +7619,21 @@ contains
   !> patterns.
   module subroutine struct_xrpd(line0)
     use citations, only: cite_print, cite_gpwdf_2024, cite_xrpd_bg_2001
-    use crystalmod, only: david_sivia_calculate_background, xrpd_peaklist
+    use crystalmod, only: david_sivia_calculate_background, xrpd_peaklist, xrpd_th2_max
     use global, only: fileroot
     use tools_io, only: uout, getword, lgetword, equal, ferror, faterr, isinteger, string,&
        file_read_xy, fopen_write, fclose, isreal
+    use tools_math, only: interp1
     use types, only: realloc
     character*(*), intent(in) :: line0
 
-    character(len=:), allocatable :: word, xyfile, file, errmsg
-    integer :: lp, nknot, n, lu, i, nadj
+    character(len=:), allocatable :: word, lword, xyfile, file, amorfile, errmsg
+    integer :: lp, nknot, n, lu, i, nadj, na, nbroad
     logical :: ok
-    real*8, allocatable :: x(:), y(:), yout(:), yfit(:)
-    real*8 :: ymax_peakdetect, rms, lambda, fpol, lambda0, fpol0
-    logical :: lambdaset, fpolset, havelambda0, havefpol0
-    type(xrpd_peaklist) :: p
+    real*8, allocatable :: x(:), y(:), yout(:), yfit(:), xa(:), ya(:), yamor(:)
+    real*8 :: ymax_peakdetect, rms, lambda, fpol, fwhmmax, fbroad, scale0, scale, xeps, sigma
+    logical :: lambdaset, fpolset, dropbroad, nocounts
+    type(xrpd_peaklist) :: p, pin
 
     integer, parameter :: nknot_def = 20
 
@@ -7643,7 +7644,8 @@ contains
     word = lgetword(line0,lp)
     if (equal(word,"background")) then
        ! background fit using David-Sivia's method
-       !   BACKGROUND file-xy.s file-newxy.s [nknot.i]
+       !   BACKGROUND file-xy.s file-newxy.s [nknot.i] [NOCOUNTS] [AMORPHOUS file-amor-xy.s]
+       !              [SCALE s.r]
        write (uout,'("+ BACKGROUND: Fitting background to experimental XRPD data")')
        call cite_print((/cite_xrpd_bg_2001/),comment=.true.)
 
@@ -7655,16 +7657,83 @@ contains
        ok = isinteger(nknot,line0,lp)
        if (.not.ok) nknot = nknot_def
        write (uout,'("  Number of knots: ",A)') string(nknot)
+       amorfile = ""
+       scale0 = -1d0
+       nocounts = .false.
+       do while (.true.)
+          lword = lgetword(line0,lp)
+          if (equal(lword,"nocounts")) then
+             nocounts = .true.
+             ok = .true.
+          elseif (equal(lword,"amorphous")) then
+             amorfile = getword(line0,lp)
+             ok = (len_trim(amorfile) > 0)
+          elseif (equal(lword,"scale")) then
+             ok = isreal(scale0,line0,lp)
+             if (ok) ok = (scale0 >= 0d0)
+          elseif (len_trim(lword) > 0) then
+             ok = .false.
+          else
+             exit
+          end if
+          if (.not.ok) then
+             call ferror('struct_xrpd','wrong value or unknown keyword: ' // lword,faterr,line0,syntax=.true.)
+             return
+          end if
+       end do
+       if (scale0 >= 0d0 .and. len_trim(amorfile) == 0) then
+          call ferror('struct_xrpd','SCALE requires AMORPHOUS',faterr,line0,syntax=.true.)
+          return
+       end if
 
        ! read the pattern
        call file_read_xy(xyfile,n,x,y,errmsg)
        if (len_trim(errmsg) > 0) &
           call ferror('struct_xrpd',errmsg,faterr)
+       if (n < 3) &
+          call ferror('struct_xrpd','not enough points in the pattern: ' // trim(xyfile),faterr)
+       if (any(x(2:n) < x(1:n-1))) &
+          call ferror('struct_xrpd','the 2*theta in the pattern must be in increasing order: ' // trim(xyfile),faterr)
 
-       ! calculate the background
-       yout = david_sivia_calculate_background(n,x,y,errmsg,nknot=nknot)
+       if (len_trim(amorfile) > 0) then
+          ! read the pattern of the amorphous reference and interpolate
+          ! it to the angles of the pattern
+          write (uout,'("  Reading the amorphous reference from file: ",A)') trim(amorfile)
+          call file_read_xy(amorfile,na,xa,ya,errmsg)
+          if (len_trim(errmsg) > 0) &
+             call ferror('struct_xrpd',errmsg,faterr)
+          xeps = 1d-6 * (x(n) - x(1))
+          if (na < 2) &
+             call ferror('struct_xrpd','not enough points in the amorphous reference: ' // trim(amorfile),faterr)
+          if (any(xa(2:na) <= xa(1:na-1))) &
+             call ferror('struct_xrpd','the 2*theta in the amorphous reference must be in increasing order: ' //&
+                trim(amorfile),faterr)
+          if (xa(1) > x(1) + xeps .or. xa(na) < x(n) - xeps) &
+             call ferror('struct_xrpd','the amorphous reference does not cover the 2*theta range of the pattern',faterr)
+          allocate(yamor(n))
+          do i = 1, n
+             yamor(i) = interp1(na,xa,ya,x(i))
+          end do
+       end if
+
+       ! calculate the background; with a reference, scaled reference
+       ! plus spline (yamor is absent if not allocated)
+       yout = david_sivia_calculate_background(n,x,y,errmsg,nknot=nknot,yamor=yamor,scale0=scale0,scale=scale,&
+          nocounts=nocounts,sigma=sigma)
        if (len_trim(errmsg) > 0) &
           call ferror('struct_xrpd',errmsg,faterr)
+       if (sigma < 0d0) then
+          write (uout,'("  Standard deviation of the intensities: their square root (counts; see NOCOUNTS otherwise)")')
+       else
+          write (uout,'("  Standard deviation of the intensities: estimated from the pattern",A,", ",A)') &
+             trim(merge(" minus the scaled reference","                           ",allocated(yamor))),&
+             string(sigma,'e',decimal=4)
+          if (.not.nocounts) &
+             write (uout,'("  (NOCOUNTS applied: the pattern has zero or negative intensities)")')
+       end if
+       if (allocated(yamor)) &
+          write (uout,'("  Scale factor of the amorphous reference (",A,"): ",A)') &
+             trim(merge("given ","fitted",scale0 >= 0d0)), string(scale,'e',decimal=6)
 
        ! write the background to the file
        lu = fopen_write(file)
@@ -7679,6 +7748,7 @@ contains
     elseif (equal(word,"fit")) then
        ! fit an experimental XRPD profile
        !   FIT file-xy.s [ymax_peakdetect.r] [nadj.i] [LAMBDA l.r] [FPOL fpol.r]
+       !       [FWHMMAX w.r] [DROPBROAD]
 
        ! header
        write (uout,'("+ FIT: Fitting a peak profile to experimental XRPD data")')
@@ -7694,14 +7764,16 @@ contains
           if (nadj /= 1 .and. nadj /= 2) &
              call ferror('struct_xrpd','Number of adjacent points (NADJ) must be 1 or 2',faterr)
        end if
-       if (.not.read_radiation()) return
+       if (.not.read_options()) return
 
        ! run the peak fit
        write (uout,'("  Reading the pattern from file: ",A)') trim(file)
-       call p%from_profile_file(file,rms,errmsg,.true.,ymax_peakdetect,nadj,xorig=x,yorig=y,ycalc=yfit)
+       call p%from_profile_file(file,rms,errmsg,.true.,ymax_peakdetect,nadj,xorig=x,yorig=y,ycalc=yfit,&
+          lambda0=lambda,fwhmmax0=fwhmmax,dropbroad0=dropbroad,nbroad=nbroad,fbroad=fbroad)
        if (len_trim(errmsg) > 0) &
           call ferror('struct_xrpd',errmsg,faterr)
        call set_radiation()
+       call print_broad()
 
        ! write the profile to disk
        file = trim(fileroot) // "_fit.dat"
@@ -7720,7 +7792,7 @@ contains
        call p%write(file)
     elseif (equal(word,"refit")) then
        ! refit an experimental XRPD profile with a user-provided peaks file
-       !   REFIT file-xy.s file.peaks [LAMBDA l.r] [FPOL fpol.r]
+       !   REFIT file-xy.s file.peaks [LAMBDA l.r] [FPOL fpol.r] [FWHMMAX w.r] [DROPBROAD]
 
        ! read file names and header
        write (uout,'("+ REFIT: refit a powder pattern with a user-provided peaks file")')
@@ -7733,33 +7805,33 @@ contains
           return
        end if
        write (uout,'("  Reading the peaks from file: ",A)') trim(file)
-       if (.not.read_radiation()) return
+       if (.not.read_options()) return
 
        ! read the peaks file; the wavelength and polarization in the
-       ! file are kept unless given in the input
-       call p%from_peaks_file(file,errmsg)
+       ! file are used and kept unless given in the input
+       call pin%from_peaks_file(file,errmsg)
        if (len_trim(errmsg) > 0) &
           call ferror('struct_xrpd',errmsg,faterr)
-       havelambda0 = p%havelambda
-       lambda0 = p%lambda
-       havefpol0 = p%havefpol
-       fpol0 = p%fpol
-
-       ! read the pattern
-       call file_read_xy(xyfile,n,x,y,errmsg)
-       if (len_trim(errmsg) > 0) &
-          call ferror('struct_xrpd',errmsg,faterr)
+       if (.not.lambdaset .and. pin%havelambda) lambda = pin%lambda
 
        ! fit the pattern
-       call p%from_profile_file(xyfile,rms,errmsg,pkinput=p,xorig=x,&
-          yorig=y,ycalc=yfit)
+       call p%from_profile_file(xyfile,rms,errmsg,pkinput=pin,xorig=x,&
+          yorig=y,ycalc=yfit,lambda0=lambda,fwhmmax0=fwhmmax,dropbroad0=dropbroad,nbroad=nbroad,fbroad=fbroad)
        if (len_trim(errmsg) > 0) &
           call ferror('struct_xrpd',errmsg,faterr)
-       p%havelambda = havelambda0
-       p%lambda = lambda0
-       p%havefpol = havefpol0
-       p%fpol = fpol0
+       p%havelambda = pin%havelambda
+       p%lambda = pin%lambda
+       p%havefpol = pin%havefpol
+       p%fpol = pin%fpol
        call set_radiation()
+       write (uout,'("  2*theta range of the pattern used in the fit: ",A," ",A)') &
+          string(x(1),'f',decimal=4), string(x(size(x,1)),'f',decimal=4)
+       i = 0
+       if (lambda > 0d0) i = count(pin%th2(1:pin%npeak) >= xrpd_th2_max(lambda))
+       if (i > 0) &
+          write (uout,'("  Input peaks beyond the highest 2*theta observable at the reference wavelength, not used: ",A)') &
+             string(i)
+       call print_broad()
 
        ! write the profile to disk
        file = trim(fileroot) // "_fit.dat"
@@ -7782,11 +7854,13 @@ contains
     write (uout,*)
 
   contains
-    !> Read the optional LAMBDA and FPOL keywords at the end of the
-    !> input line (wavelength in angstrom and polarization of the
-    !> radiation used to measure the pattern). Returns false if there
-    !> is an error in the input.
-    function read_radiation() result(ok)
+    !> Read the optional keywords of FIT and REFIT at the end of the
+    !> input line: LAMBDA and FPOL (wavelength in angstrom and
+    !> polarization of the radiation used to measure the pattern),
+    !> FWHMMAX (maximum FWHM of a peak), and DROPBROAD (leave the
+    !> components with the maximum FWHM out of the list). Returns
+    !> false if there is an error in the input.
+    function read_options() result(ok)
       logical :: ok
 
       character(len=:), allocatable :: lword
@@ -7794,6 +7868,10 @@ contains
       ok = .true.
       lambdaset = .false.
       fpolset = .false.
+      lambda = -1d0
+      fpol = -1d0
+      fwhmmax = -1d0
+      dropbroad = .false.
       do while (.true.)
          lword = lgetword(line0,lp)
          if (equal(lword,"lambda")) then
@@ -7804,18 +7882,35 @@ contains
             ok = isreal(fpol,line0,lp)
             if (ok) ok = (fpol >= 0d0 .and. fpol <= 1d0)
             fpolset = .true.
+         elseif (equal(lword,"fwhmmax")) then
+            ok = isreal(fwhmmax,line0,lp)
+            if (ok) ok = (fwhmmax > 0d0)
+         elseif (equal(lword,"dropbroad")) then
+            dropbroad = .true.
          elseif (len_trim(lword) > 0) then
             ok = .false.
          else
             exit
          end if
          if (.not.ok) then
-            call ferror('struct_xrpd','wrong LAMBDA or FPOL, or unknown keyword: ' // lword,faterr,line0,syntax=.true.)
+            call ferror('struct_xrpd','wrong value or unknown keyword: ' // lword,faterr,line0,syntax=.true.)
             return
          end if
       end do
 
-    end function read_radiation
+    end function read_options
+
+    !> Write the number of components of the fit whose FWHM is at the
+    !> maximum (broad) and the area they carry.
+    subroutine print_broad()
+
+      if (nbroad == 0) return
+      write (uout,'("  Components with the maximum FWHM (broad): ",A," (",A,"% of the area)")') &
+         string(nbroad), string(100d0*fbroad,'f',decimal=1)
+      if (dropbroad) &
+         write (uout,'("  The broad components are not written to the list of peaks.")')
+
+    end subroutine print_broad
 
     !> Save the wavelength and polarization given in the input in the
     !> list of peaks, to be written to the peaks file.
