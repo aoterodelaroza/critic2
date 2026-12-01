@@ -42,5 +42,10 @@ xrpd background 057_xrpd_lambda_gen.dat 057_xrpd_lambda_gen_bkg.xy 10 nocounts
 xrpd fit 057_xrpd_lambda_gen_bkg.xy 1. lambda 0.1617
 comparevc . 057_xrpd_lambda.peaks sp
 
+# background with a given noise
+xrpd background 057_xrpd_lambda_gen.dat 057_xrpd_lambda_gen_bkg.xy 10 noise 1e-3
+xrpd fit 057_xrpd_lambda_gen_bkg.xy 1. lambda 0.1617
+comparevc . 057_xrpd_lambda.peaks sp
+
 # background of the reference pattern with itself as reference: scale factor of one
 xrpd background 057_xrpd_lambda_gen_am.dat 057_xrpd_lambda_gen_bkg.xy 10 nocounts amorphous 057_xrpd_lambda_gen_am.dat

@@ -2303,7 +2303,7 @@ module crystalmod
        real*8, intent(in), optional :: max_ang_def0
        real*8, intent(in), optional :: sigma0
      end subroutine gaussian_compare
-     module function david_sivia_calculate_background(n,x,y,errmsg,nknot,yamor,scale0,scale,nocounts,sigma) result(yb)
+     module function david_sivia_calculate_background(n,x,y,errmsg,nknot,yamor,scale0,scale,nocounts,noise0,sigma) result(yb)
        integer, intent(in) :: n
        real*8, intent(in) :: x(n)
        real*8, intent(in) :: y(n)
@@ -2313,6 +2313,7 @@ module crystalmod
        real*8, intent(in), optional :: scale0
        real*8, intent(out), optional :: scale
        logical, intent(in), optional :: nocounts
+       real*8, intent(in), optional :: noise0
        real*8, intent(out), optional :: sigma
        real*8 :: yb(n)
      end function david_sivia_calculate_background

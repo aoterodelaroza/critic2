@@ -1296,11 +1296,10 @@ contains
           ! number of parameters
           nprml = 4
 
-          ! prepare fitting data and last peak
+          ! prepare fitting data; the initial area of this peak is
+          ! from the height of what is left of the pattern
           y = yread - ysum
-          prm(nprm) = max(y(pid(ip)) / fac,1d-20)
-          lb(nprm) = 0d0
-          ub(nprm) = (maxx-minx) * maxy
+          prm(4*ip) = min(max(y(pid(ip)) / fac,1d-20),ub(4*ip))
 
           ! run the minimization (main algorithm)
           call nlo_create(opt, main_algorithm, nprml)
@@ -2801,9 +2800,14 @@ contains
   !> square root of its intensity if all the intensities are positive
   !> (counts). If they are not, or if nocounts is present and true,
   !> all points have the same deviation, the noise estimated from the
-  !> pattern (minus the scaled reference, if any), which is returned
-  !> in sigma (-1 if the square root of the intensities is used).
-  module function david_sivia_calculate_background(n,x,y,errmsg,nknot,yamor,scale0,scale,nocounts,sigma) result(yb)
+  !> pattern (minus the scaled reference, if any). If noise0 is
+  !> present and positive, it is used as the deviation of all points
+  !> instead. The deviation used is returned in sigma (-1 if the
+  !> square root of the intensities is used). The minimizations are
+  !> done in reduced units (zero mean and unit spread), in which the
+  !> parameters are of the order of one regardless of the units and
+  !> the offset of the patterns.
+  module function david_sivia_calculate_background(n,x,y,errmsg,nknot,yamor,scale0,scale,nocounts,noise0,sigma) result(yb)
     use tools_math, only: splinefit, splineval
 #ifdef HAVE_NLOPT
     use nlopt_f, only: NLOPT_LN_PRAXIS
@@ -2818,6 +2822,7 @@ contains
     real*8, intent(in), optional :: scale0
     real*8, intent(out), optional :: scale
     logical, intent(in), optional :: nocounts
+    real*8, intent(in), optional :: noise0
     real*8, intent(out), optional :: sigma
 #ifndef HAVE_NLOPT
     errmsg = "david_sivia_calculate_background can only be used if nlopt is available"
@@ -2829,7 +2834,7 @@ contains
     integer :: i, nk, nkfit
     real*8, allocatable :: xk(:), yk(:), c(:,:), sig(:), sigt(:), yfit(:), yref(:), yd(:)
     real*8 :: y0, q, ya0, qa, sc, snoise
-    logical :: doamor, fitscale, counts
+    logical :: doamor, fitscale, counts, givennoise
 
     integer, parameter :: nknot0 = 20
     integer, parameter :: nknot_scale = 4 ! number of knots in the fit of the scale factor of the reference
@@ -2863,10 +2868,15 @@ contains
     ! positive, they are assumed to be counts (the deviation is the
     ! square root), unless nocounts is used. Otherwise (e.g. a
     ! normalized pattern, or one from which something has been
-    ! subtracted), the noise is estimated from the pattern.
-    counts = (minval(y) > 0d0)
+    ! subtracted), the noise is estimated from the pattern, or given
+    ! by the user.
+    givennoise = .false.
+    if (present(noise0)) givennoise = (noise0 > 0d0)
+    counts = (minval(y) > 0d0) .and. .not.givennoise
     if (present(nocounts)) counts = counts .and. .not.nocounts
-    if (present(sigma) .and. .not.counts) sigma = 0d0
+    snoise = 0d0
+    if (givennoise) snoise = noise0
+    if (present(sigma) .and. .not.counts) sigma = snoise
 
     ! the reference pattern
     doamor = present(yamor)
@@ -2881,10 +2891,7 @@ contains
     ! The scale factor of the reference is fitted first, together
     ! with a spline with only a few knots. With many knots, the
     ! spline alone can follow the reference, and the scale factor is
-    ! not determined. The fit uses reduced units (zero mean and unit
-    ! spread for the pattern and the reference), in which the spline
-    ! and the scale factor are of the order of one regardless of the
-    ! units and the offset of the two patterns.
+    ! not determined.
     if (fitscale) then
        call mean_spread(yamor,ya0,qa)
        if (qa <= 0d0) then
@@ -2898,7 +2905,8 @@ contains
           if (counts) then
              sigt = sqrt(y) / q
           else
-             sigt = profile_noise(n,y) / q
+             if (.not.givennoise) snoise = profile_noise(n,y)
+             sigt = snoise / q
           end if
           call set_knots(min(nkfit,nknot_scale))
           allocate(yk(nk+1))
@@ -2916,41 +2924,29 @@ contains
     ! background of the pattern minus the scaled reference.
     call set_knots(nkfit)
     allocate(yk(nk))
-    if (counts .and. .not.doamor) then
-       ! counts and no reference: single minimization, with the
-       ! intensities as given
-       y0 = 0d0
-       q = 1d0
-       yfit = y
-       sig = sqrt(y)
-       yk = sum(y) / real(n,8)
-       call run_optimization(nk)
+    if (doamor) then
+       yd = y - sc * yamor
     else
-       ! otherwise, in reduced units and in steps
-       if (doamor) then
-          yd = y - sc * yamor
-       else
-          yd = y
-       end if
-       call mean_spread(yd,y0,q)
-       yk = 0d0
-       if (q > 0d0) then
-          yfit = (yd - y0) / q
-          if (counts) then
-             ! the reference is assumed to carry much less noise than the pattern
-             sigt = sqrt(y) / q
-          else
-             snoise = profile_noise(n,yd)
-             sigt = snoise / q
-             if (present(sigma)) sigma = snoise
-          end if
-          call run_optimization_steps(nk)
-       else
-          ! constant: the spline is the constant
-          q = 1d0
-       end if
+       yd = y
     end if
-    if (len_trim(errmsg) > 0) return
+    call mean_spread(yd,y0,q)
+    yk = 0d0
+    if (q > 0d0) then
+       yfit = (yd - y0) / q
+       if (counts) then
+          ! the reference is assumed to carry much less noise than the pattern
+          sigt = sqrt(y) / q
+       else
+          if (.not.givennoise) snoise = profile_noise(n,yd)
+          sigt = snoise / q
+          if (present(sigma)) sigma = snoise
+       end if
+       call run_optimization_steps(nk)
+       if (len_trim(errmsg) > 0) return
+    else
+       ! constant: the spline is the constant
+       q = 1d0
+    end if
 
     ! output the final background pattern
     c = splinefit(nk,xk,yk)
@@ -2991,12 +2987,10 @@ contains
 
     !> Minimize the objective function with np parameters, starting
     !> at yk, for the intensities in yfit with deviations sig. step =
-    !> initial step for all parameters (if not given, the default in
-    !> nlopt, which depends on the starting point). Sets errmsg on
-    !> error.
+    !> initial step for all parameters. Sets errmsg on error.
     subroutine run_optimization(np,step)
       integer, intent(in) :: np
-      real*8, intent(in), optional :: step
+      real*8, intent(in) :: step
 
       integer*8 :: opt
       integer :: ires
@@ -3004,7 +2998,7 @@ contains
 
       call nlo_create(opt, NLOPT_LN_PRAXIS, np)
       call nlo_set_ftol_rel(ires, opt, ftol_eps)
-      if (present(step)) call nlo_set_initial_step1(ires, opt, step)
+      call nlo_set_initial_step1(ires, opt, step)
       call nlo_set_min_objective(ires, opt, lsfun, 0)
       call nlo_optimize(ires, opt, yk, ssq)
       call nlo_destroy(opt)
@@ -3012,7 +3006,7 @@ contains
 
     end subroutine run_optimization
 
-    !> Same as run_optimization, in steps. With deviations much
+    !> Minimize the objective function in steps. With deviations much
     !> smaller than the height of the peaks, the objective function
     !> has many local minima. Therefore, start with the deviations
     !> (sigt) scaled up to the spread of the intensities (or not

@@ -7631,7 +7631,7 @@ contains
     integer :: lp, nknot, n, lu, i, nadj, na, nbroad
     logical :: ok
     real*8, allocatable :: x(:), y(:), yout(:), yfit(:), xa(:), ya(:), yamor(:)
-    real*8 :: ymax_peakdetect, rms, lambda, fpol, fwhmmax, fbroad, scale0, scale, xeps, sigma
+    real*8 :: ymax_peakdetect, rms, lambda, fpol, fwhmmax, fbroad, scale0, scale, xeps, sigma, noise
     logical :: lambdaset, fpolset, dropbroad, nocounts
     type(xrpd_peaklist) :: p, pin
 
@@ -7644,8 +7644,8 @@ contains
     word = lgetword(line0,lp)
     if (equal(word,"background")) then
        ! background fit using David-Sivia's method
-       !   BACKGROUND file-xy.s file-newxy.s [nknot.i] [NOCOUNTS] [AMORPHOUS file-amor-xy.s]
-       !              [SCALE s.r]
+       !   BACKGROUND file-xy.s file-newxy.s [nknot.i] [NOCOUNTS] [NOISE sigma.r]
+       !              [AMORPHOUS file-amor-xy.s] [SCALE s.r]
        write (uout,'("+ BACKGROUND: Fitting background to experimental XRPD data")')
        call cite_print((/cite_xrpd_bg_2001/),comment=.true.)
 
@@ -7660,11 +7660,15 @@ contains
        amorfile = ""
        scale0 = -1d0
        nocounts = .false.
+       noise = -1d0
        do while (.true.)
           lword = lgetword(line0,lp)
           if (equal(lword,"nocounts")) then
              nocounts = .true.
              ok = .true.
+          elseif (equal(lword,"noise")) then
+             ok = isreal(noise,line0,lp)
+             if (ok) ok = (noise > 0d0)
           elseif (equal(lword,"amorphous")) then
              amorfile = getword(line0,lp)
              ok = (len_trim(amorfile) > 0)
@@ -7719,11 +7723,13 @@ contains
        ! calculate the background; with a reference, scaled reference
        ! plus spline (yamor is absent if not allocated)
        yout = david_sivia_calculate_background(n,x,y,errmsg,nknot=nknot,yamor=yamor,scale0=scale0,scale=scale,&
-          nocounts=nocounts,sigma=sigma)
+          nocounts=nocounts,noise0=noise,sigma=sigma)
        if (len_trim(errmsg) > 0) &
           call ferror('struct_xrpd',errmsg,faterr)
        if (sigma < 0d0) then
           write (uout,'("  Standard deviation of the intensities: their square root (counts; see NOCOUNTS otherwise)")')
+       elseif (noise > 0d0) then
+          write (uout,'("  Standard deviation of the intensities: given, ",A)') string(sigma,'e',decimal=4)
        else
           write (uout,'("  Standard deviation of the intensities: estimated from the pattern",A,", ",A)') &
              trim(merge(" minus the scaled reference","                           ",allocated(yamor))),&
