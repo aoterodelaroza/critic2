@@ -1296,10 +1296,14 @@ contains
           ! number of parameters
           nprml = 4
 
-          ! prepare fitting data; the initial area of this peak is
-          ! from the height of what is left of the pattern
+          ! Prepare fitting data. The initial area of this peak is
+          ! from the height of what is left of the pattern. If
+          ! nothing is left at the peak, keep the area from the
+          ! height of the pattern: with a zero area the peak does not
+          ! move in the minimization and is lost.
           y = yread - ysum
-          prm(4*ip) = min(max(y(pid(ip)) / fac,1d-20),ub(4*ip))
+          if (y(pid(ip)) > 0d0) prm(4*ip) = y(pid(ip)) / fac
+          prm(4*ip) = min(prm(4*ip),ub(4*ip))
 
           ! run the minimization (main algorithm)
           call nlo_create(opt, main_algorithm, nprml)
@@ -1441,9 +1445,9 @@ contains
 
           ! peak area
           nprm = nprm + 1
-          prm(nprm) = pkin%ip(i)
           lb(nprm) = 0d0
           ub(nprm) = (maxx-minx) * maxy
+          prm(nprm) = min(max(pkin%ip(i),lb(nprm)),ub(nprm))
        end do
        deallocate(io)
     end if
@@ -2842,6 +2846,8 @@ contains
     real*8, parameter :: scale_ini = 0.5d0 ! initial scale factor (reduced units), if the reference and the pattern do not correlate
     integer, parameter :: nanneal = 6 ! number of steps in the reduction of the deviations down to their final values
     real*8, parameter :: spread_eps = 1d-12 ! a set of values is constant if its spread is below this, relative to the largest
+    real*8, parameter :: noise_min = 1d-8 ! minimum and maximum for a given noise, relative to the spread of the intensities
+    real*8, parameter :: noise_max = 1d2
 
     ! initialize
     errmsg = ""
@@ -2875,7 +2881,16 @@ contains
     counts = (minval(y) > 0d0) .and. .not.givennoise
     if (present(nocounts)) counts = counts .and. .not.nocounts
     snoise = 0d0
-    if (givennoise) snoise = noise0
+    if (givennoise) then
+       ! a noise very far from the spread of the intensities is not
+       ! meaningful, and gives overflows in the objective function
+       snoise = noise0
+       call mean_spread(y,y0,q)
+       if (q > 0d0 .and. (snoise < noise_min * q .or. snoise > noise_max * q)) then
+          errmsg = "the noise is too small or too large for the intensities in the pattern"
+          return
+       end if
+    end if
     if (present(sigma) .and. .not.counts) sigma = snoise
 
     ! the reference pattern
@@ -2902,12 +2917,7 @@ contains
        if (q > 0d0) then
           yfit = (y - y0) / q
           yref = (yamor - ya0) / qa
-          if (counts) then
-             sigt = sqrt(y) / q
-          else
-             if (.not.givennoise) snoise = profile_noise(n,y)
-             sigt = snoise / q
-          end if
+          call set_deviations(y)
           call set_knots(min(nkfit,nknot_scale))
           allocate(yk(nk+1))
           yk = 0d0
@@ -2933,14 +2943,8 @@ contains
     yk = 0d0
     if (q > 0d0) then
        yfit = (yd - y0) / q
-       if (counts) then
-          ! the reference is assumed to carry much less noise than the pattern
-          sigt = sqrt(y) / q
-       else
-          if (.not.givennoise) snoise = profile_noise(n,yd)
-          sigt = snoise / q
-          if (present(sigma)) sigma = snoise
-       end if
+       call set_deviations(yd)
+       if (present(sigma) .and. .not.counts) sigma = snoise
        call run_optimization_steps(nk)
        if (len_trim(errmsg) > 0) return
     else
@@ -2985,49 +2989,60 @@ contains
 
     end subroutine set_knots
 
+    !> Deviations in reduced units (sigt) of the points of the
+    !> pattern v (the pattern, or the pattern minus the scaled
+    !> reference): the square root of the intensities (counts; the
+    !> reference is assumed to carry much less noise than the
+    !> pattern), or the noise (snoise), given or estimated from v.
+    subroutine set_deviations(v)
+      real*8, intent(in) :: v(n)
+
+      if (counts) then
+         sigt = sqrt(y) / q
+      else
+         if (.not.givennoise) snoise = profile_noise(n,v)
+         sigt = snoise / q
+      end if
+
+    end subroutine set_deviations
+
     !> Minimize the objective function with np parameters, starting
-    !> at yk, for the intensities in yfit with deviations sig. step =
-    !> initial step for all parameters. Sets errmsg on error.
-    subroutine run_optimization(np,step)
-      integer, intent(in) :: np
-      real*8, intent(in) :: step
-
-      integer*8 :: opt
-      integer :: ires
-      real*8 :: ssq
-
-      call nlo_create(opt, NLOPT_LN_PRAXIS, np)
-      call nlo_set_ftol_rel(ires, opt, ftol_eps)
-      call nlo_set_initial_step1(ires, opt, step)
-      call nlo_set_min_objective(ires, opt, lsfun, 0)
-      call nlo_optimize(ires, opt, yk, ssq)
-      call nlo_destroy(opt)
-      call nlopt_errmsg(ires,errmsg)
-
-    end subroutine run_optimization
-
-    !> Minimize the objective function in steps. With deviations much
-    !> smaller than the height of the peaks, the objective function
-    !> has many local minima. Therefore, start with the deviations
-    !> (sigt) scaled up to the spread of the intensities (or not
-    !> scaled, if their mean is larger), for which the function is
-    !> smooth, and reduce them in steps down to sigt, following the
-    !> minimum. The initial step of each minimization is the mean
-    !> deviation: the default in nlopt is the smallest non-zero
-    !> parameter, and parameters close to zero are normal here.
+    !> at yk, for the intensities in yfit, in steps. With deviations
+    !> much smaller than the height of the peaks, the objective
+    !> function has many local minima. Therefore, start with the
+    !> deviations (sigt) scaled up to the spread of the intensities
+    !> (or not scaled, if their mean is larger), for which the
+    !> function is smooth, and reduce them in steps down to sigt,
+    !> following the minimum. The initial step of each minimization
+    !> is the mean deviation: the default in nlopt is the smallest
+    !> non-zero parameter, and parameters close to zero are normal
+    !> here. Sets errmsg on error.
     subroutine run_optimization_steps(np)
       integer, intent(in) :: np
 
-      integer :: k
-      real*8 :: sbar, ym, sig0, fac
+      integer :: k, nstep
+      integer*8 :: opt
+      integer :: ires
+      real*8 :: sbar, ym, sig0, fac, ssq
 
       sbar = sum(sigt) / real(n,8)
       call mean_spread(yfit,ym,sig0)
-      sig0 = max(sig0,sbar)
-      do k = 0, nanneal
+      nstep = nanneal
+      if (sig0 <= sbar) then
+         ! nothing to reduce: a single minimization
+         sig0 = sbar
+         nstep = 0
+      end if
+      do k = nanneal - nstep, nanneal
          fac = (sig0 / sbar)**(real(nanneal - k,8) / real(nanneal,8))
          sig = sigt * fac
-         call run_optimization(np,sbar * fac)
+         call nlo_create(opt, NLOPT_LN_PRAXIS, np)
+         call nlo_set_ftol_rel(ires, opt, ftol_eps)
+         call nlo_set_initial_step1(ires, opt, sbar * fac)
+         call nlo_set_min_objective(ires, opt, lsfun, 0)
+         call nlo_optimize(ires, opt, yk, ssq)
+         call nlo_destroy(opt)
+         call nlopt_errmsg(ires,errmsg)
          if (len_trim(errmsg) > 0) return
       end do
 

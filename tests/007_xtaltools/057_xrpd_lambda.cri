@@ -42,8 +42,8 @@ xrpd background 057_xrpd_lambda_gen.dat 057_xrpd_lambda_gen_bkg.xy 10 nocounts
 xrpd fit 057_xrpd_lambda_gen_bkg.xy 1. lambda 0.1617
 comparevc . 057_xrpd_lambda.peaks sp
 
-# background with a given noise
-xrpd background 057_xrpd_lambda_gen.dat 057_xrpd_lambda_gen_bkg.xy 10 noise 1e-3
+# background with a given noise (large enough to change the result)
+xrpd background 057_xrpd_lambda_gen.dat 057_xrpd_lambda_gen_bkg.xy 10 noise 0.1
 xrpd fit 057_xrpd_lambda_gen_bkg.xy 1. lambda 0.1617
 comparevc . 057_xrpd_lambda.peaks sp
 
