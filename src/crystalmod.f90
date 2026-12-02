@@ -1719,7 +1719,7 @@ module crystalmod
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine symmetrize_molecule
      module subroutine powder(c,mode,th2ini0,th2end0,lambda0,fpol,npts,sigma,ishard,&
-        th2p,ip,hvecp,discardp,t,ih)
+        th2p,ip,hvecp,discardp,t,ih,errmsg)
        class(crystal), intent(in) :: c
        integer, intent(in) :: mode
        real*8, intent(in) :: th2ini0, th2end0
@@ -1734,6 +1734,7 @@ module crystalmod
        real*8, intent(in), optional :: discardp
        real*8, allocatable, intent(inout), optional :: t(:)
        real*8, allocatable, intent(inout), optional :: ih(:)
+       character(len=:), allocatable, intent(out), optional :: errmsg
      end subroutine powder
      module subroutine rdf(c,rini,rend,sigma,ishard,npts,t,ih,npairs0,ipairs0,ihat,intpeak)
        class(crystal), intent(inout) :: c

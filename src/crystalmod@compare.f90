@@ -21,6 +21,7 @@ submodule (crystalmod) compare
 
   !xx! private procedures
   ! subroutine compare_addmsg(cmp,str,iswarn)
+  ! function compare_cancelled(errmsg,n) result(cancelled)
   ! subroutine compare_check_discard(cmp,i,ndis,nleft,errmsg)
   ! subroutine common_value(have,val,x,ok)
 
@@ -30,6 +31,7 @@ submodule (crystalmod) compare
   real*8, parameter :: compare_emd_discardp = 0.1d0 ! emd: discard signals below this intensity (highest I is 100)
   real*8, parameter :: compare_triangle_alpha = 1d0 ! width of the triangle in powder and rdf
   integer, parameter :: compare_msg_counter = 50 ! write a progress message every this many structures
+  character(len=*), parameter :: compare_cancelmsg = "the comparison was cancelled"
 
 contains
 
@@ -125,6 +127,19 @@ contains
        end if
     end if
 
+    ! strip the hydrogens (first: the method for molecules depends on
+    ! the atoms that are compared)
+    if (cmp%noh) then
+       do i = 1, ns
+          if (cmp%ispeaks(i)) cycle
+          call c(i)%makeseed(seed,.true.)
+          call seed%strip_hydrogens()
+          call c(i)%struct_new(seed,errmsg)
+          if (len_trim(errmsg) > 0) return
+       end do
+       errmsg = ""
+    end if
+
     ! decide on the method, if it is not already set to a valid value
     if (cmp%ismol) then
        ! get the Z count for the first molecule
@@ -160,18 +175,6 @@ contains
           cmp%imethod_used = icompare_gpwdf
     end if
 
-    ! strip the hydrogens
-    if (cmp%noh) then
-       do i = 1, ns
-          if (cmp%ispeaks(i)) cycle
-          call c(i)%makeseed(seed,.true.)
-          call seed%strip_hydrogens()
-          call c(i)%struct_new(seed,errmsg)
-          if (len_trim(errmsg) > 0) return
-       end do
-       errmsg = ""
-    end if
-
     ! labels for the structures
     do i = 1, ns
        if (cmp%ispeaks(i)) then
@@ -186,6 +189,12 @@ contains
        if (cmp%xend_used < 0d0) cmp%xend_used = compare_rend0
        if (cmp%xend_used <= compare_triangle_alpha) then
           errmsg = 'XEND must be larger than ' // string(compare_triangle_alpha,'f',decimal=1) //&
+             ' bohr in the RDF comparison'
+          return
+       end if
+       ! the step of the RDF grid must be smaller than the width of the triangle
+       if (cmp%xend_used >= compare_triangle_alpha * real(compare_npts-1,8)) then
+          errmsg = 'XEND must be smaller than ' // string(compare_triangle_alpha * real(compare_npts-1,8),'f',decimal=1) //&
              ' bohr in the RDF comparison'
           return
        end if
@@ -369,8 +378,10 @@ contains
   !> (gpwdf, emd), diffraction or rdf profiles (powder, rdf) or AMD
   !> vectors (amd). Nothing is done in the molecular methods (sorted,
   !> umeyama, ullmann). If verbose, write the progress to the output.
-  !> Returns non-empty errmsg on error.
+  !> Returns non-empty errmsg on error, or if the calculation is
+  !> cancelled (the GUI, see abort_poll in global).
   module subroutine compare_descriptors(cmp,c,errmsg,verbose)
+    use global, only: abort_poll, abort_requested, progress_start, progress_step
     use tools_math, only: synthetic_powder
     use tools_io, only: uout, string
     use types, only: realloc
@@ -399,6 +410,9 @@ contains
     if (allocated(cmp%fx)) deallocate(cmp%fx)
     if (allocated(cmp%nf)) deallocate(cmp%nf)
     if (allocated(cmp%singleatom)) deallocate(cmp%singleatom)
+    if (cmp%imethod_used == icompare_gpwdf .or. cmp%imethod_used == icompare_powder .or.&
+       cmp%imethod_used == icompare_rdf .or. cmp%imethod_used == icompare_emd .or.&
+       cmp%imethod_used == icompare_amd) call progress_start(ns,"structures")
 
     if (cmp%imethod_used == icompare_gpwdf) then
        ! gpwdf: calculate all the peak lists
@@ -409,6 +423,7 @@ contains
        lerrmsg%s = ""
        !$omp parallel do private(lerrs) schedule(dynamic)
        do i = 1, ns
+          if (abort_poll()) cycle
           if (verb) then
              !$omp critical (ncount_)
              ncount = ncount + 1
@@ -419,6 +434,7 @@ contains
 
           ! the lists read from files are already in the range and at
           ! the reference wavelength
+          call progress_step()
           if (cmp%ispeaks(i)) cycle
 
           call cmp%pk(i)%from_crystal(c(i),cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,.false.,.false.,lerrs)
@@ -438,6 +454,10 @@ contains
           call cmp%pk(i)%change_lambda(cmp%lambda_used,xrpd_lambda_def,ndisv(i))
        end do
        !$omp end parallel do
+       if (abort_requested) then
+          errmsg = compare_cancelmsg
+          return
+       end if
        if (len_trim(lerrmsg%s) > 0) then
           errmsg = lerrmsg%s
           return
@@ -464,8 +484,11 @@ contains
 
        ncount = 0
        ierr = 0
-       !$omp parallel do private(tini,tend,nor,n,xaux) firstprivate(t,ih,th2p,ip) schedule(dynamic)
+       lerrmsg%s = ""
+       !$omp parallel do private(tini,tend,nor,n,xaux,lerrs) firstprivate(t,ih,th2p,ip) schedule(dynamic)
        do i = 1, ns
+          if (abort_poll()) cycle
+          call progress_step()
           if (verb) then
              !$omp critical (ncount_)
              ncount = ncount + 1
@@ -487,6 +510,7 @@ contains
 
           ! the powder diffraction pattern, with the angles at the
           ! reference wavelength
+          lerrs = ""
           if (cmp%ispeaks(i)) then
              ! the peaks are already at the reference wavelength
              n = cmp%pk(i)%npeak
@@ -494,17 +518,29 @@ contains
                 cmp%pk(i)%ip(1:n),t,ih)
           elseif (cmp%isreflambda) then
              call c(i)%powder(0,cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,npts=compare_npts,sigma=cmp%sigma,&
-                ishard=.false.,t=t,ih=ih)
+                ishard=.false.,t=t,ih=ih,errmsg=lerrs)
           else
              ! peaks at lambda, then the profile with the angles at
              ! the reference wavelength
-             call c(i)%powder(1,xinil,xendl,cmp%lambda_used,cmp%fpol_used,th2p=th2p,ip=ip)
-             n = size(th2p,1)
-             allocate(xaux(n))
-             call xrpd_th2_change_lambda(th2p * 180d0 / pi,cmp%lambda_used,xrpd_lambda_def,xaux)
-             where (xaux < 0d0) ip = 0d0
-             call synthetic_powder(cmp%xinir,cmp%xendr,compare_npts,cmp%sigma,xaux,ip,t,ih)
-             deallocate(xaux)
+             call c(i)%powder(1,xinil,xendl,cmp%lambda_used,cmp%fpol_used,th2p=th2p,ip=ip,errmsg=lerrs)
+             if (len(lerrs) == 0) then
+                n = size(th2p,1)
+                allocate(xaux(n))
+                call xrpd_th2_change_lambda(th2p * 180d0 / pi,cmp%lambda_used,xrpd_lambda_def,xaux)
+                where (xaux < 0d0) ip = 0d0
+                call synthetic_powder(cmp%xinir,cmp%xendr,compare_npts,cmp%sigma,xaux,ip,t,ih)
+                deallocate(xaux)
+             end if
+          end if
+          if (len(lerrs) > 0) then
+             ! report the first pattern that fails
+             !$omp critical (errmsg_)
+             if (ierr == 0 .or. i < ierr) then
+                ierr = i
+                lerrmsg%s = "error calculating pattern " // string(i) // " (" // cmp%label(i)%s // "): " // lerrs
+             end if
+             !$omp end critical (errmsg_)
+             cycle
           end if
 
           ! normalize the integral of abs(ih)
@@ -515,15 +551,22 @@ contains
           if (.not.(nor > 0d0)) then
              ! report the first pattern that fails
              !$omp critical (errmsg_)
-             if (ierr == 0 .or. i < ierr) ierr = i
+             if (ierr == 0 .or. i < ierr) then
+                ierr = i
+                lerrmsg%s = "no intensity in the 2*theta range in pattern " // string(i) // ": " // cmp%label(i)%s
+             end if
              !$omp end critical (errmsg_)
              cycle
           end if
           cmp%f(:,i) = ih / sqrt(nor)
        end do
        !$omp end parallel do
+       if (abort_requested) then
+          errmsg = compare_cancelmsg
+          return
+       end if
        if (ierr > 0) then
-          errmsg = "no intensity in the 2*theta range in pattern " // string(ierr) // ": " // cmp%label(ierr)%s
+          errmsg = lerrmsg%s
           return
        end if
 
@@ -545,6 +588,7 @@ contains
        ! emd: calculate the peaks, with intensities that sum to one
        allocate(cmp%nf(ns),cmp%fx(100,ns),cmp%f(100,ns))
        do i = 1, ns
+          if (compare_cancelled(errmsg)) return
           if (cmp%ispeaks(i)) then
              ! already in the range and at the reference wavelength
              n = cmp%pk(i)%npeak
@@ -553,7 +597,11 @@ contains
           else
              ! calculate the powder diffraction pattern
              call c(i)%powder(0,cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,npts=compare_npts,sigma=cmp%sigma,&
-                ishard=.false.,th2p=th2p,ip=ip,discardp=compare_emd_discardp)
+                ishard=.false.,th2p=th2p,ip=ip,discardp=compare_emd_discardp,errmsg=lerrs)
+             if (len(lerrs) > 0) then
+                errmsg = "error calculating pattern " // string(i) // " (" // cmp%label(i)%s // "): " // lerrs
+                return
+             end if
              n = size(ip,1)
              th2p(1:n) = th2p(1:n) * 180d0 / pi
           end if
@@ -605,6 +653,7 @@ contains
        ! amd: calculate the vectors
        allocate(cmp%f(compare_amd_imax,ns))
        do i = 1, ns
+          if (compare_cancelled(errmsg)) return
           call c(i)%amd(compare_amd_imax,cmp%f(:,i))
        end do
     end if
@@ -616,8 +665,11 @@ contains
   !> cmp%epsreduce > 0, the structures closer than this value to a
   !> previous structure are marked as repeated in cmp%irepeat and not
   !> compared with the rest. If verbose, write the progress to the
-  !> output. Returns non-empty errmsg on error.
+  !> output. Returns non-empty errmsg on error, or if the calculation
+  !> is cancelled (the GUI, see abort_poll in global); the molecular
+  !> methods can only be cancelled between pairs of molecules.
   module subroutine compare_matrix(cmp,c,errmsg,verbose)
+    use global, only: progress_start, progress_step
     use tools_math, only: triangle_convolve, emd
     use tools_io, only: uout, string
     class(struct_comparison), intent(inout) :: cmp
@@ -644,6 +696,7 @@ contains
     cmp%diff = 0d0
     cmp%irepeat = 0
     doreduce = (cmp%epsreduce > 0d0)
+    call progress_start(ns*(ns-1)/2,"pairs")
 
     if (cmp%imethod_used == icompare_gpwdf) then
        ! gpwdf: self-correlation
@@ -669,6 +722,7 @@ contains
        do i = 1, ns
           if (verb .and. mod(i-1,compare_msg_counter) == 0) &
              write (uout,'("  ... comparing pattern ",A," of ",A,".")') string(i), string(ns)
+          if (compare_cancelled(errmsg,ns-i)) return
           if (cmp%irepeat(i) > 0) cycle
 
           lerrmsg%s = ""
@@ -733,6 +787,7 @@ contains
        do i = 1, ns
           if (verb .and. mod(i-1,compare_msg_counter) == 0) &
              write (uout,'("  ... comparing pattern ",A," of ",A,".")') string(i), string(ns)
+          if (compare_cancelled(errmsg,ns-i)) return
           if (cmp%irepeat(i) > 0) cycle
           if (cmp%singleatom(i) < 0) call triangle_convolve(h,cmp%f(:,i),compare_triangle_alpha,tg)
           !$omp parallel do schedule(dynamic)
@@ -758,6 +813,7 @@ contains
     elseif (cmp%imethod_used == icompare_emd) then
        ! emd: the distance between the diffraction patterns
        do i = 1, ns
+          if (compare_cancelled(errmsg,ns-i)) return
           if (cmp%irepeat(i) > 0) cycle
           do j = i+1, ns
              if (cmp%irepeat(j) > 0) cycle
@@ -772,6 +828,7 @@ contains
        ! amd: the norm of the difference between the vectors
        allocate(ip(compare_amd_imax))
        do i = 1, ns
+          if (compare_cancelled(errmsg,ns-i)) return
           if (cmp%irepeat(i) > 0) cycle
           do j = i+1, ns
              if (cmp%irepeat(j) > 0) cycle
@@ -793,8 +850,12 @@ contains
        ! positions. Setup has made sure that the atom counts are the
        ! same.
        do i = 1, ns
-          if (cmp%irepeat(i) > 0) cycle
+          if (cmp%irepeat(i) > 0) then
+             call progress_step(ns-i)
+             cycle
+          end if
           do j = i+1, ns
+             if (compare_cancelled(errmsg)) return
              if (cmp%irepeat(j) > 0) cycle
              call compare_molecule_pair(c(i),c(j),cmp%imethod_used,cmp%diff(i,j))
              cmp%diff(j,i) = cmp%diff(i,j)
@@ -934,6 +995,24 @@ contains
     if (present(iswarn)) cmp%msgwarn(cmp%nmsg) = iswarn
 
   end subroutine compare_addmsg
+
+  !> Poll for a cancel request (abort_poll). If the calculation was
+  !> cancelled, set errmsg and return true; otherwise count n steps
+  !> (default 1) of progress. Not for OpenMP loops.
+  function compare_cancelled(errmsg,n) result(cancelled)
+    use global, only: abort_poll, progress_step
+    character(len=:), allocatable, intent(inout) :: errmsg
+    integer, intent(in), optional :: n
+    logical :: cancelled
+
+    cancelled = abort_poll()
+    if (cancelled) then
+       errmsg = compare_cancelmsg
+    else
+       call progress_step(n)
+    end if
+
+  end function compare_cancelled
 
   !> Add a warning to the messages in cmp if ndis peaks with d <
   !> lambda_ref/2 were discarded from pattern i, and return an error

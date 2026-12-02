@@ -17,7 +17,8 @@
 
 ! The class to handle ImGui windows.
 module windows
-  use crystalmod, only: nice_cell, vacpos_center
+  use crystalmod, only: nice_cell, vacpos_center, struct_comparison, xrpd_lambda_def, xrpd_fpol_def,&
+     xrpd_alpha_def, xrpd_sigma_def, xrpd_th2ini_def, xrpd_th2end_def
   use systemmod, only: field_ref, propty_item, propid_NUM
   use iso_c_binding
   use representations, only: representation, planar_shape, rep_shape, text_item, measurement_item,&
@@ -32,7 +33,7 @@ module windows
   use global, only: rborder_def
   use meshmod, only: mesh_level_small
   use crystalseedmod, only: crystalseed
-  use types, only: pointpropable
+  use types, only: pointpropable, vstring
   use param, only: isformat_r_unknown, eye, mlen,&
      isformat_w_xyz, isformat_w_gjf, isformat_w_cml, isformat_w_obj,&
      isformat_w_ply, isformat_w_off, isformat_w_gaussian_periodic, isformat_w_qein,&
@@ -1091,6 +1092,40 @@ module windows
   end type kpoints_state
   public :: kpoints_state
 
+  !> Per-window state of the compare structures window (COMPARE): the
+  !> form, the systems of the calculation that is about to run, and
+  !> the results of the last one, which do not follow the systems
+  !> afterwards.
+  type compare_state
+     ! the form
+     integer(c_int) :: scope = 0 ! systems compared (0=selected in the tree, 1=all in the tree)
+     integer(c_int) :: icrys = 0 ! method for crystals, as a position in its combo
+     integer(c_int) :: imol = 0 ! method for molecules, as a position in its combo
+     logical :: noh = .false. ! remove the hydrogens before comparing
+     real*8 :: th2(2) = (/xrpd_th2ini_def,xrpd_th2end_def/) ! 2*theta range of the powder patterns (degrees)
+     real*8 :: lambda = xrpd_lambda_def ! wavelength of the radiation (Å)
+     real*8 :: fpol = xrpd_fpol_def ! polarization of the radiation
+     real*8 :: sigma = xrpd_sigma_def ! width of the diffraction peaks (degrees)
+     real*8 :: alpha = xrpd_alpha_def ! width of the triangle in gpwdf (degrees)
+     real*8 :: rend = 25d0 * bohrtoa ! end of the radial distribution functions (Å)
+     real*8 :: rsigma = 0.05d0 * bohrtoa ! width of their peaks (Å)
+     integer(c_int) :: amdnorm = 0 ! norm for the AMD vectors (0=infinity, 1=one, 2=two)
+     type(iw_section) :: secsys, secmethod, secres ! the sections of the window
+     ! blocking job (run_compare): the systems and the method, taken
+     ! when Calculate is pressed
+     type(sys_ref), allocatable :: pending(:) ! systems to compare
+     logical :: pending_ismol = .false. ! compare them as molecules
+     integer :: pending_method = 0 ! method (icompare_*)
+     ! results of the last comparison
+     logical :: done = .false. ! there are results
+     type(struct_comparison) :: cmp ! the comparison: method used, differences (diff, bohr)
+     integer, allocatable :: id(:) ! the system each one came from
+     type(vstring), allocatable :: name(:) ! and its name at the time
+     integer :: nmsg = 0 ! number of warnings from the comparison
+     type(vstring), allocatable :: msg(:) ! the warnings
+  end type compare_state
+  public :: compare_state
+
   !> The neighbour list of the atomic environments window
   !> (environ_state), calculated again when what it was made from
   !> (key*) changes (the centre: its cell atom, 0 for a point, which
@@ -1889,6 +1924,8 @@ module windows
      type(voids_state) :: vd ! the form and results of the crystal voids window
      ! k-point grid window
      type(kpoints_state) :: kp ! the form of the k-point grid window
+     ! compare structures window
+     type(compare_state) :: cs ! the form and results of the compare structures window
      ! atomic environments window
      type(environ_state) :: env ! the centre, form, pick, and neighbour list
      ! critical points window
@@ -2048,6 +2085,10 @@ module windows
      procedure :: draw_help
      ! k-point grid
      procedure :: draw_kpoints
+     ! compare structures
+     procedure :: draw_compare
+     procedure :: block_compare
+     procedure :: run_compare
      procedure :: draw_environ
      ! critical points
      procedure :: draw_cp
@@ -2149,6 +2190,7 @@ module windows
   integer, parameter, public :: wintype_nci = 35
   integer, parameter, public :: wintype_help = 36
   integer, parameter, public :: wintype_environ = 37
+  integer, parameter, public :: wintype_compare = 38
 
   ! window purposes
   integer, parameter, public :: wpurp_unknown = 0
@@ -3033,6 +3075,16 @@ module windows
      module subroutine draw_kpoints(w)
        class(window), intent(inout), target :: w
      end subroutine draw_kpoints
+     !xx! compare submodule !xx!
+     module subroutine draw_compare(w)
+       class(window), intent(inout), target :: w
+     end subroutine draw_compare
+     module subroutine block_compare(w)
+       class(window), intent(inout), target :: w
+     end subroutine block_compare
+     module subroutine run_compare(w)
+       class(window), intent(inout), target :: w
+     end subroutine run_compare
      !xx! environ submodule !xx!
      module subroutine draw_environ(w)
        class(window), intent(inout), target :: w

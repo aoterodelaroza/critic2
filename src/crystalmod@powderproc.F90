@@ -47,11 +47,15 @@ contains
   !> Output, mode 0 (simulated diffractogram):
   !>   t = 2*theta uniform grid with npts points between th2ini0 and th2end0 (degrees, optional)
   !>   ih = intensity on the 2*theta grid (optional)
+  !> If errmsg is present, return a non-empty errmsg if the pattern
+  !> cannot be calculated (an atom with no scattering factors, no
+  !> peaks in the 2*theta range) instead of stopping with an error.
   module subroutine powder(c,mode,& ! mode
      th2ini0,th2end0,lambda0,fpol,& ! global input
      npts,sigma,ishard,& ! mode 0 input
      th2p,ip,hvecp,discardp,& ! global output
-     t,ih) ! mode 0 output
+     t,ih,& ! mode 0 output
+     errmsg)
     use param, only: pi, bohrtoa, cscatt, c2scatt
     use tools_io, only: ferror, faterr
     use tools, only: qcksort
@@ -70,6 +74,7 @@ contains
     real*8, intent(in), optional :: discardp
     real*8, allocatable, intent(inout), optional :: t(:)
     real*8, allocatable, intent(inout), optional :: ih(:)
+    character(len=:), allocatable, intent(out), optional :: errmsg
 
     integer :: i, j, np, hcell, h, k, l, iz, idx
     real*8 :: th2ini, th2end, lambda, hvec(3), kvec(3), th, sth, th2, cth, cth2
@@ -88,6 +93,7 @@ contains
     real*8, parameter :: intmax = 1d15
 
     ! check input consistency
+    if (present(errmsg)) errmsg = ""
     if (mode == 0 .and..not.(present(npts).and.present(sigma).and.present(ishard))) &
        call ferror('struct_powder','mode=0 requires npts, sigma, and ishard',faterr)
     if (mode == 1 .and.(present(npts).or.present(sigma).or.present(ishard))) &
@@ -177,8 +183,13 @@ contains
                 sterm = 0d0
                 do i = 1, c%ncel
                    iz = c%spc(c%atcel(i)%is)%z
-                   if (iz < 1 .or. iz > size(cscatt,2)) &
+                   if (iz < 1 .or. iz > size(cscatt,2)) then
+                      if (present(errmsg)) then
+                         errmsg = 'invalid Z -> no atomic scattering factors'
+                         return
+                      end if
                       call ferror('struct_powder','invalid Z -> no atomic scattering factors',faterr)
+                   end if
                    as = (/cscatt(1,iz),cscatt(3,iz),cscatt(5,iz),cscatt(7,iz)/)
                    bs = (/cscatt(2,iz),cscatt(4,iz),cscatt(6,iz),cscatt(8,iz)/)
                    cs = cscatt(9,iz)
@@ -280,8 +291,13 @@ contains
 
     ! sort the peaks
     if (present(th2p).and.present(ip)) then
-       if (np == 0) &
+       if (np == 0) then
+          if (present(errmsg)) then
+             errmsg = 'no peaks found in the 2theta range'
+             return
+          end if
           call ferror('struct_powder','no peaks found in the 2theta range',faterr)
+       end if
 
        allocate(io(np))
        do i = 1, np
@@ -482,7 +498,9 @@ contains
     do i = 1, c%nneq
        ok = .false.
        call c%list_near_atoms(c%at(i)%x,icrd_crys,.true.,nat,dist=dist,up2n=imax_,nozero=.true.)
-       res = res + c%at(i)%mult * dist
+       ! (in a molecule with few atoms, the rest of the vector is zero)
+       nat = min(nat,imax_)
+       res(1:nat) = res(1:nat) + c%at(i)%mult * dist(1:nat)
     end do
     res = res / real(c%ncel,8)
 

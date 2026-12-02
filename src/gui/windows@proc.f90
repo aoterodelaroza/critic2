@@ -959,6 +959,10 @@ contains
        ! k-point grid window
        if (.not.present(idparent)) &
           call ferror('window_init','kpoints requires idparent',faterr)
+    elseif (type == wintype_compare) then
+       ! compare structures window: the slot may carry the form and
+       ! the results of a previous window
+       w%cs = compare_state()
     elseif (type == wintype_environ) then
        ! atomic environments window
        if (.not.present(idparent)) &
@@ -1120,6 +1124,8 @@ contains
        call w%block_load_field()
     elseif (w%type == wintype_voids) then
        call w%block_voids()
+    elseif (w%type == wintype_compare) then
+       call w%block_compare()
     elseif (w%type == wintype_editrep) then
        call w%block_editrep()
     elseif (w%type == wintype_mo) then
@@ -1145,6 +1151,8 @@ contains
        call w%run_load_field()
     elseif (w%type == wintype_voids) then
        call w%run_voids()
+    elseif (w%type == wintype_compare) then
+       call w%run_compare()
     elseif (w%type == wintype_editrep) then
        call w%run_editrep()
     elseif (w%type == wintype_mo) then
@@ -1392,6 +1400,7 @@ contains
     w%mo_cache = mo_cache_state()
     w%mo_diag = mo_diagram_state()
     w%vd = voids_state() ! the sampled grid and its labels, one per point of it
+    w%cs = compare_state() ! the comparison, with the patterns of the structures
     w%cp = cp_state() ! the seed list and the pending job
     w%env = environ_state() ! the neighbour lists
     w%mt = melting_state() ! the per-atom order and the history of the run
@@ -1978,6 +1987,8 @@ contains
           call init_window("Crystal Voids",62,35)
        elseif (w%type == wintype_kpoints) then
           call init_window("K-Point Grid",50,30)
+       elseif (w%type == wintype_compare) then
+          call init_window("Compare Structures",66,34)
        elseif (w%type == wintype_environ) then
           call init_window("Atomic Environments",80,46,grow=.true.)
        elseif (w%type == wintype_cp) then
@@ -2218,6 +2229,8 @@ contains
                 call w%draw_voids()
              elseif (w%type == wintype_kpoints) then
                 call w%draw_kpoints()
+             elseif (w%type == wintype_compare) then
+                call w%draw_compare()
              elseif (w%type == wintype_environ) then
                 call w%draw_environ()
              elseif (w%type == wintype_cp) then

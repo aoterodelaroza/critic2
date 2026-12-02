@@ -1,0 +1,85 @@
+title: Compare Structures
+keyword: COMPARE
+manual: structure/#c2-compare
+cite: gpwdf_2024 degelder_2001 amd_2022 emd_2000
+
+Compares two or more systems with each other, as the COMPARE keyword does, and reports how
+different they are: one number for two systems, or the matrix of differences for more. Use
+it to find out whether two structures are the same, to locate the duplicates in a set of
+structures, or to see which structures of a set resemble each other. The window does not
+belong to a view: it works on the systems of the tree.
+
+# Systems
+
+- "Systems": compare the systems selected in the tree (select them with control-click,
+  shift-click or the buttons of the tree) or all the systems in the tree. The table below
+  lists the systems that will be compared.
+- "Compared as": the systems are compared as molecules if all of them are molecules, and as
+  crystals otherwise. A molecule in a list with crystals is compared as a crystal, in its
+  cell, which is rarely meaningful.
+- Systems that are not loaded are left out: those still loading, and the members of
+  collapsed groups (expand the group in the tree to load them).
+- At most 63 systems can be compared at a time.
+
+# Methods for crystals
+
+- "Gaussian powder patterns (GPWDF)": compares the powder diffraction patterns using
+  Gaussian cross-correlation functions. The default.
+- "Powder patterns (de Gelder)": compares the powder diffraction patterns using de Gelder's
+  cross-correlation function, with the triangle weight.
+- "Radial distribution functions (RDF)": compares the radial distribution functions with
+  the same cross-correlation function.
+- "Average minimum distances (AMD)": compares the vectors of average minimum distances
+  (the average distance from an atom to its first, second... hundredth neighbor).
+- "Powder patterns, earth mover's distance (EMD)": compares the lists of diffraction peaks,
+  with intensities normalized to a sum of one, using the earth mover's distance.
+
+In the first three methods the difference is zero for equal crystals and one at most. In
+AMD it is a distance (Å), and in EMD an angle (°); both are zero for equal crystals.
+
+# Methods for molecules
+
+The first three methods rotate and translate one molecule onto the other and report the
+root mean square (RMS) of the atomic positions, in Å. They need molecules with the same
+number of atoms of each element.
+
+- "Graph matching (Ullmann)": the atoms can be in any order. All the sequences of atoms
+  compatible with the bonds of both molecules are found with Ullmann's algorithm, and the
+  one with the lowest RMS is used. The default. Reliable, but it can be slow for large or
+  very symmetric molecules. If the bonds of the two molecules do not match, the result
+  is "no match".
+- "Graph matching (Umeyama)": the atoms can be in any order. The sequence is found with
+  Umeyama's weighted graph matching, which is fast but approximate: check that the RMS is
+  reasonable.
+- "Same atom order": the atoms are in the same order in all the molecules.
+- "Radial distribution functions (RDF)": as in crystals. This method is used instead of
+  the others, whatever the choice, when the molecules do not have the same atoms; the
+  result says so.
+
+# Options
+
+- "Ignore hydrogens": removes the hydrogen atoms from the structures before comparing
+  them. The systems themselves are not modified.
+- More, powder methods: "2θ range (°)" and "Wavelength (Å)" of the diffraction patterns
+  (5 to 50 degrees and Cu Kα by default), and the "Polarization" of the radiation (0 =
+  unpolarized, 0.95 = synchrotron). The patterns are compared at constant interplanar
+  distance, so the results for different wavelengths are comparable, and reflections with
+  interplanar distance below 0.7703 Å are not compared. "Peak width (°)" is the Gaussian
+  broadening of the peaks and "Triangle width (°)" the width of the triangle in the GPWDF
+  cross-correlation function, both in degrees of 2θ for Cu Kα radiation.
+- More, RDF: the "End distance (Å)" of the radial distribution functions (the time grows
+  with its cube) and the Gaussian broadening of their peaks, "Peak width (Å)".
+- More, AMD: the "Norm" of the difference between the two vectors: its largest absolute
+  value, the sum of the absolute values, or the Euclidean norm.
+
+# Result
+
+- "Calculate" runs the comparison; press Esc to cancel it. A cancel takes effect when the
+  structures being processed at that moment (or the pair of molecules, in the molecular
+  methods) are finished, which can take a while for large structures or a long RDF.
+- With two systems the result is one number. With more, it is a table with one row and
+  one column per system; the columns are headed by the system number, and the name shows
+  when the mouse is over the header. Right-click the header to write the table to the
+  output window, a text file or the console.
+- The result is kept as it was calculated: it does not change when the systems are
+  edited, renamed or closed afterwards. Press "Calculate" again to update it.

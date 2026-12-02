@@ -1496,7 +1496,7 @@ contains
        icompare_powder, icompare_rdf, icompare_sorted, icompare_umeyama, icompare_ullmann,&
        icompare_amd, icompare_emd
     use crystalseedmod, only: struct_detect_read_format, struct_detect_ismol
-    use global, only: doguess, eval_next, dunit0, iunit, iunitname0
+    use global, only: doguess, eval_next, dunit0, iunit, iunitname0, abort_requested
     use tools_io, only: getword, equal, faterr, ferror, uout, string, ioj_center,&
        ioj_left, lower, lgetword, warning
     use types, only: realloc
@@ -1771,16 +1771,23 @@ contains
     ! calculate the diffraction patterns, RDFs or AMDs of the structures
     call cmp%descriptors(c,errmsg,.true.)
     call write_messages()
-    if (len_trim(errmsg) > 0) &
-       call ferror("struct_compare",errmsg,faterr)
+    if (len_trim(errmsg) > 0) then
+       ! (a comparison cancelled from the GUI is not an error)
+       doguess = doguess0
+       if (.not.abort_requested) call ferror("struct_compare",errmsg,faterr,syntax=.true.)
+       return
+    end if
     if (imethod == icompare_gpwdf .or. imethod == icompare_powder .or. imethod == icompare_rdf) &
        write (uout,'("  ... finished calculating patterns")')
 
     ! compare the structures
     call cmp%matrix(c,errmsg,.true.)
     call write_messages()
-    if (len_trim(errmsg) > 0) &
-       call ferror("struct_compare",errmsg,faterr)
+    if (len_trim(errmsg) > 0) then
+       doguess = doguess0
+       if (.not.abort_requested) call ferror("struct_compare",errmsg,faterr,syntax=.true.)
+       return
+    end if
     if (imethod == icompare_gpwdf .or. imethod == icompare_powder .or. imethod == icompare_rdf) &
        write (uout,'("  ... finished comparing patterns")')
 

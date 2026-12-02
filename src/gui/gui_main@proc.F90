@@ -935,7 +935,7 @@ contains
     use windows, only: stack_create_window, wintype_geometry,&
        wintype_vibrations, wintype_dynamics, wintype_builder, wintype_extract,&
        wintype_rattle, wintype_mo, wintype_voids, wintype_kpoints, wintype_environ, wintype_cp,&
-       wintype_gpaths, wintype_point, wintype_line, wintype_cube, wintype_nci, win
+       wintype_gpaths, wintype_point, wintype_line, wintype_cube, wintype_nci, wintype_compare, win
     use utils, only: iw_tooltip, iw_menuitem, iw_beginmenu
     use representations, only: reptype_slice, repflavor_slice, reptype_isosurface,&
        repflavor_isosurface, reptype_kpath, repflavor_kpath
@@ -1007,6 +1007,13 @@ contains
           idum = stack_create_window(wintype_environ,.true.,idparent=idparent,orraise=-1)
        call iw_tooltip("List the neighbors of an atom, with their distances, coordination and&
           & ECoN weights (ENVIRON, ECON, COORD)",ttshown)
+
+       ! compare the systems in the tree with each other (COMPARE):
+       ! one window, which does not belong to a view
+       if (iw_menuitem("Compare Structures...")) &
+          idum = stack_create_window(wintype_compare,.true.,orraise=-1)
+       call iw_tooltip("Compare the crystals or molecules selected in the tree with each&
+          & other (COMPARE)",ttshown)
 
        ! measure the empty space in the crystal
        ok = .not.sys(isys)%c%ismolecule
