@@ -1511,7 +1511,8 @@ contains
     type(crystal), allocatable :: c(:)
     character*15 :: auxdif(5)
     real*8, allocatable :: diff(:,:)
-    logical :: ok
+    logical, allocatable :: notcalc(:,:)
+    logical :: ok, isrms
     logical :: ismol, laux
     character*1024, allocatable :: fname(:), pkfile(:)
     integer, allocatable :: fname_type(:)
@@ -1757,9 +1758,14 @@ contains
        call ferror('struct_compare',errmsg,faterr,syntax=.true.)
        return
     end if
+    isrms = (imethod == icompare_sorted .or. imethod == icompare_umeyama .or. imethod == icompare_ullmann)
     if (cmp%epsreduce > 0d0) then
        write (uout,'("# REDUCE: Only repeated/unique structures will be listed, at difference level: ",A)') &
           string(cmp%epsreduce,'e',10,4)
+
+       ! the difference level is in the units of the output, and the
+       ! rms of the atomic positions is compared in bohr
+       if (isrms) cmp%epsreduce = cmp%epsreduce / dunit0(iunit)
     end if
 
     ! calculate the diffraction patterns, RDFs or AMDs of the structures
@@ -1778,10 +1784,13 @@ contains
     if (imethod == icompare_gpwdf .or. imethod == icompare_powder .or. imethod == icompare_rdf) &
        write (uout,'("  ... finished comparing patterns")')
 
+    ! REDUCE: the pairs below the difference level, with the same test
+    ! used in the comparison
+    if (cmp%epsreduce > 0d0) notcalc = (cmp%diff < cmp%epsreduce)
+
     ! the rms of the atomic positions, in the output units
     call move_alloc(cmp%diff,diff)
-    if (imethod == icompare_sorted .or. imethod == icompare_umeyama .or. imethod == icompare_ullmann) &
-       diff = diff * dunit0(iunit)
+    if (isrms) diff = diff * dunit0(iunit)
 
     ! write output
     if (ns == 2) then
@@ -1796,7 +1805,7 @@ contains
              do k = 1, min(5,ns-i*5)
                 auxdif(k) = string(diff(j,5*i+k),'f',15,7,3)
                 if (cmp%epsreduce > 0d0) then
-                   if (diff(j,5*i+k) < cmp%epsreduce) auxdif(k) = string(" not-calculated")
+                   if (notcalc(j,5*i+k)) auxdif(k) = string(" not-calculated")
                 end if
              end do
              write (uout,'("  ",99(A," "))') string(cmp%label(j)%s,15,ioj_left), &

@@ -673,7 +673,7 @@ module crystalmod
      real*8 :: sigma = xrpd_sigma_def ! Gaussian broadening of the peaks
      real*8 :: alpha = xrpd_alpha_def ! width of the triangle in gpwdf
      integer :: amd_norm = 0 ! norm for the amd vectors: 0 = infinity, 1, 2
-     real*8 :: epsreduce = -1d0 ! if > 0, two structures closer than this are the same (REDUCE)
+     real*8 :: epsreduce = -1d0 ! if > 0, two structures closer than this are the same (REDUCE; sorted, umeyama, ullmann: rms in bohr)
      ! the values of the options used in the comparison (setup)
      integer :: imethod_used = icompare_default ! comparison method
      real*8 :: th2ini_used = -1d0 ! powder: initial 2*theta at lambda_used (degrees)
