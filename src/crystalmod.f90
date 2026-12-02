@@ -617,6 +617,24 @@ module crystalmod
   end type xrpd_peaklist
   public :: xrpd_peaklist
 
+  !> Cache of the geometric structure factors of a crystal: the sum
+  !> of exp(2*pi*i*h*x) over the atoms of each species, for each
+  !> reflection h. They depend on the crystallographic coordinates of
+  !> the atoms but not on the cell, so the cache can be used to
+  !> calculate the powder patterns of a crystal with different cells
+  !> and the same crystallographic coordinates (see
+  !> xrpd_peaklist%from_crystal).
+  type xrpd_sfcache
+     logical :: isinit = .false. ! whether the cache is ready to be used
+     integer :: hmax(3) = 0 ! reflections in the cache: 0 <= h <= hmax(1), |k| <= hmax(2), |l| <= hmax(3)
+     complex*16, allocatable :: g(:,:,:,:) ! geometric structure factors (species,h,k,l)
+     logical, allocatable :: have(:,:,:) ! whether the reflection (h,k,l) has been calculated
+   contains
+     procedure :: init => xrpd_sfcache_init
+     procedure :: end => xrpd_sfcache_end
+  end type xrpd_sfcache
+  public :: xrpd_sfcache
+
   ! other crystallography tools that are crystal-independent (symmetry)
   public :: bulk_rattle_seeds
   public :: xdebye_select
@@ -2165,12 +2183,23 @@ module crystalmod
        real*8, intent(in) :: temp
        type(crystalseed), intent(out) :: seed
      end subroutine vibrations_phonon_rattle
+     !xx! xrpd_sfcache type
+     module subroutine xrpd_sfcache_init(s,nspc,th2end,lambda,amax)
+       class(xrpd_sfcache), intent(inout) :: s
+       integer, intent(in) :: nspc
+       real*8, intent(in) :: th2end
+       real*8, intent(in) :: lambda
+       real*8, intent(in) :: amax(3)
+     end subroutine xrpd_sfcache_init
+     module subroutine xrpd_sfcache_end(s)
+       class(xrpd_sfcache), intent(inout) :: s
+     end subroutine xrpd_sfcache_end
      !xx! xrpd_peaklist type
      module subroutine xrpd_peaklist_end(p)
        class(xrpd_peaklist), intent(inout) :: p
      end subroutine xrpd_peaklist_end
      module subroutine xrpd_peaks_from_crystal_powder(p,c,th2ini0,th2end0,lambda0,fpol,usehvecp,calcderivs,&
-        errmsg,gg)
+        errmsg,gg,sfc)
        class(xrpd_peaklist), intent(inout) :: p
        type(crystal), intent(in) :: c
        real*8, intent(in) :: th2ini0, th2end0
@@ -2180,6 +2209,7 @@ module crystalmod
        logical, intent(in) :: calcderivs
        character(len=:), allocatable, intent(out) :: errmsg
        real*8, intent(in), optional :: gg(3,3)
+       type(xrpd_sfcache), intent(inout), optional :: sfc
      end subroutine xrpd_peaks_from_crystal_powder
      module subroutine xrpd_peaks_from_peaks_file(p,file,errmsg)
        class(xrpd_peaklist), intent(inout) :: p

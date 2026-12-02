@@ -23,6 +23,7 @@ module tools_math
 
   !xx! proc submodule !xx!
   public :: crosscorr_triangle
+  public :: triangle_convolve
   public :: synthetic_powder
   public :: gaussian
   public :: lorentzian
@@ -120,6 +121,11 @@ module tools_math
        real*8, intent(in) :: f(:), g(:)
        real*8 :: dfg
      end function crosscorr_triangle
+     module subroutine triangle_convolve(h,g,l,tg)
+       real*8, intent(in) :: h, l
+       real*8, intent(in) :: g(:)
+       real*8, intent(out) :: tg(:)
+     end subroutine triangle_convolve
      pure module subroutine synthetic_powder(th2ini,th2end,npts,sigma,th2p,ip,t,ih)
        real*8, intent(in) :: th2ini, th2end
        integer, intent(in) :: npts

@@ -98,6 +98,42 @@ contains
 
   end function crosscorr_triangle
 
+  !> Convolution of the function g with the triangle weight of
+  !> crosscorr_triangle, times h^2. The result (tg) is such that
+  !> crosscorr_triangle(h,f,g,l) = dot_product(f,tg) for any f, up to
+  !> rounding. To compare one function against many, convolve it once
+  !> and use the dot product: it is 2*l/h times cheaper than
+  !> crosscorr_triangle for each pair.
+  module subroutine triangle_convolve(h,g,l,tg)
+    use tools_io, only: ferror, faterr
+    real*8, intent(in) :: h, l
+    real*8, intent(in) :: g(:)
+    real*8, intent(out) :: tg(:)
+
+    integer :: n, m, i
+    real*8 :: w
+
+    ! check that the lengths are equal
+    n = size(g)
+    if (size(tg) /= n) call ferror('triangle_convolve','inconsistent spectra',faterr)
+
+    ! calculate maximum displacement
+    m = floor(l / h)
+    if (m <= 0 .or. m >= n) &
+       call ferror('triangle_convolve','incorrect triangle slope',faterr)
+
+    ! tg(x) = sum_i w(|i|) * g(x+i), with g = 0 outside the grid
+    tg = g
+    do i = 1, m
+       ! triangle weight
+       w = max(1d0 - real(i,8) * h / l,0d0)
+       tg(1:n-i) = tg(1:n-i) + w * g(i+1:n)
+       tg(i+1:n) = tg(i+1:n) + w * g(1:n-i)
+    end do
+    tg = tg * h**2
+
+  end subroutine triangle_convolve
+
   !> Calculate a synthetic powder diffraction pattern between the
   !> given initial and final 2*theta values (in degrees) with npts
   !> points. Plant Gaussian peaks with sigma width parameter at the

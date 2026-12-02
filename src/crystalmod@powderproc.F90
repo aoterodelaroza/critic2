@@ -488,6 +488,56 @@ contains
 
   end subroutine amd
 
+  !> Initialize a cache of geometric structure factors for a crystal
+  !> with nspc species. The cache covers all the reflections up to
+  !> 2*theta = th2end (degrees) with wavelength lambda (angstrom) in
+  !> any cell whose lengths are at most amax (bohr). If the cache
+  !> would be too large, it is left uninitialized, and the structure
+  !> factors are calculated every time.
+  module subroutine xrpd_sfcache_init(s,nspc,th2end,lambda,amax)
+    use param, only: pi, bohrtoa
+    class(xrpd_sfcache), intent(inout) :: s
+    integer, intent(in) :: nspc
+    real*8, intent(in) :: th2end
+    real*8, intent(in) :: lambda
+    real*8, intent(in) :: amax(3)
+
+    real*8 :: gmax, rh(3)
+    integer :: istat
+
+    real*8, parameter :: maxsize = 1d6 ! maximum number of structure factors in the cache
+
+    call s%end()
+    if (nspc <= 0) return
+
+    ! a reciprocal lattice vector with length up to gmax has |h_i| <= a_i * gmax;
+    ! only the reflections with h >= 0 are stored
+    gmax = 2d0 * sin(0.5d0 * th2end * pi / 180d0) / (lambda / bohrtoa)
+    rh = gmax * amax + 1d0
+    if (real(nspc,8) * (rh(1) + 1d0) * (2d0 * rh(2) + 1d0) * (2d0 * rh(3) + 1d0) > maxsize) return
+    s%hmax = floor(rh)
+    allocate(s%g(nspc,0:s%hmax(1),-s%hmax(2):s%hmax(2),-s%hmax(3):s%hmax(3)),&
+       s%have(0:s%hmax(1),-s%hmax(2):s%hmax(2),-s%hmax(3):s%hmax(3)),stat=istat)
+    if (istat /= 0) then
+       call s%end()
+       return
+    end if
+    s%have = .false.
+    s%isinit = .true.
+
+  end subroutine xrpd_sfcache_init
+
+  !> Terminate a cache of geometric structure factors.
+  module subroutine xrpd_sfcache_end(s)
+    class(xrpd_sfcache), intent(inout) :: s
+
+    s%isinit = .false.
+    s%hmax = 0
+    if (allocated(s%g)) deallocate(s%g)
+    if (allocated(s%have)) deallocate(s%have)
+
+  end subroutine xrpd_sfcache_end
+
   !> Terminate an xrpd_peaklist object.
   module subroutine xrpd_peaklist_end(p)
     class(xrpd_peaklist), intent(inout) :: p
@@ -518,10 +568,18 @@ contains
   !> angstrom) and polarization factor fpol. If usehvecp, calculate
   !> only the reflections in p%hvec (requires p%npeaks and p%hvec). If
   !> calcderivs, calculate derivatives and set p%th2g and p%ipg. If gg
-  !> is present, use gg instead of the metric tensor from c. Return
-  !> non-zero errmsg on error.
+  !> is present, use gg instead of the metric tensor from c; in that
+  !> case, and if not usehvecp, only one reflection of each Friedel
+  !> pair is returned (h and -h have the same angle and intensity, and
+  !> the intensities are relative to the highest peak, so the pattern
+  !> is the same). If sfc is present and initialized, use it as the
+  !> cache of the geometric structure factors of c: the reflections
+  !> not in the cache are calculated and added to it. The cache must
+  !> be used only with crystals that have the same atoms as c at the
+  !> same crystallographic coordinates. Return non-zero errmsg on
+  !> error.
   module subroutine xrpd_peaks_from_crystal_powder(p,c,th2ini0,th2end0,lambda0,fpol,usehvecp,calcderivs,&
-     errmsg,gg)
+     errmsg,gg,sfc)
     use tools_math, only: matinv
     use tools, only: qcksort
     use types, only: realloc
@@ -535,8 +593,12 @@ contains
     logical, intent(in) :: calcderivs
     character(len=:), allocatable, intent(out) :: errmsg
     real*8, intent(in), optional :: gg(3,3)
+    type(xrpd_sfcache), intent(inout), optional :: sfc
 
     integer :: i
+    logical :: usecache
+    integer, allocatable :: nspcat(:)
+    real*8, allocatable :: gcos(:), gsin(:)
     real*8 :: lambda, hvec(3)
     real*8 :: int, intg(6), th2, th2g(6), th2ini, th2end, smax, imax
     integer :: hmax, hcell, h, k, l, hlim(3)
@@ -597,6 +659,17 @@ contains
        if (calcderivs) allocate(p%th2g(6,mp),p%ipg(6,mp))
     end if
 
+    ! number of atoms of each species and geometric structure factors
+    allocate(nspcat(c%nspc),gcos(c%nspc),gsin(c%nspc))
+    nspcat = 0
+    do i = 1, c%ncel
+       nspcat(c%atcel(i)%is) = nspcat(c%atcel(i)%is) + 1
+    end do
+    usecache = .false.
+    if (present(sfc)) then
+       if (sfc%isinit) usecache = (size(sfc%g,1) == c%nspc)
+    end if
+
     ! metric tensor, cell limits, convert lambda to bohr
     lambda = lambda0 / bohrtoa
     smax = sin(th2end/2d0)
@@ -604,21 +677,23 @@ contains
 
     ! calculate the intensities
     if (.not.usehvecp .and. present(gg)) then
-       ! Variable-cell evaluation: all the reflections in the 2*theta
-       ! range for the cell given by gg. A reciprocal lattice vector
-       ! with length up to gmax has |h_i| <= |a_i| * gmax, with a_i
-       ! the lattice vectors. Screen by length before calculating the
-       ! intensity (the exact test is in run_function_body).
+       ! Variable-cell evaluation: the reflections in the 2*theta
+       ! range for the cell given by gg, one of each Friedel pair
+       ! (the first non-zero index is positive). A reciprocal lattice
+       ! vector with length up to gmax has |h_i| <= |a_i| * gmax,
+       ! with a_i the lattice vectors. Screen by length before
+       ! calculating the intensity (the exact test is in
+       ! run_function_body).
        p%npeak = 0
        gmax2 = (2d0 * smax / lambda)**2
        gmin2 = (2d0 * sin(th2ini/2d0) / lambda)**2
        do i = 1, 3
           hlim(i) = floor(2d0 * smax / lambda * sqrt(gg(i,i))) + 1
        end do
-       do h = -hlim(1), hlim(1)
+       do h = 0, hlim(1)
           do k = -hlim(2), hlim(2)
              do l = -hlim(3), hlim(3)
-                if (h == 0 .and. k == 0 .and. l == 0) cycle
+                if (h == 0 .and. (k < 0 .or. (k == 0 .and. l <= 0))) cycle
                 dh2 = grtensor(1,1) * h * h + grtensor(2,2) * k * k + grtensor(3,3) * l * l + &
                    2d0 * (grtensor(1,2) * h * k + grtensor(1,3) * h * l + grtensor(2,3) * k * l)
                 if (dh2 > gmax2 * (1d0 + 1d-8) .or. dh2 < gmin2 * (1d0 - 1d-8)) cycle
@@ -733,11 +808,10 @@ contains
       use param, only: cscatt, c2scatt
       real*8 :: xfac, ffacg(6), esthlam, afac, mcorr, mcorrg(6)
       real*8 :: cterm, sterm, ctermg(6), stermg(6), ffac
-      real*8 :: kx, ckx, skx
       real*8 :: as(4), bs(4), cs, c2s(4)
-      real*8 :: dhv(3), dhm(6), sthlam, kvec(3), ebs(4)
+      real*8 :: dhv(3), dhm(6), sthlam, ebs(4)
       real*8 :: th, dh, dh2, dh3, sth, cth, cth2
-      integer :: i, iz
+      integer :: iz, is
 
       ! initialize
       int = 0d0
@@ -773,17 +847,23 @@ contains
 
       ! more stuff we need
       sthlam = dh / bohrtoa / 2d0
-      kvec = 2 * pi * hvec
 
-      ! calculate the raw intensity for this (hkl)
+      ! geometric structure factors: the sum of exp(i*k*x) over the
+      ! atoms of each species
+      call geometric_sf()
+
+      ! calculate the raw intensity for this (hkl): atomic form
+      ! factors of the species times the geometric structure factors
       cterm = 0d0
       sterm = 0d0
       if (calcderivs) then
          ctermg = 0d0
          stermg = 0d0
       end if
-      do i = 1, c%ncel
-         iz = c%spc(c%atcel(i)%is)%z
+      esthlam = exp(-sthlam**2)
+      do is = 1, c%nspc
+         if (nspcat(is) == 0) cycle
+         iz = c%spc(is)%z
          if (iz < 1 .or. iz > size(cscatt,2)) then
             errmsg = 'invalid Z -> no atomic scattering factors'
             return
@@ -809,19 +889,15 @@ contains
                ffacg = ffac * xfac * dhm
             end if
          end if
-         esthlam = exp(-sthlam**2)
          if (calcderivs) &
             ffacg = (ffacg - sthlam / bohrtoa * ffac * dhm) * esthlam
          ffac = ffac * esthlam
 
-         kx = dot_product(kvec,c%atcel(i)%x)
-         ckx = cos(kx)
-         skx = sin(kx)
-         cterm = cterm + ffac * ckx
-         sterm = sterm + ffac * skx
+         cterm = cterm + ffac * gcos(is)
+         sterm = sterm + ffac * gsin(is)
          if (calcderivs) then
-            ctermg = ctermg + ffacg * ckx
-            stermg = stermg + ffacg * skx
+            ctermg = ctermg + ffacg * gcos(is)
+            stermg = stermg + ffacg * gsin(is)
          end if
       end do
       int = cterm*cterm + sterm*sterm
@@ -841,6 +917,45 @@ contains
       int = int * mcorr
 
     end subroutine run_function_body
+
+    !> Calculate the geometric structure factors of the species for
+    !> the current reflection (hvec): gcos + i * gsin. They do not
+    !> depend on the cell: if the cache is in use, take them from the
+    !> cache or add them to it. The cache has the reflections with
+    !> h >= 0; the others are calculated every time.
+    subroutine geometric_sf()
+      integer :: i, is, ih(3)
+      real*8 :: kx
+      logical :: incache
+
+      incache = .false.
+      if (usecache) then
+         ih = nint(hvec)
+         incache = (ih(1) >= 0 .and. all(abs(ih) <= sfc%hmax))
+      end if
+      if (incache) then
+         if (sfc%have(ih(1),ih(2),ih(3))) then
+            gcos = real(sfc%g(:,ih(1),ih(2),ih(3)),8)
+            gsin = aimag(sfc%g(:,ih(1),ih(2),ih(3)))
+            return
+         end if
+      end if
+
+      gcos = 0d0
+      gsin = 0d0
+      do i = 1, c%ncel
+         is = c%atcel(i)%is
+         kx = 2d0 * pi * dot_product(hvec,c%atcel(i)%x)
+         gcos(is) = gcos(is) + cos(kx)
+         gsin(is) = gsin(is) + sin(kx)
+      end do
+
+      if (incache) then
+         sfc%g(:,ih(1),ih(2),ih(3)) = cmplx(gcos,gsin,8)
+         sfc%have(ih(1),ih(2),ih(3)) = .true.
+      end if
+
+    end subroutine geometric_sf
 
   end subroutine xrpd_peaks_from_crystal_powder
 
@@ -1987,7 +2102,8 @@ contains
   ! tensor of p1 in d12g (requires p1%havegradients). The widths are
   ! in the same units as the angles in p1 and p2: to compare patterns
   ! measured with a wavelength other than xrpd_lambda_def using the
-  ! default widths, convert both with change_lambda first.
+  ! default widths, convert both with change_lambda first. Return
+  ! non-zero errmsg on error.
   module subroutine crosscorr_gaussian(p1,p2,alpha,sigma,d12,errmsg,calcderivs,d12g)
     use param, only: pi
     type(xrpd_peaklist), intent(in) :: p1, p2
@@ -2004,6 +2120,7 @@ contains
     real*8, parameter :: eps_discard = 1d-10
 
     ! consistency checks
+    errmsg = ""
     calcg = present(calcderivs)
     if (calcg) calcg = calcderivs
     if (calcg .and..not.p1%havegradients) then
@@ -2059,7 +2176,7 @@ contains
     use crystalmod, only: xrpd_lambda_def
     use crystalseedmod, only: crystalseed
     use global, only: iunitname0, dunit0, iunit
-    use tools_math, only: crosscorr_triangle, matinv, m_x2c_from_cellpar, det3
+    use tools_math, only: triangle_convolve, matinv, m_x2c_from_cellpar, det3
     use tools_io, only: uout, string, ioj_left, ioj_right
     use param, only: eye, bohrtoa, icrd_crys, pi
     type(crystal), intent(in) :: c1, c2
@@ -2083,7 +2200,7 @@ contains
     integer, allocatable :: lvec(:,:), irange(:,:)
     real*8, allocatable :: dist(:)
     character(len=:), allocatable :: abc
-    real*8, allocatable :: iha1(:), iha2(:)
+    real*8, allocatable :: iha1(:), iha2(:), tiha(:)
     real*8, allocatable :: t(:)
     real*8 :: tini, tend, nor, xnorm1, xnorm2
     type(crystalseed) :: seedout
@@ -2238,7 +2355,12 @@ contains
     tend = iha1(npts_def)**2
     nor = (2d0 * sum(iha1(2:npts_def-1)**2) + tini + tend) * (th2end_def - th2ini_def) / 2d0 / real(npts_def-1,8)
     iha1 = iha1 / sqrt(nor)
-    xnorm1 = crosscorr_triangle(h,iha1,iha1,1d0)
+
+    ! the cross-correlation with triangle weight is the dot product
+    ! with the pattern convolved with the triangle
+    allocate(tiha(npts_def))
+    call triangle_convolve(h,iha1,1d0,tiha)
+    xnorm1 = dot_product(iha1,tiha)
     xnorm1 = sqrt(abs(xnorm1))
 
     ! calculate the powder of structure 2 and prepare
@@ -2257,11 +2379,12 @@ contains
     tend = iha2(npts_def)**2
     nor = (2d0 * sum(iha2(2:npts_def-1)**2) + tini + tend) * (th2end_def - th2ini_def) / 2d0 / real(npts_def-1,8)
     iha2 = iha2 / sqrt(nor)
-    xnorm2 = crosscorr_triangle(h,iha2,iha2,1d0)
+    call triangle_convolve(h,iha2,1d0,tiha)
+    xnorm2 = dot_product(iha2,tiha)
     xnorm2 = sqrt(abs(xnorm2))
 
     ! calculate baseline powdiff
-    mindiff = max(1d0 - crosscorr_triangle(h,iha1,iha2,1d0) / xnorm1 / xnorm2,0d0)
+    mindiff = max(1d0 - dot_product(iha1,tiha) / xnorm1 / xnorm2,0d0)
     xd2min = eye
 
     ! run over all permutations
@@ -2374,11 +2497,12 @@ contains
              tend = iha2(npts_def)**2
              nor = (2d0 * sum(iha2(2:npts_def-1)**2) + tini + tend) * (th2end_def - th2ini_def) / 2d0 / real(npts_def-1,8)
              iha2 = iha2 / sqrt(nor)
-             xnorm2 = crosscorr_triangle(h,iha2,iha2,1d0)
+             call triangle_convolve(h,iha2,1d0,tiha)
+             xnorm2 = dot_product(iha2,tiha)
              xnorm2 = sqrt(abs(xnorm2))
 
              ! calculate the powdiff
-             diffl = max(1d0 - crosscorr_triangle(h,iha1,iha2,1d0) / xnorm1 / xnorm2,0d0)
+             diffl = max(1d0 - dot_product(iha1,tiha) / xnorm1 / xnorm2,0d0)
              if (diffl < mindiff) then
                 mindiff = diffl
                 xd2min = xd2
@@ -2484,6 +2608,7 @@ contains
     logical :: iresok
     logical :: verbose
     type(xrpd_peaklist) :: p1, p2r
+    type(xrpd_sfcache) :: sfc
     integer :: ndiscard
 
     ! global block
@@ -2600,6 +2725,11 @@ contains
        call nlo_set_lower_bounds(ires, opt, lb)
        call nlo_set_upper_bounds(ires, opt, ub)
        call nlo_set_min_objective(ires, opt, diff_fun, 0)
+
+       ! The geometric structure factors of the crystal do not change
+       ! with the cell: keep those of the reflections that can enter
+       ! the 2*theta range in the cells allowed by the bounds.
+       call sfc%init(c1%nspc,th2end,lambda,ub(1:3))
 
        ! run the minimization
        iresok = .false.
@@ -2720,7 +2850,7 @@ contains
       end if
 
       ! only recompute peak pattern for crystal 1
-      call p1%from_crystal(c1,th2ini,th2end,lambda,fpol,.false.,.true.,errmsg,gg)
+      call p1%from_crystal(c1,th2ini,th2end,lambda,fpol,.false.,.true.,errmsg,gg,sfc)
       if (len_trim(errmsg) > 0) goto 999
       if (p1%npeak == 0) then
          ! no reflections in the range for this cell: no overlap

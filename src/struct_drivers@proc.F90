@@ -1497,7 +1497,7 @@ contains
        xrpd_th2_change_lambda, xrpd_th2_max, xrpd_lambda_eps
     use crystalseedmod, only: struct_detect_read_format, struct_detect_ismol, crystalseed
     use global, only: doguess, eval_next, dunit0, iunit, iunitname0
-    use tools_math, only: crosscorr_triangle, rmsd_walker, umeyama_graph_matching,&
+    use tools_math, only: triangle_convolve, rmsd_walker, umeyama_graph_matching,&
        ullmann_graph_matching, emd, synthetic_powder
     use tools_io, only: getword, equal, faterr, ferror, uout, string, ioj_center,&
        ioj_left, string, lower, lgetword, warning
@@ -1508,7 +1508,7 @@ contains
 
     character(len=:), allocatable :: word, lword, tname, difstr, errmsg
     integer :: doguess0
-    integer :: lp, i, j, k, l, n, iz, is, idx, ncount
+    integer :: lp, i, j, k, l, n, iz, is, idx, ncount, ierr
     integer :: ns, imol, isformat, mcon, nlist
     integer :: amd_norm ! 0 = norm-inf (default), 1 = norm-1, 2 = norm-2
     type(crystal), allocatable :: c(:)
@@ -1526,7 +1526,8 @@ contains
     integer, allocatable :: zcount1(:), zcount2(:), isperm(:), list(:,:), na(:), irepeat(:)
     real*8, allocatable :: diff(:,:), xnorm(:), x1(:,:), x2(:,:), ip(:), th2p(:)
     integer, allocatable :: iz1(:), ncon1(:), idcon1(:,:), iz2(:), ncon2(:), idcon2(:,:)
-    integer, allocatable :: singleatom(:)
+    integer, allocatable :: singleatom(:), ndisv(:)
+    real*8, allocatable :: tg(:)
     logical :: ok, noh
     logical :: ismol, laux, lzc
     character*1024, allocatable :: fname(:)
@@ -2021,42 +2022,67 @@ contains
        ! crystals: GPWDF
 
        ! calculate all the peak lists
-       allocate(xp(ns))
+       allocate(xp(ns),ndisv(ns))
+       ndisv = 0
        ncount = 0
+       ierr = 0
+       lerrmsg%s = ""
+       !$omp parallel do private(lerrs) schedule(dynamic)
        do i = 1, ns
-          errmsg = ""
+          !$omp critical (ncount_)
           ncount = ncount + 1
           if (mod(ncount-1,msg_counter) == 0) &
-          write (uout,'("  ... calculating pattern ",A," of ",A,".")') string(ncount), string(ns)
+             write (uout,'("  ... calculating pattern ",A," of ",A,".")') string(ncount), string(ns)
+          !$omp end critical (ncount_)
           if (fname_type(i) == fname_peaks) then
              ! already in the range and at the reference wavelength
              xp(i) = pk(i)
              cycle
           elseif (fname_type(i) == fname_current) then
-             call xp(i)%from_crystal(s%c,th2ini,xend,lambda,fpol,.false.,.false.,errmsg)
+             call xp(i)%from_crystal(s%c,th2ini,xend,lambda,fpol,.false.,.false.,lerrs)
           else
-             call xp(i)%from_crystal(c(i),th2ini,xend,lambda,fpol,.false.,.false.,errmsg)
+             call xp(i)%from_crystal(c(i),th2ini,xend,lambda,fpol,.false.,.false.,lerrs)
           end if
-          if (len(errmsg) > 0) then
-             call ferror("struct_compare","error calculating pattern" // string(i) // " from file " //&
-                string(fname(i)) // ": " // errmsg,faterr)
+          if (len(lerrs) > 0) then
+             ! report the first pattern that fails
+             !$omp critical (errmsg_)
+             if (ierr == 0 .or. i < ierr) then
+                ierr = i
+                lerrmsg%s = "error calculating pattern " // string(i) // " from file " //&
+                   string(fname(i)) // ": " // lerrs
+             end if
+             !$omp end critical (errmsg_)
+             cycle
           end if
 
           ! angles at the reference wavelength; the reflections that
           ! are not observable are removed
-          call xp(i)%change_lambda(lambda,xrpd_lambda_def,ndis)
-          call check_discard(i,ndis,xp(i)%npeak)
+          call xp(i)%change_lambda(lambda,xrpd_lambda_def,ndisv(i))
        end do
+       !$omp end parallel do
+       if (len_trim(lerrmsg%s) > 0) &
+          call ferror("struct_compare",lerrmsg%s,faterr)
+       do i = 1, ns
+          if (fname_type(i) /= fname_peaks) call check_discard(i,ndisv(i),xp(i)%npeak)
+       end do
+       deallocate(ndisv)
        write (uout,'("  ... finished calculating patterns")')
 
        ! self-correlation
        allocate(xnorm(ns))
+       lerrmsg%s = ""
+       !$omp parallel do private(lerrs) schedule(dynamic)
        do i = 1, ns
-          call crosscorr_gaussian(xp(i),xp(i),alpha,sigma,&
-             xnorm(i),errmsg,.false.)
-          if (len(errmsg) > 0) &
-             call ferror("struct_compare","error calculating Gaussian crosscorrelation",faterr)
+          call crosscorr_gaussian(xp(i),xp(i),alpha,sigma,xnorm(i),lerrs,.false.)
+          if (len_trim(lerrs) > 0) then
+             !$omp critical (errmsg_)
+             lerrmsg%s = lerrs
+             !$omp end critical (errmsg_)
+          end if
        end do
+       !$omp end parallel do
+       if (len_trim(lerrmsg%s) > 0) &
+          call ferror("struct_compare","error calculating Gaussian crosscorrelation",faterr)
        xnorm = sqrt(abs(xnorm))
 
        ! calculate the overlap between diffraction patterns
@@ -2184,13 +2210,26 @@ contains
           ! the RDF grid goes from 0 to xend
           h = xend / real(npts-1,8)
        end if
+       if (triangle_alpha / h >= real(npts,8)) &
+          call ferror("struct_compare","the range of the comparison must be wider than " //&
+             string(triangle_alpha,'f',decimal=1),faterr)
+
+       ! the cross-correlation with triangle weight is the dot
+       ! product with the pattern convolved with the triangle
+       allocate(tg(npts))
+       xnorm = 0d0
+       !$omp parallel do firstprivate(tg) schedule(dynamic)
        do i = 1, ns
           if (singleatom(i) < 0) then
-             xnorm(i) = crosscorr_triangle(h,iha(:,i),iha(:,i),triangle_alpha)
-             if (.not.(xnorm(i) > 0d0)) &
-                call ferror("struct_compare","the pattern is zero in the comparison range for structure " //&
-                   string(i) // ": " // slabel(i),faterr)
+             call triangle_convolve(h,iha(:,i),triangle_alpha,tg)
+             xnorm(i) = dot_product(iha(:,i),tg)
           end if
+       end do
+       !$omp end parallel do
+       do i = 1, ns
+          if (singleatom(i) < 0 .and. .not.(xnorm(i) > 0d0)) &
+             call ferror("struct_compare","the pattern is zero in the comparison range for structure " //&
+                string(i) // ": " // slabel(i),faterr)
        end do
        xnorm = sqrt(abs(xnorm))
 
@@ -2204,6 +2243,7 @@ contains
           if (epsreduce > 0d0) then
              if (irepeat(i) > 0) cycle
           end if
+          if (singleatom(i) < 0) call triangle_convolve(h,iha(:,i),triangle_alpha,tg)
           !$omp parallel do schedule(dynamic)
           do j = i+1, ns
              if (epsreduce > 0d0) then
@@ -2218,7 +2258,7 @@ contains
              else if (singleatom(i) > 0 .or. singleatom(j) > 0) then
                 diff(i,j) = 1d0
              else
-                diff(i,j) = max(1d0 - crosscorr_triangle(h,iha(:,i),iha(:,j),triangle_alpha) / xnorm(i) / xnorm(j),0d0)
+                diff(i,j) = max(1d0 - dot_product(tg,iha(:,j)) / xnorm(i) / xnorm(j),0d0)
              end if
              diff(j,i) = diff(i,j)
 
@@ -2228,7 +2268,7 @@ contains
           end do
           !$omp end parallel do
        end do
-       deallocate(xnorm)
+       deallocate(xnorm,tg)
        write (uout,'("  ... finished comparing patterns")')
     elseif (imethod == imethod_emd) then
        ! crystals: EMD
