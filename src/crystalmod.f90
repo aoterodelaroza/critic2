@@ -23,7 +23,7 @@ module crystalmod
   use fragmentmod, only: fragment
   use molsymmod, only: point_group
   use param, only: maxzat0, mlen
-  use types, only: thread_info
+  use types, only: thread_info, vstring
   implicit none
 
   private
@@ -635,6 +635,78 @@ module crystalmod
   end type xrpd_sfcache
   public :: xrpd_sfcache
 
+  ! Methods for the comparison of structures (struct_comparison)
+  integer, parameter, public :: icompare_default = 0 ! chosen from the structures
+  integer, parameter, public :: icompare_gpwdf = 1 ! crystals: Gaussian powder diffraction patterns
+  integer, parameter, public :: icompare_powder = 2 ! crystals: powder diffraction patterns (de Gelder)
+  integer, parameter, public :: icompare_rdf = 3 ! crystals and molecules: radial distribution functions
+  integer, parameter, public :: icompare_sorted = 4 ! molecules: same atomic sequence
+  integer, parameter, public :: icompare_umeyama = 5 ! molecules: Umeyama's graph matching
+  integer, parameter, public :: icompare_ullmann = 6 ! molecules: Ullmann's graph matching
+  integer, parameter, public :: icompare_amd = 7 ! crystals: average minimum distances
+  integer, parameter, public :: icompare_emd = 8 ! crystals: powder patterns, earth mover's distance
+
+  !> Comparison of two or more structures (COMPARE keyword). The
+  !> caller sets the options and then calls, in this order: setup
+  !> (decide the method, remove the hydrogens, read the lists of
+  !> peaks, find the radiation and range), descriptors (calculate the
+  !> diffraction patterns, RDFs or AMDs of the structures) and matrix
+  !> (calculate the difference between every pair of structures). The
+  !> three take the same list of structures. They return a non-empty
+  !> errmsg on error instead of stopping the program (except for the
+  !> fatal errors in the routines they call: powder, the graph
+  !> matching and the rmsd), and the messages for the user in
+  !> msg(1:nmsg), in the order in which they have to be written
+  !> (msgwarn says which are warnings). The options are not modified,
+  !> so the same object can be used for several comparisons.
+  type struct_comparison
+     ! options, set by the caller
+     integer :: imethod = icompare_default ! comparison method (icompare_*)
+     logical :: ismol = .false. ! compare the structures as molecules
+     logical :: noh = .false. ! remove the hydrogens from the structures
+     real*8 :: th2ini = -1d0 ! powder: initial 2*theta at lambda (degrees); < 0 for the default
+     real*8 :: xend = -1d0 ! powder: final 2*theta at lambda (degrees), rdf: final distance (bohr); < 0 for the default
+     real*8 :: lambda = xrpd_lambda_def ! wavelength of the radiation (angstrom)
+     logical :: lambdaset = .false. ! lambda was given by the user (it overrides the wavelength in the peaks files)
+     real*8 :: fpol = xrpd_fpol_def ! polarization correction factor
+     logical :: fpolset = .false. ! fpol was given by the user
+     real*8 :: sigma = xrpd_sigma_def ! Gaussian broadening of the peaks
+     real*8 :: alpha = xrpd_alpha_def ! width of the triangle in gpwdf
+     integer :: amd_norm = 0 ! norm for the amd vectors: 0 = infinity, 1, 2
+     real*8 :: epsreduce = -1d0 ! if > 0, two structures closer than this are the same (REDUCE)
+     ! the values of the options used in the comparison (setup)
+     integer :: imethod_used = icompare_default ! comparison method
+     real*8 :: th2ini_used = -1d0 ! powder: initial 2*theta at lambda_used (degrees)
+     real*8 :: xend_used = -1d0 ! powder: final 2*theta at lambda_used (degrees), rdf: final distance (bohr)
+     real*8 :: lambda_used = xrpd_lambda_def ! wavelength of the calculated patterns (angstrom)
+     real*8 :: fpol_used = xrpd_fpol_def ! polarization correction factor of the calculated patterns
+     ! the structures (setup)
+     integer :: ns = 0 ! number of structures
+     logical, allocatable :: ispeaks(:) ! whether the structure is a list of peaks read from a file
+     type(vstring), allocatable :: label(:) ! label for the structure in the output
+     logical :: isreflambda = .true. ! whether lambda is the reference wavelength (xrpd_lambda_def)
+     real*8 :: xinir = -1d0, xendr = -1d0 ! powder: 2*theta range at the reference wavelength
+     ! the functions that are compared, one per structure (descriptors)
+     type(xrpd_peaklist), allocatable :: pk(:) ! gpwdf: peaks at the reference wavelength (powder, emd: only the lists read from files)
+     real*8, allocatable :: t(:) ! powder, rdf: grid for the profiles (2*theta at the reference wavelength, distance)
+     real*8, allocatable :: f(:,:) ! powder, rdf: profile on the grid; amd: vector; emd: intensity of the peaks
+     real*8, allocatable :: fx(:,:) ! emd: 2*theta of the peaks at the reference wavelength
+     integer, allocatable :: nf(:) ! emd: number of peaks
+     integer, allocatable :: singleatom(:) ! rdf: atomic number of a single-atom molecule, or -1
+     ! results (matrix)
+     real*8, allocatable :: diff(:,:) ! difference between each pair of structures (molecules: rms in bohr)
+     integer, allocatable :: irepeat(:) ! REDUCE: 0 if the structure is unique, or the structure it is equal to
+     ! messages from the last stage
+     integer :: nmsg = 0 ! number of messages
+     type(vstring), allocatable :: msg(:) ! messages
+     logical, allocatable :: msgwarn(:) ! whether the message is a warning
+   contains
+     procedure :: setup => compare_setup
+     procedure :: descriptors => compare_descriptors
+     procedure :: matrix => compare_matrix
+  end type struct_comparison
+  public :: struct_comparison
+
   ! other crystallography tools that are crystal-independent (symmetry)
   public :: bulk_rattle_seeds
   public :: xdebye_select
@@ -647,9 +719,11 @@ module crystalmod
   public :: xrpd_th2_max
   public :: xrpd_default_th2_range
   public :: xrpd_kernel_fwhm
+  public :: xrpd_kernel_info
   public :: crosscorr_gaussian
   public :: vcpwdf_compare
   public :: gaussian_compare
+  public :: compare_molecule_pair
   public :: david_sivia_calculate_background
   public :: struct_detect_write_format
 
@@ -2265,6 +2339,32 @@ module crystalmod
        character(len=:), allocatable, intent(out) :: errmsg
        real*8, intent(in), optional :: th2ini, th2end
      end subroutine xrpd_calculate_profile
+     !xx! compare submodule !xx!
+     module subroutine compare_setup(cmp,c,errmsg,peaksfile)
+       class(struct_comparison), intent(inout) :: cmp
+       type(crystal), intent(inout) :: c(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       character*(*), intent(in), optional :: peaksfile(:)
+     end subroutine compare_setup
+     module subroutine compare_descriptors(cmp,c,errmsg,verbose)
+       class(struct_comparison), intent(inout) :: cmp
+       type(crystal), intent(inout) :: c(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       logical, intent(in), optional :: verbose
+     end subroutine compare_descriptors
+     module subroutine compare_matrix(cmp,c,errmsg,verbose)
+       class(struct_comparison), intent(inout) :: cmp
+       type(crystal), intent(in) :: c(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       logical, intent(in), optional :: verbose
+     end subroutine compare_matrix
+     module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot)
+       type(crystal), intent(in) :: c1, c2
+       integer, intent(in) :: imethod
+       real*8, intent(out) :: rms
+       integer, allocatable, intent(inout), optional :: perm(:)
+       real*8, intent(out), optional :: mrot(3,3)
+     end subroutine compare_molecule_pair
      !xx! independent procedures
      module subroutine search_lattice(x2r,rmax,imax,jmax,kmax)
        real*8, intent(in) :: x2r(3,3), rmax
@@ -2293,6 +2393,13 @@ module crystalmod
        real*8, intent(in) :: alpha, sigma
        real*8 :: fwhm
      end function xrpd_kernel_fwhm
+     module subroutine xrpd_kernel_info(prefix,alpha,sigma,lambda,th2,nl,lines,p)
+       character*(*), intent(in) :: prefix
+       real*8, intent(in) :: alpha, sigma, lambda, th2
+       integer, intent(out) :: nl
+       type(vstring), intent(inout) :: lines(5)
+       type(xrpd_peaklist), intent(in), optional :: p
+     end subroutine xrpd_kernel_info
      module subroutine crosscorr_gaussian(p1,p2,alpha,sigma,d12,errmsg,calcderivs,d12g)
        type(xrpd_peaklist), intent(in) :: p1, p2
        real*8, intent(in) :: alpha, sigma

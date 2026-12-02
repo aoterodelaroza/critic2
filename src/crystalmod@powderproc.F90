@@ -2095,6 +2095,60 @@ contains
 
   end function xrpd_kernel_fwhm
 
+  !> Describe the width of the kernel used by crosscorr_gaussian to
+  !> compare two peaks, for patterns measured with wavelength lambda
+  !> around angle th2 (degrees). The text is returned in
+  !> lines(1:nl), each line starting with prefix. If the peak list p
+  !> is given and has peak shapes, compare with the median width of
+  !> its peaks (angles in p measured with lambda).
+  module subroutine xrpd_kernel_info(prefix,alpha,sigma,lambda,th2,nl,lines,p)
+    use tools, only: qcksort
+    use tools_io, only: string
+    character*(*), intent(in) :: prefix
+    real*8, intent(in) :: alpha, sigma, lambda, th2
+    integer, intent(out) :: nl
+    type(vstring), intent(inout) :: lines(5)
+    type(xrpd_peaklist), intent(in), optional :: p
+
+    real*8 :: fwhm, fwhml, fmed, xaux, dxdth2
+    real*8, allocatable :: faux(:)
+
+    real*8, parameter :: ratio_warn = 10d0
+
+    ! the kernel width, at the reference wavelength and at lambda
+    fwhm = xrpd_kernel_fwhm(alpha,sigma)
+    call xrpd_th2_change_lambda(th2,lambda,xrpd_lambda_def,xaux,dxdth2)
+    if (xaux < 0d0) dxdth2 = 1d0
+    fwhml = fwhm / dxdth2
+    nl = 1
+    lines(nl)%s = prefix // "Peak comparison width (FWHM, degrees): " // string(fwhm,'f',decimal=4) //&
+       " at the reference wavelength (" // string(xrpd_lambda_def,'f',decimal=4) // " ang)"
+    if (abs(dxdth2 - 1d0) > 1d-10) then
+       nl = nl + 1
+       lines(nl)%s = prefix // "  equivalent to " // string(fwhml,'f',decimal=4) // " at lambda = " //&
+          string(lambda,'f',decimal=4) // " ang and 2*theta = " // string(th2,'f',decimal=4)
+    end if
+
+    ! compare with the peaks in the pattern
+    if (.not.present(p)) return
+    if (.not.p%havepeakshape .or. p%npeak == 0) return
+    faux = p%fwhm(1:p%npeak)
+    call qcksort(faux)
+    fmed = faux((p%npeak+1)/2)
+    nl = nl + 1
+    lines(nl)%s = prefix // "Median width of the peaks in the pattern (FWHM, degrees): " //&
+       string(fmed,'f',decimal=4)
+    if (fmed <= 0d0) return
+    if (fwhml > ratio_warn * fmed) then
+       nl = nl + 1
+       lines(nl)%s = prefix // "NOTE: the comparison width is " // string(fwhml/fmed,'f',decimal=1) //&
+          " times the median peak width. If the pattern"
+       nl = nl + 1
+       lines(nl)%s = prefix // "was not measured with this wavelength, use LAMBDA."
+    end if
+
+  end subroutine xrpd_kernel_info
+
   ! Calculate the Gaussian cross-correlation between the peak patterns
   ! p1 and p2 with Gaussian triangle function width alpha and
   ! Gaussian width sigma, and output the value in d12. If calcderivs

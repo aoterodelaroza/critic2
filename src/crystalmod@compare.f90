@@ -1,0 +1,977 @@
+! Copyright (c) 2007-2022 Alberto Otero de la Roza <aoterodelaroza@gmail.com>,
+! Ángel Martín Pendás <angel@fluor.quimica.uniovi.es> and Víctor Luaña
+! <victor@fluor.quimica.uniovi.es>.
+!
+! critic2 is free software: you can redistribute it and/or modify
+! it under the terms of the GNU General Public License as published by
+! the Free Software Foundation, either version 3 of the License, or (at
+! your option) any later version.
+!
+! critic2 is distributed in the hope that it will be useful,
+! but WITHOUT ANY WARRANTY; without even the implied warranty of
+! MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+! GNU General Public License for more details.
+!
+! You should have received a copy of the GNU General Public License
+! along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+! Comparison of crystal and molecular structures
+submodule (crystalmod) compare
+  implicit none
+
+  !xx! private procedures
+  ! subroutine compare_addmsg(cmp,str,iswarn)
+  ! subroutine compare_check_discard(cmp,i,ndis,nleft,errmsg)
+  ! subroutine common_value(have,val,x,ok)
+
+  integer, parameter :: compare_npts = 10001 ! number of points in the powder and rdf profiles
+  real*8, parameter :: compare_rend0 = 25d0 ! default final distance in the rdf (bohr)
+  integer, parameter :: compare_amd_imax = 100 ! length of the AMD vector
+  real*8, parameter :: compare_emd_discardp = 0.1d0 ! emd: discard signals below this intensity (highest I is 100)
+  real*8, parameter :: compare_triangle_alpha = 1d0 ! width of the triangle in powder and rdf
+  integer, parameter :: compare_msg_counter = 50 ! write a progress message every this many structures
+
+contains
+
+  !> Set up the comparison of the structures in c. If peaksfile is
+  !> present, the structures for which peaksfile is not blank are
+  !> lists of diffraction peaks read from that file, and the
+  !> corresponding element of c is not used. Decide the comparison
+  !> method if it is not given or not valid, remove the hydrogens from
+  !> the structures in c if cmp%noh and, in the methods that use
+  !> powder diffraction patterns, read the lists of peaks and find the
+  !> radiation and the 2*theta range. The options in cmp are not
+  !> modified: the values used in the comparison are returned in the
+  !> corresponding _used fields. Returns non-empty errmsg on error.
+  module subroutine compare_setup(cmp,c,errmsg,peaksfile)
+    use crystalseedmod, only: crystalseed
+    use tools_io, only: string
+    use param, only: maxzat
+    class(struct_comparison), intent(inout) :: cmp
+    type(crystal), intent(inout) :: c(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    character*(*), intent(in), optional :: peaksfile(:)
+
+    integer :: i, is, iz, ns, ndis, ndrop, nl
+    logical :: lzc, ok, havefiles, th2iniset, xendset
+    integer, allocatable :: zcount1(:), zcount2(:)
+    real*8, allocatable :: lami(:)
+    real*8 :: lamf, fpolf, xa, xb, xar, xbr, xar0, xbr0, tshift, pad
+    real*8 :: th2ini, xend, lambda, fpol
+    type(crystalseed) :: seed
+    type(vstring) :: lines(5)
+
+    ! initialize
+    errmsg = ""
+    cmp%nmsg = 0
+    ns = size(c,1)
+    cmp%ns = ns
+    cmp%imethod_used = cmp%imethod
+    cmp%th2ini_used = cmp%th2ini
+    cmp%xend_used = cmp%xend
+    cmp%lambda_used = cmp%lambda
+    cmp%fpol_used = cmp%fpol
+    cmp%isreflambda = .true.
+    cmp%xinir = -1d0
+    cmp%xendr = -1d0
+    if (allocated(cmp%ispeaks)) deallocate(cmp%ispeaks)
+    if (allocated(cmp%label)) deallocate(cmp%label)
+    if (allocated(cmp%pk)) deallocate(cmp%pk)
+    if (allocated(cmp%t)) deallocate(cmp%t)
+    if (allocated(cmp%f)) deallocate(cmp%f)
+    if (allocated(cmp%fx)) deallocate(cmp%fx)
+    if (allocated(cmp%nf)) deallocate(cmp%nf)
+    if (allocated(cmp%singleatom)) deallocate(cmp%singleatom)
+    if (allocated(cmp%diff)) deallocate(cmp%diff)
+    if (allocated(cmp%irepeat)) deallocate(cmp%irepeat)
+    allocate(cmp%ispeaks(ns),cmp%label(ns))
+    cmp%ispeaks = .false.
+    if (present(peaksfile)) then
+       if (size(peaksfile,1) < ns) then
+          errmsg = 'inconsistent number of structures and peaks files'
+          return
+       end if
+       do i = 1, ns
+          cmp%ispeaks(i) = (len_trim(peaksfile(i)) > 0)
+       end do
+    end if
+
+    ! check the input
+    if (ns < 2) then
+       errmsg = 'At least 2 structures are needed for the comparison'
+       return
+    end if
+    if (cmp%lambda <= 0d0 .or. cmp%alpha < 0d0 .or. cmp%sigma < 0d0 .or. cmp%alpha + cmp%sigma <= 0d0 .or.&
+       cmp%fpol < 0d0 .or. cmp%fpol > 1d0) then
+       errmsg = 'invalid LAMBDA, ALPHA, SIGMA, or FPOL'
+       return
+    end if
+    do i = 1, ns
+       if (cmp%ispeaks(i)) cycle
+       if (.not.c(i)%isinit) then
+          errmsg = 'structure ' // string(i) // ' is not initialized'
+          return
+       end if
+    end do
+    if (any(cmp%ispeaks)) then
+       if (cmp%ismol) then
+          errmsg = 'reading peaks files only allowed for crystals'
+          return
+       end if
+       if (cmp%imethod /= icompare_emd .and. cmp%imethod /= icompare_powder .and.&
+          cmp%imethod /= icompare_gpwdf .and. cmp%imethod /= icompare_default) then
+          errmsg = 'reading peaks files only allowed for GPWDF, EMD, and POWDER'
+          return
+       end if
+    end if
+
+    ! decide on the method, if it is not already set to a valid value
+    if (cmp%ismol) then
+       ! get the Z count for the first molecule
+       allocate(zcount1(maxzat),zcount2(maxzat))
+       zcount1 = 0
+       do i = 1, c(1)%ncel
+          iz = c(1)%spc(c(1)%atcel(i)%is)%z
+          zcount1(iz) = zcount1(iz) + 1
+       end do
+
+       ! get the Z count for the other molecules
+       lzc = .true.
+       do is = 2, ns
+          zcount2 = 0
+          do i = 1, c(is)%ncel
+             iz = c(is)%spc(c(is)%atcel(i)%is)%z
+             zcount2(iz) = zcount2(iz) + 1
+          end do
+          lzc = lzc .and. all(zcount2 == zcount1)
+          if (.not.lzc) exit
+       end do
+       deallocate(zcount1,zcount2)
+
+       ! rdf if the atom counts are not the same, otherwise ullmann is default
+       if (.not.lzc) then
+          cmp%imethod_used = icompare_rdf
+       elseif (cmp%imethod_used == icompare_default .or. cmp%imethod_used == icompare_powder) then
+          cmp%imethod_used = icompare_ullmann
+       end if
+    else
+       if (cmp%imethod_used /= icompare_rdf .and. cmp%imethod_used /= icompare_amd .and.&
+          cmp%imethod_used /= icompare_emd .and. cmp%imethod_used /= icompare_powder)&
+          cmp%imethod_used = icompare_gpwdf
+    end if
+
+    ! strip the hydrogens
+    if (cmp%noh) then
+       do i = 1, ns
+          if (cmp%ispeaks(i)) cycle
+          call c(i)%makeseed(seed,.true.)
+          call seed%strip_hydrogens()
+          call c(i)%struct_new(seed,errmsg)
+          if (len_trim(errmsg) > 0) return
+       end do
+       errmsg = ""
+    end if
+
+    ! labels for the structures
+    do i = 1, ns
+       if (cmp%ispeaks(i)) then
+          cmp%label(i)%s = trim(peaksfile(i))
+       else
+          cmp%label(i)%s = c(i)%origin_label()
+       end if
+    end do
+
+    ! defaults and checks for each method
+    if (cmp%imethod_used == icompare_rdf) then
+       if (cmp%xend_used < 0d0) cmp%xend_used = compare_rend0
+       if (cmp%xend_used <= compare_triangle_alpha) then
+          errmsg = 'XEND must be larger than ' // string(compare_triangle_alpha,'f',decimal=1) //&
+             ' bohr in the RDF comparison'
+          return
+       end if
+    end if
+    if (cmp%imethod_used /= icompare_gpwdf .and. cmp%imethod_used /= icompare_powder .and.&
+       cmp%imethod_used /= icompare_emd) return
+
+    ! the rest is for the methods that use powder diffraction patterns
+    if (cmp%imethod_used == icompare_powder .and. cmp%sigma <= 0d0) then
+       errmsg = 'SIGMA must be positive in the POWDER comparison'
+       return
+    end if
+    th2ini = cmp%th2ini_used
+    xend = cmp%xend_used
+    lambda = cmp%lambda_used
+    fpol = cmp%fpol_used
+
+    ! read the lists of peaks
+    allocate(cmp%pk(ns),lami(ns))
+    havefiles = .false.
+    do i = 1, ns
+       if (.not.cmp%ispeaks(i)) cycle
+       havefiles = .true.
+       call cmp%pk(i)%from_peaks_file(peaksfile(i),errmsg)
+       if (len_trim(errmsg) > 0) then
+          errmsg = "error reading pattern " // string(i) // " from file " //&
+             trim(peaksfile(i)) // ": " // errmsg
+          return
+       end if
+       if (cmp%pk(i)%npeak == 0) then
+          errmsg = "no peaks in pattern " // string(i) // ": " // cmp%label(i)%s
+          return
+       end if
+    end do
+    errmsg = ""
+
+    ! Radiation. The wavelength (lambda) and polarization (fpol) of
+    ! the calculated patterns are, in order of preference: the values
+    ! given by the user, the values in the peaks files if they all
+    ! have the same, the defaults. The angles in a list of peaks are
+    ! at the wavelength given by the user or, if it is not given, the
+    ! wavelength in its file or, if it has none, lambda.
+    lamf = -1d0
+    if (.not.cmp%lambdaset) then
+       call common_value(cmp%pk%havelambda .and. cmp%ispeaks,cmp%pk%lambda,lamf,ok)
+       if (lamf > 0d0 .and. ok) lambda = lamf
+       if (.not.ok) &
+          call compare_addmsg(cmp,"# The peaks files have different wavelengths: using the default for the rest.")
+    end if
+    if (.not.cmp%fpolset) then
+       call common_value(cmp%pk%havefpol .and. cmp%ispeaks,cmp%pk%fpol,fpolf,ok)
+       if (fpolf >= 0d0 .and. ok) fpol = fpolf
+       if (.not.ok) &
+          call compare_addmsg(cmp,"# The peaks files have different polarizations: using the default.")
+    end if
+    lami = lambda
+    if (.not.cmp%lambdaset) then
+       where (cmp%pk%havelambda .and. cmp%ispeaks) lami = cmp%pk%lambda
+    end if
+    cmp%isreflambda = (abs(lambda - xrpd_lambda_def) < xrpd_lambda_eps)
+
+    ! The patterns are compared using the angles of the reflections
+    ! at the reference wavelength, so the peak widths have the same
+    ! meaning regardless of the wavelength. The 2*theta range at the
+    ! reference wavelength (xinir to xendr) is, in order of
+    ! preference: the th2ini and xend given by the user (angles at
+    ! lambda), the range common to all the lists of peaks (their
+    ! limits or, if they have none, their first and last peaks plus a
+    ! margin), the default range. The reflections that are not
+    ! observable at the reference wavelength (d < lambda_ref/2) are
+    ! not compared.
+    th2iniset = (th2ini >= 0d0)
+    xendset = (xend >= 0d0)
+    if (th2iniset) then
+       call xrpd_th2_change_lambda(th2ini,lambda,xrpd_lambda_def,cmp%xinir)
+       if (cmp%xinir < 0d0) then
+          errmsg = 'invalid 2*theta range'
+          return
+       end if
+    end if
+    if (xendset) then
+       xb = xrpd_th2_max(lambda)
+       if (xend > xb) then
+          xend = xb
+          call compare_addmsg(cmp,'XEND reduced to ' // string(xend,'f',decimal=4) //&
+             ': reflections with d < ' // string(0.5d0*xrpd_lambda_def,'f',decimal=4) //&
+             ' ang are not compared',.true.)
+       end if
+       call xrpd_th2_change_lambda(xend,lambda,xrpd_lambda_def,cmp%xendr)
+       if (cmp%xendr < 0d0) cmp%xendr = 180d0
+    end if
+    if (havefiles .and. (cmp%xinir < 0d0 .or. cmp%xendr < 0d0)) then
+       xar0 = 0d0
+       xbr0 = 180d0
+       do i = 1, ns
+          if (.not.cmp%ispeaks(i)) cycle
+          call cmp%pk(i)%get_range(lami(i),xa,xb)
+          call xrpd_th2_change_lambda(xa,lami(i),xrpd_lambda_def,xar)
+          call xrpd_th2_change_lambda(xb,lami(i),xrpd_lambda_def,xbr)
+          if (xar < 0d0) xar = 180d0
+          if (xbr < 0d0) xbr = 180d0
+          xar0 = max(xar0,xar)
+          xbr0 = min(xbr0,xbr)
+       end do
+       if (cmp%xinir < 0d0) cmp%xinir = xar0
+       if (cmp%xendr < 0d0) cmp%xendr = xbr0
+    end if
+    if (cmp%xinir < 0d0) cmp%xinir = xrpd_th2ini_def
+    if (cmp%xendr < 0d0) cmp%xendr = xrpd_th2end_def
+
+    ! the range at lambda, for the calculated patterns
+    if (.not.th2iniset) then
+       call xrpd_th2_change_lambda(cmp%xinir,xrpd_lambda_def,lambda,th2ini)
+       if (th2ini < 0d0) then
+          errmsg = 'wavelength too long for the 2*theta range'
+          return
+       end if
+    end if
+    if (.not.xendset) then
+       call xrpd_th2_change_lambda(cmp%xendr,xrpd_lambda_def,lambda,xend)
+       if (xend < 0d0) then
+          xend = 180d0
+          call xrpd_th2_change_lambda(xend,lambda,xrpd_lambda_def,cmp%xendr)
+       end if
+    end if
+    if (cmp%xinir >= cmp%xendr .or. th2ini >= xend) then
+       if (havefiles .and. .not.(th2iniset .or. xendset)) then
+          errmsg = 'the 2*theta ranges of the peaks files do not overlap'
+       else
+          errmsg = 'invalid 2*theta range'
+       end if
+       return
+    end if
+    cmp%th2ini_used = th2ini
+    cmp%xend_used = xend
+    cmp%lambda_used = lambda
+    cmp%fpol_used = fpol
+    if (.not.cmp%isreflambda) &
+       call compare_addmsg(cmp,"# Wavelength (ang): " // string(lambda,'f',decimal=6))
+    if (.not.cmp%isreflambda .or. th2iniset .or. havefiles) then
+       call compare_addmsg(cmp,"# Initial and final 2*theta: " // string(th2ini,'f',decimal=4) //&
+          " " // string(xend,'f',decimal=4))
+    end if
+    if (.not.cmp%isreflambda .and. cmp%imethod_used == icompare_gpwdf) then
+       call xrpd_kernel_info("# ",cmp%alpha,cmp%sigma,lambda,0.5d0*(th2ini+xend),nl,lines)
+       do i = 1, nl
+          call compare_addmsg(cmp,lines(i)%s)
+       end do
+    end if
+
+    ! The lists of peaks: convert to the angles at the reference
+    ! wavelength and remove the peaks outside the range (in powder,
+    ! keep those with tails inside the range).
+    tshift = cmp%sigma * sqrt(-2d0 * log(1d-25)) ! peak tails in powder
+    pad = 1d-10
+    if (cmp%imethod_used == icompare_powder) pad = tshift
+    do i = 1, ns
+       if (.not.cmp%ispeaks(i)) cycle
+       if (abs(lami(i) - lambda) > xrpd_lambda_eps) then
+          call compare_addmsg(cmp,"# Wavelength (ang) of pattern " // string(i) // " (" // cmp%label(i)%s //&
+             "): " // string(lami(i),'f',decimal=6))
+       elseif (.not.cmp%lambdaset .and. .not.cmp%pk(i)%havelambda .and. lamf > 0d0) then
+          call compare_addmsg(cmp,"# Wavelength (ang) of pattern " // string(i) // " (" // cmp%label(i)%s //&
+             "), not given in the file: " // string(lami(i),'f',decimal=6))
+       end if
+       call cmp%pk(i)%change_lambda(lami(i),xrpd_lambda_def,ndis)
+       call cmp%pk(i)%restrict(cmp%xinir-pad,cmp%xendr+pad,ndrop)
+       if (ndis + ndrop > 0) &
+          call compare_addmsg(cmp,"# Peaks outside the 2*theta range in pattern " // string(i) // " (" //&
+             cmp%label(i)%s // "), not compared: " // string(ndis+ndrop))
+       if (cmp%pk(i)%npeak == 0) then
+          errmsg = "no peaks in the 2*theta range in pattern " // string(i) // ": " // cmp%label(i)%s
+          return
+       end if
+    end do
+
+  end subroutine compare_setup
+
+  !> Calculate the functions used in the comparison for each of the
+  !> structures in c (the same list as in setup): diffraction peaks
+  !> (gpwdf, emd), diffraction or rdf profiles (powder, rdf) or AMD
+  !> vectors (amd). Nothing is done in the molecular methods (sorted,
+  !> umeyama, ullmann). If verbose, write the progress to the output.
+  !> Returns non-empty errmsg on error.
+  module subroutine compare_descriptors(cmp,c,errmsg,verbose)
+    use tools_math, only: synthetic_powder
+    use tools_io, only: uout, string
+    use types, only: realloc
+    use param, only: pi
+    class(struct_comparison), intent(inout) :: cmp
+    type(crystal), intent(inout) :: c(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    logical, intent(in), optional :: verbose
+
+    logical :: verb
+    integer :: i, j, k, n, ns, ncount, ierr, ndis
+    integer, allocatable :: ndisv(:)
+    real*8 :: tini, tend, nor, tshift, xinil, xendl, h
+    real*8, allocatable :: t(:), ih(:), th2p(:), ip(:), xaux(:)
+    character(len=:), allocatable :: lerrs
+    type(vstring) :: lerrmsg
+
+    ! initialize
+    errmsg = ""
+    cmp%nmsg = 0
+    ns = cmp%ns
+    verb = .false.
+    if (present(verbose)) verb = verbose
+    if (allocated(cmp%t)) deallocate(cmp%t)
+    if (allocated(cmp%f)) deallocate(cmp%f)
+    if (allocated(cmp%fx)) deallocate(cmp%fx)
+    if (allocated(cmp%nf)) deallocate(cmp%nf)
+    if (allocated(cmp%singleatom)) deallocate(cmp%singleatom)
+
+    if (cmp%imethod_used == icompare_gpwdf) then
+       ! gpwdf: calculate all the peak lists
+       allocate(ndisv(ns))
+       ndisv = 0
+       ncount = 0
+       ierr = 0
+       lerrmsg%s = ""
+       !$omp parallel do private(lerrs) schedule(dynamic)
+       do i = 1, ns
+          if (verb) then
+             !$omp critical (ncount_)
+             ncount = ncount + 1
+             if (mod(ncount-1,compare_msg_counter) == 0) &
+                write (uout,'("  ... calculating pattern ",A," of ",A,".")') string(ncount), string(ns)
+             !$omp end critical (ncount_)
+          end if
+
+          ! the lists read from files are already in the range and at
+          ! the reference wavelength
+          if (cmp%ispeaks(i)) cycle
+
+          call cmp%pk(i)%from_crystal(c(i),cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,.false.,.false.,lerrs)
+          if (len(lerrs) > 0) then
+             ! report the first pattern that fails
+             !$omp critical (errmsg_)
+             if (ierr == 0 .or. i < ierr) then
+                ierr = i
+                lerrmsg%s = "error calculating pattern " // string(i) // " (" // cmp%label(i)%s // "): " // lerrs
+             end if
+             !$omp end critical (errmsg_)
+             cycle
+          end if
+
+          ! angles at the reference wavelength; the reflections that
+          ! are not observable are removed
+          call cmp%pk(i)%change_lambda(cmp%lambda_used,xrpd_lambda_def,ndisv(i))
+       end do
+       !$omp end parallel do
+       if (len_trim(lerrmsg%s) > 0) then
+          errmsg = lerrmsg%s
+          return
+       end if
+       do i = 1, ns
+          if (cmp%ispeaks(i)) cycle
+          call compare_check_discard(cmp,i,ndisv(i),cmp%pk(i)%npeak,errmsg)
+          if (len_trim(errmsg) > 0) return
+       end do
+
+    elseif (cmp%imethod_used == icompare_powder .or. cmp%imethod_used == icompare_rdf) then
+       ! powder and rdf: calculate the profiles
+       allocate(cmp%f(compare_npts,ns),cmp%singleatom(ns),t(compare_npts))
+       cmp%singleatom = -1
+
+       if (cmp%imethod_used == icompare_powder .and. .not.cmp%isreflambda) then
+          ! range for the peak calculation at lambda: include the
+          ! peaks outside the range whose tails are inside
+          tshift = cmp%sigma * sqrt(-2d0 * log(1d-25))
+          call xrpd_th2_change_lambda(max(cmp%xinir-tshift,1d-2),xrpd_lambda_def,cmp%lambda_used,xinil)
+          call xrpd_th2_change_lambda(min(cmp%xendr+tshift,180d0),xrpd_lambda_def,cmp%lambda_used,xendl)
+          if (xendl < 0d0) xendl = 180d0
+       end if
+
+       ncount = 0
+       ierr = 0
+       !$omp parallel do private(tini,tend,nor,n,xaux) firstprivate(t,ih,th2p,ip) schedule(dynamic)
+       do i = 1, ns
+          if (verb) then
+             !$omp critical (ncount_)
+             ncount = ncount + 1
+             if (mod(ncount-1,compare_msg_counter) == 0) &
+                write (uout,'("  ... calculating pattern ",A," of ",A,".")') string(ncount), string(ns)
+             !$omp end critical (ncount_)
+          end if
+
+          if (cmp%imethod_used == icompare_rdf) then
+             if (c(i)%ismolecule .and. c(i)%ncel == 1) then
+                ! a single atom has no RDF: compare the atomic numbers
+                cmp%singleatom(i) = c(i)%spc(c(i)%atcel(1)%is)%z
+             else
+                call c(i)%rdf(0d0,cmp%xend_used,cmp%sigma,.false.,compare_npts,t,ih)
+                cmp%f(:,i) = ih
+             end if
+             cycle
+          end if
+
+          ! the powder diffraction pattern, with the angles at the
+          ! reference wavelength
+          if (cmp%ispeaks(i)) then
+             ! the peaks are already at the reference wavelength
+             n = cmp%pk(i)%npeak
+             call synthetic_powder(cmp%xinir,cmp%xendr,compare_npts,cmp%sigma,cmp%pk(i)%th2(1:n),&
+                cmp%pk(i)%ip(1:n),t,ih)
+          elseif (cmp%isreflambda) then
+             call c(i)%powder(0,cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,npts=compare_npts,sigma=cmp%sigma,&
+                ishard=.false.,t=t,ih=ih)
+          else
+             ! peaks at lambda, then the profile with the angles at
+             ! the reference wavelength
+             call c(i)%powder(1,xinil,xendl,cmp%lambda_used,cmp%fpol_used,th2p=th2p,ip=ip)
+             n = size(th2p,1)
+             allocate(xaux(n))
+             call xrpd_th2_change_lambda(th2p * 180d0 / pi,cmp%lambda_used,xrpd_lambda_def,xaux)
+             where (xaux < 0d0) ip = 0d0
+             call synthetic_powder(cmp%xinir,cmp%xendr,compare_npts,cmp%sigma,xaux,ip,t,ih)
+             deallocate(xaux)
+          end if
+
+          ! normalize the integral of abs(ih)
+          tini = ih(1)**2
+          tend = ih(compare_npts)**2
+          nor = (2d0 * sum(ih(2:compare_npts-1)**2) + tini + tend) * (cmp%xendr - cmp%xinir) / 2d0 /&
+             real(compare_npts-1,8)
+          if (.not.(nor > 0d0)) then
+             ! report the first pattern that fails
+             !$omp critical (errmsg_)
+             if (ierr == 0 .or. i < ierr) ierr = i
+             !$omp end critical (errmsg_)
+             cycle
+          end if
+          cmp%f(:,i) = ih / sqrt(nor)
+       end do
+       !$omp end parallel do
+       if (ierr > 0) then
+          errmsg = "no intensity in the 2*theta range in pattern " // string(ierr) // ": " // cmp%label(ierr)%s
+          return
+       end if
+
+       ! the grid
+       call move_alloc(t,cmp%t)
+       if (cmp%imethod_used == icompare_powder) then
+          h = (cmp%xendr - cmp%xinir) / real(compare_npts-1,8)
+          do i = 1, compare_npts
+             cmp%t(i) = cmp%xinir + real(i-1,8) * h
+          end do
+       else
+          h = cmp%xend_used / real(compare_npts-1,8)
+          do i = 1, compare_npts
+             cmp%t(i) = real(i-1,8) * h
+          end do
+       end if
+
+    elseif (cmp%imethod_used == icompare_emd) then
+       ! emd: calculate the peaks, with intensities that sum to one
+       allocate(cmp%nf(ns),cmp%fx(100,ns),cmp%f(100,ns))
+       do i = 1, ns
+          if (cmp%ispeaks(i)) then
+             ! already in the range and at the reference wavelength
+             n = cmp%pk(i)%npeak
+             th2p = cmp%pk(i)%th2(1:n)
+             ip = cmp%pk(i)%ip(1:n)
+          else
+             ! calculate the powder diffraction pattern
+             call c(i)%powder(0,cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,npts=compare_npts,sigma=cmp%sigma,&
+                ishard=.false.,th2p=th2p,ip=ip,discardp=compare_emd_discardp)
+             n = size(ip,1)
+             th2p(1:n) = th2p(1:n) * 180d0 / pi
+          end if
+
+          ! calculated patterns: angles at the reference wavelength;
+          ! drop the reflections that are not observable
+          ndis = 0
+          if (.not.cmp%ispeaks(i) .and. .not.cmp%isreflambda .and. n > 0) then
+             allocate(xaux(n))
+             call xrpd_th2_change_lambda(th2p(1:n),cmp%lambda_used,xrpd_lambda_def,xaux)
+             k = 0
+             do j = 1, n
+                if (xaux(j) < 0d0) cycle
+                k = k + 1
+                th2p(k) = xaux(j)
+                ip(k) = ip(j)
+             end do
+             ndis = n - k
+             n = k
+             deallocate(xaux)
+          end if
+          call compare_check_discard(cmp,i,ndis,n,errmsg)
+          if (len_trim(errmsg) > 0) return
+
+          ! normalize: the EMD compares distributions with the same
+          ! total intensity
+          nor = sum(ip(1:n))
+          if (.not.(nor > 0d0)) then
+             errmsg = "no intensity in pattern " // string(i) // ": " // cmp%label(i)%s
+             return
+          end if
+          if (any(ip(1:n) < 0d0)) then
+             errmsg = "negative intensities in pattern " // string(i) // ": " // cmp%label(i)%s
+             return
+          end if
+          ip(1:n) = ip(1:n) / nor
+
+          ! write it down
+          if (n > size(cmp%fx,1)) then
+             call realloc(cmp%fx,2*n,ns)
+             call realloc(cmp%f,2*n,ns)
+          end if
+          cmp%nf(i) = n
+          cmp%fx(1:n,i) = th2p(1:n)
+          cmp%f(1:n,i) = ip(1:n)
+       end do
+
+    elseif (cmp%imethod_used == icompare_amd) then
+       ! amd: calculate the vectors
+       allocate(cmp%f(compare_amd_imax,ns))
+       do i = 1, ns
+          call c(i)%amd(compare_amd_imax,cmp%f(:,i))
+       end do
+    end if
+
+  end subroutine compare_descriptors
+
+  !> Calculate the difference between every pair of structures in c
+  !> (the same list as in setup and descriptors) in cmp%diff. If
+  !> cmp%epsreduce > 0, the structures closer than this value to a
+  !> previous structure are marked as repeated in cmp%irepeat and not
+  !> compared with the rest. If verbose, write the progress to the
+  !> output. Returns non-empty errmsg on error.
+  module subroutine compare_matrix(cmp,c,errmsg,verbose)
+    use tools_math, only: triangle_convolve, emd
+    use tools_io, only: uout, string
+    class(struct_comparison), intent(inout) :: cmp
+    type(crystal), intent(in) :: c(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    logical, intent(in), optional :: verbose
+
+    logical :: verb, doreduce
+    integer :: i, j, ns
+    real*8 :: xnorm2, h
+    real*8, allocatable :: xnorm(:), tg(:), ip(:)
+    character(len=:), allocatable :: lerrs
+    type(vstring) :: lerrmsg
+
+    ! initialize
+    errmsg = ""
+    cmp%nmsg = 0
+    ns = cmp%ns
+    verb = .false.
+    if (present(verbose)) verb = verbose
+    if (allocated(cmp%diff)) deallocate(cmp%diff)
+    if (allocated(cmp%irepeat)) deallocate(cmp%irepeat)
+    allocate(cmp%diff(ns,ns),cmp%irepeat(ns))
+    cmp%diff = 0d0
+    cmp%irepeat = 0
+    doreduce = (cmp%epsreduce > 0d0)
+
+    if (cmp%imethod_used == icompare_gpwdf) then
+       ! gpwdf: self-correlation
+       allocate(xnorm(ns))
+       lerrmsg%s = ""
+       !$omp parallel do private(lerrs) schedule(dynamic)
+       do i = 1, ns
+          call crosscorr_gaussian(cmp%pk(i),cmp%pk(i),cmp%alpha,cmp%sigma,xnorm(i),lerrs,.false.)
+          if (len_trim(lerrs) > 0) then
+             !$omp critical (errmsg_)
+             lerrmsg%s = lerrs
+             !$omp end critical (errmsg_)
+          end if
+       end do
+       !$omp end parallel do
+       if (len_trim(lerrmsg%s) > 0) then
+          errmsg = "error calculating Gaussian crosscorrelation"
+          return
+       end if
+       xnorm = sqrt(abs(xnorm))
+
+       ! calculate the overlap between diffraction patterns
+       do i = 1, ns
+          if (verb .and. mod(i-1,compare_msg_counter) == 0) &
+             write (uout,'("  ... comparing pattern ",A," of ",A,".")') string(i), string(ns)
+          if (cmp%irepeat(i) > 0) cycle
+
+          lerrmsg%s = ""
+          !$omp parallel do private(xnorm2,lerrs) schedule(dynamic)
+          do j = i+1, ns
+             if (cmp%irepeat(j) > 0) cycle
+             call crosscorr_gaussian(cmp%pk(i),cmp%pk(j),cmp%alpha,cmp%sigma,xnorm2,lerrs,.false.)
+             if (allocated(lerrs)) then
+                if (len_trim(lerrs) > 0) then
+                   !$omp critical (errmsg_)
+                   lerrmsg%s = lerrs
+                   !$omp end critical (errmsg_)
+                end if
+             end if
+             cmp%diff(i,j) = max(1d0 - xnorm2 / xnorm(i) / xnorm(j),0d0)
+             cmp%diff(j,i) = cmp%diff(i,j)
+             if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
+          end do
+          !$omp end parallel do
+          if (len_trim(lerrmsg%s) > 0) then
+             errmsg = "error calculating Gaussian crosscorrelation"
+             return
+          end if
+       end do
+
+    elseif (cmp%imethod_used == icompare_powder .or. cmp%imethod_used == icompare_rdf) then
+       ! powder and rdf: self-correlation
+       if (cmp%imethod_used == icompare_powder) then
+          h = (cmp%xendr - cmp%xinir) / real(compare_npts-1,8)
+       else
+          ! the RDF grid goes from 0 to xend
+          h = cmp%xend_used / real(compare_npts-1,8)
+       end if
+       if (compare_triangle_alpha / h >= real(compare_npts,8)) then
+          errmsg = "the range of the comparison must be wider than " //&
+             string(compare_triangle_alpha,'f',decimal=1)
+          return
+       end if
+
+       ! the cross-correlation with triangle weight is the dot
+       ! product with the pattern convolved with the triangle
+       allocate(xnorm(ns),tg(compare_npts))
+       xnorm = 0d0
+       !$omp parallel do firstprivate(tg) schedule(dynamic)
+       do i = 1, ns
+          if (cmp%singleatom(i) < 0) then
+             call triangle_convolve(h,cmp%f(:,i),compare_triangle_alpha,tg)
+             xnorm(i) = dot_product(cmp%f(:,i),tg)
+          end if
+       end do
+       !$omp end parallel do
+       do i = 1, ns
+          if (cmp%singleatom(i) < 0 .and. .not.(xnorm(i) > 0d0)) then
+             errmsg = "the pattern is zero in the comparison range for structure " //&
+                string(i) // ": " // cmp%label(i)%s
+             return
+          end if
+       end do
+       xnorm = sqrt(abs(xnorm))
+
+       ! calculate the overlap between the patterns
+       do i = 1, ns
+          if (verb .and. mod(i-1,compare_msg_counter) == 0) &
+             write (uout,'("  ... comparing pattern ",A," of ",A,".")') string(i), string(ns)
+          if (cmp%irepeat(i) > 0) cycle
+          if (cmp%singleatom(i) < 0) call triangle_convolve(h,cmp%f(:,i),compare_triangle_alpha,tg)
+          !$omp parallel do schedule(dynamic)
+          do j = i+1, ns
+             if (cmp%irepeat(j) > 0) cycle
+             if (cmp%singleatom(i) > 0 .and. cmp%singleatom(j) > 0) then
+                if (cmp%singleatom(i) == cmp%singleatom(j)) then
+                   cmp%diff(i,j) = 0d0
+                else
+                   cmp%diff(i,j) = 1d0
+                end if
+             else if (cmp%singleatom(i) > 0 .or. cmp%singleatom(j) > 0) then
+                cmp%diff(i,j) = 1d0
+             else
+                cmp%diff(i,j) = max(1d0 - dot_product(tg,cmp%f(:,j)) / xnorm(i) / xnorm(j),0d0)
+             end if
+             cmp%diff(j,i) = cmp%diff(i,j)
+             if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
+          end do
+          !$omp end parallel do
+       end do
+
+    elseif (cmp%imethod_used == icompare_emd) then
+       ! emd: the distance between the diffraction patterns
+       do i = 1, ns
+          if (cmp%irepeat(i) > 0) cycle
+          do j = i+1, ns
+             if (cmp%irepeat(j) > 0) cycle
+             cmp%diff(i,j) = emd(1,cmp%nf(i),cmp%fx(1:cmp%nf(i),i),cmp%f(1:cmp%nf(i),i),&
+                cmp%nf(j),cmp%fx(1:cmp%nf(j),j),cmp%f(1:cmp%nf(j),j),1)
+             cmp%diff(j,i) = cmp%diff(i,j)
+             if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
+          end do
+       end do
+
+    elseif (cmp%imethod_used == icompare_amd) then
+       ! amd: the norm of the difference between the vectors
+       allocate(ip(compare_amd_imax))
+       do i = 1, ns
+          if (cmp%irepeat(i) > 0) cycle
+          do j = i+1, ns
+             if (cmp%irepeat(j) > 0) cycle
+             ip = abs(cmp%f(:,i)-cmp%f(:,j))
+             if (cmp%amd_norm == 0) then
+                cmp%diff(i,j) = maxval(ip)
+             elseif (cmp%amd_norm == 1) then
+                cmp%diff(i,j) = sum(ip)
+             else
+                cmp%diff(i,j) = norm2(ip)
+             end if
+             cmp%diff(j,i) = cmp%diff(i,j)
+             if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
+          end do
+       end do
+
+    else
+       ! molecules (sorted, umeyama, ullmann): the rms of the atomic
+       ! positions. Setup has made sure that the atom counts are the
+       ! same.
+       do i = 1, ns
+          if (cmp%irepeat(i) > 0) cycle
+          do j = i+1, ns
+             if (cmp%irepeat(j) > 0) cycle
+             call compare_molecule_pair(c(i),c(j),cmp%imethod_used,cmp%diff(i,j))
+             cmp%diff(j,i) = cmp%diff(i,j)
+             if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
+          end do
+       end do
+    end if
+
+  end subroutine compare_matrix
+
+  !> Compare molecules c1 and c2, which must have the same number of
+  !> atoms of each element. Find the atomic sequence of c2 that
+  !> matches c1 with method imethod: the same sequence
+  !> (icompare_sorted, and any other value), Umeyama's graph matching
+  !> (icompare_umeyama) or Ullmann's graph matching (icompare_ullmann,
+  !> in which case the sequence with the lowest rms is chosen). Then,
+  !> find the translation and rotation that bring the two molecules
+  !> into closest agreement and return the root mean square of the
+  !> atomic positions in rms (bohr). If perm is present, return the
+  !> atomic sequence: atom i of c1 corresponds to atom perm(i) of
+  !> c2. If mrot is present, return the rotation matrix (see
+  !> rmsd_walker). If the two molecules have different number of
+  !> atoms or Ullmann's method finds no matching sequence, rms is
+  !> huge, perm is zero and mrot is the identity.
+  module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot)
+    use tools_math, only: rmsd_walker, umeyama_graph_matching, ullmann_graph_matching
+    use param, only: eye
+    type(crystal), intent(in) :: c1, c2
+    integer, intent(in) :: imethod
+    real*8, intent(out) :: rms
+    integer, allocatable, intent(inout), optional :: perm(:)
+    real*8, intent(out), optional :: mrot(3,3)
+
+    integer :: k, l, n, mcon, nlist
+    real*8 :: rms2
+    integer, allocatable :: isperm(:), ibest(:), list(:,:)
+    integer, allocatable :: iz1(:), ncon1(:), idcon1(:,:), iz2(:), ncon2(:), idcon2(:,:)
+    real*8, allocatable :: x1(:,:), x2(:,:), ddg(:,:), ddh(:,:)
+
+    ! initialize
+    n = c1%ncel
+    rms = huge(1d0)
+    if (present(mrot)) mrot = eye
+    if (present(perm)) then
+       if (allocated(perm)) deallocate(perm)
+       allocate(perm(n))
+       perm = 0
+    end if
+    if (c2%ncel /= n) return
+
+    ! the atomic coordinates of the first molecule
+    allocate(isperm(n),x1(3,n),x2(3,n))
+    do k = 1, n
+       x1(:,k) = c1%atcel(k)%r + c1%molx0
+    end do
+
+    if (imethod == icompare_umeyama) then
+       call c1%distmatrix(ddg,conn=.true.)
+       call c2%distmatrix(ddh,conn=.true.)
+       call umeyama_graph_matching(n,ddg,ddh,isperm)
+       do k = 1, n
+          x2(:,k) = c2%atcel(isperm(k))%r + c2%molx0
+       end do
+       rms = rmsd_walker(x1,x2,mrot)
+
+    elseif (imethod == icompare_ullmann) then
+       ! all the sequences compatible with the connectivity
+       mcon = 0
+       do k = 1, n
+          mcon = max(mcon,c1%nstar(k)%ncon,c2%nstar(k)%ncon)
+       end do
+       allocate(iz1(n),ncon1(n),idcon1(mcon,n),iz2(n),ncon2(n),idcon2(mcon,n))
+       idcon1 = 0
+       idcon2 = 0
+       do k = 1, n
+          iz1(k) = c1%spc(c1%atcel(k)%is)%z
+          ncon1(k) = c1%nstar(k)%ncon
+          idcon1(1:ncon1(k),k) = c1%nstar(k)%idcon(1:ncon1(k))
+          iz2(k) = c2%spc(c2%atcel(k)%is)%z
+          ncon2(k) = c2%nstar(k)%ncon
+          idcon2(1:ncon2(k),k) = c2%nstar(k)%idcon(1:ncon2(k))
+       end do
+       call ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list)
+
+       ! the sequence with the lowest rms
+       allocate(ibest(n))
+       ibest = 0
+       do k = 1, nlist
+          isperm = list(:,k)
+          do l = 1, n
+             x2(:,l) = c2%atcel(isperm(l))%r + c2%molx0
+          end do
+          rms2 = rmsd_walker(x1,x2)
+          if (rms2 < rms) then
+             rms = rms2
+             ibest = isperm
+          end if
+       end do
+       isperm = ibest
+       if (present(mrot) .and. all(isperm > 0)) then
+          do l = 1, n
+             x2(:,l) = c2%atcel(isperm(l))%r + c2%molx0
+          end do
+          rms2 = rmsd_walker(x1,x2,mrot)
+       end if
+
+    else
+       do k = 1, n
+          isperm(k) = k
+          x2(:,k) = c2%atcel(k)%r + c2%molx0
+       end do
+       rms = rmsd_walker(x1,x2,mrot)
+    end if
+    if (present(perm)) perm = isperm
+
+  end subroutine compare_molecule_pair
+
+  !xx! private procedures
+
+  !> Add a message for the user (str) to the list of messages in
+  !> cmp. If iswarn is present and true, the message is a warning.
+  subroutine compare_addmsg(cmp,str,iswarn)
+    use types, only: realloc
+    class(struct_comparison), intent(inout) :: cmp
+    character*(*), intent(in) :: str
+    logical, intent(in), optional :: iswarn
+
+    if (.not.allocated(cmp%msg)) then
+       allocate(cmp%msg(10),cmp%msgwarn(10))
+    elseif (cmp%nmsg + 1 > size(cmp%msg,1)) then
+       call realloc(cmp%msg,2*cmp%nmsg+2)
+       call realloc(cmp%msgwarn,2*cmp%nmsg+2)
+    end if
+    cmp%nmsg = cmp%nmsg + 1
+    cmp%msg(cmp%nmsg)%s = str
+    cmp%msgwarn(cmp%nmsg) = .false.
+    if (present(iswarn)) cmp%msgwarn(cmp%nmsg) = iswarn
+
+  end subroutine compare_addmsg
+
+  !> Add a warning to the messages in cmp if ndis peaks with d <
+  !> lambda_ref/2 were discarded from pattern i, and return an error
+  !> message if no peaks are left (nleft).
+  subroutine compare_check_discard(cmp,i,ndis,nleft,errmsg)
+    use tools_io, only: string
+    class(struct_comparison), intent(inout) :: cmp
+    integer, intent(in) :: i, ndis, nleft
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    errmsg = ""
+    if (ndis > 0) &
+       call compare_addmsg(cmp,"discarded " // string(ndis) // " peaks with d < " //&
+          string(0.5d0*xrpd_lambda_def,'f',decimal=4) // " ang in pattern " // string(i),.true.)
+    if (nleft <= 0) &
+       errmsg = "no peaks in pattern " // string(i) // ": " // cmp%label(i)%s
+
+  end subroutine compare_check_discard
+
+  !> Common value (x) of the elements of val for which have is true,
+  !> used for the radiation in the peaks files. Returns x = -1 if
+  !> there are none, and ok = .false. if they are not all equal.
+  subroutine common_value(have,val,x,ok)
+    logical, intent(in) :: have(:)
+    real*8, intent(in) :: val(:)
+    real*8, intent(out) :: x
+    logical, intent(out) :: ok
+
+    integer :: j
+
+    x = -1d0
+    ok = .true.
+    do j = 1, size(val,1)
+       if (.not.have(j)) cycle
+       if (x < 0d0) x = val(j)
+       ok = ok .and. (abs(val(j) - x) < 1d-4)
+    end do
+
+  end subroutine common_value
+
+end submodule compare
