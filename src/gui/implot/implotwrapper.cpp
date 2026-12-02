@@ -37,7 +37,9 @@ const int const_ImPlotStairsFlags_Shaded = ImPlotStairsFlags_Shaded;
 const int const_ImPlotLegendFlags_NoButtons = ImPlotLegendFlags_NoButtons;
 const int const_ImPlotLegendFlags_Outside = ImPlotLegendFlags_Outside;
 // enum ImPlotLocation_
+const int const_ImPlotLocation_NorthWest = ImPlotLocation_NorthWest;
 const int const_ImPlotLocation_NorthEast = ImPlotLocation_NorthEast;
+const int const_ImPlotLocation_SouthEast = ImPlotLocation_SouthEast;
 // enum ImPlotCond_
 const int const_ImPlotCond_Always = ImPlotCond_Always;
 const int const_ImPlotCond_Once = ImPlotCond_Once;

@@ -29,6 +29,9 @@ submodule (windows) compare
   ! function method_isrms(imethod) result(isrms)
   ! function quantity_name(imethod) result(str)
   ! function value_string(imethod,x) result(str)
+  ! function system_label(cs,i) result(str)
+  ! subroutine pair_curves(cs)
+  ! subroutine pair_axes(imethod,xlabel,ylabel)
 
   ! the methods offered for crystals and for molecules, in the order
   ! of their combos
@@ -41,31 +44,44 @@ submodule (windows) compare
   ! column per system plus one, and an imgui table has 64 at most
   integer, parameter :: compare_maxsys = 63
 
+  ! rows of the table of differences while the plot of a pair shares
+  ! the window with it, and lines of the smallest plot
+  integer, parameter :: compare_rows_withplot = 7
+  integer, parameter :: compare_plot_minlines = 7
+
+  ! colors of the two structures in the plot of a pair
+  real(c_float), parameter :: pair_rgb(3,2) = reshape((/&
+     0.95_c_float,0.35_c_float,0.20_c_float,&
+     0.20_c_float,0.55_c_float,0.95_c_float/),(/3,2/))
+
 contains
 
   !> Draw the compare structures window: the systems chosen in the
   !> tree are compared with each other, as COMPARE does, and the
   !> result is the difference between them (two systems) or the
-  !> matrix of differences (more).
+  !> matrix of differences (more). The Pair section plots the
+  !> functions that were compared for the pair chosen in the matrix.
   module subroutine draw_compare(w)
     use systems, only: sys, sysc, sys_init, ok_system
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
-       iw_separatortext, iw_cell_right, iw_combo_simple, iw_checkbox, iw_capturing
+       iw_separatortext, iw_cell_right, iw_combo_simple, iw_checkbox, iw_capturing,&
+       iw_separatortext_height, iw_plot_curves
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
     integer, parameter :: itable_matrix = 1 ! the table, for table_write_*
 
-    logical :: doquit, ldum, ismol, okcalc, hasset, ok
-    integer :: i, j, n, ns, nloading, nhidden, nmol, nbot, iwrite, imethod
+    logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, withplot, doscroll
+    logical(c_bool) :: issel
+    integer :: i, j, n, ns, nloading, nhidden, nmol, nbot, nlin, iwrite, imethod
     integer, allocatable :: idx(:)
-    integer(c_int) :: tflags
-    real(c_float) :: hmin
-    type(ImVec2) :: sz0
+    integer(c_int) :: tflags, legendloc
+    real(c_float) :: hmin, hbelow
+    type(ImVec2) :: sz0, szero
     type(c_ptr) :: clipper
     type(ImGuiListClipper), pointer :: clipper_f
-    character(len=:), allocatable :: reason, tips
+    character(len=:), allocatable :: reason, tips, xlabel, ylabel
     character(len=:,kind=c_char), allocatable, target :: str1
 
     logical, save :: ttshown = .false. ! tooltip flag
@@ -286,6 +302,28 @@ contains
        end if
     end if
 
+    ! the messages under the sections, which the box that fills the
+    ! window leaves room for
+    nbot = 0
+    if (len_trim(reason) > 0) nbot = nbot + 1
+    if (len_trim(w%errmsg) > 0) nbot = nbot + 1
+
+    ! the pair section: the methods that compare a function of each
+    ! structure. The plot shares the window with the table when there
+    ! is a pair to show
+    haspair = .false.
+    if (w%cs%done) haspair = .not.method_isrms(w%cs%cmp%imethod_used)
+    withplot = haspair .and. w%cs%secpair%open .and. all(w%cs%pair > 0)
+    if (withplot) then
+       ! the curves, made when the pair changes or the cache was dropped
+       if (any(w%cs%pairkey /= w%cs%pair) .or. .not.allocated(w%cs%pc)) call pair_curves(w%cs)
+       withplot = (size(w%cs%pc,1) > 0)
+    end if
+    ! (the table is smaller with the plot: the row of a new pair is
+    ! brought into view, in the frame after it is chosen)
+    doscroll = withplot .and. w%cs%pairscroll
+    w%cs%pairscroll = .false.
+
     ! the result of the last comparison
     call iw_separatortext("Result",w%cs%secres)
     if (w%cs%secres%open) then
@@ -307,8 +345,7 @@ contains
              ! two structures: one number
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
              call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(1,2)),sameline=.true.)
-             call iw_text("Between " // string(w%cs%id(1)) // ": " // w%cs%name(1)%s // " and " //&
-                string(w%cs%id(2)) // ": " // w%cs%name(2)%s,wrap=.true.)
+             call iw_text("Between " // system_label(w%cs,1) // " and " // system_label(w%cs,2),wrap=.true.)
           else
              ! the matrix: one row and one column per structure
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
@@ -324,16 +361,31 @@ contains
              ! imgui keeps the columns of a table by its id: a new table
              ! when their number changes
              str1 = "##comparematrix" // string(ns) // c_null_char
-             ! the rest of the window, less the messages below, but at
-             ! least a few rows (the stretch beyond them is elastic)
-             nbot = 0
-             if (len_trim(reason) > 0) nbot = nbot + 1
-             if (len_trim(w%errmsg) > 0) nbot = nbot + 1
              call igGetContentRegionAvail(sz0)
              sz0%x = 0._c_float
-             hmin = iw_calcheight(6,0,.false.)
-             sz0%y = max(sz0%y - nbot * igGetTextLineHeightWithSpacing(),hmin)
-             w%heightslack = sz0%y - hmin
+             if (withplot) then
+                ! a few rows: the plot of the pair takes the rest
+                sz0%y = iw_calcheight(min(ns+2,compare_rows_withplot),0,.false.)
+             else
+                ! the rest of the window, less the pair section and the
+                ! messages below, but at least a few rows (the stretch
+                ! beyond them is elastic)
+                hbelow = nbot * igGetTextLineHeightWithSpacing()
+                if (haspair) then
+                   hbelow = hbelow + iw_separatortext_height()
+                   if (w%cs%secpair%open) then
+                      ! (a pair with nothing to plot: its names, the
+                      ! value if they are two, and the notice)
+                      nlin = 1
+                      if (all(w%cs%pair > 0)) nlin = 2
+                      if (all(w%cs%pair > 0) .and. w%cs%pair(1) /= w%cs%pair(2)) nlin = 3
+                      hbelow = hbelow + nlin * igGetTextLineHeightWithSpacing()
+                   end if
+                end if
+                hmin = iw_calcheight(6,0,.false.)
+                sz0%y = max(sz0%y - hbelow,hmin)
+                w%heightslack = sz0%y - hmin
+             end if
              if (igBeginTable(c_loc(str1),int(ns+1,c_int),tflags,sz0,0._c_float)) then
                 ! the names and the header stay in view
                 call igTableSetupScrollFreeze(1_c_int,1_c_int)
@@ -342,34 +394,97 @@ contains
                 do j = 1, ns
                    call iw_table_column(string(w%cs%id(j)) // "##comparecol" // string(j),id=int(j,c_int),&
                       flags=ImGuiTableColumnFlags_WidthFixed)
-                   tips = tips // string(w%cs%id(j)) // ": " // w%cs%name(j)%s // c_null_char
+                   tips = tips // system_label(w%cs,j) // c_null_char
                 end do
                 call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=tips)
 
+                ! (the values are selectable when there is a plot for them)
+                szero%x = 0._c_float
+                szero%y = 0._c_float
+                call igPushStyleVar_Vec2(ImGuiStyleVar_SelectableTextAlign,ImVec2(1._c_float,0._c_float))
                 clipper = ImGuiListClipper_ImGuiListClipper()
                 call ImGuiListClipper_Begin(clipper,ns,-1._c_float)
+                if (doscroll) call ImGuiListClipper_ForceDisplayRangeByIndices(clipper,&
+                   int(w%cs%pair(1)-1,c_int),int(w%cs%pair(1),c_int))
                 call w%table_write_begin(itable_matrix,iwrite,clipper)
                 do while (ImGuiListClipper_Step(clipper))
                    call c_f_pointer(clipper,clipper_f)
                    do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
                       call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+                      if (doscroll .and. i == w%cs%pair(1)) call igSetScrollHereY(0.5_c_float)
                       ! (the columns scrolled out of view are written too)
                       ok = igTableSetColumnIndex(0_c_int)
                       if (ok .or. iw_capturing) &
-                         call iw_text(string(w%cs%id(i)) // ": " // w%cs%name(i)%s)
+                         call iw_text(system_label(w%cs,i))
                       do j = 1, ns
                          ok = igTableSetColumnIndex(int(j,c_int))
-                         if (ok .or. iw_capturing) &
-                            call iw_cell_right(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(i,j)))
+                         if (.not.ok .and. .not.iw_capturing) cycle
+                         str1 = value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(i,j))
+                         if (iw_capturing .or. .not.haspair) then
+                            call iw_cell_right(str1)
+                         else
+                            ! click to choose the pair for the plot
+                            issel = (all(w%cs%pair == (/i,j/)) .or. all(w%cs%pair == (/j,i/)))
+                            str1 = str1 // "##comparecell" // string(i) // "_" // string(j) // c_null_char
+                            if (igSelectable_Bool(c_loc(str1),issel,ImGuiSelectableFlags_None,szero)) then
+                               w%cs%pair = (/i,j/)
+                               w%cs%pairscroll = .true.
+                            end if
+                         end if
                       end do
                    end do
                 end do
                 call ImGuiListClipper_End(clipper)
                 call ImGuiListClipper_destroy(clipper)
+                call igPopStyleVar(1_c_int)
                 call w%table_write_end(itable_matrix,"Comparison of structures, " //&
                    method_name(w%cs%cmp%imethod_used) // ": " // quantity_name(w%cs%cmp%imethod_used))
                 call igEndTable()
              end if
+          end if
+       end if
+    end if
+
+    ! the pair chosen in the table: the functions that were compared
+    if (haspair) then
+       call iw_separatortext("Pair",w%cs%secpair)
+       if (w%cs%secpair%open) then
+          if (all(w%cs%pair > 0)) then
+             associate(i1 => w%cs%pair(1), i2 => w%cs%pair(2))
+               if (w%cs%cmp%ns > 2) then
+                  if (i1 == i2) then
+                     call iw_text(system_label(w%cs,i1),wrap=.true.)
+                  else
+                     call iw_text("Between " // system_label(w%cs,i1) // " and " //&
+                        system_label(w%cs,i2),wrap=.true.)
+                     call iw_text(quantity_name(w%cs%cmp%imethod_used))
+                     call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(i1,i2)),sameline=.true.)
+                  end if
+               end if
+             end associate
+
+             ! (the curves of a pair chosen in this frame)
+             if (any(w%cs%pairkey /= w%cs%pair) .or. .not.allocated(w%cs%pc)) call pair_curves(w%cs)
+             if (size(w%cs%pc,1) == 0) then
+                call iw_text("There is nothing to plot for these structures",disabled=.true.)
+             else
+                ! the plot fills the rest of the window
+                call pair_axes(w%cs%cmp%imethod_used,xlabel,ylabel)
+                call igGetContentRegionAvail(sz0)
+                hmin = iw_calcheight(compare_plot_minlines,0,.false.)
+                sz0%y = max(sz0%y - nbot * igGetTextLineHeightWithSpacing(),hmin)
+                ! (added to the stretch of the table: in the frame the
+                ! pair is chosen, the table has filled the window)
+                w%heightslack = w%heightslack + sz0%y - hmin
+                ! (the legend where the curves leave room: the average
+                ! minimum distances grow with the neighbor)
+                legendloc = ImPlotLocation_NorthEast
+                if (w%cs%cmp%imethod_used == icompare_amd) legendloc = ImPlotLocation_SouthEast
+                call iw_plot_curves("##compareplot",w%cs%pc,xlabel,ylabel,-1._c_float,sz0%y,w%cs%pairfit,&
+                   legendloc=legendloc)
+             end if
+          else
+             call iw_text("Click a value in the table to plot the two structures",disabled=.true.)
           end if
        end if
     end if
@@ -437,7 +552,7 @@ contains
 
     integer :: i, ns, nmsg
     integer, allocatable :: isys(:)
-    logical :: cancelled
+    logical :: cancelled, samesys
     type(crystal), allocatable :: c(:)
     type(struct_comparison) :: cmp
     type(vstring), allocatable :: msg(:)
@@ -511,6 +626,10 @@ contains
     end if
 
     ! the results, with the names the systems have now
+    samesys = .false.
+    if (allocated(w%cs%id)) then
+       if (size(w%cs%id,1) == ns) samesys = all(w%cs%id == isys)
+    end if
     w%cs%cmp = cmp
     if (allocated(w%cs%id)) deallocate(w%cs%id)
     if (allocated(w%cs%name)) deallocate(w%cs%name)
@@ -522,6 +641,13 @@ contains
     w%cs%nmsg = nmsg
     call move_alloc(msg,w%cs%msg)
     w%cs%done = .true.
+
+    ! the pair in the plot: the one it had if the systems are the
+    ! same, the only one there is, or none yet
+    if (.not.samesys) w%cs%pair = 0
+    if (ns == 2) w%cs%pair = (/1,2/)
+    w%cs%pairkey = 0
+    if (allocated(w%cs%pc)) deallocate(w%cs%pc)
 
   contains
     !> Keep the warnings from the last stage of the comparison. The
@@ -637,5 +763,97 @@ contains
     end if
 
   end function value_string
+
+  !> The name of structure i of the last comparison in cs: the id of
+  !> its system and its name.
+  function system_label(cs,i) result(str)
+    use tools_io, only: string
+    type(compare_state), intent(in) :: cs
+    integer, intent(in) :: i
+    character(len=:), allocatable :: str
+
+    str = string(cs%id(i)) // ": " // cs%name(i)%s
+
+  end function system_label
+
+  !> Make the curves of the plot for the pair of structures chosen in
+  !> cs (cs%pc, one structure if both are the same; none if the
+  !> method has nothing to plot for them): the functions the last
+  !> comparison compared, with the distances in angstrom. A new pair
+  !> also sets the axes of the plot to show its curves.
+  subroutine pair_curves(cs)
+    use utils, only: iw_plotcurve, iw_plotkind_line, iw_plotkind_sticks
+    use tools_io, only: string
+    type(compare_state), intent(inout) :: cs
+
+    integer :: k, nk, nc
+    real*8 :: xfac, yfac
+    real*8, allocatable :: x(:), y(:), xs(:), ys(:)
+    character(len=:), allocatable :: label
+    type(iw_plotcurve) :: pc(4)
+
+    nc = 0
+    if (any(cs%pairkey /= cs%pair)) cs%pairfit = .true.
+    cs%pairkey = cs%pair
+
+    ! the units of the plot (the square of the rdf still integrates
+    ! to one against the distance in angstrom)
+    xfac = 1d0
+    yfac = 1d0
+    if (cs%cmp%imethod_used == icompare_rdf) then
+       xfac = bohrtoa
+       yfac = 1d0 / sqrt(bohrtoa)
+    elseif (cs%cmp%imethod_used == icompare_amd) then
+       yfac = bohrtoa
+    end if
+
+    nk = 2
+    if (cs%pair(1) == cs%pair(2)) nk = 1
+    do k = 1, nk
+       call cs%cmp%curve(cs%pair(k),x,y,xs,ys)
+       ! (the line and the sticks of a structure are one legend entry)
+       label = system_label(cs,cs%pair(k)) // "##comparecurve" // string(k)
+       call add_curve(iw_plotkind_line,x,y)
+       call add_curve(iw_plotkind_sticks,xs,ys)
+    end do
+    cs%pc = pc(1:nc)
+
+  contains
+    !> Add the curve with points xx, yy and kind ikind (iw_plotkind_*)
+    !> for structure k of the pair, if it has any points.
+    subroutine add_curve(ikind,xx,yy)
+      integer, intent(in) :: ikind
+      real*8, intent(in) :: xx(:), yy(:)
+
+      if (size(xx,1) == 0) return
+      nc = nc + 1
+      pc(nc)%label = label
+      pc(nc)%kind = ikind
+      pc(nc)%rgb = pair_rgb(:,k)
+      pc(nc)%x = xx * xfac
+      pc(nc)%y = yy * yfac
+
+    end subroutine add_curve
+
+  end subroutine pair_curves
+
+  !> The labels of the axes in the plot of a pair for comparison
+  !> method imethod.
+  subroutine pair_axes(imethod,xlabel,ylabel)
+    integer, intent(in) :: imethod
+    character(len=:), allocatable, intent(out) :: xlabel, ylabel
+
+    if (imethod == icompare_rdf) then
+       xlabel = "Distance (Å)"
+       ylabel = "RDF"
+    elseif (imethod == icompare_amd) then
+       xlabel = "Neighbor"
+       ylabel = "AMD (Å)"
+    else
+       xlabel = "2θ (°)"
+       ylabel = "Intensity"
+    end if
+
+  end subroutine pair_axes
 
 end submodule compare

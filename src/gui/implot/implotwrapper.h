@@ -37,7 +37,9 @@ extern "C" const int const_ImPlotStairsFlags_Shaded;
 extern "C" const int const_ImPlotLegendFlags_NoButtons;
 extern "C" const int const_ImPlotLegendFlags_Outside;
 // enum ImPlotLocation_
+extern "C" const int const_ImPlotLocation_NorthWest;
 extern "C" const int const_ImPlotLocation_NorthEast;
+extern "C" const int const_ImPlotLocation_SouthEast;
 // enum ImPlotCond_
 extern "C" const int const_ImPlotCond_Always;
 extern "C" const int const_ImPlotCond_Once;

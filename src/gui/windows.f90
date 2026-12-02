@@ -29,7 +29,7 @@ module windows
   use nci, only: nci_options, nci_result
   use fragmentmod, only: fragment
   use interfaces_cimgui, only: ImVec2
-  use utils, only: iw_section
+  use utils, only: iw_section, iw_plotcurve
   use global, only: rborder_def
   use meshmod, only: mesh_level_small
   use crystalseedmod, only: crystalseed
@@ -1110,7 +1110,7 @@ module windows
      real*8 :: rend = 25d0 * bohrtoa ! end of the radial distribution functions (Å)
      real*8 :: rsigma = 0.05d0 * bohrtoa ! width of their peaks (Å)
      integer(c_int) :: amdnorm = 0 ! norm for the AMD vectors (0=infinity, 1=one, 2=two)
-     type(iw_section) :: secsys, secmethod, secres ! the sections of the window
+     type(iw_section) :: secsys, secmethod, secres, secpair ! the sections of the window
      ! blocking job (run_compare): the systems and the method, taken
      ! when Calculate is pressed
      type(sys_ref), allocatable :: pending(:) ! systems to compare
@@ -1123,6 +1123,12 @@ module windows
      type(vstring), allocatable :: name(:) ! and its name at the time
      integer :: nmsg = 0 ! number of warnings from the comparison
      type(vstring), allocatable :: msg(:) ! the warnings
+     ! the pair of structures in the Pair section
+     integer :: pair(2) = 0 ! the two structures, as positions in the comparison (0 = none chosen)
+     integer :: pairkey(2) = 0 ! the pair the curves were made for
+     logical :: pairfit = .false. ! set the axes of the plot to show the curves
+     logical :: pairscroll = .false. ! bring the row of the pair into view in the table
+     type(iw_plotcurve), allocatable :: pc(:) ! their curves (a cache: made again if not allocated)
   end type compare_state
   public :: compare_state
 

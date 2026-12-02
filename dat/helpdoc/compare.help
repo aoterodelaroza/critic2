@@ -83,3 +83,25 @@ number of atoms of each element.
   output window, a text file or the console.
 - The result is kept as it was calculated: it does not change when the systems are
   edited, renamed or closed afterwards. Press "Calculate" again to update it.
+
+# Pair
+
+The methods that compare a function of each structure (all but the three that give the RMS
+of the atomic positions) can plot those functions for two of the structures. With two
+systems the plot shows them; with more, click a value in the table to choose the pair. A
+value in the diagonal plots that structure alone.
+
+- Powder patterns (de Gelder): the two patterns that were compared, against 2θ at the
+  wavelength of the form.
+- Gaussian powder patterns (GPWDF): the diffraction peaks as sticks, and the pattern made
+  by broadening them with the peak width of the comparison.
+- Earth mover's distance (EMD): the diffraction peaks, with intensities that add up to
+  one.
+- Radial distribution functions (RDF): the two functions, against the distance.
+- Average minimum distances (AMD): the average distance to the first, second...
+  hundredth neighbor.
+
+The patterns and the radial distribution functions are scaled so that the integral of
+their square is one, as the comparison does, so the heights of two structures can be
+compared. Drag in the plot to move it, use the wheel to zoom, double-click to fit the
+curves again, and click a name in the legend to hide that structure.

@@ -704,6 +704,7 @@ module crystalmod
      procedure :: setup => compare_setup
      procedure :: descriptors => compare_descriptors
      procedure :: matrix => compare_matrix
+     procedure :: curve => compare_curve
   end type struct_comparison
   public :: struct_comparison
 
@@ -2359,6 +2360,12 @@ module crystalmod
        character(len=:), allocatable, intent(out) :: errmsg
        logical, intent(in), optional :: verbose
      end subroutine compare_matrix
+     module subroutine compare_curve(cmp,i,x,y,xs,ys)
+       class(struct_comparison), intent(in) :: cmp
+       integer, intent(in) :: i
+       real*8, allocatable, intent(inout) :: x(:), y(:)
+       real*8, allocatable, intent(inout) :: xs(:), ys(:)
+     end subroutine compare_curve
      module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot)
        type(crystal), intent(in) :: c1, c2
        integer, intent(in) :: imethod

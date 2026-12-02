@@ -1092,6 +1092,10 @@ contains
        if (allocated(w%smap%lmark)) deallocate(w%smap%lmark)
        if (allocated(w%smap%keymark)) deallocate(w%smap%keymark)
        w%smap%nmark = 0
+    elseif (w%type == wintype_compare) then
+       ! the curves of the pair in the plot, made again from the
+       ! comparison
+       if (allocated(w%cs%pc)) deallocate(w%cs%pc)
     end if
 
   end subroutine window_drop_caches

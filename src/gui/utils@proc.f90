@@ -4017,4 +4017,123 @@ contains
 
   end function iw_colormap_id
 
+  !> Draw a plot of the given curves with id strid (## and the name),
+  !> axis labels xlabel and ylabel, and size width times height (as in
+  !> ImGui: negative to fill the space available). The legend comes
+  !> from the labels of the curves, and goes in the top left corner
+  !> or in corner legendloc (ImPlotLocation_*). If refit, set the axes to
+  !> show all the curves and return refit as false: the caller sets
+  !> it when the curves change and keeps it between frames, because
+  !> a plot that is out of view is not drawn. Otherwise the zoom of
+  !> the user is kept.
+  module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc)
+    use interfaces_cimgui
+    character(len=*,kind=c_char), intent(in) :: strid
+    type(iw_plotcurve), intent(in), target :: curves(:)
+    character(len=*,kind=c_char), intent(in) :: xlabel
+    character(len=*,kind=c_char), intent(in) :: ylabel
+    real(c_float), intent(in) :: width, height
+    logical, intent(inout) :: refit
+    integer(c_int), intent(in), optional :: legendloc
+
+    integer :: i, k, n
+    integer(c_int) :: loc
+    logical :: sticks
+    real*8 :: xlo, xhi, ylo, yhi, pad
+    type(ImVec2) :: sz
+    type(ImVec4) :: col
+    character(kind=c_char,len=:), allocatable, target :: str1, str2
+    real(c_double), allocatable, target :: xseg(:), yseg(:)
+
+    real(c_float), parameter :: lineweight = 2._c_float
+
+    sz%x = width
+    sz%y = height
+    str1 = trim(strid) // c_null_char
+    if (.not.ipBeginPlot(c_loc(str1),sz,ImPlotFlags_NoTitle)) return
+    str1 = trim(xlabel) // c_null_char
+    str2 = trim(ylabel) // c_null_char
+    call ipSetupAxes(c_loc(str1),c_loc(str2),ImPlotAxisFlags_None,ImPlotAxisFlags_None)
+    ! (always: the plot remembers the corner of its last legend)
+    loc = ImPlotLocation_NorthWest
+    if (present(legendloc)) loc = legendloc
+    call ipSetupLegend(loc,0_c_int)
+
+    ! the axes that show all the curves: zero is always in the value
+    ! axis, and there is some room above and below, and on the sides
+    ! if there are sticks (the first and the last would be on the frame)
+    if (refit) then
+       sticks = .false.
+       xlo = huge(1d0)
+       xhi = -huge(1d0)
+       ylo = 0d0
+       yhi = 0d0
+       do i = 1, size(curves,1)
+          n = npoints(curves(i))
+          if (n == 0) cycle
+          xlo = min(xlo,minval(curves(i)%x(1:n)))
+          xhi = max(xhi,maxval(curves(i)%x(1:n)))
+          ylo = min(ylo,minval(curves(i)%y(1:n)))
+          yhi = max(yhi,maxval(curves(i)%y(1:n)))
+          sticks = sticks .or. (curves(i)%kind == iw_plotkind_sticks)
+       end do
+       if (xhi >= xlo) then
+          if (.not.(xhi > xlo)) xhi = xlo + 1d0
+          if (.not.(yhi > ylo)) yhi = ylo + 1d0
+          pad = 0.05d0 * (yhi - ylo)
+          if (ylo < 0d0) ylo = ylo - pad
+          yhi = yhi + pad
+          if (sticks) then
+             pad = 0.02d0 * (xhi - xlo)
+             xlo = xlo - pad
+             xhi = xhi + pad
+          end if
+          call ipSetupAxisLimits(ImAxis_X1,xlo,xhi,ImPlotCond_Always)
+          call ipSetupAxisLimits(ImAxis_Y1,ylo,yhi,ImPlotCond_Always)
+       end if
+       refit = .false.
+    end if
+
+    ! the curves
+    do i = 1, size(curves,1)
+       n = npoints(curves(i))
+       if (n == 0) cycle
+       str1 = ""
+       if (allocated(curves(i)%label)) str1 = curves(i)%label
+       str1 = str1 // c_null_char
+       col = ImVec4(curves(i)%rgb(1),curves(i)%rgb(2),curves(i)%rgb(3),1._c_float)
+       call ipSetNextLineStyle(col,lineweight)
+
+       if (curves(i)%kind == iw_plotkind_sticks) then
+          ! one segment from zero to each point
+          if (allocated(xseg)) deallocate(xseg)
+          if (allocated(yseg)) deallocate(yseg)
+          allocate(xseg(2*n),yseg(2*n))
+          do k = 1, n
+             xseg(2*k-1) = curves(i)%x(k)
+             xseg(2*k) = curves(i)%x(k)
+             yseg(2*k-1) = 0._c_double
+             yseg(2*k) = curves(i)%y(k)
+          end do
+          call ipPlotLine(c_loc(str1),c_loc(xseg),c_loc(yseg),int(2*n,c_int),ImPlotLineFlags_Segments,0_c_int)
+       else
+          call ipPlotLine(c_loc(str1),c_loc(curves(i)%x),c_loc(curves(i)%y),int(n,c_int),&
+             ImPlotLineFlags_SkipNaN,0_c_int)
+       end if
+    end do
+    call ipEndPlot()
+
+  contains
+    !> Number of points of curve c (zero if it has none).
+    function npoints(c) result(n)
+      type(iw_plotcurve), intent(in) :: c
+      integer :: n
+
+      n = 0
+      if (allocated(c%x) .and. allocated(c%y)) n = min(size(c%x,1),size(c%y,1))
+
+    end function npoints
+
+  end subroutine iw_plot_curves
+
 end submodule proc

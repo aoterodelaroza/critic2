@@ -997,7 +997,9 @@
   integer(c_int), bind(C,name="const_ImPlotLegendFlags_NoButtons") :: ImPlotLegendFlags_NoButtons
   integer(c_int), bind(C,name="const_ImPlotLegendFlags_Outside") :: ImPlotLegendFlags_Outside
   ! enum ImPlotLocation_
+  integer(c_int), bind(C,name="const_ImPlotLocation_NorthWest") :: ImPlotLocation_NorthWest
   integer(c_int), bind(C,name="const_ImPlotLocation_NorthEast") :: ImPlotLocation_NorthEast
+  integer(c_int), bind(C,name="const_ImPlotLocation_SouthEast") :: ImPlotLocation_SouthEast
   ! enum ImPlotCond_
   integer(c_int), bind(C,name="const_ImPlotCond_Always") :: ImPlotCond_Always
   integer(c_int), bind(C,name="const_ImPlotCond_Once") :: ImPlotCond_Once

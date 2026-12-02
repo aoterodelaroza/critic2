@@ -57,6 +57,17 @@ module utils
      logical :: more = .false.
   end type iw_section
 
+  ! a curve of a plot (iw_plot_curves). Two curves with the same label
+  ! are one entry in the legend.
+  integer, parameter, public :: iw_plotkind_line = 0 ! a line through the points
+  integer, parameter, public :: iw_plotkind_sticks = 1 ! a vertical line from zero to each point
+  type, public :: iw_plotcurve
+     character(len=:), allocatable :: label ! name in the legend (may carry a ## suffix)
+     integer :: kind = iw_plotkind_line ! how it is drawn (iw_plotkind_*)
+     real(c_float) :: rgb(3) = 1._c_float ! color
+     real(c_double), allocatable :: x(:), y(:) ! the points
+  end type iw_plotcurve
+
   ! Continuous colormaps offered by the GUI, in the order they are shown. They
   ! are implot's own, so a mapped surface and an implot color legend come from
   ! the same table. The implot ids are bind(c) variables (not parameters), so
@@ -173,6 +184,7 @@ module utils
   public :: iw_citation
   public :: chemfun_avail
   public :: iw_highlight_selectable
+  public :: iw_plot_curves
   public :: igIsItemHovered_delayed
   public :: get_time_string
   public :: duration_string
@@ -634,6 +646,15 @@ module utils
        logical, intent(in), optional :: selected
        logical :: iw_highlight_selectable
      end function iw_highlight_selectable
+     module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc)
+       character(len=*,kind=c_char), intent(in) :: strid
+       type(iw_plotcurve), intent(in), target :: curves(:)
+       character(len=*,kind=c_char), intent(in) :: xlabel
+       character(len=*,kind=c_char), intent(in) :: ylabel
+       real(c_float), intent(in) :: width, height
+       logical, intent(inout) :: refit
+       integer(c_int), intent(in), optional :: legendloc
+     end subroutine iw_plot_curves
      module function igIsItemHovered_delayed(flags,thr,already_shown)
        integer(c_int), value :: flags
        real(c_float), intent(in) :: thr

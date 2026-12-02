@@ -866,6 +866,238 @@ contains
 
   end subroutine compare_matrix
 
+  !> Return the function that represents structure i in the
+  !> comparison, for plotting, after the descriptors stage: a curve
+  !> (x,y), a list of sticks at the peaks (xs,ys), or both; the
+  !> arrays of what the method does not have, or cannot give for this
+  !> structure, come back with zero size. gpwdf: the peaks broadened
+  !> with the Gaussian of the comparison (not if its width is zero),
+  !> and the peaks as sticks that reach the top of an isolated peak
+  !> (one stick for the reflections at the same angle); the points
+  !> of the curve are not equally spaced if the peaks are narrow.
+  !> powder and rdf: the profile. The square of these three
+  !> curves integrates to one (the patterns, against the angle at the
+  !> reference wavelength). emd: the peaks, with intensities that sum
+  !> to one (one stick for the reflections at the same angle). amd:
+  !> the vector, with x the number of the neighbor.
+  !> Units: the diffraction angles are 2*theta in degrees at the
+  !> wavelength of the comparison (lambda_used); the distances are in
+  !> bohr.
+  module subroutine compare_curve(cmp,i,x,y,xs,ys)
+    use tools, only: mergesort
+    use param, only: pi
+    class(struct_comparison), intent(in) :: cmp
+    integer, intent(in) :: i
+    real*8, allocatable, intent(inout) :: x(:), y(:)
+    real*8, allocatable, intent(inout) :: xs(:), ys(:)
+
+    integer :: k, l, m, n, nx, klo
+    real*8 :: h, nor, d, cut, s2
+    integer, allocatable :: io(:)
+    real*8, allocatable :: xa(:)
+
+    ! a Gaussian is taken as zero beyond this many times its width
+    real*8, parameter :: peakcut = 7d0
+    ! reflections closer than this fraction of the width are one peak
+    real*8, parameter :: peakmerge = 0.1d0
+    ! the points added to the curve on each peak that is narrow for
+    ! the step between points, in units of the width
+    real*8, parameter :: peakoff(13) = (/-4d0,-3d0,-2d0,-1.5d0,-1d0,-0.5d0,0d0,&
+       0.5d0,1d0,1.5d0,2d0,3d0,4d0/)
+
+    ! nothing to plot, unless said otherwise
+    if (allocated(x)) deallocate(x)
+    if (allocated(y)) deallocate(y)
+    if (allocated(xs)) deallocate(xs)
+    if (allocated(ys)) deallocate(ys)
+    allocate(x(0),y(0),xs(0),ys(0))
+    if (i < 1 .or. i > cmp%ns) return
+
+    if (cmp%imethod_used == icompare_gpwdf) then
+       if (.not.allocated(cmp%pk)) return
+       n = cmp%pk(i)%npeak
+       if (n == 0) return
+
+       ! the peaks, at the reference wavelength: the reflections too
+       ! close to tell them apart with this width are one peak
+       xs = cmp%pk(i)%th2(1:n)
+       ys = cmp%pk(i)%ip(1:n)
+       call merge_sticks(peakmerge * cmp%sigma)
+       n = size(xs,1)
+
+       if (cmp%sigma > 0d0) then
+          ! the points of the profile: the range of the comparison
+          ! and, if the peaks are narrow for its step, some more on
+          ! each peak, so all of them are drawn with their height
+          h = (cmp%xendr - cmp%xinir) / real(compare_npts-1,8)
+          nx = compare_npts
+          if (cmp%sigma < 3d0 * h) nx = nx + size(peakoff,1) * n
+          allocate(xa(nx))
+          do k = 1, compare_npts
+             xa(k) = cmp%xinir + real(k-1,8) * h
+          end do
+          nx = compare_npts
+          if (cmp%sigma < 3d0 * h) then
+             do k = 1, n
+                do l = 1, size(peakoff,1)
+                   d = xs(k) + peakoff(l) * cmp%sigma
+                   if (d > cmp%xinir .and. d < cmp%xendr) then
+                      nx = nx + 1
+                      xa(nx) = d
+                   end if
+                end do
+             end do
+          end if
+          allocate(io(nx))
+          do k = 1, nx
+             io(k) = k
+          end do
+          call mergesort(xa,io,1,nx)
+          x = xa(io(1:nx))
+          deallocate(xa,io,y)
+
+          ! the profile: at each point, the peaks that are near it
+          allocate(y(nx))
+          s2 = cmp%sigma * cmp%sigma
+          cut = peakcut * cmp%sigma
+          klo = 1
+          do m = 1, nx
+             do while (klo < n)
+                if (xs(klo) >= x(m) - cut) exit
+                klo = klo + 1
+             end do
+             y(m) = 0d0
+             do k = klo, n
+                d = xs(k) - x(m)
+                if (d > cut) exit
+                y(m) = y(m) + ys(k) * exp(-d * d / (2d0 * s2))
+             end do
+          end do
+
+          ! normalize the profile and the sticks with it: the integral
+          ! of the square of the profile from the overlap between peaks
+          nor = 0d0
+          do k = 1, n
+             nor = nor + ys(k) * ys(k)
+             do l = k+1, n
+                d = xs(l) - xs(k)
+                if (d > 2d0 * cut) exit
+                nor = nor + 2d0 * ys(k) * ys(l) * exp(-d * d / (4d0 * s2))
+             end do
+          end do
+          nor = nor * cmp%sigma * sqrt(pi)
+          if (nor > 0d0) then
+             y = y / sqrt(nor)
+             ys = ys / sqrt(nor)
+          end if
+          call to_lambda(x)
+       end if
+       call to_lambda(xs)
+
+    elseif (cmp%imethod_used == icompare_powder .or. cmp%imethod_used == icompare_rdf) then
+       if (.not.allocated(cmp%t) .or. .not.allocated(cmp%f)) return
+       if (cmp%imethod_used == icompare_rdf) then
+          ! a single atom has no rdf
+          if (cmp%singleatom(i) >= 0) return
+       end if
+       n = size(cmp%t,1)
+       x = cmp%t
+       y = cmp%f(:,i)
+       if (cmp%imethod_used == icompare_powder) then
+          ! (already normalized)
+          call to_lambda(x)
+       elseif (n > 1) then
+          nor = sqnorm(y,x(2) - x(1))
+          if (nor > 0d0) y = y / sqrt(nor)
+       end if
+
+    elseif (cmp%imethod_used == icompare_emd) then
+       if (.not.allocated(cmp%nf)) return
+       n = cmp%nf(i)
+       xs = cmp%fx(1:n,i)
+       ys = cmp%f(1:n,i)
+       call merge_sticks(0d0)
+       call to_lambda(xs)
+
+    elseif (cmp%imethod_used == icompare_amd) then
+       if (.not.allocated(cmp%f)) return
+       n = size(cmp%f,1)
+       x = (/(real(k,8),k=1,n)/)
+       y = cmp%f(:,i)
+    end if
+
+  contains
+    !> Put the sticks (xs,ys) in order of angle and make one of those
+    !> that are within tol of each other, or at the same angle (the
+    !> equivalent reflections): the sum of their intensities, at
+    !> their average angle.
+    subroutine merge_sticks(tol)
+      real*8, intent(in) :: tol
+
+      integer :: k, l, m, n
+      real*8 :: tot
+      integer, allocatable :: io(:)
+      real*8, allocatable :: xm(:), ym(:)
+
+      real*8, parameter :: tolmin = 1d-8 ! the same angle (degrees)
+
+      n = size(xs,1)
+      if (n == 0) return
+      allocate(io(n),xm(n),ym(n))
+      do k = 1, n
+         io(k) = k
+      end do
+      call mergesort(xs,io,1,n)
+      m = 0
+      k = 1
+      do while (k <= n)
+         l = k
+         do while (l < n)
+            if (xs(io(l+1)) - xs(io(k)) > max(tol,tolmin)) exit
+            l = l + 1
+         end do
+         m = m + 1
+         tot = sum(ys(io(k:l)))
+         xm(m) = xs(io(k))
+         if (tot > 0d0) xm(m) = sum(xs(io(k:l)) * ys(io(k:l))) / tot
+         ym(m) = tot
+         k = l + 1
+      end do
+      xs = xm(1:m)
+      ys = ym(1:m)
+
+    end subroutine merge_sticks
+
+    !> Integral of y**2 on a grid with step h (trapezoidal rule).
+    function sqnorm(y,h) result(nor)
+      real*8, intent(in) :: y(:), h
+      real*8 :: nor
+
+      integer :: n
+
+      n = size(y,1)
+      nor = (2d0 * sum(y(2:n-1)**2) + y(1)**2 + y(n)**2) * h / 2d0
+
+    end function sqnorm
+
+    !> Change the angles in th2 from the reference wavelength to the
+    !> wavelength of the comparison.
+    subroutine to_lambda(th2)
+      real*8, intent(inout) :: th2(:)
+
+      real*8, allocatable :: aux(:)
+
+      if (cmp%isreflambda) return
+      allocate(aux(size(th2,1)))
+      call xrpd_th2_change_lambda(th2,xrpd_lambda_def,cmp%lambda_used,aux)
+      ! (a reflection at the very end of the range)
+      where (aux < 0d0) aux = 180d0
+      th2 = aux
+
+    end subroutine to_lambda
+
+  end subroutine compare_curve
+
   !> Compare molecules c1 and c2, which must have the same number of
   !> atoms of each element. Find the atomic sequence of c2 that
   !> matches c1 with method imethod: the same sequence
