@@ -47,6 +47,9 @@ submodule (windows) compare
   ! subroutine groups_update(cs)
   ! subroutine groups_header(w,ttshown)
   ! subroutine groups_table(w,sz,isrms,doscroll,ttshown)
+  ! subroutine ref_update(cs)
+  ! subroutine ref_header(w,ttshown)
+  ! subroutine ref_table(w,sz,isrms,doscroll,ttshown)
 
   ! the methods offered for crystals and for molecules, in the order
   ! of their combos
@@ -64,6 +67,7 @@ submodule (windows) compare
   integer, parameter :: iview_table = 0 ! the differences in a table
   integer, parameter :: iview_heat = 1 ! the differences in a heat map
   integer, parameter :: iview_groups = 2 ! the unique and the repeated structures
+  integer, parameter :: iview_ref = 3 ! the differences from one structure, sorted
 
   ! most structures in the table of differences: it has one column
   ! per structure plus one, and an imgui table has 64 at most. With
@@ -125,9 +129,11 @@ contains
        & pair of structures"
     character(len=*), parameter :: tt_groups = "The structures that repeat no other, each followed by&
        & its repeats: those that differ from it by less than a threshold"
+    character(len=*), parameter :: tt_ref = "The differences of all the structures from one of them,&
+       & from the closest to the farthest"
 
     logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, isrms, withbox, doscroll, oknew
-    logical :: isvc, ch, hasnew, isheat, isgroups
+    logical :: isvc, ch, hasnew, isheat, isgroups, isref
     logical(c_bool) :: issel
     integer :: i, j, k, n, ns, nloading, nhidden, nmol, nbot, nlin, iwrite, imethod, isys, iview
     integer, allocatable :: idx(:)
@@ -430,6 +436,7 @@ contains
     if (w%cs%done) iview = result_view(w%cs)
     isheat = (iview == iview_heat)
     isgroups = (iview == iview_groups)
+    isref = (iview == iview_ref)
     withbox = .false.
     if (haspair .and. all(w%cs%pair > 0) .and. (isrms .or. w%cs%secpair%open)) then
        call pair_update(w%cs)
@@ -477,30 +484,37 @@ contains
           else
              ! the matrix: a table with one row and one column per
              ! structure, or a heat map with one point per pair; or the
-             ! structures that are unique, each with its repeats
+             ! structures that are unique, each with its repeats; or the
+             ! differences from one of them
              call iw_text("Show",alignframe=.true.)
              if (ns <= compare_maxtable) then
                 call iw_combo_simple("##compareview","Table" // c_null_char // "Heat map" // c_null_char //&
-                   "Unique and repeated structures" // c_null_char,w%cs%resview,sameline=.true.,changed=ch,&
+                   "Unique and repeated structures" // c_null_char // "Differences from one structure" //&
+                   c_null_char,w%cs%resview,sameline=.true.,changed=ch,&
                    tooltips="The differences as numbers, in a table with a row and a column for each&
-                   & structure" // c_null_char // tt_heat // c_null_char // tt_groups // c_null_char,&
-                   ttshown=ttshown)
-                ! (the table brings the row of the pair into view)
-                if (ch) w%cs%pairscroll = .true.
+                   & structure" // c_null_char // tt_heat // c_null_char // tt_groups // c_null_char //&
+                   tt_ref // c_null_char,ttshown=ttshown)
              else
                 ! (too many columns for the table)
                 iv = int(iview,c_int) - 1_c_int
                 call iw_combo_simple("##compareviewmany","Heat map" // c_null_char //&
-                   "Unique and repeated structures" // c_null_char,iv,sameline=.true.,changed=ch,&
-                   tooltips=tt_heat // c_null_char // tt_groups // c_null_char,ttshown=ttshown)
+                   "Unique and repeated structures" // c_null_char // "Differences from one structure" //&
+                   c_null_char,iv,sameline=.true.,changed=ch,&
+                   tooltips=tt_heat // c_null_char // tt_groups // c_null_char // tt_ref // c_null_char,&
+                   ttshown=ttshown)
                 if (ch) w%cs%resview = iv + 1_c_int
              end if
+             ! (the tables bring the row of the pair into view)
+             if (ch) w%cs%pairscroll = .true.
              iview = result_view(w%cs)
              isheat = (iview == iview_heat)
              isgroups = (iview == iview_groups)
+             isref = (iview == iview_ref)
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
-             ! (the threshold, and how many structures are unique)
+             ! (the threshold, and how many structures are unique; the
+             ! reference)
              if (isgroups) call groups_header(w,ttshown)
+             if (isref) call ref_header(w,ttshown)
 
              tflags = ImGuiTableFlags_None
              tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
@@ -544,6 +558,8 @@ contains
                 call heat_map(w,sz0%y,isrms,ttshown)
              elseif (isgroups) then
                 call groups_table(w,sz0,isrms,doscroll,ttshown)
+             elseif (isref) then
+                call ref_table(w,sz0,isrms,doscroll,ttshown)
              elseif (igBeginTable(c_loc(str1),int(ns+1,c_int),tflags,sz0,0._c_float)) then
                 ! the names and the header stay in view
                 call igTableSetupScrollFreeze(1_c_int,1_c_int)
@@ -733,6 +749,7 @@ contains
              hint = "Click a value in the table"
              if (isheat) hint = "Click a point in the map"
              if (isgroups) hint = "Click a repeated structure"
+             if (isref) hint = "Click a structure"
              if (isrms) then
                 hint = hint // " to match the two molecules"
              else
@@ -1018,6 +1035,7 @@ contains
     ! are shown as the heat map if they are many)
     w%cs%gen = w%cs%gen + 1
     if (.not.samesys) w%cs%resview = merge(iview_heat,iview_table,ns > compare_maxtable_def)
+    if (.not.samesys) w%cs%iref = 1
 
     ! the pair in the plot: the one it had if the systems are the
     ! same, the only one there is, or none yet
@@ -2138,6 +2156,178 @@ contains
     end function row_selected
 
   end subroutine groups_table
+
+  !> Make the options of the reference combo of the last comparison in
+  !> cs, if they are not of that comparison, and the order of its
+  !> structures from the closest to the reference to the farthest, if
+  !> it is not for that comparison and reference. The reference comes
+  !> first; molecules with no match, last.
+  subroutine ref_update(cs)
+    use tools, only: mergesort
+    type(compare_state), intent(inout) :: cs
+
+    integer :: i, ns
+    real*8, allocatable :: dref(:)
+
+    ns = cs%cmp%ns
+    if (cs%iref < 1 .or. cs%iref > ns) cs%iref = 1
+
+    ! the options of the combo, one for each structure
+    if (cs%refgen /= cs%gen .or. .not.allocated(cs%refnames)) then
+       cs%refgen = cs%gen
+       cs%refnames = ""
+       do i = 1, ns
+          cs%refnames = cs%refnames // system_label(cs,i) // c_null_char
+       end do
+    end if
+
+    ! the order of the table
+    if (allocated(cs%reforder)) then
+       if (all(cs%refkey == (/cs%gen,cs%iref/)) .and. size(cs%reforder,1) == ns) return
+    end if
+    cs%refkey = (/cs%gen,cs%iref/)
+    ! (the reference below every difference, so it sorts first even
+    ! if another structure is identical to it; a stable sort keeps
+    ! equal differences in the order of the structures)
+    dref = cs%cmp%diff(:,cs%iref)
+    dref(cs%iref) = -huge(1d0)
+    cs%reforder = (/(i,i=1,ns)/)
+    call mergesort(dref,cs%reforder,1,ns)
+
+  end subroutine ref_update
+
+  !> Draw the line above the table of differences from one structure
+  !> of the compare structures window w: the reference.
+  subroutine ref_header(w,ttshown)
+    use utils, only: iw_text, iw_combo_simple, iw_tooltip
+    class(window), intent(inout), target :: w
+    logical, intent(inout) :: ttshown
+
+    logical :: ch
+
+    call ref_update(w%cs)
+    call iw_text("Reference",alignframe=.true.)
+    call iw_combo_simple("##compareref",w%cs%refnames,w%cs%iref,sameline=.true.,changed=ch,startsatone=.true.)
+    call iw_tooltip("The structure the others are compared with",ttshown)
+    ! (the row of the new reference in view; ref_table sorts for it)
+    if (ch) w%cs%reftop = .true.
+
+  end subroutine ref_header
+
+  !> Draw the table of the differences from one structure of the last
+  !> comparison of window w, with size sz: the reference, then the
+  !> other structures from the closest to the farthest. A click on a
+  !> structure chooses it and the reference for the pair section; on
+  !> the reference, the reference alone. isrms: the differences are
+  !> the rms of the atomic positions of two molecules (the reference
+  !> is the first, and one molecule alone is no pair). doscroll: bring
+  !> the row of the pair into view.
+  subroutine ref_table(w,sz,isrms,doscroll,ttshown)
+    use utils, only: iw_text, iw_table_column, iw_table_headers_row, iw_highlight_selectable,&
+       iw_cell_right
+    use tools_io, only: string
+    class(window), intent(inout), target :: w
+    type(ImVec2), intent(in) :: sz
+    logical, intent(in) :: isrms
+    logical, intent(in) :: doscroll
+    logical, intent(inout) :: ttshown
+
+    integer, parameter :: itable_ref = 5 ! the table, for table_write_*
+
+    logical :: ldum, clicked
+    integer :: i, k, ir, ns, iwrite, imethod, krow
+    integer(c_int) :: tflags
+    type(c_ptr) :: clipper
+    type(ImGuiListClipper), pointer :: clipper_f
+    character(len=:,kind=c_char), allocatable, target :: str1
+
+    call ref_update(w%cs)
+    ns = w%cs%cmp%ns
+    ir = w%cs%iref
+    imethod = w%cs%cmp%imethod_used
+
+    tflags = ImGuiTableFlags_None
+    tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+    tflags = ior(tflags,ImGuiTableFlags_RowBg)
+    tflags = ior(tflags,ImGuiTableFlags_Borders)
+    tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+    tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+    str1 = "##comparereftable" // c_null_char
+    if (igBeginTable(c_loc(str1),3,tflags,sz,0._c_float)) then
+       call igTableSetupScrollFreeze(0_c_int,1_c_int)
+       ! (a new reference: its row, the first, in view)
+       if (w%cs%reftop) call igSetScrollY_Float(0._c_float)
+       w%cs%reftop = .false.
+       ! (a long name gives way to the other columns)
+       call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       call iw_table_column("System",id=1_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
+       call iw_table_column("Difference",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=&
+          "Number of the system" // c_null_char //&
+          "Name of the system. The reference is the first" // c_null_char //&
+          "The difference with the reference. " // quantity_name(imethod) // c_null_char)
+       ! (the table is smaller with the plot: the row of the pair, if
+       ! it has one, is brought into view)
+       krow = 0
+       if (doscroll) then
+          do k = 1, ns
+             if (row_selected(w%cs%reforder(k))) krow = k
+             if (krow > 0) exit
+          end do
+       end if
+       clipper = ImGuiListClipper_ImGuiListClipper()
+       call ImGuiListClipper_Begin(clipper,ns,-1._c_float)
+       if (krow > 0) call ImGuiListClipper_ForceDisplayRangeByIndices(clipper,int(krow-1,c_int),int(krow,c_int))
+       call w%table_write_begin(itable_ref,iwrite,clipper)
+       do while (ImGuiListClipper_Step(clipper))
+          call c_f_pointer(clipper,clipper_f)
+          do k = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
+             i = w%cs%reforder(k)
+             call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+             if (k == krow) call igSetScrollHereY(0.5_c_float)
+             if (igTableSetColumnIndex(0_c_int)) &
+                call iw_cell_right(string(w%cs%id(i)))
+
+             ! the row chooses the pair: the reference and this
+             ! structure, or the reference alone (not a molecule: there
+             ! is nothing to match it with)
+             if (i /= ir .or. .not.isrms) then
+                ldum = iw_highlight_selectable("##comparerefrow" // string(i),clicked=clicked,&
+                   selected=row_selected(i))
+                if (clicked) then
+                   w%cs%pair = (/ir,i/)
+                   ! (the second molecule is drawn on the first)
+                   if (isrms) call view_system(w%cs%sref(ir))
+                   w%cs%pairscroll = .true.
+                end if
+             end if
+
+             if (igTableSetColumnIndex(1_c_int)) call iw_text(w%cs%name(i)%s)
+             if (igTableSetColumnIndex(2_c_int)) &
+                call iw_cell_right(value_string(imethod,w%cs%cmp%diff(i,ir)))
+          end do
+       end do
+       call ImGuiListClipper_End(clipper)
+       call ImGuiListClipper_destroy(clipper)
+       call w%table_write_end(itable_ref,"Differences from " // system_label(w%cs,ir) // ", " //&
+          method_name(imethod))
+       call igEndTable()
+    end if
+
+  contains
+    !> Whether the row of structure i1 is that of the pair in the pair
+    !> section: the reference and this structure (in that order, for
+    !> two molecules), or the reference alone.
+    function row_selected(i1) result(issel)
+      integer, intent(in) :: i1
+      logical :: issel
+
+      issel = all(w%cs%pair == (/ir,i1/))
+      if (.not.isrms) issel = (issel .or. all(w%cs%pair == (/i1,ir/)))
+
+    end function row_selected
+
+  end subroutine ref_table
 
   !> Delete the texture of the heat map of the compare structures
   !> window (w).

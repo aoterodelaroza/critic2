@@ -1133,7 +1133,7 @@ module windows
      integer :: gen = 0 ! counter of the comparisons made in the window
      ! the differences between more than two structures: a table or a
      ! heat map, a texture with one texel per pair of structures
-     integer(c_int) :: resview = 0 ! what is shown (0=table, 1=heat map, 2=unique and repeated structures)
+     integer(c_int) :: resview = 0 ! what is shown (iview_* in windows@compare: table, heat map, groups, reference)
      integer(c_int) :: hmtex = 0 ! the texture of the heat map (0 = none)
      integer :: hmgen = 0 ! the comparison (gen) it was made from
      real*8 :: hmmax = 1d0 ! the difference at the top of its color scale, as the window shows it
@@ -1160,6 +1160,15 @@ module windows
      integer, allocatable :: irepeat(:) ! the structure each one repeats (0 = it is unique)
      integer, allocatable :: nrepeat(:) ! number of repeats of each structure
      integer, allocatable :: grporder(:) ! the structures, each unique one followed by its repeats
+     ! the differences from one structure, sorted (a cache: the names
+     ! for another comparison and the order for another reference are
+     ! made again)
+     integer :: iref = 1 ! the reference, as a position in the comparison
+     integer :: refgen = 0 ! the comparison (gen) the names were made from
+     integer :: refkey(2) = 0 ! the comparison and the reference the order was made for
+     logical :: reftop = .false. ! scroll the table to the top (a new reference)
+     character(len=:), allocatable :: refnames ! the options of the reference combo
+     integer, allocatable :: reforder(:) ! the structures, from the closest to the reference to the farthest
      ! the pair of structures in the Pair section
      integer :: pair(2) = 0 ! the two structures, as positions in the comparison (0 = none chosen)
      integer :: pairkey(2) = 0 ! the pair the curves or the fit of the molecules were made for

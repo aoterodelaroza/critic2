@@ -112,8 +112,8 @@ number of atoms of each element.
 - "Show" changes the table for a heat map: a square with one point for each pair of
   systems, colored by their difference on the scale at its right, with the first system
   of the pair down (the first at the top) and the second across. It is what a comparison
-  of more than 15 systems shows first, and the only one for more than 63, which do not
-  fit in a table. The pair under the mouse is named in a tooltip. Zoom with the mouse
+  of more than 15 systems shows first. More than 63 systems do not fit in a table, which
+  is then not offered. The pair under the mouse is named in a tooltip. Zoom with the mouse
   wheel, move the map by dragging it, and double-click to see all of it again. Two
   molecules whose atoms could not be matched are gray.
 - "Unique and repeated structures" in "Show" sorts the systems into those that are unique
@@ -128,6 +128,9 @@ number of atoms of each element.
   with "Save Multiple". The current system is always part of that selection: if it is not
   unique, the first unique structure becomes the current system. With "Systems" set to
   the selection of the tree, the list of systems to compare follows it.
+- "Differences from one structure" in "Show" lists the differences of all the systems
+  from the one chosen in "Reference": the reference first, then the others from the
+  closest to the farthest. Molecules whose atoms could not be matched are at the end.
 - The result is kept as it was calculated: it does not change when the systems are
   edited, renamed or closed afterwards. Press "Calculate" again to update it.
 
@@ -137,7 +140,8 @@ This section shows what was compared for two of the structures. With two systems
 them; with more, click a value in the table or a point in the heat map to choose the pair:
 the first structure is the one in the row, and the second the one in the column. The heat
 map marks the pair with a small square. In the table of unique and repeated structures,
-click a repeated structure to see it with the unique one it repeats.
+click a repeated structure to see it with the unique one it repeats; in the table of
+differences from one structure, click a structure to see it with the reference.
 
 The methods that compare a function of each structure (all but the three that give the RMS
 of the atomic positions) plot those functions. A value in the diagonal plots that structure
