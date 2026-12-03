@@ -86,10 +86,13 @@ number of atoms of each element.
 
 # Pair
 
+This section shows what was compared for two of the structures. With two systems it shows
+them; with more, click a value in the table to choose the pair: the first structure is the
+one in the row, and the second the one in the column.
+
 The methods that compare a function of each structure (all but the three that give the RMS
-of the atomic positions) can plot those functions for two of the structures. With two
-systems the plot shows them; with more, click a value in the table to choose the pair. A
-value in the diagonal plots that structure alone.
+of the atomic positions) plot those functions. A value in the diagonal plots that structure
+alone.
 
 - Powder patterns (de Gelder): the two patterns that were compared, against 2θ at the
   wavelength of the form.
@@ -105,3 +108,16 @@ The patterns and the radial distribution functions are scaled so that the integr
 their square is one, as the comparison does, so the heights of two structures can be
 compared. Drag in the plot to move it, use the wheel to zoom, double-click to fit the
 curves again, and click a name in the legend to hide that structure.
+
+The three methods that give the RMS of the atomic positions show how the atoms of the two
+molecules match:
+
+- The main view changes to the first molecule and the second one is drawn on it in a single
+  color, moved and rotated to match it as well as possible (Show overlay).
+- The table has one row for each atom of the first molecule, with the atom of the second
+  molecule that matches it and the distance between the two after the second molecule is
+  moved. The atoms are numbered without the hydrogens if they were ignored.
+- Swap exchanges the two molecules: the second becomes the first.
+- Create System adds a new system with the second molecule and its atoms in the order of
+  the first, in the same place or, with Move new system, moved onto the first molecule. It
+  is not available if the hydrogens were ignored.

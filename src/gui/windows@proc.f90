@@ -1094,7 +1094,8 @@ contains
        w%smap%nmark = 0
     elseif (w%type == wintype_compare) then
        ! the curves of the pair in the plot, made again from the
-       ! comparison
+       ! comparison (not the fit of a pair of molecules: it is small
+       ! and can take long to make)
        if (allocated(w%cs%pc)) deallocate(w%cs%pc)
     end if
 

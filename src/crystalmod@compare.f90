@@ -136,6 +136,10 @@ contains
           call seed%strip_hydrogens()
           call c(i)%struct_new(seed,errmsg)
           if (len_trim(errmsg) > 0) return
+          if (cmp%ismol .and. c(i)%ncel == 0) then
+             errmsg = 'molecule ' // string(i) // ' has no atoms other than hydrogens'
+             return
+          end if
        end do
        errmsg = ""
     end if
@@ -1109,10 +1113,16 @@ contains
   !> atomic positions in rms (bohr). If perm is present, return the
   !> atomic sequence: atom i of c1 corresponds to atom perm(i) of
   !> c2. If mrot is present, return the rotation matrix (see
-  !> rmsd_walker). If the two molecules have different number of
-  !> atoms or Ullmann's method finds no matching sequence, rms is
-  !> huge, perm is zero and mrot is the identity.
-  module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot)
+  !> rmsd_walker). If xfit1 or xfit2 are present, return the
+  !> positions of the atoms of one molecule after it is moved onto
+  !> the other with that translation and rotation (Cartesian, bohr,
+  !> in the frame of the molecule it is moved onto: with its molx0):
+  !> xfit1(:,i) is atom i of c1 moved onto c2, and xfit2(:,i) is atom
+  !> i of c2 moved onto c1. If the two molecules have different
+  !> number of atoms or Ullmann's method finds no matching sequence,
+  !> rms is huge, perm is zero, mrot is the identity, and xfit1 and
+  !> xfit2 have no atoms.
+  module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2)
     use tools_math, only: rmsd_walker, umeyama_graph_matching, ullmann_graph_matching
     use param, only: eye
     type(crystal), intent(in) :: c1, c2
@@ -1120,9 +1130,10 @@ contains
     real*8, intent(out) :: rms
     integer, allocatable, intent(inout), optional :: perm(:)
     real*8, intent(out), optional :: mrot(3,3)
+    real*8, allocatable, intent(inout), optional :: xfit1(:,:), xfit2(:,:)
 
     integer :: k, l, n, mcon, nlist
-    real*8 :: rms2
+    real*8 :: rms2, q(3,3), xcm1(3), xcm2(3)
     integer, allocatable :: isperm(:), ibest(:), list(:,:)
     integer, allocatable :: iz1(:), ncon1(:), idcon1(:,:), iz2(:), ncon2(:), idcon2(:,:)
     real*8, allocatable :: x1(:,:), x2(:,:), ddg(:,:), ddh(:,:)
@@ -1135,6 +1146,14 @@ contains
        if (allocated(perm)) deallocate(perm)
        allocate(perm(n))
        perm = 0
+    end if
+    if (present(xfit1)) then
+       if (allocated(xfit1)) deallocate(xfit1)
+       allocate(xfit1(3,0))
+    end if
+    if (present(xfit2)) then
+       if (allocated(xfit2)) deallocate(xfit2)
+       allocate(xfit2(3,0))
     end if
     if (c2%ncel /= n) return
 
@@ -1202,6 +1221,31 @@ contains
        rms = rmsd_walker(x1,x2,mrot)
     end if
     if (present(perm)) perm = isperm
+
+    ! each molecule moved onto the other: the rotation takes the first
+    ! one, about its center, onto the second (rmsd_walker)
+    if ((present(xfit1) .or. present(xfit2)) .and. n > 0 .and. all(isperm > 0)) then
+       do k = 1, n
+          x2(:,k) = c2%atcel(isperm(k))%r + c2%molx0
+       end do
+       rms2 = rmsd_walker(x1,x2,q)
+       xcm1 = sum(x1,2) / real(n,8)
+       xcm2 = sum(x2,2) / real(n,8)
+       if (present(xfit1)) then
+          deallocate(xfit1)
+          allocate(xfit1(3,n))
+          do k = 1, n
+             xfit1(:,k) = matmul(q,x1(:,k) - xcm1) + xcm2
+          end do
+       end if
+       if (present(xfit2)) then
+          deallocate(xfit2)
+          allocate(xfit2(3,n))
+          do k = 1, n
+             xfit2(:,isperm(k)) = matmul(transpose(q),x2(:,k) - xcm2) + xcm1
+          end do
+       end if
+    end if
 
   end subroutine compare_molecule_pair
 

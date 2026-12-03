@@ -32,6 +32,10 @@ submodule (windows) compare
   ! function system_label(cs,i) result(str)
   ! subroutine pair_curves(cs)
   ! subroutine pair_axes(imethod,xlabel,ylabel)
+  ! subroutine pair_update(cs)
+  ! subroutine pair_molecules(cs)
+  ! subroutine pair_new_system(w)
+  ! subroutine view_system(sref)
 
   ! the methods offered for crystals and for molecules, in the order
   ! of their combos
@@ -49,6 +53,13 @@ submodule (windows) compare
   integer, parameter :: compare_rows_withplot = 7
   integer, parameter :: compare_plot_minlines = 7
 
+  ! the second molecule of a pair drawn on the first one in the view:
+  ! size of its atoms relative to those the view draws, their opacity,
+  ! and size of its bonds likewise
+  real*8, parameter :: ghost_atomscale = 1.15d0
+  real(c_float), parameter :: ghost_alpha = 0.4_c_float
+  real*8, parameter :: ghost_bondscale = 0.8d0
+
   ! colors of the two structures in the plot of a pair
   real(c_float), parameter :: pair_rgb(3,2) = reshape((/&
      0.95_c_float,0.35_c_float,0.20_c_float,&
@@ -59,8 +70,11 @@ contains
   !> Draw the compare structures window: the systems chosen in the
   !> tree are compared with each other, as COMPARE does, and the
   !> result is the difference between them (two systems) or the
-  !> matrix of differences (more). The Pair section plots the
-  !> functions that were compared for the pair chosen in the matrix.
+  !> matrix of differences (more). The Pair section shows what was
+  !> compared for the pair chosen in the matrix: a plot of the two
+  !> functions or, for the rms of the atomic positions, the atoms of
+  !> the two molecules, with the second molecule moved onto the first
+  !> in the view.
   module subroutine draw_compare(w)
     use systems, only: sys, sysc, sys_init, ok_system
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
@@ -70,11 +84,12 @@ contains
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
-    integer, parameter :: itable_matrix = 1 ! the table, for table_write_*
+    integer, parameter :: itable_matrix = 1 ! the tables, for table_write_*
+    integer, parameter :: itable_atoms = 2
 
-    logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, withplot, doscroll
+    logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, isrms, withbox, doscroll, oknew
     logical(c_bool) :: issel
-    integer :: i, j, n, ns, nloading, nhidden, nmol, nbot, nlin, iwrite, imethod
+    integer :: i, j, k, n, ns, nloading, nhidden, nmol, nbot, nlin, iwrite, imethod, isys
     integer, allocatable :: idx(:)
     integer(c_int) :: tflags, legendloc
     real(c_float) :: hmin, hbelow
@@ -91,6 +106,7 @@ contains
     ! on the first pass, use the tree selection if the user made one
     if (w%firstpass) then
        w%errmsg = ""
+       w%okmsg = ""
        w%cs%scope = 0
        if (tree_nselected() <= 1) w%cs%scope = 1
     end if
@@ -307,21 +323,29 @@ contains
     nbot = 0
     if (len_trim(reason) > 0) nbot = nbot + 1
     if (len_trim(w%errmsg) > 0) nbot = nbot + 1
+    if (len_trim(w%okmsg) > 0) nbot = nbot + 1
 
-    ! the pair section: the methods that compare a function of each
-    ! structure. The plot shares the window with the table when there
-    ! is a pair to show
-    haspair = .false.
-    if (w%cs%done) haspair = .not.method_isrms(w%cs%cmp%imethod_used)
-    withplot = haspair .and. w%cs%secpair%open .and. all(w%cs%pair > 0)
-    if (withplot) then
-       ! the curves, made when the pair changes or the cache was dropped
-       if (any(w%cs%pairkey /= w%cs%pair) .or. .not.allocated(w%cs%pc)) call pair_curves(w%cs)
-       withplot = (size(w%cs%pc,1) > 0)
+    ! the pair section: what was compared for the pair chosen in the
+    ! table. The plot of the two functions or, for the rms of the
+    ! atomic positions, the table of the atoms shares the window with
+    ! the table of differences when there is a pair to show. They are
+    ! made when the pair changes or the cache was dropped; the fit of
+    ! the molecules, also with the section closed (the view shows it)
+    haspair = w%cs%done
+    isrms = .false.
+    if (w%cs%done) isrms = method_isrms(w%cs%cmp%imethod_used)
+    withbox = .false.
+    if (haspair .and. all(w%cs%pair > 0) .and. (isrms .or. w%cs%secpair%open)) then
+       call pair_update(w%cs)
+       if (isrms) then
+          withbox = w%cs%secpair%open .and. w%cs%molok
+       else
+          withbox = (size(w%cs%pc,1) > 0)
+       end if
     end if
     ! (the table is smaller with the plot: the row of a new pair is
     ! brought into view, in the frame after it is chosen)
-    doscroll = withplot .and. w%cs%pairscroll
+    doscroll = withbox .and. w%cs%pairscroll
     w%cs%pairscroll = .false.
 
     ! the result of the last comparison
@@ -345,7 +369,12 @@ contains
              ! two structures: one number
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
              call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(1,2)),sameline=.true.)
-             call iw_text("Between " // system_label(w%cs,1) // " and " // system_label(w%cs,2),wrap=.true.)
+             ! (two molecules: the first is the one the other is moved onto)
+             if (isrms .and. w%cs%pair(1) == 2) then
+                call iw_text("Between " // system_label(w%cs,2) // " and " // system_label(w%cs,1),wrap=.true.)
+             else
+                call iw_text("Between " // system_label(w%cs,1) // " and " // system_label(w%cs,2),wrap=.true.)
+             end if
           else
              ! the matrix: one row and one column per structure
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
@@ -363,8 +392,8 @@ contains
              str1 = "##comparematrix" // string(ns) // c_null_char
              call igGetContentRegionAvail(sz0)
              sz0%x = 0._c_float
-             if (withplot) then
-                ! a few rows: the plot of the pair takes the rest
+             if (withbox) then
+                ! a few rows: the plot or the atoms of the pair take the rest
                 sz0%y = iw_calcheight(min(ns+2,compare_rows_withplot),0,.false.)
              else
                 ! the rest of the window, less the pair section and the
@@ -398,7 +427,7 @@ contains
                 end do
                 call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=tips)
 
-                ! (the values are selectable when there is a plot for them)
+                ! (the values are selectable when there is a pair to show for them)
                 szero%x = 0._c_float
                 szero%y = 0._c_float
                 call igPushStyleVar_Vec2(ImGuiStyleVar_SelectableTextAlign,ImVec2(1._c_float,0._c_float))
@@ -420,15 +449,19 @@ contains
                          ok = igTableSetColumnIndex(int(j,c_int))
                          if (.not.ok .and. .not.iw_capturing) cycle
                          str1 = value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(i,j))
-                         if (iw_capturing .or. .not.haspair) then
+                         if (iw_capturing .or. (isrms .and. i == j)) then
                             call iw_cell_right(str1)
                          else
-                            ! click to choose the pair for the plot
-                            issel = (all(w%cs%pair == (/i,j/)) .or. all(w%cs%pair == (/j,i/)))
+                            ! click to choose the pair for the pair section
+                            ! (in a pair of molecules, the one in the row is the first)
+                            issel = all(w%cs%pair == (/i,j/))
+                            if (.not.isrms) issel = (issel .or. all(w%cs%pair == (/j,i/)))
                             str1 = str1 // "##comparecell" // string(i) // "_" // string(j) // c_null_char
                             if (igSelectable_Bool(c_loc(str1),issel,ImGuiSelectableFlags_None,szero)) then
                                w%cs%pair = (/i,j/)
                                w%cs%pairscroll = .true.
+                               ! (the second molecule is drawn on the first)
+                               if (isrms) call view_system(w%cs%sref(i))
                             end if
                          end if
                       end do
@@ -445,7 +478,7 @@ contains
        end if
     end if
 
-    ! the pair chosen in the table: the functions that were compared
+    ! the pair chosen in the table: what was compared
     if (haspair) then
        call iw_separatortext("Pair",w%cs%secpair)
        if (w%cs%secpair%open) then
@@ -463,42 +496,160 @@ contains
                end if
              end associate
 
-             ! (the curves of a pair chosen in this frame)
-             if (any(w%cs%pairkey /= w%cs%pair) .or. .not.allocated(w%cs%pc)) call pair_curves(w%cs)
-             if (size(w%cs%pc,1) == 0) then
-                call iw_text("There is nothing to plot for these structures",disabled=.true.)
+             ! (the curves or the fit of a pair chosen in this frame)
+             call pair_update(w%cs)
+             if (isrms) then
+                if (.not.w%cs%molok) then
+                   call iw_text("The atoms of these molecules could not be matched",disabled=.true.)
+                else
+                   ! the atoms of the first molecule, each with the atom
+                   ! of the second that matches it
+                   associate(c1 => w%cs%mol(w%cs%pair(1)), c2 => w%cs%mol(w%cs%pair(2)))
+                     k = maxloc(w%cs%moldev,1)
+                     call iw_text("Largest distance (Å)")
+                     call iw_text(string(w%cs%moldev(k) * bohrtoa,'f',decimal=5) // " (atom " //&
+                        string(k) // ", " // trim(c1%spc(c1%atcel(k)%is)%name) // ")",sameline=.true.)
+                     if (iw_checkbox("Show overlay##compareoverlay",w%cs%overlay,labelleft=.true.)) then
+                        if (w%cs%overlay) call view_system(w%cs%sref(w%cs%pair(1)))
+                     end if
+                     call iw_tooltip("Draw the second molecule on the first one in the view, moved and&
+                        & rotated to match it as well as possible",ttshown)
+                     ldum = iw_checkbox("Move new system##comparemovenew",w%cs%movenew,labelleft=.true.,&
+                        gap=.true.)
+                     call iw_tooltip("The system made by Create System has the atoms of the second&
+                        & molecule moved onto the first, as in the overlay. Otherwise, they stay where&
+                        & they are in the second molecule",ttshown)
+                     ! (the fit on the screen is that of the pair before the
+                     ! swap until the end of the frame)
+                     if (iw_button("Swap##compareswap",sameline=.true.)) then
+                        w%cs%pair = w%cs%pair(2:1:-1)
+                        w%cs%pairscroll = .true.
+                        call view_system(w%cs%sref(w%cs%pair(1)))
+                     end if
+                     call iw_tooltip("Exchange the two molecules: the second becomes the first",ttshown)
+
+                     ! the table fills the rest of the window
+                     tflags = ImGuiTableFlags_None
+                     tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+                     tflags = ior(tflags,ImGuiTableFlags_RowBg)
+                     tflags = ior(tflags,ImGuiTableFlags_Borders)
+                     tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+                     tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+                     str1 = "##compareatoms" // c_null_char
+                     call igGetContentRegionAvail(sz0)
+                     sz0%x = 0._c_float
+                     hmin = iw_calcheight(compare_plot_minlines,0,.false.)
+                     sz0%y = max(sz0%y - nbot * igGetTextLineHeightWithSpacing(),hmin)
+                     ! (added to the stretch of the table of differences: in
+                     ! the frame the pair is chosen, it has filled the window)
+                     w%heightslack = w%heightslack + sz0%y - hmin
+                     if (igBeginTable(c_loc(str1),3,tflags,sz0,0._c_float)) then
+                        call igTableSetupScrollFreeze(0_c_int,1_c_int)
+                        call iw_table_column("Atom",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+                        call iw_table_column("Matched atom",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+                        call iw_table_column("Distance (Å)",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+                        call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=&
+                           "Atom of the first molecule (numbered without the hydrogens, if they were&
+                           & ignored)" // c_null_char //&
+                           "Atom of the second molecule that matches it" // c_null_char //&
+                           "Distance between the two atoms with the second molecule moved onto the&
+                           & first" // c_null_char)
+                        clipper = ImGuiListClipper_ImGuiListClipper()
+                        call ImGuiListClipper_Begin(clipper,size(w%cs%moldev,1),-1._c_float)
+                        call w%table_write_begin(itable_atoms,iwrite,clipper)
+                        do while (ImGuiListClipper_Step(clipper))
+                           call c_f_pointer(clipper,clipper_f)
+                           do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
+                              call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+                              k = w%cs%molperm(i)
+                              if (igTableSetColumnIndex(0_c_int)) &
+                                 call iw_text(string(i) // " " // trim(c1%spc(c1%atcel(i)%is)%name))
+                              if (igTableSetColumnIndex(1_c_int)) &
+                                 call iw_text(string(k) // " " // trim(c2%spc(c2%atcel(k)%is)%name))
+                              if (igTableSetColumnIndex(2_c_int)) &
+                                 call iw_cell_right(string(w%cs%moldev(i) * bohrtoa,'f',decimal=5))
+                           end do
+                        end do
+                        call ImGuiListClipper_End(clipper)
+                        call ImGuiListClipper_destroy(clipper)
+                        call w%table_write_end(itable_atoms,"Atoms of " // system_label(w%cs,w%cs%pair(1)) //&
+                           " matched to those of " // system_label(w%cs,w%cs%pair(2)) // ", " //&
+                           method_name(w%cs%cmp%imethod_used))
+                        call igEndTable()
+                     end if
+                   end associate
+                end if
              else
-                ! the plot fills the rest of the window
-                call pair_axes(w%cs%cmp%imethod_used,xlabel,ylabel)
-                call igGetContentRegionAvail(sz0)
-                hmin = iw_calcheight(compare_plot_minlines,0,.false.)
-                sz0%y = max(sz0%y - nbot * igGetTextLineHeightWithSpacing(),hmin)
-                ! (added to the stretch of the table: in the frame the
-                ! pair is chosen, the table has filled the window)
-                w%heightslack = w%heightslack + sz0%y - hmin
-                ! (the legend where the curves leave room: the average
-                ! minimum distances grow with the neighbor)
-                legendloc = ImPlotLocation_NorthEast
-                if (w%cs%cmp%imethod_used == icompare_amd) legendloc = ImPlotLocation_SouthEast
-                call iw_plot_curves("##compareplot",w%cs%pc,xlabel,ylabel,-1._c_float,sz0%y,w%cs%pairfit,&
-                   legendloc=legendloc)
+                if (size(w%cs%pc,1) == 0) then
+                   call iw_text("There is nothing to plot for these structures",disabled=.true.)
+                else
+                   ! the plot fills the rest of the window
+                   call pair_axes(w%cs%cmp%imethod_used,xlabel,ylabel)
+                   call igGetContentRegionAvail(sz0)
+                   hmin = iw_calcheight(compare_plot_minlines,0,.false.)
+                   sz0%y = max(sz0%y - nbot * igGetTextLineHeightWithSpacing(),hmin)
+                   ! (added to the stretch of the table: in the frame the
+                   ! pair is chosen, the table has filled the window)
+                   w%heightslack = w%heightslack + sz0%y - hmin
+                   ! (the legend where the curves leave room: the average
+                   ! minimum distances grow with the neighbor)
+                   legendloc = ImPlotLocation_NorthEast
+                   if (w%cs%cmp%imethod_used == icompare_amd) legendloc = ImPlotLocation_SouthEast
+                   call iw_plot_curves("##compareplot",w%cs%pc,xlabel,ylabel,-1._c_float,sz0%y,w%cs%pairfit,&
+                      legendloc=legendloc)
+                end if
              end if
+          elseif (isrms) then
+             call iw_text("Click a value in the table to match the two molecules",disabled=.true.)
           else
              call iw_text("Click a value in the table to plot the two structures",disabled=.true.)
           end if
        end if
     end if
 
-    ! why the comparison cannot be run, and the error message from the
-    ! last one or from writing the table
+    ! the second molecule of the pair on the first one, in the view of
+    ! the first (every frame: the object lasts one). The fit of a pair
+    ! chosen in the table in this frame is made here with the section
+    ! closed; from here on, the fit belongs to the pair
+    if (isrms .and. all(w%cs%pair > 0)) then
+       call pair_update(w%cs)
+       if (w%cs%overlay .and. w%cs%molok) then
+          isys = w%cs%sref(w%cs%pair(1))%get(sys_init)
+          if (isys > 0) then
+             if (sysc(isys)%sc%isinit /= 0) call sysc(isys)%sc%show_transient_shapes(w%uid,1,w%cs%ghost)
+          end if
+       end if
+    end if
+
+    ! why the comparison cannot be run, the error message from the last
+    ! one or from writing the table, and the system that was created
     if (len_trim(reason) > 0) call iw_text(reason,wrap=.true.)
     if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
+    if (len_trim(w%okmsg) > 0) call iw_text(w%okmsg,wrap=.true.)
+
+    ! a new system from the pair of molecules: the second one with its
+    ! atoms in the order of the first (not without the hydrogens: the
+    ! match does not have them)
+    if (isrms) then
+       call iw_setpos_bottomright(len("Create System") + len("Calculate") + len("Close"),3)
+       oknew = all(w%cs%pair > 0) .and. w%cs%molok .and. .not.w%cs%cmp%noh
+       if (iw_button("Create System##comparenew",disabled=.not.oknew)) call pair_new_system(w)
+       if (w%cs%cmp%noh) then
+          call iw_tooltip("Not available without the hydrogens: compare the molecules again with&
+             & Ignore hydrogens off",ttshown,whendisabled=.true.)
+       else
+          call iw_tooltip("Add a system with the second molecule of the pair and its atoms in the&
+             & order of the first molecule",ttshown,whendisabled=.true.)
+       end if
+    else
+       call iw_setpos_bottomright(len("Calculate") + len("Close"),2)
+    end if
 
     ! run the comparison: a blocking job (run_compare) with the systems
     ! in the list now
-    call iw_setpos_bottomright(len("Calculate") + len("Close"),2)
-    if (iw_button("Calculate##comparecalc",danger=.true.,disabled=.not.okcalc)) then
+    if (iw_button("Calculate##comparecalc",danger=.true.,disabled=.not.okcalc,sameline=isrms)) then
        if (w%request_block()) then
+          w%okmsg = ""
           if (allocated(w%cs%pending)) deallocate(w%cs%pending)
           allocate(w%cs%pending(n))
           do i = 1, n
@@ -542,7 +693,8 @@ contains
   !> Run the blocking job of the compare structures window: compare
   !> the systems taken when Calculate was pressed with the settings of
   !> the form. The results on the screen are kept if the calculation
-  !> is cancelled, and dropped if it fails.
+  !> is cancelled, and dropped if it fails. With two molecules and
+  !> the rms of the atomic positions, the main view shows the first.
   module subroutine run_compare(w)
     use systems, only: sys, sysc, sys_init
     use gui_main, only: begin_cancellable, end_cancellable
@@ -627,17 +779,27 @@ contains
 
     ! the results, with the names the systems have now
     samesys = .false.
-    if (allocated(w%cs%id)) then
-       if (size(w%cs%id,1) == ns) samesys = all(w%cs%id == isys)
+    if (allocated(w%cs%sref)) then
+       if (size(w%cs%sref,1) == ns) then
+          samesys = .true.
+          do i = 1, ns
+             if (.not.w%cs%sref(i)%is(isys(i),sys_init)) samesys = .false.
+          end do
+       end if
     end if
     w%cs%cmp = cmp
     if (allocated(w%cs%id)) deallocate(w%cs%id)
     if (allocated(w%cs%name)) deallocate(w%cs%name)
-    allocate(w%cs%id(ns),w%cs%name(ns))
+    if (allocated(w%cs%sref)) deallocate(w%cs%sref)
+    allocate(w%cs%id(ns),w%cs%name(ns),w%cs%sref(ns))
     do i = 1, ns
        w%cs%id(i) = isys(i)
        w%cs%name(i)%s = trim(sysc(isys(i))%seed%name)
+       call w%cs%sref(i)%set(isys(i))
     end do
+    ! (the molecules, to match the atoms of the pair chosen afterwards)
+    if (allocated(w%cs%mol)) deallocate(w%cs%mol)
+    if (method_isrms(cmp%imethod_used)) call move_alloc(c,w%cs%mol)
     w%cs%nmsg = nmsg
     call move_alloc(msg,w%cs%msg)
     w%cs%done = .true.
@@ -645,9 +807,19 @@ contains
     ! the pair in the plot: the one it had if the systems are the
     ! same, the only one there is, or none yet
     if (.not.samesys) w%cs%pair = 0
+    ! (a structure alone has a plot, but nothing to match)
+    if (method_isrms(cmp%imethod_used) .and. w%cs%pair(1) == w%cs%pair(2)) w%cs%pair = 0
     if (ns == 2) w%cs%pair = (/1,2/)
     w%cs%pairkey = 0
     if (allocated(w%cs%pc)) deallocate(w%cs%pc)
+    if (allocated(w%cs%moldev)) deallocate(w%cs%moldev)
+    ! (the atoms of a pair of molecules are matched here: it can take
+    ! as long as the comparison did. Two molecules: the second is drawn
+    ! on the first)
+    if (method_isrms(cmp%imethod_used)) then
+       call pair_update(w%cs)
+       if (ns == 2) call view_system(w%cs%sref(1))
+    end if
 
   contains
     !> Keep the warnings from the last stage of the comparison. The
@@ -855,5 +1027,179 @@ contains
     end if
 
   end subroutine pair_axes
+
+  !> Make the cache of the pair chosen in cs (the fit of the molecules
+  !> for the rms of the atomic positions, the curves otherwise) if it
+  !> belongs to another pair or was dropped.
+  subroutine pair_update(cs)
+    type(compare_state), intent(inout) :: cs
+
+    if (any(cs%pair < 1)) return
+    if (method_isrms(cs%cmp%imethod_used)) then
+       if (any(cs%pairkey /= cs%pair) .or. .not.allocated(cs%moldev)) call pair_molecules(cs)
+    else
+       if (any(cs%pairkey /= cs%pair) .or. .not.allocated(cs%pc)) call pair_curves(cs)
+    end if
+
+  end subroutine pair_update
+
+  !> Match the atoms of the pair of molecules chosen in cs, for the
+  !> rms of the atomic positions, as the last comparison did: the atom
+  !> of the second molecule that corresponds to each atom of the first
+  !> (cs%molperm), the atoms of the second molecule moved onto the
+  !> first (cs%molx, and cs%ghost for the view) and the distance from
+  !> each atom of the first to its match (cs%moldev). If the atoms
+  !> cannot be matched, cs%molok is false and the lists are empty.
+  subroutine pair_molecules(cs)
+    use crystalmod, only: compare_molecule_pair
+    use representations, only: shapekind_sphere, shapekind_cylinder, atomcovradscale_def, bondrad_def
+    use param, only: atmcov
+    type(compare_state), intent(inout) :: cs
+
+    integer :: i1, i2, j, k, l, n, nsh
+    real*8 :: rms
+    integer, allocatable :: perm(:)
+
+    cs%pairkey = cs%pair
+    cs%molok = .false.
+    if (allocated(cs%molperm)) deallocate(cs%molperm)
+    if (allocated(cs%molx)) deallocate(cs%molx)
+    if (allocated(cs%moldev)) deallocate(cs%moldev)
+    if (allocated(cs%ghost)) deallocate(cs%ghost)
+    allocate(cs%molperm(0),cs%molx(3,0),cs%moldev(0),cs%ghost(0))
+    i1 = cs%pair(1)
+    i2 = cs%pair(2)
+    if (.not.allocated(cs%mol) .or. i1 == i2 .or. min(i1,i2) < 1) return
+    if (max(i1,i2) > size(cs%mol,1)) return
+
+    ! the match, in the order of the comparison (the lower index was
+    ! its reference): perm is the atom of the higher that corresponds
+    ! to each atom of the lower, and molx is the second molecule of the
+    ! pair (i2) moved onto the first, in its own atom order (no atoms
+    ! if they could not be matched)
+    if (i1 < i2) then
+       call compare_molecule_pair(cs%mol(i1),cs%mol(i2),cs%cmp%imethod_used,rms,perm,xfit2=cs%molx)
+    else
+       call compare_molecule_pair(cs%mol(i2),cs%mol(i1),cs%cmp%imethod_used,rms,perm,xfit1=cs%molx)
+    end if
+    n = size(cs%molx,2)
+    if (n == 0) return
+    deallocate(cs%molperm,cs%moldev)
+    allocate(cs%molperm(n),cs%moldev(n))
+    if (i1 < i2) then
+       cs%molperm = perm
+    else
+       do k = 1, n
+          cs%molperm(perm(k)) = k
+       end do
+    end if
+
+    associate(c1 => cs%mol(i1), c2 => cs%mol(i2))
+      do k = 1, n
+         cs%moldev(k) = norm2(cs%molx(:,cs%molperm(k)) - (c1%atcel(k)%r + c1%molx0))
+      end do
+
+      ! the second molecule moved onto the first: its atoms and bonds
+      ! (an atom without bonds may have no list of them)
+      nsh = n
+      do k = 1, n
+         do l = 1, c2%nstar(k)%ncon
+            if (c2%nstar(k)%idcon(l) > k) nsh = nsh + 1
+         end do
+      end do
+      deallocate(cs%ghost)
+      allocate(cs%ghost(nsh))
+      do k = 1, n
+         cs%ghost(k)%kind = shapekind_sphere
+         cs%ghost(k)%x1 = cs%molx(:,k)
+         cs%ghost(k)%rad = ghost_atomscale * atomcovradscale_def * atmcov(c2%spc(c2%atcel(k)%is)%z)
+         cs%ghost(k)%rgb = pair_rgb(:,2)
+         cs%ghost(k)%alpha = ghost_alpha
+      end do
+      nsh = n
+      do k = 1, n
+         do l = 1, c2%nstar(k)%ncon
+            j = c2%nstar(k)%idcon(l)
+            if (j <= k) cycle
+            nsh = nsh + 1
+            cs%ghost(nsh)%kind = shapekind_cylinder
+            cs%ghost(nsh)%x1 = cs%molx(:,k)
+            cs%ghost(nsh)%v(:,1) = cs%molx(:,j) - cs%molx(:,k)
+            cs%ghost(nsh)%rad = ghost_bondscale * bondrad_def
+            ! (opaque: the cylinders have no opacity)
+            cs%ghost(nsh)%rgb = pair_rgb(:,2)
+         end do
+      end do
+    end associate
+    cs%molok = .true.
+
+  end subroutine pair_molecules
+
+  !> Add a system with the second molecule of the pair chosen in the
+  !> compare structures window w and its atoms in the order of the
+  !> first molecule (pair_molecules); moved onto the first molecule,
+  !> if asked to in the form.
+  subroutine pair_new_system(w)
+    use systems, only: add_systems_from_seeds, launch_initialization_thread
+    use crystalseedmod, only: crystalseed
+    use fragmentmod, only: fragment
+    use tools_io, only: string, uout
+    use param, only: icrd_cart
+    class(window), intent(inout) :: w
+
+    integer :: k, m, n
+    integer, allocatable :: is(:), idx(:), idlist(:)
+    real*8, allocatable :: xyz(:,:)
+    type(fragment) :: fr
+    type(crystalseed), allocatable :: seed(:)
+
+    w%okmsg = ""
+    if (.not.w%cs%molok .or. .not.allocated(w%cs%mol) .or. any(w%cs%pair < 1)) return
+
+    ! the atoms of the second molecule, in the order of the first
+    associate(c2 => w%cs%mol(w%cs%pair(2)))
+      n = size(w%cs%molperm,1)
+      allocate(xyz(3,n),is(n),idx(n))
+      do k = 1, n
+         m = w%cs%molperm(k)
+         if (w%cs%movenew) then
+            xyz(:,k) = w%cs%molx(:,m)
+         else
+            xyz(:,k) = c2%atcel(m)%r + c2%molx0
+         end if
+         is(k) = c2%atcel(m)%is
+         idx(k) = k
+      end do
+      call fr%build(c2%nspc,c2%spc(1:c2%nspc),n,xyz,icrd_cart,is,idx,idx,c2%m_x2c)
+    end associate
+
+    ! the new system
+    allocate(seed(1))
+    call seed(1)%from_fragment(fr)
+    seed(1)%name = w%cs%name(w%cs%pair(2))%s // " (reordered)"
+    call add_systems_from_seeds(1,seed,idlist=idlist,noselect=.true.)
+    call launch_initialization_thread()
+    if (size(idlist,1) > 0) then
+       w%okmsg = "Created system " // string(idlist(1)) // ": " // trim(seed(1)%name)
+       write (uout,'("Reordered molecule: system ",A," with the atoms in the order of system ",A)') &
+          string(w%cs%id(w%cs%pair(2))), string(w%cs%id(w%cs%pair(1)))
+    end if
+
+  end subroutine pair_new_system
+
+  !> Show the system sref in the main view, if it is still there, and
+  !> make it the current system of the tree.
+  subroutine view_system(sref)
+    use systems, only: sys_ref, sys_init
+    type(sys_ref), intent(in) :: sref
+
+    integer :: isys
+
+    isys = sref%get(sys_init)
+    if (isys == 0) return
+    call win(iwin_view)%select_view(isys)
+    call win(iwin_tree)%select_system_tree(isys)
+
+  end subroutine view_system
 
 end submodule compare

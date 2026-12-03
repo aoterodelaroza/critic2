@@ -18,7 +18,7 @@
 ! The class to handle ImGui windows.
 module windows
   use crystalmod, only: nice_cell, vacpos_center, struct_comparison, xrpd_lambda_def, xrpd_fpol_def,&
-     xrpd_alpha_def, xrpd_sigma_def, xrpd_th2ini_def, xrpd_th2end_def
+     xrpd_alpha_def, xrpd_sigma_def, xrpd_th2ini_def, xrpd_th2end_def, crystal
   use systemmod, only: field_ref, propty_item, propid_NUM
   use iso_c_binding
   use representations, only: representation, planar_shape, rep_shape, text_item, measurement_item,&
@@ -1121,14 +1121,26 @@ module windows
      type(struct_comparison) :: cmp ! the comparison: method used, differences (diff, bohr)
      integer, allocatable :: id(:) ! the system each one came from
      type(vstring), allocatable :: name(:) ! and its name at the time
+     type(sys_ref), allocatable :: sref(:) ! the systems themselves, to find them in the view
+     type(crystal), allocatable :: mol(:) ! the molecules as they were compared (rms of the atomic positions only)
      integer :: nmsg = 0 ! number of warnings from the comparison
      type(vstring), allocatable :: msg(:) ! the warnings
      ! the pair of structures in the Pair section
      integer :: pair(2) = 0 ! the two structures, as positions in the comparison (0 = none chosen)
-     integer :: pairkey(2) = 0 ! the pair the curves were made for
+     integer :: pairkey(2) = 0 ! the pair the curves or the fit of the molecules were made for
      logical :: pairfit = .false. ! set the axes of the plot to show the curves
      logical :: pairscroll = .false. ! bring the row of the pair into view in the table
      type(iw_plotcurve), allocatable :: pc(:) ! their curves (a cache: made again if not allocated)
+     ! the pair of molecules, for the rms of the atomic positions: the
+     ! second is moved onto the first (a cache: made again if moldev is
+     ! not allocated)
+     logical :: overlay = .true. ! draw the second molecule on the first one in the view
+     logical :: movenew = .false. ! the new system is the second molecule moved onto the first
+     logical :: molok = .false. ! the atoms of the two molecules were matched
+     integer, allocatable :: molperm(:) ! atom of the second molecule that matches each atom of the first
+     real*8, allocatable :: molx(:,:) ! atoms of the second molecule, moved onto the first (bohr)
+     real*8, allocatable :: moldev(:) ! distance from each atom of the first to its match (bohr)
+     type(rep_shape), allocatable :: ghost(:) ! the second molecule moved onto the first, as shapes
   end type compare_state
   public :: compare_state
 
