@@ -56,8 +56,9 @@ contains
 
     integer :: i, is, iz, ns, ndis, ndrop, nl
     logical :: lzc, ok, havefiles, th2iniset, xendset
+    logical, allocatable :: have(:)
     integer, allocatable :: zcount1(:), zcount2(:)
-    real*8, allocatable :: lami(:)
+    real*8, allocatable :: lami(:), val(:)
     real*8 :: lamf, fpolf, xa, xb, xar, xbr, xar0, xbr0, tshift, pad
     real*8 :: th2ini, xend, lambda, fpol
     type(crystalseed) :: seed
@@ -241,15 +242,21 @@ contains
     ! have the same, the defaults. The angles in a list of peaks are
     ! at the wavelength given by the user or, if it is not given, the
     ! wavelength in its file or, if it has none, lambda.
+    ! (the values are copied: a component of the list of patterns is
+    ! not a contiguous array)
     lamf = -1d0
     if (.not.cmp%lambdaset) then
-       call common_value(cmp%pk%havelambda .and. cmp%ispeaks,cmp%pk%lambda,lamf,ok)
+       have = cmp%pk%havelambda .and. cmp%ispeaks
+       val = cmp%pk%lambda
+       call common_value(have,val,lamf,ok)
        if (lamf > 0d0 .and. ok) lambda = lamf
        if (.not.ok) &
           call compare_addmsg(cmp,"# The peaks files have different wavelengths: using the default for the rest.")
     end if
     if (.not.cmp%fpolset) then
-       call common_value(cmp%pk%havefpol .and. cmp%ispeaks,cmp%pk%fpol,fpolf,ok)
+       have = cmp%pk%havefpol .and. cmp%ispeaks
+       val = cmp%pk%fpol
+       call common_value(have,val,fpolf,ok)
        if (fpolf >= 0d0 .and. ok) fpol = fpolf
        if (.not.ok) &
           call compare_addmsg(cmp,"# The peaks files have different polarizations: using the default.")

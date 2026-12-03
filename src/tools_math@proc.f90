@@ -167,8 +167,8 @@ contains
        ih = ih + ip(i) * exp(-(t-th2p(i))**2 / 2d0 / (sigma*sigma))
     end do
 
-    ! normalize
-    ih = ih / maxval(ih) * 100d0
+    ! normalize (zero if there are no peaks in the range)
+    if (maxval(ih) > 0d0) ih = ih / maxval(ih) * 100d0
 
   end subroutine synthetic_powder
 

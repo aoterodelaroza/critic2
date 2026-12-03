@@ -2773,6 +2773,12 @@ contains
     xorig = x
     vorig = c1%omega
     if (imode /= xrpd_vcmode_sp) then
+       ! (the bounds of the search keep the angles in this range, and
+       ! the minimization does not start from a point outside them)
+       if (any(x(4:6) < 10d0) .or. any(x(4:6) > 170d0)) then
+          errmsg = 'The cell angles of the crystal must be between 10 and 170 degrees to search for its cell'
+          return
+       end if
        if (imode == xrpd_vcmode_global) then
           ! global minimization
           call nlo_create(lopt, NLOPT_LD_SLSQP, 6)
