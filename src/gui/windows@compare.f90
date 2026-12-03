@@ -1619,7 +1619,7 @@ contains
   subroutine heat_map(w,hgt,isrms,ttshown)
     use interfaces_opengl3
     use utils, only: iw_text, iw_tooltip, iw_calcwidth, iw_colormap_lut, iw_colormap_id,&
-       iw_cmap_viridis
+       iw_cmap_hot
     class(window), intent(inout), target :: w
     real(c_float), intent(in) :: hgt
     logical, intent(in) :: isrms
@@ -1673,7 +1673,7 @@ contains
 
        ! the colors, as RGBA bytes: the second structure of the pair
        ! runs fastest, along the width of the texture
-       call iw_colormap_lut(iw_cmap_viridis,lut)
+       call iw_colormap_lut(iw_cmap_hot,lut)
        allocate(pix(4*ns*ns))
        k = 0
        do i = 1, ns
@@ -1829,7 +1829,7 @@ contains
     str1 = "##compareheatbar" // c_null_char
     str2 = "%.3g" // c_null_char
     call ipColormapScale(c_loc(str1),0._c_double,real(w%cs%hmmax,c_double),ImVec2(wbar,szp%y),&
-       c_loc(str2),iw_colormap_id(iw_cmap_viridis))
+       c_loc(str2),iw_colormap_id(iw_cmap_hot))
     call iw_tooltip(quantity_name(imethod),ttshown)
 
   contains
