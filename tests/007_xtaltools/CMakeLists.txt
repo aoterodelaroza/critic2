@@ -48,6 +48,7 @@ set(TESTS
   052_newcell_orient         ## newcell orient keyword (planes and directions)
   053_newcell_origin         ## newcell origin keyword (atom, cm, center, inversion)
   054_compare_lambda         ## compare keyword, gpwdf/powder with a wavelength other than the default
+  058_compare_reduce_units   ## compare keyword, reduce with the rms methods (units of the level), amd and emd
   )
 
 ## these tests use the variable-cell comparison (COMPAREVC/vcgpwdf) and XRPD

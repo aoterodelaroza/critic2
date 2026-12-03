@@ -1,0 +1,151 @@
+* WRITE xyz file: 058_compare_reduce_units_gen_a.xyz
+
+* WRITE xyz file: 058_compare_reduce_units_gen_b.xyz
+
+* WRITE xyz file: 058_compare_reduce_units_gen_c.xyz
+
+* COMPARE: compare structures
+  Molecule 1 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 2 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 3 : 058_compare_reduce_units_gen_b.xyz
+  Molecule 4 : 058_compare_reduce_units_gen_c.xyz
+# Assuming the atom sequence is the same in all molecules.
+# RMS of the atomic positions in ang_
+   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
+      RMS              1               2               3               4        
+  058_compare_reduce_units_gen_a.xyz  0.0000000       0.0000000       0.0276575       0.1384748      
+  058_compare_reduce_units_gen_a.xyz  0.0000000       0.0000000       0.0276575       0.1384748      
+  058_compare_reduce_units_gen_b.xyz  0.0276575       0.0276575       0.0000000       0.1110018      
+  058_compare_reduce_units_gen_c.xyz  0.1384748       0.1384748       0.1110018       0.0000000      
+
+
+* COMPARE: compare structures
+  Molecule 1 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 2 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 3 : 058_compare_reduce_units_gen_b.xyz
+  Molecule 4 : 058_compare_reduce_units_gen_c.xyz
+# Assuming the atom sequence is the same in all molecules.
+# RMS of the atomic positions in ang_
+# REDUCE: Only repeated/unique structures will be listed, at difference level: 4.0000E-02 ang_
+   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
+      RMS              1               2               3               4        
+  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated   0.1384748      
+  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated  not-calculated  
+  058_compare_reduce_units_gen_b.xyz not-calculated  not-calculated  not-calculated  not-calculated  
+  058_compare_reduce_units_gen_c.xyz  0.1384748      not-calculated  not-calculated  not-calculated  
+
+
++ List of unique structures (2): 
+1: 058_compare_reduce_units_gen_a.xyz with multiplicity 3
+4: 058_compare_reduce_units_gen_c.xyz with multiplicity 1
+
++ List of repeated structures (2): 
+2: 058_compare_reduce_units_gen_a.xyz same as 1: 058_compare_reduce_units_gen_a.xyz
+3: 058_compare_reduce_units_gen_b.xyz same as 1: 058_compare_reduce_units_gen_a.xyz
+
+* COMPARE: compare structures
+  Molecule 1 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 2 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 3 : 058_compare_reduce_units_gen_b.xyz
+  Molecule 4 : 058_compare_reduce_units_gen_c.xyz
+# Using Ullmann's graph matching algorithm.
+# RMS of the atomic positions in ang_
+# REDUCE: Only repeated/unique structures will be listed, at difference level: 4.0000E-02 ang_
+   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
+      RMS              1               2               3               4        
+  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated   0.1384748      
+  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated  not-calculated  
+  058_compare_reduce_units_gen_b.xyz not-calculated  not-calculated  not-calculated  not-calculated  
+  058_compare_reduce_units_gen_c.xyz  0.1384748      not-calculated  not-calculated  not-calculated  
+
+
++ List of unique structures (2): 
+1: 058_compare_reduce_units_gen_a.xyz with multiplicity 3
+4: 058_compare_reduce_units_gen_c.xyz with multiplicity 1
+
++ List of repeated structures (2): 
+2: 058_compare_reduce_units_gen_a.xyz same as 1: 058_compare_reduce_units_gen_a.xyz
+3: 058_compare_reduce_units_gen_b.xyz same as 1: 058_compare_reduce_units_gen_a.xyz
+
+* COMPARE: compare structures
+  Molecule 1 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 2 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 3 : 058_compare_reduce_units_gen_b.xyz
+  Molecule 4 : 058_compare_reduce_units_gen_c.xyz
+# Assuming the atom sequence is the same in all molecules.
+# RMS of the atomic positions in bohr
+# REDUCE: Only repeated/unique structures will be listed, at difference level: 4.0000E-02 bohr
+   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
+      RMS              1               2               3               4        
+  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated   0.0522652       0.2616794      
+  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated  not-calculated  
+  058_compare_reduce_units_gen_b.xyz  0.0522652      not-calculated  not-calculated   0.2097629      
+  058_compare_reduce_units_gen_c.xyz  0.2616794      not-calculated   0.2097629      not-calculated  
+
+
++ List of unique structures (3): 
+1: 058_compare_reduce_units_gen_a.xyz with multiplicity 2
+3: 058_compare_reduce_units_gen_b.xyz with multiplicity 1
+4: 058_compare_reduce_units_gen_c.xyz with multiplicity 1
+
++ List of repeated structures (1): 
+2: 058_compare_reduce_units_gen_a.xyz same as 1: 058_compare_reduce_units_gen_a.xyz
+
+* COMPARE: compare structures
+  Molecule 1 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 2 : 058_compare_reduce_units_gen_a.xyz
+  Molecule 3 : 058_compare_reduce_units_gen_b.xyz
+  Molecule 4 : 058_compare_reduce_units_gen_c.xyz
+# Using Ullmann's graph matching algorithm.
+# RMS of the atomic positions in bohr
+# REDUCE: Only repeated/unique structures will be listed, at difference level: 4.0000E-02 bohr
+   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
+      RMS              1               2               3               4        
+  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated   0.0522652       0.2616794      
+  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated  not-calculated  
+  058_compare_reduce_units_gen_b.xyz  0.0522652      not-calculated  not-calculated   0.2097629      
+  058_compare_reduce_units_gen_c.xyz  0.2616794      not-calculated   0.2097629      not-calculated  
+
+
++ List of unique structures (3): 
+1: 058_compare_reduce_units_gen_a.xyz with multiplicity 2
+3: 058_compare_reduce_units_gen_b.xyz with multiplicity 1
+4: 058_compare_reduce_units_gen_c.xyz with multiplicity 1
+
++ List of repeated structures (1): 
+2: 058_compare_reduce_units_gen_a.xyz same as 1: 058_compare_reduce_units_gen_a.xyz
+
+* WRITE cif file: 058_compare_reduce_units_gen.cif
+
+* COMPARE: compare structures
+  Crystal 1 : <current>
+  Crystal 2 : 058_compare_reduce_units_gen.cif
+# Using average minimum distances (AMD) in bohr.
+# Please cite:
+#  D. Widdowson, M. M. Mosca, A. Pulido, A. I. Cooper, and V. Kurlin, MATCH Commun. Math. Comput. Chem. 87 (2022) 529-559. (doi:10.46793/match.87-3.529W)
+# Two structures are exactly equal if their difference = 0.
+# REDUCE: Only repeated/unique structures will be listed, at difference level: 1.0000E-03 bohr
++ DIFF = 3.087308E-12
+
++ List of unique structures (1): 
+1: urea with multiplicity 2
+
++ List of repeated structures (1): 
+2: 058_compare_reduce_units_gen.cif same as 1: urea
+
+* COMPARE: compare structures
+  Crystal 1 : <current>
+  Crystal 2 : 058_compare_reduce_units_gen.cif
+# Using discrete powder diffraction patterns and the earth mover's distance (EMD).
+# Please cite:
+#  Y. Rubner, C. Tomasi, and L. J. Guibas, Int. J. Comput. Vis. 40 (2000) 99-121. (doi:10.1023/A:1026543900054)
+# Two structures are exactly equal if their difference = 0.
+# REDUCE: Only repeated/unique structures will be listed, at difference level: 1.0000E-03 degrees
++ DIFF = 4.102391E-12
+
++ List of unique structures (1): 
+1: urea with multiplicity 2
+
++ List of repeated structures (1): 
+2: 058_compare_reduce_units_gen.cif same as 1: urea
+

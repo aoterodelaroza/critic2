@@ -1760,8 +1760,16 @@ contains
     end if
     isrms = (imethod == icompare_sorted .or. imethod == icompare_umeyama .or. imethod == icompare_ullmann)
     if (cmp%epsreduce > 0d0) then
-       write (uout,'("# REDUCE: Only repeated/unique structures will be listed, at difference level: ",A)') &
-          string(cmp%epsreduce,'e',10,4)
+       ! (with its units, if the difference has them)
+       word = string(cmp%epsreduce,'e',10,4)
+       if (isrms) then
+          word = word // " " // trim(iunitname0(iunit))
+       elseif (imethod == icompare_amd) then
+          word = word // " bohr"
+       elseif (imethod == icompare_emd) then
+          word = word // " degrees"
+       end if
+       write (uout,'("# REDUCE: Only repeated/unique structures will be listed, at difference level: ",A)') word
 
        ! the difference level is in the units of the output, and the
        ! rms of the atomic positions is compared in bohr

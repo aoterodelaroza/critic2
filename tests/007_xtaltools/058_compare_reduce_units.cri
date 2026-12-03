@@ -1,0 +1,54 @@
+## check: 058_compare_reduce_units.cro -a1e-10
+## delete: 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 058_compare_reduce_units_gen.cif
+## labels: regression quick nodata
+
+## methanol; the same with the hydroxyl hydrogen moved by 0.1 and by 0.5 angstrom
+molecule
+  C  -0.0469   0.6646   0.0000
+  O  -0.0469  -0.7584   0.0000
+  H  -1.0865   0.9771   0.0000
+  H   0.4379   1.0794   0.8880
+  H   0.4379   1.0794  -0.8880
+  H   0.8590  -1.0589   0.0000
+endmolecule
+write 058_compare_reduce_units_gen_a.xyz
+molecule
+  C  -0.0469   0.6646   0.0000
+  O  -0.0469  -0.7584   0.0000
+  H  -1.0865   0.9771   0.0000
+  H   0.4379   1.0794   0.8880
+  H   0.4379   1.0794  -0.8880
+  H   0.8590  -1.0589   0.1000
+endmolecule
+write 058_compare_reduce_units_gen_b.xyz
+molecule
+  C  -0.0469   0.6646   0.0000
+  O  -0.0469  -0.7584   0.0000
+  H  -1.0865   0.9771   0.0000
+  H   0.4379   1.0794   0.8880
+  H   0.4379   1.0794  -0.8880
+  H   0.8590  -1.0589   0.5000
+endmolecule
+write 058_compare_reduce_units_gen_c.xyz
+
+## rms of the atomic positions: the difference level is in the units of
+## the output. The third molecule is a repeat of the first in angstrom
+## (rms = 0.028 ang = 0.052 bohr), but not in bohr
+compare 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz \
+        058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz sorted
+compare reduce 0.04 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz \
+        058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz sorted
+compare reduce 0.04 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz \
+        058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz ullmann
+units bohr
+compare reduce 0.04 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz \
+        058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz sorted
+compare reduce 0.04 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz \
+        058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz ullmann
+
+## the difference level of amd is a distance in bohr, and that of emd
+## an angle in degrees
+crystal library urea
+write 058_compare_reduce_units_gen.cif
+compare reduce 1e-3 . 058_compare_reduce_units_gen.cif amd
+compare reduce 1e-3 . 058_compare_reduce_units_gen.cif emd
