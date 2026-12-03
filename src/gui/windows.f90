@@ -1133,7 +1133,7 @@ module windows
      integer :: gen = 0 ! counter of the comparisons made in the window
      ! the differences between more than two structures: a table or a
      ! heat map, a texture with one texel per pair of structures
-     integer(c_int) :: resview = 0 ! what is shown (0=table, 1=heat map)
+     integer(c_int) :: resview = 0 ! what is shown (0=table, 1=heat map, 2=unique and repeated structures)
      integer(c_int) :: hmtex = 0 ! the texture of the heat map (0 = none)
      integer :: hmgen = 0 ! the comparison (gen) it was made from
      real*8 :: hmmax = 1d0 ! the difference at the top of its color scale, as the window shows it
@@ -1149,6 +1149,17 @@ module windows
      real*8 :: vccell(6,2) = 0d0 ! cell lengths (bohr) and angles (degrees): original, deformed
      real*8 :: vclim(2) = 0d0 ! limits of the search: relative change of the lengths, change of the angles (degrees)
      type(crystalseed) :: vcseed ! the crystal in the deformed cell, with all its atoms
+     ! the unique and repeated structures: a structure repeats the first
+     ! one before it that repeats none and differs from it by less than
+     ! the threshold, as COMPARE REDUCE (a cache: made again if irepeat
+     ! is not allocated, or for another comparison or threshold)
+     real*8 :: reps(3) = (/0.05d0,0.1d0,0.1d0/) ! the threshold: differences from 0 to 1, distances (Å), angles (degrees)
+     integer :: grpgen = 0 ! the comparison (gen) the groups were made from
+     real*8 :: grpeps = -1d0 ! and the threshold
+     integer :: nunique = 0 ! number of unique structures
+     integer, allocatable :: irepeat(:) ! the structure each one repeats (0 = it is unique)
+     integer, allocatable :: nrepeat(:) ! number of repeats of each structure
+     integer, allocatable :: grporder(:) ! the structures, each unique one followed by its repeats
      ! the pair of structures in the Pair section
      integer :: pair(2) = 0 ! the two structures, as positions in the comparison (0 = none chosen)
      integer :: pairkey(2) = 0 ! the pair the curves or the fit of the molecules were made for
@@ -2567,6 +2578,9 @@ module windows
        integer, allocatable, intent(inout) :: idx(:)
        logical, intent(in) :: onlyselected
      end subroutine tree_system_list
+     module subroutine tree_select_systems(idx)
+       integer, intent(in) :: idx(:)
+     end subroutine tree_select_systems
      !xx! treeplot submodule !xx!
      module subroutine draw_treeplot(w)
        class(window), intent(inout), target :: w

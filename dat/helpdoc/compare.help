@@ -116,6 +116,18 @@ number of atoms of each element.
   fit in a table. The pair under the mouse is named in a tooltip. Zoom with the mouse
   wheel, move the map by dragging it, and double-click to see all of it again. Two
   molecules whose atoms could not be matched are gray.
+- "Unique and repeated structures" in "Show" sorts the systems into those that are unique
+  and those that repeat one of them, as the REDUCE option of COMPARE does. Two structures
+  are the same if their difference is less than the threshold (in the units the window
+  shows the difference in: a distance is in Å), and a structure is a repeat
+  of the first one in the list that it is the same as, among those that repeat no other.
+  The table has each unique structure with the number of its repeats, followed by them,
+  each with the difference to it. Changing the threshold sorts them again at once: the
+  comparison is not calculated again.
+- "Select Unique" makes the unique structures the selection of the tree, to save them
+  with "Save Multiple". The current system is always part of that selection: if it is not
+  unique, the first unique structure becomes the current system. With "Systems" set to
+  the selection of the tree, the list of systems to compare follows it.
 - The result is kept as it was calculated: it does not change when the systems are
   edited, renamed or closed afterwards. Press "Calculate" again to update it.
 
@@ -124,7 +136,8 @@ number of atoms of each element.
 This section shows what was compared for two of the structures. With two systems it shows
 them; with more, click a value in the table or a point in the heat map to choose the pair:
 the first structure is the one in the row, and the second the one in the column. The heat
-map marks the pair with a small square.
+map marks the pair with a small square. In the table of unique and repeated structures,
+click a repeated structure to see it with the unique one it repeats.
 
 The methods that compare a function of each structure (all but the three that give the RMS
 of the atomic positions) plot those functions. A value in the diagonal plots that structure

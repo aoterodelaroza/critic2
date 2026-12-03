@@ -2266,6 +2266,25 @@ contains
 
   end subroutine tree_system_list
 
+  !> Make the systems in idx the selection of the tree: the systems
+  !> that the commands for several systems act on. The current system
+  !> does not change, and the tree adds it to the selection if it is
+  !> not in idx.
+  module subroutine tree_select_systems(idx)
+    use systems, only: nsys, sysc, sys_empty
+    integer, intent(in) :: idx(:)
+
+    integer :: i
+
+    call tree_select_none()
+    do i = 1, size(idx,1)
+       if (idx(i) < 1 .or. idx(i) > nsys) cycle
+       if (sysc(idx(i))%status /= sys_empty) sysc(idx(i))%tselected = .true.
+    end do
+    win(iwin_tree)%tree_selanchor = 0
+
+  end subroutine tree_select_systems
+
   !xx! private procedures
 
   ! Clear the tree multi-selection.
