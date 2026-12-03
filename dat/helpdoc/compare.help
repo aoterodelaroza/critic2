@@ -19,7 +19,6 @@ belong to a view: it works on the systems of the tree.
   cell, which is rarely meaningful.
 - Systems that are not loaded are left out: those still loading, and the members of
   collapsed groups (expand the group in the tree to load them).
-- At most 63 systems can be compared at a time.
 
 # Methods for crystals
 
@@ -110,14 +109,22 @@ number of atoms of each element.
   one column per system; the columns are headed by the system number, and the name shows
   when the mouse is over the header. Right-click the header to write the table to the
   output window, a text file or the console.
+- "Show" changes the table for a heat map: a square with one point for each pair of
+  systems, colored by their difference on the scale at its right, with the first system
+  of the pair down (the first at the top) and the second across. It is what a comparison
+  of more than 15 systems shows first, and the only one for more than 63, which do not
+  fit in a table. The pair under the mouse is named in a tooltip. Zoom with the mouse
+  wheel, move the map by dragging it, and double-click to see all of it again. Two
+  molecules whose atoms could not be matched are gray.
 - The result is kept as it was calculated: it does not change when the systems are
   edited, renamed or closed afterwards. Press "Calculate" again to update it.
 
 # Pair
 
 This section shows what was compared for two of the structures. With two systems it shows
-them; with more, click a value in the table to choose the pair: the first structure is the
-one in the row, and the second the one in the column.
+them; with more, click a value in the table or a point in the heat map to choose the pair:
+the first structure is the one in the row, and the second the one in the column. The heat
+map marks the pair with a small square.
 
 The methods that compare a function of each structure (all but the three that give the RMS
 of the atomic positions) plot those functions. A value in the diagonal plots that structure

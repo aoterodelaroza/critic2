@@ -39,6 +39,8 @@ submodule (windows) compare
   ! subroutine view_system(sref)
   ! subroutine vc_result(w,ttshown)
   ! subroutine vc_new_system(w)
+  ! function value_nomatch(imethod,x) result(nomatch)
+  ! subroutine heat_map(w,hgt,isrms,ttshown)
 
   ! the methods offered for crystals and for molecules, in the order
   ! of their combos
@@ -51,14 +53,20 @@ submodule (windows) compare
   integer, parameter :: met_mol(0:3) = (/icompare_ullmann,icompare_umeyama,icompare_sorted,&
      icompare_rdf/)
 
-  ! most systems in one comparison: the result is a table with one
-  ! column per system plus one, and an imgui table has 64 at most
-  integer, parameter :: compare_maxsys = 63
+  ! most structures in the table of differences: it has one column
+  ! per structure plus one, and an imgui table has 64 at most. With
+  ! more than compare_maxtable_def structures, the heat map is what
+  ! a new comparison shows
+  integer, parameter :: compare_maxtable = 63
+  integer, parameter :: compare_maxtable_def = 15
 
   ! rows of the table of differences while the plot of a pair shares
-  ! the window with it, and lines of the smallest plot
+  ! the window with it, and lines of the smallest plot; lines of the
+  ! heat map with the plot, and of the smallest heat map without it
   integer, parameter :: compare_rows_withplot = 7
   integer, parameter :: compare_plot_minlines = 7
+  integer, parameter :: compare_heat_withplot = 10
+  integer, parameter :: compare_heat_minlines = 12
 
   ! the second molecule of a pair drawn on the first one in the view:
   ! size of its atoms relative to those the view draws, their opacity,
@@ -79,12 +87,13 @@ contains
   !> Draw the compare structures window: the systems chosen in the
   !> tree are compared with each other, as COMPARE does, and the
   !> result is the difference between them (two systems) or the
-  !> matrix of differences (more). The Pair section shows what was
-  !> compared for the pair chosen in the matrix: a plot of the two
-  !> functions or, for the rms of the atomic positions, the atoms of
-  !> the two molecules, with the second molecule moved onto the first
-  !> in the view. The variable-cell comparison takes two crystals and
-  !> gives the cell of one of them that matches the other best.
+  !> matrix of differences (more), as a table or as a heat map. The
+  !> Pair section shows what was compared for the pair chosen in the
+  !> matrix: a plot of the two functions or, for the rms of the atomic
+  !> positions, the atoms of the two molecules, with the second
+  !> molecule moved onto the first in the view. The variable-cell
+  !> comparison takes two crystals and gives the cell of one of them
+  !> that matches the other best.
   module subroutine draw_compare(w)
     use systems, only: sys, sysc, sys_init, ok_system
     use crystalmod, only: gaussian_compare_available, xrpd_max_elong_def_quick,&
@@ -100,7 +109,7 @@ contains
     integer, parameter :: itable_atoms = 2
 
     logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, isrms, withbox, doscroll, oknew
-    logical :: isvc, ch, hasnew
+    logical :: isvc, ch, hasnew, isheat
     logical(c_bool) :: issel
     integer :: i, j, k, n, ns, nloading, nhidden, nmol, nbot, nlin, iwrite, imethod, isys
     integer, allocatable :: idx(:)
@@ -109,7 +118,7 @@ contains
     type(ImVec2) :: sz0, szero
     type(c_ptr) :: clipper
     type(ImGuiListClipper), pointer :: clipper_f
-    character(len=:), allocatable :: reason, tips, xlabel, ylabel
+    character(len=:), allocatable :: reason, tips, xlabel, ylabel, hint
     character(len=:,kind=c_char), allocatable, target :: str1
 
     logical, save :: ttshown = .false. ! tooltip flag
@@ -150,12 +159,10 @@ contains
     imethod = method_requested(w%cs,ismol)
 
     ! whether the comparison can be run and, if not, the reason
-    okcalc = (n >= 2 .and. n <= compare_maxsys)
+    okcalc = (n >= 2)
     reason = ""
     if (n < 2) then
        reason = "Choose at least two systems to compare"
-    elseif (n > compare_maxsys) then
-       reason = "Too many systems: at most " // string(compare_maxsys) // " can be compared"
     elseif (imethod == icompare_vc) then
        if (n /= 2 .or. nmol > 0) then
           okcalc = .false.
@@ -400,6 +407,10 @@ contains
     isrms = .false.
     if (w%cs%done) isrms = method_isrms(w%cs%cmp%imethod_used)
     isvc = (w%cs%done .and. w%cs%isvc)
+    ! (the matrix of differences as a heat map: always, if it has too
+    ! many columns for a table)
+    isheat = .false.
+    if (w%cs%done) isheat = (w%cs%resview == 1 .or. w%cs%cmp%ns > compare_maxtable)
     withbox = .false.
     if (haspair .and. all(w%cs%pair > 0) .and. (isrms .or. w%cs%secpair%open)) then
        call pair_update(w%cs)
@@ -445,7 +456,20 @@ contains
                 call iw_text("Between " // system_label(w%cs,1) // " and " // system_label(w%cs,2),wrap=.true.)
              end if
           else
-             ! the matrix: one row and one column per structure
+             ! the matrix: a table with one row and one column per
+             ! structure, or a heat map with one point per pair
+             if (ns <= compare_maxtable) then
+                call iw_text("Show",alignframe=.true.)
+                call iw_combo_simple("##compareview","Table" // c_null_char // "Heat map" // c_null_char,&
+                   w%cs%resview,sameline=.true.,changed=ch,tooltips=&
+                   "The differences as numbers, in a table with a row and a column for each&
+                   & structure" // c_null_char //&
+                   "The differences as colors, in a map with a point for each pair of&
+                   & structures" // c_null_char,ttshown=ttshown)
+                isheat = (w%cs%resview == 1)
+                ! (the table brings the row of the pair into view)
+                if (ch) w%cs%pairscroll = .true.
+             end if
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
 
              tflags = ImGuiTableFlags_None
@@ -462,8 +486,10 @@ contains
              call igGetContentRegionAvail(sz0)
              sz0%x = 0._c_float
              if (withbox) then
-                ! a few rows: the plot or the atoms of the pair take the rest
-                sz0%y = iw_calcheight(min(ns+2,compare_rows_withplot),0,.false.)
+                ! a small map or a few rows: the plot or the atoms of the
+                ! pair take the rest
+                sz0%y = iw_calcheight(merge(compare_heat_withplot,min(ns+2,compare_rows_withplot),isheat),&
+                   0,.false.)
              else
                 ! the rest of the window, less the pair section and the
                 ! messages below, but at least a few rows (the stretch
@@ -480,11 +506,13 @@ contains
                       hbelow = hbelow + nlin * igGetTextLineHeightWithSpacing()
                    end if
                 end if
-                hmin = iw_calcheight(6,0,.false.)
+                hmin = iw_calcheight(merge(compare_heat_minlines,6,isheat),0,.false.)
                 sz0%y = max(sz0%y - hbelow,hmin)
                 w%heightslack = sz0%y - hmin
              end if
-             if (igBeginTable(c_loc(str1),int(ns+1,c_int),tflags,sz0,0._c_float)) then
+             if (isheat) then
+                call heat_map(w,sz0%y,isrms,ttshown)
+             elseif (igBeginTable(c_loc(str1),int(ns+1,c_int),tflags,sz0,0._c_float)) then
                 ! the names and the header stay in view
                 call igTableSetupScrollFreeze(1_c_int,1_c_int)
                 call iw_table_column("System",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
@@ -668,10 +696,16 @@ contains
                       legendloc=legendloc)
                 end if
              end if
-          elseif (isrms) then
-             call iw_text("Click a value in the table to match the two molecules",disabled=.true.)
           else
-             call iw_text("Click a value in the table to plot the two structures",disabled=.true.)
+             ! (how to choose a pair, and what it shows)
+             hint = "Click a value in the table"
+             if (isheat) hint = "Click a point in the map"
+             if (isrms) then
+                hint = hint // " to match the two molecules"
+             else
+                hint = hint // " to plot the two structures"
+             end if
+             call iw_text(hint,disabled=.true.)
           end if
        end if
     end if
@@ -947,6 +981,10 @@ contains
     w%cs%nmsg = nmsg
     call move_alloc(msg,w%cs%msg)
     w%cs%done = .true.
+    ! (the heat map is made again; for other systems, the differences
+    ! are shown as the heat map if they are many)
+    w%cs%gen = w%cs%gen + 1
+    if (.not.samesys) w%cs%resview = merge(1,0,ns > compare_maxtable_def)
 
     ! the pair in the plot: the one it had if the systems are the
     ! same, the only one there is, or none yet
@@ -1066,13 +1104,10 @@ contains
     real*8, intent(in) :: x
     character(len=:), allocatable :: str
 
-    if (method_isrms(imethod)) then
-       if (x > 1d-3 * huge(1d0)) then
-          ! no sequence of atoms matches the bonds of both molecules
-          str = "no match"
-       else
-          str = string(x * bohrtoa,'f',decimal=5)
-       end if
+    if (value_nomatch(imethod,x)) then
+       str = "no match"
+    elseif (method_isrms(imethod)) then
+       str = string(x * bohrtoa,'f',decimal=5)
     elseif (imethod == icompare_amd) then
        str = string(x * bohrtoa,'f',decimal=5)
     elseif (imethod == icompare_emd) then
@@ -1082,6 +1117,18 @@ contains
     end if
 
   end function value_string
+
+  !> Whether the difference x between two structures given by
+  !> comparison method imethod means that they could not be compared:
+  !> no sequence of atoms matches the bonds of both molecules.
+  function value_nomatch(imethod,x) result(nomatch)
+    integer, intent(in) :: imethod
+    real*8, intent(in) :: x
+    logical :: nomatch
+
+    nomatch = method_isrms(imethod) .and. (x > 1d-3 * huge(1d0))
+
+  end function value_nomatch
 
   !> The name of structure i of the last comparison in cs: the id of
   !> its system and its name.
@@ -1505,5 +1552,270 @@ contains
        " in the cell that matches system " // string(w%cs%id(1)))
 
   end subroutine vc_new_system
+
+  !> Draw the heat map of the differences between the structures of
+  !> the last comparison of window w, as wide as the window and with
+  !> height hgt: a point for each pair, with the first structure of the
+  !> pair down (the first one at the top, as in the table) and the
+  !> second across, and the color bar on its right. The colors run from
+  !> zero to the largest difference; the pairs of molecules that could
+  !> not be matched are gray. The pair under the mouse is named in a
+  !> tooltip, a click on it chooses it for the pair section, and a
+  !> double click shows the whole map again; the map cannot be made
+  !> smaller than that, and it follows the shape of the plot until the
+  !> user moves it. isrms: the differences are the rms of the atomic
+  !> positions of two molecules.
+  subroutine heat_map(w,hgt,isrms,ttshown)
+    use interfaces_opengl3
+    use utils, only: iw_text, iw_tooltip, iw_calcwidth, iw_colormap_lut, iw_colormap_id,&
+       iw_cmap_viridis
+    class(window), intent(inout), target :: w
+    real(c_float), intent(in) :: hgt
+    logical, intent(in) :: isrms
+    logical, intent(inout) :: ttshown
+
+    integer, parameter :: nlut = 256 ! colors in the scale
+    real(c_float), parameter :: click_slop = 4._c_float ! most movement of the mouse in a click (pixels)
+    real(c_float), parameter :: mark_min = 7._c_float ! smallest outline of the chosen pair (pixels)
+    real(c_float), parameter :: rgb_nomatch(3) = 0.5_c_float ! color of the pairs with no match
+    real*8, parameter :: zoomout_max = 1.05d0 ! largest scale of the plot relative to the whole map
+    real*8, parameter :: crop_tol = 2d-3 ! fraction of the whole map that may be out of the plot
+    real(c_float), parameter :: noclick = -1e30_c_float ! no click on the map is under way
+
+    integer :: i, j, k, ns, imethod
+    integer(c_int), target :: maxtex
+    integer(c_int) :: flags, colin, colout
+    logical :: justfit
+    real*8 :: fac, vmax, tol
+    real(c_float) :: lut(3,nlut), rgb(3), wbar, px(2), py(2)
+    real(c_double) :: xmin, xmax, ymin, ymax, mu, mv, dn, ctr, rx, ry
+    character(kind=c_char), allocatable, target :: pix(:)
+    character(kind=c_char,len=:), allocatable, target :: str1, str2
+    type(ImVec2) :: avail, szp, pmin, pmax, mpos
+    type(c_ptr) :: dl
+
+    ns = w%cs%cmp%ns
+    imethod = w%cs%cmp%imethod_used
+
+    ! the texture: one texel per pair, made again after each comparison
+    if (w%cs%hmtex == 0 .or. w%cs%hmgen /= w%cs%gen) then
+       maxtex = 0
+       call glGetIntegerv(GL_MAX_TEXTURE_SIZE,c_loc(maxtex))
+       ! (the bytes of the texture are counted with a default integer)
+       if (ns > maxtex .or. 4d0 * real(ns,8)**2 > real(huge(1),8)) then
+          call iw_text("Too many structures to draw the heat map",danger=.true.)
+          return
+       end if
+
+       ! the top of the scale, as the window shows it (distances in
+       ! angstrom); all the structures equal: any scale
+       fac = 1d0
+       if (isrms .or. imethod == icompare_amd) fac = bohrtoa
+       vmax = 0d0
+       do j = 1, ns
+          do i = 1, ns
+             if (.not.value_nomatch(imethod,w%cs%cmp%diff(i,j))) vmax = max(vmax,w%cs%cmp%diff(i,j))
+          end do
+       end do
+       if (.not.(vmax > 0d0)) vmax = 1d0 / fac
+       w%cs%hmmax = vmax * fac
+
+       ! the colors, as RGBA bytes: the second structure of the pair
+       ! runs fastest, along the width of the texture
+       call iw_colormap_lut(iw_cmap_viridis,lut)
+       allocate(pix(4*ns*ns))
+       k = 0
+       do i = 1, ns
+          do j = 1, ns
+             k = k + 1
+             if (value_nomatch(imethod,w%cs%cmp%diff(i,j))) then
+                rgb = rgb_nomatch
+             else
+                rgb = lut(:,1 + nint(min(max(w%cs%cmp%diff(i,j) / vmax,0d0),1d0) * (nlut-1)))
+             end if
+             pix(4*k-3) = char(nint(rgb(1) * 255))
+             pix(4*k-2) = char(nint(rgb(2) * 255))
+             pix(4*k-1) = char(nint(rgb(3) * 255))
+             pix(4*k) = char(255)
+          end do
+       end do
+
+       ! upload (a texel stays a square of one color when enlarged;
+       ! with more texels than pixels, each pixel is their average)
+       if (w%cs%hmtex == 0) call glGenTextures(1,c_loc(w%cs%hmtex))
+       call glBindTexture(GL_TEXTURE_2D,w%cs%hmtex)
+       call glPixelStorei(GL_UNPACK_ALIGNMENT,1)
+       call glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,int(ns,c_int),int(ns,c_int),0,GL_RGBA,&
+          GL_UNSIGNED_BYTE,c_loc(pix))
+       call glGenerateMipmap(GL_TEXTURE_2D)
+       call glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR)
+       call glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST)
+       call glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE)
+       call glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
+       call glBindTexture(GL_TEXTURE_2D,0)
+       w%cs%hmgen = w%cs%gen
+       w%cs%hmfit = 2
+    end if
+
+    ! the plot leaves room for the color bar on its right
+    call igGetContentRegionAvail(avail)
+    wbar = iw_calcwidth(10,0)
+    szp%x = max(avail%x - wbar,iw_calcwidth(20,0))
+    szp%y = hgt
+
+    ! structure i is between i-1/2 and i+1/2 in both axes
+    dn = real(ns,c_double) + 0.5_c_double
+    str1 = "##compareheat" // c_null_char
+    flags = ior(ImPlotFlags_NoTitle,ImPlotFlags_Equal)
+    flags = ior(flags,ImPlotFlags_NoLegend)
+    flags = ior(flags,ImPlotFlags_Crosshairs)
+    flags = ior(flags,ImPlotFlags_NoMouseText)
+    if (ipBeginPlot(c_loc(str1),szp,flags)) then
+       call ipSetupAxes(c_null_ptr,c_null_ptr,ImPlotAxisFlags_NoGridLines,&
+          ior(ImPlotAxisFlags_NoGridLines,ImPlotAxisFlags_Invert))
+       str2 = "%g" // c_null_char
+       call ipSetupAxisFormat(ImAxis_X1,c_loc(str2))
+       call ipSetupAxisFormat(ImAxis_Y1,c_loc(str2))
+       justfit = .false.
+       if (w%cs%hmfit > 0) then
+          ! the whole map, with the scale of both axes already the
+          ! same (in two frames: the size of the plot is that of the
+          ! last one, and it changes with the labels of the axes)
+          rx = real(ns,c_double)
+          ry = real(ns,c_double)
+          if (all(w%cs%hmarea > 0._c_float)) then
+             rx = rx * w%cs%hmarea(1) / minval(w%cs%hmarea)
+             ry = ry * w%cs%hmarea(2) / minval(w%cs%hmarea)
+          end if
+          ctr = 0.5_c_double * (real(ns,c_double) + 1._c_double)
+          call ipSetupAxisLimits(ImAxis_X1,ctr-0.5_c_double*rx,ctr+0.5_c_double*rx,ImPlotCond_Always)
+          call ipSetupAxisLimits(ImAxis_Y1,ctr-0.5_c_double*ry,ctr+0.5_c_double*ry,ImPlotCond_Always)
+          w%cs%hmfit = w%cs%hmfit - 1
+          justfit = (w%cs%hmfit == 0)
+       end if
+
+       ! the texture, inside the plot
+       call ipGetPlotCurrentLimits(xmin,xmax,ymin,ymax)
+       call ipPlotToPixels(xmin,ymin,ImAxis_X1,ImAxis_Y1,px(1),py(1))
+       call ipPlotToPixels(xmax,ymax,ImAxis_X1,ImAxis_Y1,px(2),py(2))
+       pmin%x = min(px(1),px(2))
+       pmin%y = min(py(1),py(2))
+       pmax%x = max(px(1),px(2))
+       pmax%y = max(py(1),py(2))
+       w%cs%hmarea = (/pmax%x-pmin%x,pmax%y-pmin%y/)
+       if (justfit .and. w%cs%hmarea(2) > 0._c_float) then
+          ! the plot with the whole map in it, to tell when it changes
+          w%cs%hmview = (/0.5d0*(xmin+xmax),ymin,ymax,(ymax-ymin)/w%cs%hmarea(2)/)
+       elseif (w%cs%hmfit == 0 .and. w%cs%hmarea(2) > 0._c_float .and. w%cs%hmview(4) > 0d0) then
+          ! there is nothing to see around the whole map: back to it
+          if ((ymax-ymin) / w%cs%hmarea(2) > zoomout_max * w%cs%hmview(4)) w%cs%hmfit = 2
+          ! the plot changed shape with the whole map in it, and the map
+          ! does not fit across now (implot keeps the limits down)
+          tol = 1d-6 * ns
+          if (abs(0.5d0*(xmin+xmax) - w%cs%hmview(1)) < tol .and. abs(ymin - w%cs%hmview(2)) < tol .and.&
+             abs(ymax - w%cs%hmview(3)) < tol .and. xmax-xmin < ns * (1d0 - crop_tol)) w%cs%hmfit = 2
+       end if
+       dl = igGetWindowDrawList()
+       call ImDrawList_PushClipRect(dl,pmin,pmax,.true._c_bool)
+       call ipPlotToPixels(0.5_c_double,0.5_c_double,ImAxis_X1,ImAxis_Y1,px(1),py(1))
+       call ipPlotToPixels(dn,dn,ImAxis_X1,ImAxis_Y1,px(2),py(2))
+       call ImDrawList_AddImageQuad(dl,int(w%cs%hmtex,c_intptr_t),&
+          ImVec2(px(1),py(1)),ImVec2(px(2),py(1)),ImVec2(px(2),py(2)),ImVec2(px(1),py(2)),&
+          ImVec2(0._c_float,0._c_float),ImVec2(1._c_float,0._c_float),&
+          ImVec2(1._c_float,1._c_float),ImVec2(0._c_float,1._c_float),-1_c_int)
+
+       ! the pair in the pair section (either order, if it is the same pair)
+       if (all(w%cs%pair > 0)) then
+          colin = igGetColorU32_Vec4(ImVec4(1._c_float,1._c_float,1._c_float,1._c_float))
+          colout = igGetColorU32_Vec4(ImVec4(0._c_float,0._c_float,0._c_float,1._c_float))
+          call outline(w%cs%pair(1),w%cs%pair(2))
+          if (.not.isrms .and. w%cs%pair(1) /= w%cs%pair(2)) call outline(w%cs%pair(2),w%cs%pair(1))
+       end if
+       call ImDrawList_PopClipRect(dl)
+
+       if (ipIsPlotHovered()) then
+          call ipGetPlotMousePos(mu,mv)
+          i = nint(mv)
+          j = nint(mu)
+          if (i >= 1 .and. i <= ns .and. j >= 1 .and. j <= ns) then
+             ! the pair under the mouse
+             call igBeginTooltip()
+             if (i == j) then
+                call iw_text(system_label(w%cs,i))
+             else
+                call iw_text("Between " // system_label(w%cs,i) // " and " // system_label(w%cs,j))
+                call iw_text(quantity_name(imethod) // " " // value_string(imethod,w%cs%cmp%diff(i,j)))
+             end if
+             call igEndTooltip()
+
+             ! a click chooses it for the pair section (not the end of
+             ! a drag, which moves the map; in a pair of molecules, the
+             ! one down is the first, and the second is drawn on it)
+             call igGetMousePos(mpos)
+             if (igIsMouseClicked(0_c_int,.false._c_bool)) w%cs%hmclick = (/mpos%x,mpos%y/)
+             if (igIsMouseReleased(0_c_int) .and. .not.(isrms .and. i == j)) then
+                if (all(abs((/mpos%x,mpos%y/) - w%cs%hmclick) < click_slop)) then
+                   w%cs%pair = (/i,j/)
+                   if (isrms) call view_system(w%cs%sref(i))
+                end if
+             end if
+          end if
+          ! a double click shows the whole map (implot has nothing to
+          ! fit the axes to); its second click chooses no pair: the map
+          ! moves under the mouse before the button is released
+          if (igIsMouseDoubleClicked(0_c_int)) then
+             w%cs%hmfit = 2
+             w%cs%hmclick = noclick
+          end if
+       end if
+       ! (a click ends with the button, wherever it is released)
+       if (igIsMouseReleased(0_c_int)) w%cs%hmclick = noclick
+       call ipEndPlot()
+    end if
+
+    ! the color bar
+    call igSameLine(0._c_float,-1._c_float)
+    str1 = "##compareheatbar" // c_null_char
+    str2 = "%.3g" // c_null_char
+    call ipColormapScale(c_loc(str1),0._c_double,real(w%cs%hmmax,c_double),ImVec2(wbar,szp%y),&
+       c_loc(str2),iw_colormap_id(iw_cmap_viridis))
+    call iw_tooltip(quantity_name(imethod),ttshown)
+
+  contains
+    !> Draw an outline around the point of the pair with structure i1
+    !> down and i2 across, large enough to be seen.
+    subroutine outline(i1,i2)
+      integer, intent(in) :: i1, i2
+
+      real(c_float) :: qx(2), qy(2), pad
+      type(ImVec2) :: q1, q2
+
+      call ipPlotToPixels(real(i2,c_double)-0.5_c_double,real(i1,c_double)-0.5_c_double,&
+         ImAxis_X1,ImAxis_Y1,qx(1),qy(1))
+      call ipPlotToPixels(real(i2,c_double)+0.5_c_double,real(i1,c_double)+0.5_c_double,&
+         ImAxis_X1,ImAxis_Y1,qx(2),qy(2))
+      pad = max(0.5_c_float * (mark_min - abs(qx(2)-qx(1))),0._c_float)
+      q1%x = min(qx(1),qx(2)) - pad
+      q2%x = max(qx(1),qx(2)) + pad
+      pad = max(0.5_c_float * (mark_min - abs(qy(2)-qy(1))),0._c_float)
+      q1%y = min(qy(1),qy(2)) - pad
+      q2%y = max(qy(1),qy(2)) + pad
+      call ImDrawList_AddRect(dl,q1,q2,colout,0._c_float,0_c_int,3._c_float)
+      call ImDrawList_AddRect(dl,q1,q2,colin,0._c_float,0_c_int,1._c_float)
+
+    end subroutine outline
+
+  end subroutine heat_map
+
+  !> Delete the texture of the heat map of the compare structures
+  !> window (w).
+  module subroutine compare_free_texture(w)
+    use interfaces_opengl3
+    class(window), intent(inout), target :: w
+
+    if (w%cs%hmtex /= 0) call glDeleteTextures(1,c_loc(w%cs%hmtex))
+    w%cs%hmtex = 0
+
+  end subroutine compare_free_texture
 
 end submodule compare

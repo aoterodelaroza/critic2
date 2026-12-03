@@ -1205,6 +1205,9 @@ contains
        elseif (w%type == wintype_cp) then
           ! the CP under the mouse in its table is no longer highlighted
           call w%clear_cp_hover()
+       elseif (w%type == wintype_compare) then
+          ! the texture of the heat map
+          call w%compare_free_texture()
        elseif (w%type == wintype_editrep) then
           ! the texture of the plot of a plane map
           call w%plane_free_texture()

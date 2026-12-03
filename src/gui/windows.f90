@@ -1130,6 +1130,17 @@ module windows
      type(crystal), allocatable :: mol(:) ! the molecules as they were compared (rms of the atomic positions only)
      integer :: nmsg = 0 ! number of warnings from the comparison
      type(vstring), allocatable :: msg(:) ! the warnings
+     integer :: gen = 0 ! counter of the comparisons made in the window
+     ! the differences between more than two structures: a table or a
+     ! heat map, a texture with one texel per pair of structures
+     integer(c_int) :: resview = 0 ! what is shown (0=table, 1=heat map)
+     integer(c_int) :: hmtex = 0 ! the texture of the heat map (0 = none)
+     integer :: hmgen = 0 ! the comparison (gen) it was made from
+     real*8 :: hmmax = 1d0 ! the difference at the top of its color scale, as the window shows it
+     integer :: hmfit = 0 ! frames left in which the axes of its plot are set to show all of it
+     real(c_float) :: hmarea(2) = 0._c_float ! size of its plot in the last frame (pixels; 0 = not known)
+     real*8 :: hmview(4) = 0d0 ! the plot when last set to all of it: center across, limits down, units per pixel
+     real(c_float) :: hmclick(2) = -1e30_c_float ! where the mouse button went down on it (far away = nowhere)
      ! the variable-cell comparison: structure 1 is the reference, 2 the
      ! crystal that was deformed and 3 the same crystal in the deformed
      ! cell (cmp compares the three with the powder patterns)
@@ -2120,6 +2131,7 @@ module windows
      procedure :: draw_compare
      procedure :: block_compare
      procedure :: run_compare
+     procedure :: compare_free_texture
      procedure :: draw_environ
      ! critical points
      procedure :: draw_cp
@@ -3116,6 +3128,9 @@ module windows
      module subroutine run_compare(w)
        class(window), intent(inout), target :: w
      end subroutine run_compare
+     module subroutine compare_free_texture(w)
+       class(window), intent(inout), target :: w
+     end subroutine compare_free_texture
      !xx! environ submodule !xx!
      module subroutine draw_environ(w)
        class(window), intent(inout), target :: w
