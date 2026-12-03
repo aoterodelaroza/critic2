@@ -18,7 +18,8 @@
 ! The class to handle ImGui windows.
 module windows
   use crystalmod, only: nice_cell, vacpos_center, struct_comparison, xrpd_lambda_def, xrpd_fpol_def,&
-     xrpd_alpha_def, xrpd_sigma_def, xrpd_th2ini_def, xrpd_th2end_def, crystal
+     xrpd_alpha_def, xrpd_sigma_def, xrpd_th2ini_def, xrpd_th2end_def, crystal,&
+     xrpd_max_elong_def_quick, xrpd_max_ang_def_quick
   use systemmod, only: field_ref, propty_item, propid_NUM
   use iso_c_binding
   use representations, only: representation, planar_shape, rep_shape, text_item, measurement_item,&
@@ -1110,6 +1111,10 @@ module windows
      real*8 :: rend = 25d0 * bohrtoa ! end of the radial distribution functions (Å)
      real*8 :: rsigma = 0.05d0 * bohrtoa ! width of their peaks (Å)
      integer(c_int) :: amdnorm = 0 ! norm for the AMD vectors (0=infinity, 1=one, 2=two)
+     integer(c_int) :: vcdef = 0 ! variable cell: the crystal that is deformed (0=second in the list, 1=first)
+     integer(c_int) :: vcsearch = 0 ! and the search for its cell (0=global quick, 1=global safe, 2=local)
+     real*8 :: vcelong = 100d0 * xrpd_max_elong_def_quick ! largest change of its cell lengths (percent)
+     real*8 :: vcang = xrpd_max_ang_def_quick ! largest change of its cell angles (degrees)
      type(iw_section) :: secsys, secmethod, secres, secpair ! the sections of the window
      ! blocking job (run_compare): the systems and the method, taken
      ! when Calculate is pressed
@@ -1125,6 +1130,14 @@ module windows
      type(crystal), allocatable :: mol(:) ! the molecules as they were compared (rms of the atomic positions only)
      integer :: nmsg = 0 ! number of warnings from the comparison
      type(vstring), allocatable :: msg(:) ! the warnings
+     ! the variable-cell comparison: structure 1 is the reference, 2 the
+     ! crystal that was deformed and 3 the same crystal in the deformed
+     ! cell (cmp compares the three with the powder patterns)
+     logical :: isvc = .false. ! the results are those of a variable-cell comparison
+     real*8 :: vcdiff = 0d0 ! the difference found by the search
+     real*8 :: vccell(6,2) = 0d0 ! cell lengths (bohr) and angles (degrees): original, deformed
+     real*8 :: vclim(2) = 0d0 ! limits of the search: relative change of the lengths, change of the angles (degrees)
+     type(crystalseed) :: vcseed ! the crystal in the deformed cell, with all its atoms
      ! the pair of structures in the Pair section
      integer :: pair(2) = 0 ! the two structures, as positions in the comparison (0 = none chosen)
      integer :: pairkey(2) = 0 ! the pair the curves or the fit of the molecules were made for

@@ -2032,11 +2032,12 @@ contains
     use citations, only: cite_print, cite_gpwdf_2024
     use tools_io, only: uout, ferror, faterr
 #ifdef HAVE_NLOPT
-    use global, only: fileroot
+    use global, only: fileroot, abort_requested
     use crystalseedmod, only: crystalseed
     use crystalmod, only: crystal, xrpd_peaklist, xrpd_fpol_def,&
        gaussian_compare, xrpd_alpha_def, xrpd_lambda_def,&
-       xrpd_sigma_def, xrpd_th2_change_lambda, xrpd_default_th2_range, xrpd_th2_max
+       xrpd_sigma_def, xrpd_th2_change_lambda, xrpd_default_th2_range, xrpd_th2_max,&
+       xrpd_vcmode_sp, xrpd_vcmode_local, xrpd_vcmode_global
     use struct_drivers, only: struct_crystal_input
     use tools_io, only: getword, tictac, lgetword, equal, string,&
        fopen_read, fclose, getline, isreal, isinteger, fopen_write, ioj_center
@@ -2067,9 +2068,6 @@ contains
     integer :: nbesteval
 
     ! parameters
-    integer, parameter :: imode_sp = 0
-    integer, parameter :: imode_local = 1
-    integer, parameter :: imode_global = 2
     integer, parameter :: final_npts = 10001
 #endif
 
@@ -2125,15 +2123,15 @@ contains
     th2ini = -1d0
     th2end = -1d0
     writefile = ""
-    imode = imode_global
+    imode = xrpd_vcmode_global
     do while (.true.)
        word = lgetword(line,lp)
        if (equal(word,'sp')) then
-          imode = imode_sp
+          imode = xrpd_vcmode_sp
        elseif (equal(word,'local')) then
-          imode = imode_local
+          imode = xrpd_vcmode_local
        elseif (equal(word,'global')) then
-          imode = imode_global
+          imode = xrpd_vcmode_global
        elseif (equal(word,'quick')) then
           call set_quick_params()
        elseif (equal(word,'safe')) then
@@ -2273,13 +2271,16 @@ contains
        alpha0=alpha,lambda0=lambda,fpol0=fpol,maxfeval0=maxfeval,besteps0=besteps,&
        max_elong_def0=max_elong,max_ang_def0=max_ang,sigma0=sigma)
 
-    if (len_trim(errmsg) > 0) &
-       call ferror("struct_comparevc_vcgpwdf",errmsg,faterr)
+    if (len_trim(errmsg) > 0) then
+       ! (a comparison cancelled from the GUI is not an error)
+       if (.not.abort_requested) call ferror("struct_comparevc_vcgpwdf",errmsg,faterr)
+       return
+    end if
 
     write (uout,'("+ DIFF = ",A/)') string(max(diff,0d0),'f',decimal=10)
 
     ! write to output
-    if (len(writefile) > 0 .and. imode /= imode_sp) then
+    if (len(writefile) > 0 .and. imode /= xrpd_vcmode_sp) then
        call c1%struct_new(seed,errmsg)
        if (len_trim(errmsg) > 0) then
           call ferror('struct_drivers',errmsg,faterr,syntax=.true.)

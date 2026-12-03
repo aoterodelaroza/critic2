@@ -2642,6 +2642,7 @@ contains
      lambda0,fpol0,maxfeval0,besteps0,max_elong_def0,max_ang_def0,sigma0)
     use crystalseedmod, only: crystalseed
 #ifdef HAVE_NLOPT
+    use global, only: abort_poll, progress_start, progress_set
     use tools_io, only: uout, string, ferror, warning
     use tools_math, only: m_x2c_from_cellpar, det3
     use nlopt_f, only: NLOPT_LD_SLSQP, NLOPT_G_MLSL_LDS
@@ -2690,18 +2691,13 @@ contains
     integer :: nbesteval
     real*8, parameter :: ftol_eps = 1d-5
 
-    ! parameters
-    integer, parameter :: imode_sp = 0
-    integer, parameter :: imode_local = 1
-    integer, parameter :: imode_global = 2
-
     ! consistency checks
     errmsg = ""
     if (p2%npeak == 0) then
        errmsg = 'No peaks found in the pattern'
        return
     end if
-    if (imode /= imode_sp .and. imode /= imode_local .and. imode /= imode_global) then
+    if (imode /= xrpd_vcmode_sp .and. imode /= xrpd_vcmode_local .and. imode /= xrpd_vcmode_global) then
        errmsg = 'Incorrect imode (must be one of 0, 1, 2)'
        return
     end if
@@ -2776,15 +2772,15 @@ contains
     x(4:6) = c1%bb
     xorig = x
     vorig = c1%omega
-    if (imode /= imode_sp) then
-       if (imode == imode_global) then
+    if (imode /= xrpd_vcmode_sp) then
+       if (imode == xrpd_vcmode_global) then
           ! global minimization
           call nlo_create(lopt, NLOPT_LD_SLSQP, 6)
           call nlo_set_ftol_rel(ires, lopt, ftol_eps)
 
           call nlo_create(opt, NLOPT_G_MLSL_LDS, 6)
           call nlo_set_local_optimizer(ires, opt, lopt)
-       elseif (imode == imode_local) then
+       elseif (imode == xrpd_vcmode_local) then
           ! local minimization
           call nlo_create(opt, NLOPT_LD_SLSQP, 6)
           call nlo_set_ftol_rel(ires, opt, ftol_eps)
@@ -2803,8 +2799,10 @@ contains
        ! the 2*theta range in the cells allowed by the bounds.
        call sfc%init(c1%nspc,th2end,lambda,ub(1:3))
 
-       ! run the minimization
+       ! run the minimization (the progress of the global search is
+       ! the number of evaluations since the last improvement)
        iresok = .false.
+       if (imode == xrpd_vcmode_global) call progress_start(maxfeval,"steps without improvement")
        call nlo_optimize(ires, opt, x, diff)
 
        ! final message
@@ -2837,15 +2835,15 @@ contains
              end if
           end if
        end if
+
+       ! clean up
+       if (imode == xrpd_vcmode_global) &
+          call nlo_destroy(lopt)
+       call nlo_destroy(opt)
        if (.not.iresok .and. ires < 0) then
           if (len_trim(errmsg) == 0) errmsg = "Error during the minimization process"
           return
        end if
-
-       ! clean up
-       if (imode == imode_global) &
-          call nlo_destroy(lopt)
-       call nlo_destroy(opt)
 
        ! write message to output
        if (verbose) then
@@ -2974,9 +2972,18 @@ contains
       end if
 
       ! force termination?
-      if (imode == imode_global .and. neval - nbesteval > maxfeval) then
+      if (imode == xrpd_vcmode_global .and. neval - nbesteval > maxfeval) then
          iresok = .true.
          call nlo_set_force_stop(ires, opt, 2)
+      end if
+
+      ! cancelled (the GUI, see abort_poll in global)
+      if (imode /= xrpd_vcmode_sp) then
+         if (imode == xrpd_vcmode_global) call progress_set(neval - nbesteval)
+         if (abort_poll()) then
+            errmsg = "the comparison was cancelled"
+            goto 999
+         end if
       end if
       return
 999   continue
@@ -2984,11 +2991,24 @@ contains
       ! error (errmsg is from the host): stop the minimization, if any
       val = 1d0
       iresok = .false.
-      if (imode /= imode_sp) call nlo_set_force_stop(ires, opt, -1)
+      if (imode /= xrpd_vcmode_sp) call nlo_set_force_stop(ires, opt, -1)
 
     end subroutine diff_fun
 #endif
   end subroutine gaussian_compare
+
+  !> Whether gaussian_compare can be used: critic2 was compiled with
+  !> the NLOPT library.
+  module function gaussian_compare_available() result(ok)
+    logical :: ok
+
+#ifdef HAVE_NLOPT
+    ok = .true.
+#else
+    ok = .false.
+#endif
+
+  end function gaussian_compare_available
 
   !> Calculate the background for a diffraction pattern with n points
   !> given by 2*theta (x) and profile intensity (y) and return it in

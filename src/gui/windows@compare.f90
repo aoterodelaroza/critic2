@@ -16,7 +16,7 @@
 ! along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
-! Routines for the compare structures window (the COMPARE keyword).
+! Routines for the compare structures window (the COMPARE and COMPAREVC keywords).
 submodule (windows) compare
   use interfaces_cimgui
   use crystalmod, only: icompare_gpwdf, icompare_powder, icompare_rdf, icompare_sorted,&
@@ -35,12 +35,19 @@ submodule (windows) compare
   ! subroutine pair_update(cs)
   ! subroutine pair_molecules(cs)
   ! subroutine pair_new_system(w)
+  ! subroutine add_new_system(w,seed,line)
   ! subroutine view_system(sref)
+  ! subroutine vc_result(w,ttshown)
+  ! subroutine vc_new_system(w)
 
   ! the methods offered for crystals and for molecules, in the order
   ! of their combos
-  integer, parameter :: met_crys(0:4) = (/icompare_gpwdf,icompare_powder,icompare_rdf,&
-     icompare_amd,icompare_emd/)
+  ! (the variable-cell comparison is not a method of the comparison
+  ! kernel: a search for the cell of one of two crystals that matches
+  ! the other best, gaussian_compare, then icompare_gpwdf)
+  integer, parameter :: icompare_vc = -1
+  integer, parameter :: met_crys(0:5) = (/icompare_gpwdf,icompare_powder,icompare_rdf,&
+     icompare_amd,icompare_emd,icompare_vc/)
   integer, parameter :: met_mol(0:3) = (/icompare_ullmann,icompare_umeyama,icompare_sorted,&
      icompare_rdf/)
 
@@ -60,10 +67,12 @@ submodule (windows) compare
   real(c_float), parameter :: ghost_alpha = 0.4_c_float
   real*8, parameter :: ghost_bondscale = 0.8d0
 
-  ! colors of the two structures in the plot of a pair
-  real(c_float), parameter :: pair_rgb(3,2) = reshape((/&
+  ! colors of the two structures in the plot of a pair, and of the
+  ! deformed crystal in its original cell (variable cell)
+  real(c_float), parameter :: pair_rgb(3,3) = reshape((/&
      0.95_c_float,0.35_c_float,0.20_c_float,&
-     0.20_c_float,0.55_c_float,0.95_c_float/),(/3,2/))
+     0.20_c_float,0.55_c_float,0.95_c_float,&
+     0.60_c_float,0.60_c_float,0.60_c_float/),(/3,3/))
 
 contains
 
@@ -74,9 +83,12 @@ contains
   !> compared for the pair chosen in the matrix: a plot of the two
   !> functions or, for the rms of the atomic positions, the atoms of
   !> the two molecules, with the second molecule moved onto the first
-  !> in the view.
+  !> in the view. The variable-cell comparison takes two crystals and
+  !> gives the cell of one of them that matches the other best.
   module subroutine draw_compare(w)
     use systems, only: sys, sysc, sys_init, ok_system
+    use crystalmod, only: gaussian_compare_available, xrpd_max_elong_def_quick,&
+       xrpd_max_ang_def_quick, xrpd_max_elong_def_safe, xrpd_max_ang_def_safe
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_cell_right, iw_combo_simple, iw_checkbox, iw_capturing,&
@@ -88,6 +100,7 @@ contains
     integer, parameter :: itable_atoms = 2
 
     logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, isrms, withbox, doscroll, oknew
+    logical :: isvc, ch, hasnew
     logical(c_bool) :: issel
     integer :: i, j, k, n, ns, nloading, nhidden, nmol, nbot, nlin, iwrite, imethod, isys
     integer, allocatable :: idx(:)
@@ -143,6 +156,14 @@ contains
        reason = "Choose at least two systems to compare"
     elseif (n > compare_maxsys) then
        reason = "Too many systems: at most " // string(compare_maxsys) // " can be compared"
+    elseif (imethod == icompare_vc) then
+       if (n /= 2 .or. nmol > 0) then
+          okcalc = .false.
+          reason = "The variable-cell comparison takes two crystals"
+       elseif (.not.gaussian_compare_available()) then
+          okcalc = .false.
+          reason = "The variable-cell comparison needs critic2 built with the NLOPT library"
+       end if
     end if
 
     ! the systems
@@ -255,7 +276,39 @@ contains
              "Compare the average minimum distances: the average distance from an atom to its first,&
              & second... hundredth neighbor. The difference is a distance" // c_null_char //&
              "Compare the lists of powder diffraction peaks with the earth mover's distance. The&
-             & difference is an angle" // c_null_char,ttshown=ttshown)
+             & difference is an angle" // c_null_char //&
+             "Two crystals: search for the cell of one of them that makes its powder diffraction&
+             & pattern match the other best, and compare the patterns as the first method does.&
+             & For the same structure with a different cell (temperature, pressure, calculated&
+             & against measured)" // c_null_char,ttshown=ttshown)
+          if (imethod == icompare_vc) then
+             if (n == 2) then
+                call iw_text("Deformed crystal",alignframe=.true.)
+                str1 = string(idx(2)) // ": " // trim(sysc(idx(2))%seed%name) // c_null_char //&
+                   string(idx(1)) // ": " // trim(sysc(idx(1))%seed%name) // c_null_char
+                call iw_combo_simple("##comparevcdef",str1,w%cs%vcdef,sameline=.true.)
+                call iw_tooltip("The crystal whose cell is deformed to match the other one, which is&
+                   & the reference",ttshown)
+             end if
+             call iw_text("Search",alignframe=.true.)
+             str1 = "Global, quick" // c_null_char // "Global, safe" // c_null_char // "Local" // c_null_char
+             call iw_combo_simple("##comparevcsearch",str1,w%cs%vcsearch,sameline=.true.,changed=ch,&
+                tooltips="Search all the cells within the limits (set to 10% of the cell lengths and&
+                & 5° of the angles), until 5000 cells in a row do not improve the match" // c_null_char //&
+                "Search all the cells within the limits (set to 15% of the cell lengths and 10° of&
+                & the angles), until 10000 cells in a row do not improve the match. Slower" // c_null_char //&
+                "Go to the closest cell that matches better than its neighbors, starting from the cell&
+                & of the crystal and within the limits. Fast, for cells that are already&
+                & close" // c_null_char,ttshown=ttshown)
+             ! (the limits of the search follow it)
+             if (ch .and. w%cs%vcsearch == 0) then
+                w%cs%vcelong = 100d0 * xrpd_max_elong_def_quick
+                w%cs%vcang = xrpd_max_ang_def_quick
+             elseif (ch .and. w%cs%vcsearch == 1) then
+                w%cs%vcelong = 100d0 * xrpd_max_elong_def_safe
+                w%cs%vcang = xrpd_max_ang_def_safe
+             end if
+          end if
        end if
        ldum = iw_checkbox("Ignore hydrogens##comparenoh",w%cs%noh,labelleft=.true.)
        call iw_tooltip("Remove the hydrogen atoms from the structures before comparing them",ttshown)
@@ -306,13 +359,25 @@ contains
                 call iw_tooltip("Gaussian broadening of the diffraction peaks (sigma), in degrees&
                    & of 2θ for Cu Kα radiation",ttshown)
              end if
-             if (imethod == icompare_gpwdf) then
+             if (imethod == icompare_gpwdf .or. imethod == icompare_vc) then
                 call iw_text("Triangle width (°)",alignframe=.true.,gap=.true.)
                 ldum = iw_dragfloat_real8("##comparealpha",x1=w%cs%alpha,speed=0.001d0,min=0d0,max=10d0,&
                    decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
                 call iw_tooltip("Width of the triangle in the Gaussian cross-correlation function&
                    & (alpha), in degrees of 2θ for Cu Kα radiation: how far apart two peaks can be&
                    & and still count as overlapping",ttshown)
+             end if
+             if (imethod == icompare_vc) then
+                call iw_text("Largest length change (%)",alignframe=.true.)
+                ldum = iw_dragfloat_real8("##comparevcelong",x1=w%cs%vcelong,speed=0.1d0,min=0.1d0,max=50d0,&
+                   decimal=1,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+                call iw_tooltip("The search covers the cells with lengths that differ by this much at&
+                   & most from those of the crystal",ttshown)
+                call iw_text("Largest angle change (°)",alignframe=.true.)
+                ldum = iw_dragfloat_real8("##comparevcang",x1=w%cs%vcang,speed=0.1d0,min=0.1d0,max=45d0,&
+                   decimal=1,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+                call iw_tooltip("The search covers the cells with angles that differ by this much at&
+                   & most from those of the crystal",ttshown)
              end if
           end if
        end if
@@ -334,6 +399,7 @@ contains
     haspair = w%cs%done
     isrms = .false.
     if (w%cs%done) isrms = method_isrms(w%cs%cmp%imethod_used)
+    isvc = (w%cs%done .and. w%cs%isvc)
     withbox = .false.
     if (haspair .and. all(w%cs%pair > 0) .and. (isrms .or. w%cs%secpair%open)) then
        call pair_update(w%cs)
@@ -356,7 +422,7 @@ contains
        else
           ns = w%cs%cmp%ns
           call iw_text("Method")
-          call iw_text(method_name(w%cs%cmp%imethod_used),sameline=.true.)
+          call iw_text(method_name(merge(icompare_vc,w%cs%cmp%imethod_used,isvc)),sameline=.true.)
           ! the molecular methods need the same atoms in all the molecules
           if (w%cs%cmp%imethod_used /= w%cs%cmp%imethod) &
              call iw_text("The molecules do not have the same number of atoms of each element:&
@@ -365,7 +431,10 @@ contains
              call iw_text(w%cs%msg(i)%s,danger=.true.,wrap=.true.)
           end do
 
-          if (ns == 2) then
+          if (isvc) then
+             ! two crystals and the cell of the second that matches the first
+             call vc_result(w,ttshown)
+          elseif (ns == 2) then
              ! two structures: one number
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
              call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(1,2)),sameline=.true.)
@@ -484,7 +553,7 @@ contains
        if (w%cs%secpair%open) then
           if (all(w%cs%pair > 0)) then
              associate(i1 => w%cs%pair(1), i2 => w%cs%pair(2))
-               if (w%cs%cmp%ns > 2) then
+               if (w%cs%cmp%ns > 2 .and. .not.isvc) then
                   if (i1 == i2) then
                      call iw_text(system_label(w%cs,i1),wrap=.true.)
                   else
@@ -627,19 +696,27 @@ contains
     if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
     if (len_trim(w%okmsg) > 0) call iw_text(w%okmsg,wrap=.true.)
 
-    ! a new system from the pair of molecules: the second one with its
-    ! atoms in the order of the first (not without the hydrogens: the
-    ! match does not have them)
-    if (isrms) then
+    ! a new system: the deformed crystal of the variable-cell
+    ! comparison, or the second molecule of the pair with its atoms in
+    ! the order of the first (not without the hydrogens: the match
+    ! does not have them)
+    hasnew = isvc .or. isrms
+    if (hasnew) then
        call iw_setpos_bottomright(len("Create System") + len("Calculate") + len("Close"),3)
-       oknew = all(w%cs%pair > 0) .and. w%cs%molok .and. .not.w%cs%cmp%noh
-       if (iw_button("Create System##comparenew",disabled=.not.oknew)) call pair_new_system(w)
-       if (w%cs%cmp%noh) then
-          call iw_tooltip("Not available without the hydrogens: compare the molecules again with&
-             & Ignore hydrogens off",ttshown,whendisabled=.true.)
+       if (isvc) then
+          if (iw_button("Create System##comparenew")) call vc_new_system(w)
+          call iw_tooltip("Add a system with the deformed crystal: the same atoms in the cell that&
+             & matches the reference best",ttshown)
        else
-          call iw_tooltip("Add a system with the second molecule of the pair and its atoms in the&
-             & order of the first molecule",ttshown,whendisabled=.true.)
+          oknew = all(w%cs%pair > 0) .and. w%cs%molok .and. .not.w%cs%cmp%noh
+          if (iw_button("Create System##comparenew",disabled=.not.oknew)) call pair_new_system(w)
+          if (w%cs%cmp%noh) then
+             call iw_tooltip("Not available without the hydrogens: compare the molecules again with&
+                & Ignore hydrogens off",ttshown,whendisabled=.true.)
+          else
+             call iw_tooltip("Add a system with the second molecule of the pair and its atoms in the&
+                & order of the first molecule",ttshown,whendisabled=.true.)
+          end if
        end if
     else
        call iw_setpos_bottomright(len("Calculate") + len("Close"),2)
@@ -647,7 +724,7 @@ contains
 
     ! run the comparison: a blocking job (run_compare) with the systems
     ! in the list now
-    if (iw_button("Calculate##comparecalc",danger=.true.,disabled=.not.okcalc,sameline=isrms)) then
+    if (iw_button("Calculate##comparecalc",danger=.true.,disabled=.not.okcalc,sameline=hasnew)) then
        if (w%request_block()) then
           w%okmsg = ""
           if (allocated(w%cs%pending)) deallocate(w%cs%pending)
@@ -655,6 +732,11 @@ contains
           do i = 1, n
              call w%cs%pending(i)%set(idx(i))
           end do
+          ! (variable cell: the reference, then the crystal that is deformed)
+          if (imethod == icompare_vc .and. w%cs%vcdef == 1) then
+             call w%cs%pending(1)%set(idx(2))
+             call w%cs%pending(2)%set(idx(1))
+          end if
           w%cs%pending_ismol = ismol
           w%cs%pending_method = imethod
        end if
@@ -695,18 +777,29 @@ contains
   !> the form. The results on the screen are kept if the calculation
   !> is cancelled, and dropped if it fails. With two molecules and
   !> the rms of the atomic positions, the main view shows the first.
+  !> The variable-cell comparison takes the reference crystal and the
+  !> one that is deformed, in this order: it searches for the cell of
+  !> the second, then compares the powder patterns of the reference,
+  !> the second crystal and the second crystal in the cell it found.
   module subroutine run_compare(w)
     use systems, only: sys, sysc, sys_init
     use gui_main, only: begin_cancellable, end_cancellable
-    use crystalmod, only: crystal
+    use crystalmod, only: crystal, xrpd_peaklist, gaussian_compare, xrpd_maxfeval_def_quick,&
+       xrpd_besteps_def_quick, xrpd_maxfeval_def_safe, xrpd_besteps_def_safe, xrpd_vcmode_local,&
+       xrpd_vcmode_global
+    use crystalseedmod, only: crystalseed
     use types, only: realloc
+    use param, only: isformat_r_derived
     class(window), intent(inout), target :: w
 
-    integer :: i, ns, nmsg
+    integer :: i, ns, nc, nmsg, imode, maxfeval
     integer, allocatable :: isys(:)
-    logical :: cancelled, samesys
+    logical :: cancelled, samesys, isvc
+    real*8 :: vcdiff, besteps, vclim(2)
     type(crystal), allocatable :: c(:)
     type(struct_comparison) :: cmp
+    type(xrpd_peaklist) :: p2
+    type(crystalseed) :: seed
     type(vstring), allocatable :: msg(:)
     character(len=:), allocatable :: errmsg
 
@@ -729,8 +822,10 @@ contains
     ! the settings of the comparison. The end of the range and the
     ! peak width are those of the RDF if that is the method, or the
     ! method the molecular comparison falls back to
+    isvc = (w%cs%pending_method == icompare_vc)
     cmp%ismol = w%cs%pending_ismol
     cmp%imethod = w%cs%pending_method
+    if (isvc) cmp%imethod = icompare_gpwdf
     cmp%noh = w%cs%noh
     cmp%lambda = w%cs%lambda
     cmp%lambdaset = .true.
@@ -747,16 +842,43 @@ contains
        cmp%sigma = w%cs%sigma
     end if
 
+    ! the search for the cell (variable cell)
+    imode = xrpd_vcmode_global
+    maxfeval = xrpd_maxfeval_def_quick
+    besteps = xrpd_besteps_def_quick
+    if (w%cs%vcsearch == 1) then
+       maxfeval = xrpd_maxfeval_def_safe
+       besteps = xrpd_besteps_def_safe
+    elseif (w%cs%vcsearch == 2) then
+       imode = xrpd_vcmode_local
+    end if
+    vclim = (/w%cs%vcelong / 100d0,w%cs%vcang/)
+
     ! the comparison works on copies of the structures (it removes
-    ! their hydrogens, if asked to)
-    allocate(c(ns),msg(10))
+    ! their hydrogens, if asked to). Variable cell: the third is the
+    ! second crystal, for now in its own cell
+    nc = ns
+    if (isvc) nc = 3
+    allocate(c(nc),msg(10))
     do i = 1, ns
        c(i) = sys(isys(i))%c
     end do
+    if (isvc) c(3) = c(2)
     nmsg = 0
     call begin_cancellable()
     call cmp%setup(c,errmsg)
     call collect_warnings()
+    if (isvc .and. len_trim(errmsg) == 0) then
+       ! the cell of the second crystal that makes its pattern match
+       ! the pattern of the reference best
+       call p2%from_crystal(c(1),cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,&
+          .false.,.false.,errmsg)
+       if (len_trim(errmsg) == 0) &
+          call gaussian_compare(c(2),p2,imode,vcdiff,errmsg,seedout=seed,verbose0=.false.,&
+          alpha0=cmp%alpha,lambda0=cmp%lambda_used,fpol0=cmp%fpol_used,maxfeval0=maxfeval,&
+          besteps0=besteps,max_elong_def0=vclim(1),max_ang_def0=vclim(2),sigma0=cmp%sigma)
+       if (len_trim(errmsg) == 0) call c(3)%struct_new(seed,errmsg)
+    end if
     if (len_trim(errmsg) == 0) then
        call cmp%descriptors(c,errmsg)
        call collect_warnings()
@@ -791,12 +913,34 @@ contains
     if (allocated(w%cs%id)) deallocate(w%cs%id)
     if (allocated(w%cs%name)) deallocate(w%cs%name)
     if (allocated(w%cs%sref)) deallocate(w%cs%sref)
-    allocate(w%cs%id(ns),w%cs%name(ns),w%cs%sref(ns))
+    allocate(w%cs%id(nc),w%cs%name(nc),w%cs%sref(nc))
     do i = 1, ns
        w%cs%id(i) = isys(i)
        w%cs%name(i)%s = trim(sysc(isys(i))%seed%name)
        call w%cs%sref(i)%set(isys(i))
     end do
+    ! (variable cell: the difference found by the search, the two
+    ! cells, and the crystal in the new cell with all its atoms)
+    w%cs%isvc = isvc
+    if (isvc) then
+       w%cs%id(3) = isys(2)
+       w%cs%name(3)%s = w%cs%name(2)%s // " (deformed)"
+       call w%cs%sref(3)%set(isys(2))
+       w%cs%vcdiff = max(vcdiff,0d0)
+       w%cs%vccell(1:3,1) = c(2)%aa
+       w%cs%vccell(4:6,1) = c(2)%bb
+       w%cs%vccell(1:3,2) = seed%aa
+       w%cs%vccell(4:6,2) = seed%bb
+       w%cs%vclim = vclim
+       call sys(isys(2))%c%makeseed(w%cs%vcseed,.false.)
+       w%cs%vcseed%useabr = 1
+       w%cs%vcseed%aa = seed%aa
+       w%cs%vcseed%bb = seed%bb
+       ! (not the file the crystal came from: saving the new system
+       ! asks for a file name, and restoring it uses this seed)
+       w%cs%vcseed%file = ""
+       w%cs%vcseed%isformat = isformat_r_derived
+    end if
     ! (the molecules, to match the atoms of the pair chosen afterwards)
     if (allocated(w%cs%mol)) deallocate(w%cs%mol)
     if (method_isrms(cmp%imethod_used)) call move_alloc(c,w%cs%mol)
@@ -810,6 +954,7 @@ contains
     ! (a structure alone has a plot, but nothing to match)
     if (method_isrms(cmp%imethod_used) .and. w%cs%pair(1) == w%cs%pair(2)) w%cs%pair = 0
     if (ns == 2) w%cs%pair = (/1,2/)
+    if (isvc) w%cs%pair = (/1,3/)
     w%cs%pairkey = 0
     if (allocated(w%cs%pc)) deallocate(w%cs%pc)
     if (allocated(w%cs%moldev)) deallocate(w%cs%moldev)
@@ -870,6 +1015,8 @@ contains
        str = "Average minimum distances (AMD)"
     elseif (imethod == icompare_emd) then
        str = "Powder patterns, earth mover's distance (EMD)"
+    elseif (imethod == icompare_vc) then
+       str = "Gaussian powder patterns, variable cell (VC-GPWDF)"
     elseif (imethod == icompare_ullmann) then
        str = "Graph matching (Ullmann)"
     elseif (imethod == icompare_umeyama) then
@@ -958,11 +1105,11 @@ contains
     use tools_io, only: string
     type(compare_state), intent(inout) :: cs
 
-    integer :: k, nk, nc
+    integer :: k, nk, nc, ids(3), icol(3)
     real*8 :: xfac, yfac
     real*8, allocatable :: x(:), y(:), xs(:), ys(:)
     character(len=:), allocatable :: label
-    type(iw_plotcurve) :: pc(4)
+    type(iw_plotcurve) :: pc(6)
 
     nc = 0
     if (any(cs%pairkey /= cs%pair)) cs%pairfit = .true.
@@ -979,12 +1126,22 @@ contains
        yfac = bohrtoa
     end if
 
+    ! the structures in the plot and their colors (variable cell: the
+    ! deformed crystal in its original cell, behind the reference and
+    ! the crystal in the cell that was found)
     nk = 2
+    ids(1:2) = cs%pair
+    icol = (/1,2,3/)
     if (cs%pair(1) == cs%pair(2)) nk = 1
+    if (cs%isvc) then
+       nk = 3
+       ids = (/2,1,3/)
+       icol = (/3,1,2/)
+    end if
     do k = 1, nk
-       call cs%cmp%curve(cs%pair(k),x,y,xs,ys)
+       call cs%cmp%curve(ids(k),x,y,xs,ys)
        ! (the line and the sticks of a structure are one legend entry)
-       label = system_label(cs,cs%pair(k)) // "##comparecurve" // string(k)
+       label = system_label(cs,ids(k)) // "##comparecurve" // string(k)
        call add_curve(iw_plotkind_line,x,y)
        call add_curve(iw_plotkind_sticks,xs,ys)
     end do
@@ -1001,7 +1158,7 @@ contains
       nc = nc + 1
       pc(nc)%label = label
       pc(nc)%kind = ikind
-      pc(nc)%rgb = pair_rgb(:,k)
+      pc(nc)%rgb = pair_rgb(:,icol(k))
       pc(nc)%x = xx * xfac
       pc(nc)%y = yy * yfac
 
@@ -1140,15 +1297,14 @@ contains
   !> first molecule (pair_molecules); moved onto the first molecule,
   !> if asked to in the form.
   subroutine pair_new_system(w)
-    use systems, only: add_systems_from_seeds, launch_initialization_thread
     use crystalseedmod, only: crystalseed
     use fragmentmod, only: fragment
-    use tools_io, only: string, uout
+    use tools_io, only: string
     use param, only: icrd_cart
     class(window), intent(inout) :: w
 
     integer :: k, m, n
-    integer, allocatable :: is(:), idx(:), idlist(:)
+    integer, allocatable :: is(:), idx(:)
     real*8, allocatable :: xyz(:,:)
     type(fragment) :: fr
     type(crystalseed), allocatable :: seed(:)
@@ -1177,15 +1333,32 @@ contains
     allocate(seed(1))
     call seed(1)%from_fragment(fr)
     seed(1)%name = w%cs%name(w%cs%pair(2))%s // " (reordered)"
+    call add_new_system(w,seed,"Reordered molecule: system " // string(w%cs%id(w%cs%pair(2))) //&
+       " with the atoms in the order of system " // string(w%cs%id(w%cs%pair(1))))
+
+  end subroutine pair_new_system
+
+  !> Add the system in seed(1) to the tree, from the compare
+  !> structures window w: the window shows its number and the output
+  !> gets the line (what the system is).
+  subroutine add_new_system(w,seed,line)
+    use systems, only: add_systems_from_seeds, launch_initialization_thread
+    use crystalseedmod, only: crystalseed
+    use tools_io, only: string, uout
+    class(window), intent(inout) :: w
+    type(crystalseed), allocatable, intent(in) :: seed(:)
+    character*(*), intent(in) :: line
+
+    integer, allocatable :: idlist(:)
+
     call add_systems_from_seeds(1,seed,idlist=idlist,noselect=.true.)
     call launch_initialization_thread()
     if (size(idlist,1) > 0) then
        w%okmsg = "Created system " // string(idlist(1)) // ": " // trim(seed(1)%name)
-       write (uout,'("Reordered molecule: system ",A," with the atoms in the order of system ",A)') &
-          string(w%cs%id(w%cs%pair(2))), string(w%cs%id(w%cs%pair(1)))
+       write (uout,'(A)') line
     end if
 
-  end subroutine pair_new_system
+  end subroutine add_new_system
 
   !> Show the system sref in the main view, if it is still there, and
   !> make it the current system of the tree.
@@ -1201,5 +1374,136 @@ contains
     call win(iwin_tree)%select_system_tree(isys)
 
   end subroutine view_system
+
+  !> Draw the result of the variable-cell comparison in window w: the
+  !> two crystals, the difference between their powder patterns with
+  !> the cell found by the search and with the original cell, and the
+  !> two cells of the crystal that was deformed. ttshown is the
+  !> tooltip flag of the window.
+  subroutine vc_result(w,ttshown)
+    use utils, only: iw_text, iw_table_column, iw_table_headers_row, iw_cell_right
+    use tools_io, only: string
+    use tools_math, only: m_x2c_from_cellpar, det3
+    class(window), intent(inout), target :: w
+    logical, intent(inout) :: ttshown
+
+    integer, parameter :: itable_cell = 3 ! the table, for table_write_*
+    character(len=16), parameter :: rname(7) = (/ character(len=16) :: "a (Å)","b (Å)","c (Å)",&
+       "α (°)","β (°)","γ (°)","Volume (Å³)" /)
+
+    integer :: i, k, iwrite
+    integer(c_int) :: tflags
+    real*8 :: val(7,2), x
+    type(ImVec2) :: sz0
+    character(len=:), allocatable :: atlim, str
+    character(len=:,kind=c_char), allocatable, target :: str1
+
+    call iw_text("Reference")
+    call iw_text(system_label(w%cs,1),sameline=.true.)
+    call iw_text("Deformed crystal")
+    call iw_text(system_label(w%cs,2),sameline=.true.)
+    call iw_text(quantity_name(icompare_gpwdf))
+    call iw_text(value_string(icompare_gpwdf,w%cs%vcdiff),sameline=.true.)
+    call iw_text("With the original cell")
+    call iw_text(value_string(icompare_gpwdf,w%cs%cmp%diff(1,2)),sameline=.true.)
+
+    ! the two cells, as the window shows them, and the parameters that
+    ! ended at a limit of the search
+    do k = 1, 2
+       val(1:3,k) = w%cs%vccell(1:3,k) * bohrtoa
+       val(4:6,k) = w%cs%vccell(4:6,k)
+       val(7,k) = det3(m_x2c_from_cellpar(w%cs%vccell(1:3,k),w%cs%vccell(4:6,k))) * bohrtoa**3
+    end do
+    ! (the search keeps the angles between 10 and 170 degrees)
+    atlim = ""
+    do i = 1, 6
+       if (i <= 3) then
+          x = abs(val(i,2) / val(i,1) - 1d0) / w%cs%vclim(1)
+       else
+          x = abs(val(i,2) - val(i,1)) / w%cs%vclim(2)
+          if (val(i,2) <= 10d0 + 1d-3 * w%cs%vclim(2) .or. val(i,2) >= 170d0 - 1d-3 * w%cs%vclim(2)) x = 1d0
+       end if
+       if (x >= 1d0 - 1d-3) then
+          if (len(atlim) > 0) atlim = atlim // ", "
+          atlim = atlim // rname(i)(1:index(rname(i)," ")-1)
+       end if
+    end do
+
+    tflags = ImGuiTableFlags_None
+    tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+    tflags = ior(tflags,ImGuiTableFlags_RowBg)
+    tflags = ior(tflags,ImGuiTableFlags_Borders)
+    tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+    str1 = "##comparevccell" // c_null_char
+    sz0%x = 0._c_float
+    sz0%y = 0._c_float
+    if (igBeginTable(c_loc(str1),4,tflags,sz0,0._c_float)) then
+       call iw_table_column("Cell",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       call iw_table_column("Original",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       call iw_table_column("Deformed",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       call iw_table_column("Change",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=&
+          "Cell parameters of the deformed crystal" // c_null_char //&
+          "In the cell of the crystal" // c_null_char //&
+          "In the cell that matches the reference best" // c_null_char //&
+          "Change of the lengths and the volume relative to the original, and of the angles" // c_null_char)
+       call w%table_write_begin(itable_cell,iwrite)
+       do i = 1, 7
+          call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+          if (igTableSetColumnIndex(0_c_int)) call iw_text(trim(rname(i)))
+          do k = 1, 2
+             if (igTableSetColumnIndex(int(k,c_int))) then
+                if (i >= 4 .and. i <= 6) then
+                   call iw_cell_right(string(val(i,k),'f',decimal=3))
+                else
+                   call iw_cell_right(string(val(i,k),'f',decimal=4))
+                end if
+             end if
+          end do
+          if (igTableSetColumnIndex(3_c_int)) then
+             if (i >= 4 .and. i <= 6) then
+                x = val(i,2) - val(i,1)
+                str = string(abs(x),'f',decimal=2) // "°"
+             else
+                x = 100d0 * (val(i,2) / val(i,1) - 1d0)
+                str = string(abs(x),'f',decimal=2) // " %"
+             end if
+             ! (not a negative zero)
+             if (x <= -0.005d0) then
+                str = "-" // str
+             else
+                str = "+" // str
+             end if
+             call iw_cell_right(str)
+          end if
+       end do
+       call w%table_write_end(itable_cell,"Cell of " // system_label(w%cs,2) // " deformed to match " //&
+          system_label(w%cs,1) // ", " // method_name(icompare_vc))
+       call igEndTable()
+    end if
+    if (len(atlim) > 0) &
+       call iw_text("At the limit of the search: " // atlim,danger=.true.,wrap=.true.)
+
+  end subroutine vc_result
+
+  !> Add a system with the crystal that the variable-cell comparison
+  !> of window w deformed, in the cell it found.
+  subroutine vc_new_system(w)
+    use crystalseedmod, only: crystalseed
+    use tools_io, only: string
+    class(window), intent(inout) :: w
+
+    type(crystalseed), allocatable :: seed(:)
+
+    w%okmsg = ""
+    if (.not.w%cs%isvc .or. .not.allocated(w%cs%name)) return
+
+    allocate(seed(1))
+    seed(1) = w%cs%vcseed
+    seed(1)%name = w%cs%name(3)%s
+    call add_new_system(w,seed,"Deformed crystal: system " // string(w%cs%id(2)) //&
+       " in the cell that matches system " // string(w%cs%id(1)))
+
+  end subroutine vc_new_system
 
 end submodule compare

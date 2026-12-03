@@ -1,5 +1,5 @@
 title: Compare Structures
-keyword: COMPARE
+keyword: COMPARE, COMPAREVC
 manual: structure/#c2-compare
 cite: gpwdf_2024 degelder_2001 amd_2022 emd_2000
 
@@ -34,8 +34,37 @@ belong to a view: it works on the systems of the tree.
 - "Powder patterns, earth mover's distance (EMD)": compares the lists of diffraction peaks,
   with intensities normalized to a sum of one, using the earth mover's distance.
 
-In the first three methods the difference is zero for equal crystals and one at most. In
-AMD it is a distance (Å), and in EMD an angle (°); both are zero for equal crystals.
+- "Gaussian powder patterns, variable cell (VC-GPWDF)": takes two crystals and searches for
+  the cell of one of them that makes its powder diffraction pattern match the pattern of
+  the other best, as the COMPAREVC keyword does; the patterns are compared as in the first
+  method. Use it for the same structure with different cells: measured at another
+  temperature or pressure, or calculated against measured. It needs critic2 built with the
+  NLOPT library.
+
+In the first three methods and the last the difference is zero for equal crystals and one
+at most. In AMD it is a distance (Å), and in EMD an angle (°); both are zero for equal
+crystals.
+
+# Variable cell
+
+- "Deformed crystal": the crystal whose cell is changed; its atoms keep their fractional
+  coordinates. The other crystal is the reference.
+- "Search": "Global, quick" and "Global, safe" search all the cells within the limits
+  and stop when a number of cells in a row (5000 and 10000) do not improve the match;
+  each sets the limits to its own values (10% of the cell lengths and 5° of the angles;
+  15% and 10°). "Local" goes to the closest cell that matches better than its neighbors,
+  starting from the cell of the crystal: fast, for cells that are already close.
+- More: "Largest length change (%)" and "Largest angle change (°)" are the limits of the
+  search, relative to the cell of the deformed crystal.
+- The result is the difference with the cell that was found and with the original cell,
+  and a table with the two cells and the change of each parameter. Right-click its header
+  to write it. A parameter that ended at a limit of the search is named below the table:
+  the match may improve with wider limits, or the crystals may not be the same structure.
+- The plot of the Pair section has the pattern of the reference and those of the deformed
+  crystal in the new cell and in its original one.
+- "Create System" adds the deformed crystal as a new system, with all its atoms (also if
+  the hydrogens were ignored in the comparison).
+- A cancelled search gives no result.
 
 # Methods for molecules
 

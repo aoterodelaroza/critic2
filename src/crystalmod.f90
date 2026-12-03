@@ -177,6 +177,11 @@ module crystalmod
   real*8, parameter, public :: xrpd_max_elong_def_quick = 0.1d0
   real*8, parameter, public :: xrpd_max_ang_def_safe = 10d0
   real*8, parameter, public :: xrpd_max_ang_def_quick = 5d0
+  ! The searches of gaussian_compare (imode): none (single point),
+  ! local, global
+  integer, parameter, public :: xrpd_vcmode_sp = 0
+  integer, parameter, public :: xrpd_vcmode_local = 1
+  integer, parameter, public :: xrpd_vcmode_global = 2
 
   ! Second-order force constants fc2(:,:,ia,js):
   !   ia = 1..ncel over the atoms of the unit cell
@@ -724,6 +729,7 @@ module crystalmod
   public :: crosscorr_gaussian
   public :: vcpwdf_compare
   public :: gaussian_compare
+  public :: gaussian_compare_available
   public :: compare_molecule_pair
   public :: david_sivia_calculate_background
   public :: struct_detect_write_format
@@ -2449,6 +2455,9 @@ module crystalmod
        real*8, intent(in), optional :: max_ang_def0
        real*8, intent(in), optional :: sigma0
      end subroutine gaussian_compare
+     module function gaussian_compare_available() result(ok)
+       logical :: ok
+     end function gaussian_compare_available
      module function david_sivia_calculate_background(n,x,y,errmsg,nknot,yamor,scale0,scale,nocounts,noise0,sigma) result(yb)
        integer, intent(in) :: n
        real*8, intent(in) :: x(n)
