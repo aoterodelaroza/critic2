@@ -14,9 +14,10 @@ belong to a view: it works on the systems of the tree.
 - "Systems": compare the systems selected in the tree (select them with control-click,
   shift-click or the buttons of the tree) or all the systems in the tree. The table below
   lists the systems that will be compared.
-- "Compared as": the systems are compared as molecules if all of them are molecules, and as
-  crystals otherwise. A molecule in a list with crystals is compared as a crystal, in its
-  cell, which is rarely meaningful.
+- "Compare": compare the crystals or the molecules among those systems; the others are left
+  out, since a molecule and a crystal cannot be compared, and a line under the table says how
+  many. It is the most numerous of the two (the crystals, if they are as many) and follows
+  the systems until it is changed.
 - Systems that are not loaded are left out: those still loading, and the members of
   collapsed groups (expand the group in the tree to load them).
 

@@ -135,7 +135,7 @@ contains
     logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, isrms, withbox, doscroll, oknew
     logical :: isvc, ch, hasnew, isheat, isgroups, isref
     logical(c_bool) :: issel
-    integer :: i, j, k, n, ns, nloading, nhidden, nmol, nbot, nlin, iwrite, imethod, isys, iview
+    integer :: i, j, k, n, ns, nok, nloading, nhidden, nmol, ncrys, nbot, nlin, iwrite, imethod, isys, iview
     integer, allocatable :: idx(:)
     integer(c_int) :: tflags, legendloc, iv
     real(c_float) :: hmin, hbelow
@@ -155,13 +155,14 @@ contains
        w%okmsg = ""
        w%cs%scope = 0
        if (tree_nselected() <= 1) w%cs%scope = 1
+       w%cs%kindauto = .true.
     end if
 
-    ! the systems that will be compared: those that are loaded. The
-    ! members of a collapsed group stay unloaded until the user expands
-    ! the group in the tree
+    ! the systems in the scope that are loaded. The members of a
+    ! collapsed group stay unloaded until the user expands the group
+    ! in the tree
     call tree_system_list(idx,(w%cs%scope == 0))
-    n = 0
+    nok = 0
     nloading = 0
     nhidden = 0
     nmol = 0
@@ -174,21 +175,39 @@ contains
           end if
           cycle
        end if
-       n = n + 1
-       idx(n) = idx(i)
-       if (sys(idx(n))%c%ismolecule) nmol = nmol + 1
+       nok = nok + 1
+       idx(nok) = idx(i)
+       if (sys(idx(nok))%c%ismolecule) nmol = nmol + 1
     end do
-    ! a molecular comparison only if all of them are molecules
-    ismol = (n > 0 .and. nmol == n)
+    ncrys = nok - nmol
+
+    ! the systems that will be compared: the crystals or the molecules
+    ! among them, the most numerous of the two until the user chooses
+    if (w%cs%kindauto) then
+       w%cs%kind = 0
+       if (nmol > ncrys) w%cs%kind = 1
+    end if
+    ismol = (w%cs%kind == 1)
+    n = 0
+    do i = 1, nok
+       if (sys(idx(i))%c%ismolecule .eqv. ismol) then
+          n = n + 1
+          idx(n) = idx(i)
+       end if
+    end do
     imethod = method_requested(w%cs,ismol)
 
     ! whether the comparison can be run and, if not, the reason
     okcalc = (n >= 2)
     reason = ""
     if (n < 2) then
-       reason = "Choose at least two systems to compare"
+       if (ismol) then
+          reason = "Choose at least two molecules to compare"
+       else
+          reason = "Choose at least two crystals to compare"
+       end if
     elseif (imethod == icompare_vc) then
-       if (n /= 2 .or. nmol > 0) then
+       if (n /= 2) then
           okcalc = .false.
           reason = "The variable-cell comparison takes two crystals"
        elseif (.not.gaussian_compare_available()) then
@@ -203,8 +222,14 @@ contains
        call iw_text("Systems",alignframe=.true.)
        str1 = "Selected in the tree" // c_null_char // "All systems in the tree" // c_null_char
        call iw_combo_simple("##comparescope",str1,w%cs%scope,sameline=.true.)
-       call iw_tooltip("Systems that are compared with each other. Select systems in the&
+       call iw_tooltip("Systems to compare with each other. Select systems in the&
           & tree with control-click, shift-click, or the buttons",ttshown)
+       call iw_text("Compare",alignframe=.true.,gap=.true.)
+       str1 = "Crystals" // c_null_char // "Molecules" // c_null_char
+       call iw_combo_simple("##comparekind",str1,w%cs%kind,sameline=.true.,changed=ch)
+       if (ch) w%cs%kindauto = .false.
+       call iw_tooltip("Compare the crystals or the molecules among those systems: the most&
+          & numerous of the two, until it is changed here",ttshown)
 
        tflags = ImGuiTableFlags_None
        tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
@@ -214,10 +239,9 @@ contains
        str1 = "##comparesystems" // c_null_char
        sz0%x = 0._c_float
        sz0%y = iw_calcheight(5,0,.false.)
-       if (igBeginTable(c_loc(str1),3,tflags,sz0,0._c_float)) then
+       if (igBeginTable(c_loc(str1),2,tflags,sz0,0._c_float)) then
           call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_column("System",id=1_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
-          call iw_table_column("Type",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_headers_row(freezetop=.true.)
           if (n > 0) then
              clipper = ImGuiListClipper_ImGuiListClipper()
@@ -230,38 +254,32 @@ contains
                       call iw_cell_right(string(idx(i)))
                    if (igTableSetColumnIndex(1_c_int)) &
                       call iw_text(trim(sysc(idx(i))%seed%name))
-                   if (igTableSetColumnIndex(2_c_int)) then
-                      if (sys(idx(i))%c%ismolecule) then
-                         call iw_text("molecule")
-                      else
-                         call iw_text("crystal")
-                      end if
-                   end if
                 end do
              end do
              call ImGuiListClipper_End(clipper)
              call ImGuiListClipper_destroy(clipper)
           else
              call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
-             if (igTableSetColumnIndex(1_c_int)) &
-                call iw_text("No systems")
+             if (igTableSetColumnIndex(1_c_int)) then
+                if (ismol) then
+                   call iw_text("No molecules")
+                else
+                   call iw_text("No crystals")
+                end if
+             end if
           end if
           call igEndTable()
        end if
 
-       ! how they are compared, and the systems left out
-       if (n > 0) then
-          call iw_text("Compared as")
-          if (ismol) then
-             call iw_text("molecules",sameline=.true.)
-          else
-             call iw_text("crystals",sameline=.true.)
-          end if
-          call iw_tooltip("The systems are compared as molecules only if all of them are&
-             & molecules; otherwise, as crystals",ttshown)
-          if (nmol > 0 .and. .not.ismol) &
-             call iw_text("Molecules and crystals are mixed: the molecules are compared as&
-             & crystals, in their cells",danger=.true.,wrap=.true.)
+       ! the systems left out
+       if (ismol .and. ncrys == 1) then
+          call iw_text("1 crystal is left out")
+       elseif (ismol .and. ncrys > 1) then
+          call iw_text(string(ncrys) // " crystals are left out")
+       elseif (.not.ismol .and. nmol == 1) then
+          call iw_text("1 molecule is left out")
+       elseif (.not.ismol .and. nmol > 1) then
+          call iw_text(string(nmol) // " molecules are left out")
        end if
        if (nloading > 0) &
           call iw_text(string(nloading) // " more systems are still loading",danger=.true.,wrap=.true.)

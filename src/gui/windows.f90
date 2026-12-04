@@ -1100,6 +1100,8 @@ module windows
   type compare_state
      ! the form
      integer(c_int) :: scope = 0 ! systems compared (0=selected in the tree, 1=all in the tree)
+     integer(c_int) :: kind = 0 ! which of them are compared (0=the crystals, 1=the molecules)
+     logical :: kindauto = .true. ! the kind is the most numerous one (the user has not chosen it)
      integer(c_int) :: icrys = 0 ! method for crystals, as a position in its combo
      integer(c_int) :: imol = 0 ! method for molecules, as a position in its combo
      logical :: noh = .false. ! remove the hydrogens before comparing
