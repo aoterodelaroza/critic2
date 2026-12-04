@@ -1274,7 +1274,7 @@ contains
     use interfaces_cimgui
     use systems, only: sysc, nsys, sys_init, ok_system, are_threads_running, duplicate_system,&
        add_system_empty_molecule, reread_system_from_file, remove_system,&
-       kill_initialization_thread, write_system, sysclip, paste_clipboard, clipboard_clear
+       kill_initialization_thread, can_write_system, write_system, sysclip, paste_clipboard, clipboard_clear
     use windows, only: win, objedit_cancel_views, iwin_tree, iwin_view, iwin_console_input, wintype_display,&
        iwin_console_output, iwin_about, help_open, stack_create_window, wintype_dialog,&
        wpurp_dialog_openfiles, wpurp_dialog_savescenefile, wpurp_dialog_saveobjfile, wintype_new_struct, wintype_new_struct_library,&
@@ -1291,7 +1291,7 @@ contains
        BIND_PREFERENCES, get_bind_keyname, is_bind_event
     use interfaces_glfw, only: GLFW_TRUE, glfwSetWindowShouldClose
     use tools_io, only: string, ferror, warning
-    use param, only: isformat_write_from_read, isformat_w_unknown, critic2_url
+    use param, only: critic2_url
 
     ! enum for the dialog types that can be launched from the menu
     integer, parameter :: d_open = 1
@@ -1453,8 +1453,8 @@ contains
           ! File -> Save
           launch(d_save) = launch(d_save) .or. iw_menuitem("Save",BIND_SAVE,enabled=isysok)
           if (.not.isysok) launch(d_save) = .false.
-          call iw_tooltip("Save the current system to the file from where it was read (input files);&
-             & for systems read from output files, open the Save As dialog",ttshown)
+          call iw_tooltip("Save the current system to the file it was read from, if that is an input&
+             & file; otherwise (output files, systems with no file), open the Save As window",ttshown)
 
           ! File -> Save as
           if (iw_menuitem("Save As...",BIND_SAVE_AS,enabled=isysvok)) &
@@ -1776,8 +1776,7 @@ contains
           ! save to the original file; if there is none (a system generated
           ! in memory) or it cannot be written back (an output file), do
           ! Save As instead
-          if (len_trim(sysc(isys)%seed%file) > 0 .and.&
-             isformat_write_from_read(sysc(isys)%seed%isformat) /= isformat_w_unknown) then
+          if (can_write_system(isys)) then
              call write_system(isys)
           else
              idum = stack_create_window(wintype_saveas,.true.,idparent=view_target_window(),&

@@ -412,6 +412,7 @@ module systems
   public :: remove_system
   public :: remove_systems
   public :: reread_system_from_file
+  public :: can_write_system
   public :: write_system
   public :: duplicate_system
   public :: add_system_empty_molecule
@@ -536,6 +537,10 @@ module systems
      end subroutine duplicate_system
      module subroutine add_system_empty_molecule()
      end subroutine add_system_empty_molecule
+     module function can_write_system(idx)
+       integer, intent(in) :: idx
+       logical :: can_write_system
+     end function can_write_system
      module subroutine write_system(idx)
        integer, intent(in) :: idx
      end subroutine write_system

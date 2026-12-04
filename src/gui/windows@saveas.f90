@@ -58,13 +58,22 @@ contains
 
     ! initialize state
     if (w%firstpass) then
-       w%okfile = okfile_default(isys,"structure","in")
        w%saveas_format = 0
-       w%errmsg = ""
        w%saveas_rk = lastrk
        w%saveas_nosym = lastnosym
        w%saveas_cartesian = lastcartesian
        w%saveas_docell = lastdocell
+    end if
+
+    ! the file name follows the system: when the view moves to another
+    ! system (or the window is raised for one, from the tree), propose
+    ! that system's file instead of keeping the previous one's, which
+    ! OK would then overwrite. A format chosen by the user stays
+    if (w%firstpass .or. syschanged) then
+       w%okfile = okfile_default(isys,"structure","in")
+       if (w%saveas_format > 0) &
+          w%okfile = file_name_root(w%okfile) // "." // trim(fmtext(fmtperm(w%saveas_format)))
+       w%errmsg = ""
     end if
 
     ! the system being written

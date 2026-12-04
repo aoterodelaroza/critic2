@@ -951,8 +951,8 @@ contains
 
     subroutine write_maybe_selectable(isys,tooltipstr)
       use systems, only: are_threads_running, duplicate_system, reread_system_from_file,&
-         sys_group, group_is_scf, group_master
-      use keybindings, only: BIND_GEOMETRY
+         sys_group, group_is_scf, group_master, can_write_system, write_system
+      use keybindings, only: BIND_GEOMETRY, BIND_SAVE, BIND_SAVE_AS
       use utils, only: iw_text, iw_inputtext, iw_beginmenu
       use global, only: iunit, iunit_bohr, iunit_ang
       use tools_io, only: uout
@@ -1214,9 +1214,28 @@ contains
          end if
          call iw_tooltip("Display an isosurface of the reference field in the view",ttshown)
 
-         ! save several systems to files. It acts on the tree and not on
-         ! this system, so it goes apart from the entries above
+         ! save this system to the file it was read from, or through the
+         ! Save As window if that file cannot be written back (or there is
+         ! none). The entries carry the key bindings of their File menu
+         ! counterparts
          call igSeparator()
+         if (iw_menuitem("Save",BIND_SAVE,enabled=enabled)) then
+            if (can_write_system(isys)) then
+               call write_system(isys)
+            else
+               call open_saveas(isys)
+            end if
+         end if
+         call iw_tooltip("Save this system to the file it was read from, if that is an input&
+            & file; otherwise (output files, systems with no file), open the Save As window",ttshown)
+
+         ! save as: the window writes the system of its view
+         if (iw_menuitem("Save As...",BIND_SAVE_AS,enabled=enabled)) &
+            call open_saveas(isys)
+         call iw_tooltip("Write the structure of this system to a file in a chosen format",ttshown)
+
+         ! save several systems to files. It acts on the tree and not on
+         ! this system
          if (iw_menuitem("Save Multiple...",enabled=(nsys > 0 .and..not.are_threads_running()))) &
             idum = stack_create_window(wintype_save_multiple,.true.,idparent=w%id,orraise=-1)
          call iw_tooltip("Write the structures of several systems in the tree to files",ttshown)
@@ -1267,6 +1286,20 @@ contains
       hadenabledcolumn = .true.
 
     end subroutine write_maybe_selectable
+
+    !> Open the Save As window for system isys. The window writes the
+    !> system of the view it is anchored to, so point the main view (and
+    !> the tree) at that system first.
+    subroutine open_saveas(isys)
+      integer, intent(in) :: isys
+
+      integer :: idum
+
+      call win(iwin_view)%select_view(isys)
+      call w%select_system_tree(isys)
+      idum = stack_create_window(wintype_saveas,.true.,idparent=iwin_view,orraise=-1)
+
+    end subroutine open_saveas
 
     !> Draw one property icon (tinted texture tex, color rgba, with the
     !> given tooltip) if show is true and the texture is available. Icons

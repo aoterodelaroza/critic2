@@ -100,7 +100,11 @@ contains
   end subroutine random_seed_set
 
   !> Convert a structure format for reading to a format for writing.
-  !> Returns isformat_w_unknown if not possible.
+  !> Returns isformat_w_unknown if not possible. Only for the read
+  !> formats whose file can be written back in place (the GUI Save
+  !> overwrites the file with it): the formats read from a program
+  !> output or a binary file (isformat_r_crystal is the CRYSTAL output,
+  !> isformat_r_abinit the abinit DEN-style files) are not converted.
   pure module function isformat_write_from_read(isformat) result(iwformat)
     integer, intent(in) :: isformat
     integer :: iwformat
@@ -110,14 +114,10 @@ contains
        iwformat = isformat_w_cif
     elseif (isformat == isformat_r_shelx) then
        iwformat = isformat_w_shelx
-    elseif (isformat == isformat_r_abinit) then
-       iwformat = isformat_w_abinit
     elseif (isformat == isformat_r_elk) then
        iwformat = isformat_w_elk
     elseif (isformat == isformat_r_qein) then
        iwformat = isformat_w_qein
-    elseif (isformat == isformat_r_crystal) then
-       iwformat = isformat_w_crystal
     elseif (isformat == isformat_r_xyz) then
        iwformat = isformat_w_xyz
     elseif (isformat == isformat_r_siesta) then

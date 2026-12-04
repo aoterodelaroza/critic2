@@ -1019,27 +1019,35 @@ contains
 
   end subroutine add_system_empty_molecule
 
+  ! Whether the system idx can be written back to the file it was read
+  ! from (write_system): it is initialized, it has a file (a system
+  ! generated in memory has none) and the format of that file is not an
+  ! output. The other systems go through Save As instead.
+  module function can_write_system(idx)
+    use param, only: isformat_write_from_read, isformat_w_unknown
+    integer, intent(in) :: idx
+    logical :: can_write_system
+
+    can_write_system = .false.
+    if (.not.ok_system(idx,sys_init)) return
+    if (len_trim(sysc(idx)%seed%file) == 0) return
+    can_write_system = (isformat_write_from_read(sysc(idx)%seed%isformat) /= isformat_w_unknown)
+
+  end function can_write_system
+
   ! Write the system idx to the same file it was read from. Only for
-  ! those file formats that are not outputs.
+  ! the systems that can_write_system accepts.
   module subroutine write_system(idx)
     use tools_io, only: uout
-    use param, only: isformat_write_from_read, isformat_w_unknown
+    use param, only: isformat_write_from_read
     integer, intent(in) :: idx
 
     integer :: iwformat
     character(len=:), allocatable :: errmsg, file
 
-    ! only for initialized systems
-    if (.not.ok_system(idx,sys_init)) return
-
-    ! the file this system was read from; a system generated in memory has
-    ! none and has to go through Save As instead
+    if (.not.can_write_system(idx)) return
     file = trim(sysc(idx)%seed%file)
-    if (len_trim(file) == 0) return
-
-    ! convert to the write format
     iwformat = isformat_write_from_read(sysc(idx)%seed%isformat)
-    if (iwformat == isformat_w_unknown) return
 
     ! write the file
     call sys(idx)%c%write_any_file(file,errmsg,iwformat=iwformat)
