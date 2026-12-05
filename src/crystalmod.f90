@@ -679,6 +679,12 @@ module crystalmod
      real*8 :: alpha = xrpd_alpha_def ! width of the triangle in gpwdf
      integer :: amd_norm = 0 ! norm for the amd vectors: 0 = infinity, 1, 2
      real*8 :: epsreduce = -1d0 ! if > 0, two structures closer than this are the same (REDUCE; sorted, umeyama, ullmann: rms in bohr)
+     integer :: iref = 0 ! if > 0, compare only this structure with the others (not with epsreduce)
+     integer :: vcmode = xrpd_vcmode_sp ! gpwdf: search (xrpd_vcmode_*) for the cell of one crystal of each pair; needs nlopt
+     integer :: vc_maxfeval = xrpd_maxfeval_def_quick ! global search for the cell: stop after this many steps without improvement
+     real*8 :: vc_besteps = xrpd_besteps_def_quick ! global search for the cell: relative improvement that counts
+     real*8 :: vc_max_elong = xrpd_max_elong_def_quick ! search for the cell: largest relative change of the cell lengths
+     real*8 :: vc_max_ang = xrpd_max_ang_def_quick ! search for the cell: largest change of the cell angles (degrees)
      ! the values of the options used in the comparison (setup)
      integer :: imethod_used = icompare_default ! comparison method
      real*8 :: th2ini_used = -1d0 ! powder: initial 2*theta at lambda_used (degrees)
@@ -2437,7 +2443,7 @@ module crystalmod
        logical, intent(in), optional :: verbose
      end subroutine vcpwdf_compare
      module subroutine gaussian_compare(c1,p2,imode,diff,errmsg,seedout,verbose0,alpha0,&
-        lambda0,fpol0,maxfeval0,besteps0,max_elong_def0,max_ang_def0,sigma0)
+        lambda0,fpol0,maxfeval0,besteps0,max_elong_def0,max_ang_def0,sigma0,noprogress0)
        use crystalseedmod, only: crystalseed
        type(crystal), intent(in) :: c1
        type(xrpd_peaklist), intent(in) :: p2
@@ -2454,6 +2460,7 @@ module crystalmod
        real*8, intent(in), optional :: max_elong_def0
        real*8, intent(in), optional :: max_ang_def0
        real*8, intent(in), optional :: sigma0
+       logical, intent(in), optional :: noprogress0
      end subroutine gaussian_compare
      module function gaussian_compare_available() result(ok)
        logical :: ok

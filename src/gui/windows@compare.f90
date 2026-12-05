@@ -19,12 +19,13 @@
 ! Routines for the compare structures window (the COMPARE and COMPAREVC keywords).
 submodule (windows) compare
   use interfaces_cimgui
-  use crystalmod, only: icompare_gpwdf, icompare_powder, icompare_rdf, icompare_sorted,&
+  use crystalmod, only: xrpd_vcmode_sp, icompare_gpwdf, icompare_powder, icompare_rdf, icompare_sorted,&
      icompare_umeyama, icompare_ullmann, icompare_amd, icompare_emd
   implicit none
 
   !xx! private procedures
   ! function method_requested(cs,ismol) result(imethod)
+  ! function result_method(cs) result(imethod)
   ! function method_name(imethod) result(str)
   ! function method_isrms(imethod) result(isrms)
   ! function quantity_name(imethod) result(str)
@@ -48,22 +49,71 @@ submodule (windows) compare
   ! subroutine groups_header(w,ttshown)
   ! subroutine groups_table(w,sz,isrms,doscroll,ttshown)
   ! subroutine ref_update(cs)
-  ! subroutine ref_header(w,ttshown)
   ! subroutine ref_table(w,sz,isrms,doscroll,ttshown)
+  ! subroutine cost_estimate(cs,iop,imethod,ismol,idx,tmodel,msg,tip)
 
   ! the methods offered for crystals and for molecules, in the order
   ! of their combos
   ! (the variable-cell comparison is not a method of the comparison
-  ! kernel: a search for the cell of one of two crystals that matches
-  ! the other best, gaussian_compare, then icompare_gpwdf)
+  ! kernel but icompare_gpwdf with a search for the cell of one of the
+  ! two crystals that matches the other best: for every pair, by the
+  ! kernel (struct_comparison%vcmode), or for two crystals and with
+  ! the cell that is found as part of the result, by the window
+  ! (iop_vc, gaussian_compare))
   integer, parameter :: icompare_vc = -1
-  integer, parameter :: met_crys(0:5) = (/icompare_gpwdf,icompare_powder,icompare_rdf,&
-     icompare_amd,icompare_emd,icompare_vc/)
+  integer, parameter :: met_crys(0:5) = (/icompare_gpwdf,icompare_vc,icompare_powder,icompare_rdf,&
+     icompare_amd,icompare_emd/)
   integer, parameter :: met_mol(0:3) = (/icompare_ullmann,icompare_umeyama,icompare_sorted,&
      icompare_rdf/)
 
+  ! what is done with the systems (compare_state%iop)
+  integer, parameter :: iop_all = 0 ! every structure is compared with every other
+  integer, parameter :: iop_one = 1 ! every structure is compared with one of them, the reference
+  integer, parameter :: iop_unique = 2 ! the structures that are unique are found, as COMPARE REDUCE does
+  integer, parameter :: iop_vc = 3 ! two crystals: the cell of one that matches the other best (icompare_vc)
+
+  ! the time of a comparison (cost_estimate): seconds of one thread
+  ! for each structure (cost_s_*) and for each pair (cost_p_*) per unit
+  ! of size, measured in a debug build. The size is nrefl*atoms (peak
+  ! lists), nrefl (profiles), atoms**2/volume*rend**3 or atoms**2 (RDF),
+  ! atoms (AMD) for a structure; nrefl**1.5 (GPWDF and each cell of
+  ! the variable-cell searches), nrefl**3 (EMD), atoms**3 (Umeyama),
+  ! sequences*atoms**2 (Ullmann) for a pair. nrefl is the volume of
+  ! the cell over the cube of the smallest interplanar distance. The
+  ! estimate is shown from cost_warn seconds on
+  real*8, parameter :: cost_s_peaks = 3.5d-6
+  real*8, parameter :: cost_s_profile = 1.2d-3
+  real*8, parameter :: cost_s_rdf = 9.5d-4
+  real*8, parameter :: cost_s_rdfmol = 2.1d-4
+  real*8, parameter :: cost_s_rdfmol0 = 455d0 ! (the part of a molecule that does not grow with it, in atoms**2)
+  real*8, parameter :: cost_s_amd = 1.6d-4
+  real*8, parameter :: cost_p_gpwdf = 8.3d-7
+  real*8, parameter :: cost_p_profile = 1.5d-4 ! (powder and RDF: about constant)
+  real*8, parameter :: cost_p_dot = 2d-6 ! (AMD and same atom order: about constant)
+  real*8, parameter :: cost_p_emd = 2.5d-8
+  real*8, parameter :: cost_p_umeyama = 1.4d-8
+  real*8, parameter :: cost_p_ullmann = 2.5d-7
+  real*8, parameter :: cost_p_vc = 8d-7
+  real*8, parameter :: cost_vc_neval(0:2) = (/5d3,1d4,5d1/) ! cells tried by each search (quick, safe, local)
+  real*8, parameter :: cost_vc_pareff = 0.6d0 ! searches in parallel: fraction of the threads that counts
+  integer, parameter :: cost_nsample = 50 ! structures the sizes are taken from
+  integer, parameter :: cost_maxatoms = 20000 ! or fewer, once they have this many atoms in all
+  real*8, parameter :: cost_warn = 30d0
+  real*8, parameter :: cost_mincal = 1d0 ! shortest comparison that corrects the estimates (s)
+
+  ! measured over estimated time of the last comparison made with each
+  ! method in this session (icompare_vc to the last icompare_*): it
+  ! corrects the estimates that follow
+  real*8 :: cost_scale(-1:8) = 1d0
+
+  ! the threshold for repeated structures, for each kind of difference
+  ! (threshold_kind): speed of its field, largest value and decimals
+  real*8, parameter :: reps_speed(3) = (/1d-3,5d-3,5d-3/)
+  real*8, parameter :: reps_top(3) = (/1d0,100d0,180d0/)
+  integer, parameter :: reps_decimal(3) = (/6,4,4/)
+
   ! what the result section shows for more than two structures
-  ! (compare_state%resview)
+  ! (result_view; compare_state%resview is one of the first two)
   integer, parameter :: iview_table = 0 ! the differences in a table
   integer, parameter :: iview_heat = 1 ! the differences in a heat map
   integer, parameter :: iview_groups = 2 ! the unique and the repeated structures
@@ -104,7 +154,10 @@ contains
   !> tree are compared with each other, as COMPARE does, and the
   !> result is the difference between them (two systems) or the
   !> matrix of differences (more), as a table or as a heat map, or
-  !> the structures that are unique and those that repeat them. The
+  !> the structures that are unique and those that repeat them. Or
+  !> they are compared with one of them, the reference chosen in the
+  !> table of systems, and the result is the table of the differences
+  !> from it. The
   !> Pair section shows what was compared for the pair chosen there:
   !> a plot of the two functions or, for the rms of the atomic
   !> positions, the atoms of the two molecules, with the second
@@ -113,36 +166,32 @@ contains
   !> that matches the other best.
   module subroutine draw_compare(w)
     use systems, only: sys, sysc, sys_init, ok_system
+    use gui_main, only: g
     use crystalmod, only: gaussian_compare_available, xrpd_max_elong_def_quick,&
        xrpd_max_ang_def_quick, xrpd_max_elong_def_safe, xrpd_max_ang_def_safe
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_cell_right, iw_combo_simple, iw_checkbox, iw_capturing,&
-       iw_separatortext_height, iw_plot_curves
+       iw_separatortext_height, iw_plot_curves, iw_highlight_selectable
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
     integer, parameter :: itable_matrix = 1 ! the tables, for table_write_*
     integer, parameter :: itable_atoms = 2
-    ! the tooltips of the views in the Show combo
-    character(len=*), parameter :: tt_heat = "The differences as colors, in a map with a point for each&
-       & pair of structures"
-    character(len=*), parameter :: tt_groups = "The structures that repeat no other, each followed by&
-       & its repeats: those that differ from it by less than a threshold"
-    character(len=*), parameter :: tt_ref = "The differences of all the structures from one of them,&
-       & from the closest to the farthest"
 
     logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, isrms, withbox, doscroll, oknew
-    logical :: isvc, ch, hasnew, isheat, isgroups, isref
+    logical :: isvc, ch, hasnew, isheat, isgroups, isref, isone, askref, clicked
     logical(c_bool) :: issel
     integer :: i, j, k, n, ns, nok, nloading, nhidden, nmol, ncrys, nbot, nlin, iwrite, imethod, isys, iview
+    integer :: irefpos, iop, ikind, nchar, nbutton
     integer, allocatable :: idx(:)
-    integer(c_int) :: tflags, legendloc, iv
+    integer(c_int) :: tflags, legendloc, iopc
     real(c_float) :: hmin, hbelow
+    real*8 :: tcost
     type(ImVec2) :: sz0, szero
     type(c_ptr) :: clipper
     type(ImGuiListClipper), pointer :: clipper_f
-    character(len=:), allocatable :: reason, tips, xlabel, ylabel, hint
+    character(len=:), allocatable :: reason, tips, xlabel, ylabel, hint, costmsg, costtip
     character(len=:,kind=c_char), allocatable, target :: str1
 
     logical, save :: ttshown = .false. ! tooltip flag
@@ -195,24 +244,46 @@ contains
           idx(n) = idx(i)
        end if
     end do
+    ! the operation and the method (the variable-cell search is its
+    ! own method, and only for crystals)
+    iop = w%cs%iop
+    if (ismol .and. iop == iop_vc) iop = iop_all
     imethod = method_requested(w%cs,ismol)
+    if (iop == iop_vc) imethod = icompare_vc
 
-    ! whether the comparison can be run and, if not, the reason
+    ! all vs. one: the reference, if it is one of them
+    isone = (iop == iop_one)
+    irefpos = 0
+    if (isone) then
+       do i = 1, n
+          if (w%cs%ref%is(idx(i),sys_init)) irefpos = i
+       end do
+    end if
+
+    ! whether the comparison can be run and, if not, the reason (in
+    ! red when it asks for the reference)
     okcalc = (n >= 2)
     reason = ""
+    askref = .false.
     if (n < 2) then
        if (ismol) then
           reason = "Choose at least two molecules to compare"
        else
           reason = "Choose at least two crystals to compare"
        end if
-    elseif (imethod == icompare_vc) then
-       if (n /= 2) then
-          okcalc = .false.
-          reason = "The variable-cell comparison takes two crystals"
-       elseif (.not.gaussian_compare_available()) then
-          okcalc = .false.
-          reason = "The variable-cell comparison needs critic2 built with the NLOPT library"
+    elseif (imethod == icompare_vc .and. .not.gaussian_compare_available()) then
+       okcalc = .false.
+       reason = "The variable-cell comparison needs critic2 built with NLOPT"
+    elseif (iop == iop_vc .and. n /= 2) then
+       okcalc = .false.
+       reason = "The variable-cell comparison takes two crystals"
+    elseif (isone .and. irefpos == 0) then
+       okcalc = .false.
+       askref = .true.
+       if (ismol) then
+          reason = "Click a molecule in the table of systems to be the reference"
+       else
+          reason = "Click a crystal in the table of systems to be the reference"
        end if
     end if
 
@@ -252,6 +323,12 @@ contains
                    call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
                    if (igTableSetColumnIndex(0_c_int)) &
                       call iw_cell_right(string(idx(i)))
+                   ! (all vs. one: the row chooses the reference)
+                   if (isone) then
+                      ldum = iw_highlight_selectable("##comparesysrow" // string(idx(i)),clicked=clicked,&
+                         selected=(i == irefpos))
+                      if (clicked) call w%cs%ref%set(idx(i))
+                   end if
                    if (igTableSetColumnIndex(1_c_int)) &
                       call iw_text(trim(sysc(idx(i))%seed%name))
                 end do
@@ -271,7 +348,11 @@ contains
           call igEndTable()
        end if
 
-       ! the systems left out
+       ! the reference, and the systems left out
+       if (isone .and. irefpos > 0) then
+          call iw_text("Reference")
+          call iw_text(string(idx(irefpos)) // ": " // trim(sysc(idx(irefpos))%seed%name),sameline=.true.)
+       end if
        if (ismol .and. ncrys == 1) then
           call iw_text("1 crystal is left out")
        elseif (ismol .and. ncrys > 1) then
@@ -292,72 +373,106 @@ contains
     hasset = .not.method_isrms(imethod)
     call iw_separatortext("Method",w%cs%secmethod,hasmore=hasset)
     if (w%cs%secmethod%open) then
-       call iw_text("Method",alignframe=.true.)
-       if (ismol) then
-          str1 = ""
-          do i = 0, ubound(met_mol,1)
-             str1 = str1 // method_name(met_mol(i)) // c_null_char
-          end do
-          call iw_combo_simple("##comparemetmol",str1,w%cs%imol,sameline=.true.,&
-             tooltips="Find the sequence of atoms of one molecule that matches the other using the&
-             & bonds (all the sequences compatible with them, then the one with the lowest RMS), and&
-             & report the RMS of the atomic positions after the best rotation. Reliable, but it can&
-             & be slow in large or very symmetric molecules" // c_null_char //&
-             "Find the sequence of atoms with Umeyama's weighted graph matching and report the RMS of&
-             & the atomic positions after the best rotation. Fast but approximate: check that the RMS&
-             & is reasonable" // c_null_char //&
-             "The atoms are in the same order in all the molecules: report the RMS of the atomic&
-             & positions after the best rotation" // c_null_char //&
-             "Compare the radial distribution functions of the molecules. The difference is zero&
-             & for equal molecules and one at most" // c_null_char,ttshown=ttshown)
-       else
-          str1 = ""
-          do i = 0, ubound(met_crys,1)
-             str1 = str1 // method_name(met_crys(i)) // c_null_char
-          end do
-          call iw_combo_simple("##comparemetcrys",str1,w%cs%icrys,sameline=.true.,&
-             tooltips="Compare the powder diffraction patterns with Gaussian cross-correlation&
-             & functions. The difference is zero for equal crystals and one at most" // c_null_char //&
-             "Compare the powder diffraction patterns with de Gelder's cross-correlation function&
-             & (triangle weight). The difference is zero for equal crystals and one at most" // c_null_char //&
-             "Compare the radial distribution functions of the crystals. The difference is zero&
-             & for equal crystals and one at most" // c_null_char //&
-             "Compare the average minimum distances: the average distance from an atom to its first,&
-             & second... hundredth neighbor. The difference is a distance" // c_null_char //&
-             "Compare the lists of powder diffraction peaks with the earth mover's distance. The&
-             & difference is an angle" // c_null_char //&
-             "Two crystals: search for the cell of one of them that makes its powder diffraction&
-             & pattern match the other best, and compare the patterns as the first method does.&
-             & For the same structure with a different cell (temperature, pressure, calculated&
-             & against measured)" // c_null_char,ttshown=ttshown)
-          if (imethod == icompare_vc) then
-             if (n == 2) then
-                call iw_text("Deformed crystal",alignframe=.true.)
-                str1 = string(idx(2)) // ": " // trim(sysc(idx(2))%seed%name) // c_null_char //&
-                   string(idx(1)) // ": " // trim(sysc(idx(1))%seed%name) // c_null_char
-                call iw_combo_simple("##comparevcdef",str1,w%cs%vcdef,sameline=.true.)
-                call iw_tooltip("The crystal whose cell is deformed to match the other one, which is&
-                   & the reference",ttshown)
-             end if
-             call iw_text("Search",alignframe=.true.)
-             str1 = "Global, quick" // c_null_char // "Global, safe" // c_null_char // "Local" // c_null_char
-             call iw_combo_simple("##comparevcsearch",str1,w%cs%vcsearch,sameline=.true.,changed=ch,&
-                tooltips="Search all the cells within the limits (set to 10% of the cell lengths and&
-                & 5° of the angles), until 5000 cells in a row do not improve the match" // c_null_char //&
-                "Search all the cells within the limits (set to 15% of the cell lengths and 10° of&
-                & the angles), until 10000 cells in a row do not improve the match. Slower" // c_null_char //&
-                "Go to the closest cell that matches better than its neighbors, starting from the cell&
-                & of the crystal and within the limits. Fast, for cells that are already&
-                & close" // c_null_char,ttshown=ttshown)
-             ! (the limits of the search follow it)
-             if (ch .and. w%cs%vcsearch == 0) then
-                w%cs%vcelong = 100d0 * xrpd_max_elong_def_quick
-                w%cs%vcang = xrpd_max_ang_def_quick
-             elseif (ch .and. w%cs%vcsearch == 1) then
-                w%cs%vcelong = 100d0 * xrpd_max_elong_def_safe
-                w%cs%vcang = xrpd_max_ang_def_safe
-             end if
+       call iw_text("Operation",alignframe=.true.)
+       str1 = "Compare all vs. all" // c_null_char // "Compare all vs. one" // c_null_char //&
+          "Determine unique structures" // c_null_char
+       tips = "Compare every system in the list with every other" // c_null_char //&
+          "Compare every system in the list with one of them, the reference: click it in the&
+          & table of systems" // c_null_char //&
+          "Find the systems that are unique and those that repeat one of them: two are the&
+          & same if their difference is less than a threshold. As the REDUCE option of&
+          & COMPARE" // c_null_char
+       if (.not.ismol) then
+          str1 = str1 // "Variable-cell comparison of two crystals" // c_null_char
+          tips = tips // "Search for the cell of one of two crystals that makes its powder&
+             & diffraction pattern match the other best, and compare the patterns with Gaussian&
+             & cross-correlation functions (GPWDF). For the same structure with a different cell&
+             & (temperature, pressure, calculated against measured)" // c_null_char
+       end if
+       ! (the choice of the variable-cell search is kept while the
+       ! systems are molecules)
+       iopc = int(iop,c_int)
+       call iw_combo_simple("##compareop",str1,iopc,sameline=.true.,changed=ch,tooltips=tips,ttshown=ttshown)
+       if (ch) w%cs%iop = iopc
+       if (iop /= iop_vc) then
+          call iw_text("Method",alignframe=.true.)
+          if (ismol) then
+             str1 = ""
+             do i = 0, ubound(met_mol,1)
+                str1 = str1 // method_name(met_mol(i)) // c_null_char
+             end do
+             call iw_combo_simple("##comparemetmol",str1,w%cs%imol,sameline=.true.,&
+                tooltips="Find the sequence of atoms of one molecule that matches the other using the&
+                & bonds (all the sequences compatible with them, then the one with the lowest RMS), and&
+                & report the RMS of the atomic positions after the best rotation. Reliable, but it can&
+                & be slow in large or very symmetric molecules" // c_null_char //&
+                "Find the sequence of atoms with Umeyama's weighted graph matching and report the RMS of&
+                & the atomic positions after the best rotation. Fast but approximate: check that the RMS&
+                & is reasonable" // c_null_char //&
+                "The atoms are in the same order in all the molecules: report the RMS of the atomic&
+                & positions after the best rotation" // c_null_char //&
+                "Compare the radial distribution functions of the molecules. The difference is zero&
+                & for equal molecules and one at most" // c_null_char,ttshown=ttshown)
+          else
+             str1 = ""
+             do i = 0, ubound(met_crys,1)
+                str1 = str1 // method_name(met_crys(i)) // c_null_char
+             end do
+             call iw_combo_simple("##comparemetcrys",str1,w%cs%icrys,sameline=.true.,&
+                tooltips="Compare the powder diffraction patterns with Gaussian cross-correlation&
+                & functions. The difference is zero for equal crystals and one at most" // c_null_char //&
+                "As GPWDF, after changing the cell of one crystal of each pair to the one that matches&
+                & the other crystal best: for the same structure with different cells (temperature,&
+                & pressure, calculated against measured). One search for each pair: slow" // c_null_char //&
+                "Compare the powder diffraction patterns with de Gelder's cross-correlation function&
+                & (triangle weight). The difference is zero for equal crystals and one at most" // c_null_char //&
+                "Compare the radial distribution functions of the crystals. The difference is zero&
+                & for equal crystals and one at most" // c_null_char //&
+                "Compare the average minimum distances: the average distance from an atom to its first,&
+                & second... hundredth neighbor. The difference is a distance" // c_null_char //&
+                "Compare the lists of powder diffraction peaks with the earth mover's distance. The&
+                & difference is an angle" // c_null_char,ttshown=ttshown)
           end if
+       end if
+       if (imethod == icompare_vc) then
+          if (iop == iop_vc .and. n == 2) then
+             call iw_text("Deformed crystal",alignframe=.true.)
+             str1 = string(idx(2)) // ": " // trim(sysc(idx(2))%seed%name) // c_null_char //&
+                string(idx(1)) // ": " // trim(sysc(idx(1))%seed%name) // c_null_char
+             call iw_combo_simple("##comparevcdef",str1,w%cs%vcdef,sameline=.true.)
+             call iw_tooltip("The crystal whose cell is deformed to match the other one, which is&
+                & the reference",ttshown)
+          end if
+          call iw_text("Search",alignframe=.true.)
+          str1 = "Global, quick" // c_null_char // "Global, safe" // c_null_char // "Local" // c_null_char
+          call iw_combo_simple("##comparevcsearch",str1,w%cs%vcsearch,sameline=.true.,changed=ch,&
+             tooltips="Search all the cells within the limits (set to 10% of the cell lengths and&
+             & 5° of the angles), until 5000 cells in a row do not improve the match" // c_null_char //&
+             "Search all the cells within the limits (set to 15% of the cell lengths and 10° of&
+             & the angles), until 10000 cells in a row do not improve the match. Slower" // c_null_char //&
+             "Go to the closest cell that matches better than its neighbors, starting from the cell&
+             & of the crystal and within the limits. Fast, for cells that are already&
+             & close" // c_null_char,ttshown=ttshown)
+          ! (the limits of the search follow it)
+          if (ch .and. w%cs%vcsearch == 0) then
+             w%cs%vcelong = 100d0 * xrpd_max_elong_def_quick
+             w%cs%vcang = xrpd_max_ang_def_quick
+          elseif (ch .and. w%cs%vcsearch == 1) then
+             w%cs%vcelong = 100d0 * xrpd_max_elong_def_safe
+             w%cs%vcang = xrpd_max_ang_def_safe
+          end if
+       end if
+       ! (unique structures: the threshold, in the units of the method;
+       ! a value typed in may not be a number)
+       if (iop == iop_unique) then
+          ikind = threshold_kind(imethod)
+          call iw_text("Threshold" // threshold_unit(ikind),alignframe=.true.)
+          ldum = iw_dragfloat_real8("##compareformreps",x1=w%cs%reps(ikind),speed=reps_speed(ikind),min=0d0,&
+             max=reps_top(ikind),decimal=reps_decimal(ikind),flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+          if (.not.(w%cs%reps(ikind) >= 0d0)) w%cs%reps(ikind) = 0d0
+          call iw_tooltip("Two structures are the same if their difference is less than this. A structure&
+             & is a repeat of the first one in the list that it is the same as, among those that repeat no&
+             & other",ttshown)
        end if
        ldum = iw_checkbox("Ignore hydrogens##comparenoh",w%cs%noh,labelleft=.true.)
        call iw_tooltip("Remove the hydrogen atoms from the structures before comparing them",ttshown)
@@ -477,11 +592,18 @@ contains
        else
           ns = w%cs%cmp%ns
           call iw_text("Method")
-          call iw_text(method_name(merge(icompare_vc,w%cs%cmp%imethod_used,isvc)),sameline=.true.)
+          call iw_text(method_name(result_method(w%cs)),sameline=.true.)
           ! the molecular methods need the same atoms in all the molecules
-          if (w%cs%cmp%imethod_used /= w%cs%cmp%imethod) &
-             call iw_text("The molecules do not have the same number of atoms of each element:&
-             & their radial distribution functions were compared instead",wrap=.true.)
+          if (w%cs%cmp%imethod_used /= w%cs%cmp%imethod) then
+             if (w%cs%op == iop_unique) then
+                call iw_text("The molecules do not have the same number of atoms of each element:&
+                   & their radial distribution functions were compared instead, with the threshold&
+                   & for that method",wrap=.true.)
+             else
+                call iw_text("The molecules do not have the same number of atoms of each element:&
+                   & their radial distribution functions were compared instead",wrap=.true.)
+             end if
+          end if
           do i = 1, w%cs%nmsg
              call iw_text(w%cs%msg(i)%s,danger=.true.,wrap=.true.)
           end do
@@ -489,7 +611,7 @@ contains
           if (isvc) then
              ! two crystals and the cell of the second that matches the first
              call vc_result(w,ttshown)
-          elseif (ns == 2) then
+          elseif (ns == 2 .and. w%cs%op /= iop_unique) then
              ! two structures: one number
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
              call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(1,2)),sameline=.true.)
@@ -501,26 +623,22 @@ contains
              end if
           else
              ! the matrix: a table with one row and one column per
-             ! structure, or a heat map with one point per pair; or the
-             ! structures that are unique, each with its repeats; or the
-             ! differences from one of them
-             call iw_text("Show",alignframe=.true.)
-             if (ns <= compare_maxtable) then
-                call iw_combo_simple("##compareview","Table" // c_null_char // "Heat map" // c_null_char //&
-                   "Unique and repeated structures" // c_null_char // "Differences from one structure" //&
-                   c_null_char,w%cs%resview,sameline=.true.,changed=ch,&
+             ! structure, or a heat map with one point per pair (the
+             ! table has too many columns for many structures); or the
+             ! differences from the reference; or the structures that
+             ! are unique, each with its repeats
+             ch = .false.
+             if (w%cs%op == iop_one) then
+                ! (all vs. one: the differences from the reference)
+                call iw_text("Reference")
+                call iw_text(system_label(w%cs,w%cs%iref),sameline=.true.)
+             elseif (w%cs%op /= iop_unique .and. ns <= compare_maxtable) then
+                call iw_text("Show",alignframe=.true.)
+                call iw_combo_simple("##compareview","Table" // c_null_char // "Heat map" // c_null_char,&
+                   w%cs%resview,sameline=.true.,changed=ch,&
                    tooltips="The differences as numbers, in a table with a row and a column for each&
-                   & structure" // c_null_char // tt_heat // c_null_char // tt_groups // c_null_char //&
-                   tt_ref // c_null_char,ttshown=ttshown)
-             else
-                ! (too many columns for the table)
-                iv = int(iview,c_int) - 1_c_int
-                call iw_combo_simple("##compareviewmany","Heat map" // c_null_char //&
-                   "Unique and repeated structures" // c_null_char // "Differences from one structure" //&
-                   c_null_char,iv,sameline=.true.,changed=ch,&
-                   tooltips=tt_heat // c_null_char // tt_groups // c_null_char // tt_ref // c_null_char,&
-                   ttshown=ttshown)
-                if (ch) w%cs%resview = iv + 1_c_int
+                   & structure" // c_null_char // "The differences as colors, in a map with a point for&
+                   & each pair of structures" // c_null_char,ttshown=ttshown)
              end if
              ! (the tables bring the row of the pair into view)
              if (ch) w%cs%pairscroll = .true.
@@ -529,10 +647,8 @@ contains
              isgroups = (iview == iview_groups)
              isref = (iview == iview_ref)
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
-             ! (the threshold, and how many structures are unique; the
-             ! reference)
+             ! (the threshold, and how many structures are unique)
              if (isgroups) call groups_header(w,ttshown)
-             if (isref) call ref_header(w,ttshown)
 
              tflags = ImGuiTableFlags_None
              tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
@@ -634,7 +750,7 @@ contains
                 call ImGuiListClipper_destroy(clipper)
                 call igPopStyleVar(1_c_int)
                 call w%table_write_end(itable_matrix,"Comparison of structures, " //&
-                   method_name(w%cs%cmp%imethod_used) // ": " // quantity_name(w%cs%cmp%imethod_used))
+                   method_name(result_method(w%cs)) // ": " // quantity_name(w%cs%cmp%imethod_used))
                 call igEndTable()
              end if
           end if
@@ -647,7 +763,7 @@ contains
        if (w%cs%secpair%open) then
           if (all(w%cs%pair > 0)) then
              associate(i1 => w%cs%pair(1), i2 => w%cs%pair(2))
-               if (w%cs%cmp%ns > 2 .and. .not.isvc) then
+               if ((w%cs%cmp%ns > 2 .or. w%cs%op == iop_unique) .and. .not.isvc) then
                   if (i1 == i2) then
                      call iw_text(system_label(w%cs,i1),wrap=.true.)
                   else
@@ -657,6 +773,9 @@ contains
                      call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(i1,i2)),sameline=.true.)
                   end if
                end if
+               ! (variable cell as a method, also for two crystals)
+               if (w%cs%cmp%vcmode /= xrpd_vcmode_sp .and. i1 /= i2) &
+                  call iw_text("After the search for the cell; the plot has the original cells",disabled=.true.)
              end associate
 
              ! (the curves or the fit of a pair chosen in this frame)
@@ -794,7 +913,7 @@ contains
 
     ! why the comparison cannot be run, the error message from the last
     ! one or from writing the table, and the system that was created
-    if (len_trim(reason) > 0) call iw_text(reason,wrap=.true.)
+    if (len_trim(reason) > 0) call iw_text(reason,danger=askref,wrap=.true.)
     if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
     if (len_trim(w%okmsg) > 0) call iw_text(w%okmsg,wrap=.true.)
 
@@ -803,8 +922,22 @@ contains
     ! the order of the first (not without the hydrogens: the match
     ! does not have them)
     hasnew = isvc .or. isrms
+    ! (and the time the comparison would take, if it is long)
+    tcost = 0d0
+    costmsg = ""
+    if (okcalc) call cost_estimate(w%cs,iop,imethod,ismol,idx(1:n),tcost,costmsg,costtip)
+    ! (the row: the text of the estimate counts as one more button,
+    ! less the padding of its frame)
+    nchar = len(costmsg) + len("Calculate") + len("Close")
+    nbutton = 2
     if (hasnew) then
-       call iw_setpos_bottomright(len("Create System") + len("Calculate") + len("Close"),3)
+       nchar = nchar + len("Create System")
+       nbutton = nbutton + 1
+    end if
+    if (len(costmsg) > 0) nbutton = nbutton + 1
+    call iw_setpos_bottomright(nchar,nbutton)
+    if (len(costmsg) > 0) call igSetCursorPosX(igGetCursorPosX() + 2._c_float * g%Style%FramePadding%x)
+    if (hasnew) then
        if (isvc) then
           if (iw_button("Create System##comparenew")) call vc_new_system(w)
           call iw_tooltip("Add a system with the deformed crystal: the same atoms in the cell that&
@@ -820,13 +953,16 @@ contains
                 & order of the first molecule",ttshown,whendisabled=.true.)
           end if
        end if
-    else
-       call iw_setpos_bottomright(len("Calculate") + len("Close"),2)
+    end if
+    if (len(costmsg) > 0) then
+       call iw_text(costmsg,danger=.true.,alignframe=.true.,sameline=hasnew)
+       call iw_tooltip(costtip,ttshown)
     end if
 
     ! run the comparison: a blocking job (run_compare) with the systems
     ! in the list now
-    if (iw_button("Calculate##comparecalc",danger=.true.,disabled=.not.okcalc,sameline=hasnew)) then
+    if (iw_button("Calculate##comparecalc",danger=.true.,disabled=.not.okcalc,&
+       sameline=(hasnew .or. len(costmsg) > 0))) then
        if (w%request_block()) then
           w%okmsg = ""
           if (allocated(w%cs%pending)) deallocate(w%cs%pending)
@@ -834,16 +970,20 @@ contains
           do i = 1, n
              call w%cs%pending(i)%set(idx(i))
           end do
-          ! (variable cell: the reference, then the crystal that is deformed)
-          if (imethod == icompare_vc .and. w%cs%vcdef == 1) then
+          ! (variable-cell comparison of two crystals: the reference,
+          ! then the crystal that is deformed)
+          if (iop == iop_vc .and. w%cs%vcdef == 1) then
              call w%cs%pending(1)%set(idx(2))
              call w%cs%pending(2)%set(idx(1))
           end if
           w%cs%pending_ismol = ismol
           w%cs%pending_method = imethod
+          w%cs%pending_op = iop
+          w%cs%pending_cost = tcost
+          w%cs%pending_iref = irefpos
        end if
     end if
-    call iw_tooltip("Compare the systems in the list with each other",ttshown)
+    call iw_tooltip("Run the comparison with the systems in the list",ttshown)
 
     ! close button
     if (iw_button("Close",sameline=.true.)) doquit = .true.
@@ -894,10 +1034,12 @@ contains
     use param, only: isformat_r_derived
     class(window), intent(inout), target :: w
 
-    integer :: i, ns, nc, nmsg, imode, maxfeval
+    integer :: i, ns, nc, nmsg, imode, maxfeval, iop, ikind
+    integer*8 :: tick(2), tickrate
+    real*8 :: telap
     integer, allocatable :: isys(:)
     logical :: cancelled, samesys, isvc
-    real*8 :: vcdiff, besteps, vclim(2)
+    real*8 :: vcdiff, besteps, vclim(2), opeps
     type(crystal), allocatable :: c(:)
     type(struct_comparison) :: cmp
     type(xrpd_peaklist) :: p2
@@ -924,10 +1066,10 @@ contains
     ! the settings of the comparison. The end of the range and the
     ! peak width are those of the RDF if that is the method, or the
     ! method the molecular comparison falls back to
-    isvc = (w%cs%pending_method == icompare_vc)
+    isvc = (w%cs%pending_op == iop_vc)
     cmp%ismol = w%cs%pending_ismol
     cmp%imethod = w%cs%pending_method
-    if (isvc) cmp%imethod = icompare_gpwdf
+    if (cmp%imethod == icompare_vc) cmp%imethod = icompare_gpwdf
     cmp%noh = w%cs%noh
     cmp%lambda = w%cs%lambda
     cmp%lambdaset = .true.
@@ -935,6 +1077,10 @@ contains
     cmp%fpolset = .true.
     cmp%alpha = w%cs%alpha
     cmp%amd_norm = w%cs%amdnorm
+    ! (all vs. one, if the reference came with the job)
+    iop = w%cs%pending_op
+    if (iop == iop_one .and. (w%cs%pending_iref < 1 .or. w%cs%pending_iref > ns)) iop = iop_all
+    if (iop == iop_one) cmp%iref = w%cs%pending_iref
     if (cmp%ismol .or. cmp%imethod == icompare_rdf) then
        cmp%xend = w%cs%rend / bohrtoa
        cmp%sigma = w%cs%rsigma / bohrtoa
@@ -955,6 +1101,15 @@ contains
        imode = xrpd_vcmode_local
     end if
     vclim = (/w%cs%vcelong / 100d0,w%cs%vcang/)
+    ! (as a method of the other operations: one search for each pair,
+    ! by the kernel)
+    if (w%cs%pending_method == icompare_vc .and. .not.isvc) then
+       cmp%vcmode = imode
+       cmp%vc_maxfeval = maxfeval
+       cmp%vc_besteps = besteps
+       cmp%vc_max_elong = vclim(1)
+       cmp%vc_max_ang = vclim(2)
+    end if
 
     ! the comparison works on copies of the structures (it removes
     ! their hydrogens, if asked to). Variable cell: the third is the
@@ -968,8 +1123,18 @@ contains
     if (isvc) c(3) = c(2)
     nmsg = 0
     call begin_cancellable()
+    call system_clock(tick(1),tickrate)
     call cmp%setup(c,errmsg)
     call collect_warnings()
+    ! (unique structures: the threshold for the kind of difference of
+    ! the method that is used; the kernel compares distances in bohr)
+    opeps = 0d0
+    if (iop == iop_unique .and. len_trim(errmsg) == 0) then
+       ikind = threshold_kind(cmp%imethod_used)
+       opeps = w%cs%reps(ikind)
+       cmp%epsreduce = opeps
+       if (ikind == 2) cmp%epsreduce = opeps / bohrtoa
+    end if
     if (isvc .and. len_trim(errmsg) == 0) then
        ! the cell of the second crystal that makes its pattern match
        ! the pattern of the reference best
@@ -989,6 +1154,9 @@ contains
        call cmp%matrix(c,errmsg)
        call collect_warnings()
     end if
+    call system_clock(tick(2))
+    ! (seconds of the whole comparison)
+    telap = real(tick(2) - tick(1),8) / real(max(tickrate,1_8),8)
     cancelled = end_cancellable()
 
     if (cancelled) then
@@ -1049,18 +1217,42 @@ contains
     w%cs%nmsg = nmsg
     call move_alloc(msg,w%cs%msg)
     w%cs%done = .true.
+    ! (the estimates of the time for this method follow this one, if
+    ! it was long enough to tell and all its pairs were compared)
+    if (iop /= iop_unique .and. w%cs%pending_cost > 0d0 .and. telap > cost_mincal .and.&
+       (w%cs%pending_method == icompare_vc .or. cmp%imethod_used == w%cs%pending_method)) &
+       cost_scale(w%cs%pending_method) = min(max(telap / w%cs%pending_cost,1d-1),1d1)
     ! (the heat map is made again; for other systems, the differences
     ! are shown as the heat map if they are many)
     w%cs%gen = w%cs%gen + 1
     if (.not.samesys) w%cs%resview = merge(iview_heat,iview_table,ns > compare_maxtable_def)
-    if (.not.samesys) w%cs%iref = 1
+    ! (all vs. one: the reference is the one of the form)
+    w%cs%op = iop
+    w%cs%opeps = opeps
+    if (w%cs%op == iop_one) then
+       w%cs%iref = cmp%iref
+       w%cs%reftop = .true.
+    end if
 
     ! the pair in the plot: the one it had if the systems are the
     ! same, the only one there is, or none yet
     if (.not.samesys) w%cs%pair = 0
     ! (a structure alone has a plot, but nothing to match)
     if (method_isrms(cmp%imethod_used) .and. w%cs%pair(1) == w%cs%pair(2)) w%cs%pair = 0
+    ! (all vs. one: only the pairs with the reference were compared,
+    ! and it is the first of two molecules)
+    if (w%cs%op == iop_one) then
+       if (w%cs%pair(1) /= cmp%iref .and. (w%cs%pair(2) /= cmp%iref .or. method_isrms(cmp%imethod_used))) &
+          w%cs%pair = 0
+    end if
+    ! (unique structures: only a repeat and its unique structure, which
+    ! is the first of two molecules, or a structure alone)
+    if (w%cs%op == iop_unique .and. all(w%cs%pair > 0) .and. w%cs%pair(1) /= w%cs%pair(2)) then
+       if (cmp%irepeat(w%cs%pair(2)) /= w%cs%pair(1) .and. (cmp%irepeat(w%cs%pair(1)) /= w%cs%pair(2) .or.&
+          method_isrms(cmp%imethod_used))) w%cs%pair = 0
+    end if
     if (ns == 2) w%cs%pair = (/1,2/)
+    if (ns == 2 .and. w%cs%op == iop_one) w%cs%pair = (/cmp%iref,3-cmp%iref/)
     if (isvc) w%cs%pair = (/1,3/)
     w%cs%pairkey = 0
     if (allocated(w%cs%pc)) deallocate(w%cs%pc)
@@ -1070,7 +1262,7 @@ contains
     ! on the first)
     if (method_isrms(cmp%imethod_used)) then
        call pair_update(w%cs)
-       if (ns == 2) call view_system(w%cs%sref(1))
+       if (ns == 2) call view_system(w%cs%sref(w%cs%pair(1)))
     end if
 
   contains
@@ -1106,6 +1298,18 @@ contains
     end if
 
   end function method_requested
+
+  !> The method of the results in cs, to name it: the variable-cell
+  !> comparison if the cell was searched (for two crystals, or for
+  !> every pair), or the method the kernel used.
+  function result_method(cs) result(imethod)
+    type(compare_state), intent(in) :: cs
+    integer :: imethod
+
+    imethod = cs%cmp%imethod_used
+    if (cs%isvc .or. cs%cmp%vcmode /= xrpd_vcmode_sp) imethod = icompare_vc
+
+  end function result_method
 
   !> Name of comparison method imethod (icompare_*).
   function method_name(imethod) result(str)
@@ -1877,14 +2081,23 @@ contains
   end subroutine heat_map
 
   !> What the result section shows for the structures of the last
-  !> comparison in cs (iview_*): the choice of the user, or the heat
-  !> map if they are too many for the table.
+  !> comparison in cs (iview_*): the table or the heat map for all
+  !> vs. all (the choice of the user, or the heat map if they are too
+  !> many for the table), the differences from the reference, or the
+  !> unique structures and their repeats.
   function result_view(cs) result(iview)
     type(compare_state), intent(in) :: cs
     integer :: iview
 
-    iview = cs%resview
-    if (cs%cmp%ns > compare_maxtable .and. iview == iview_table) iview = iview_heat
+    if (cs%op == iop_one) then
+       iview = iview_ref
+    elseif (cs%op == iop_unique) then
+       iview = iview_groups
+    elseif (cs%cmp%ns > compare_maxtable .or. cs%resview == iview_heat) then
+       iview = iview_heat
+    else
+       iview = iview_table
+    end if
 
   end function result_view
 
@@ -1923,53 +2136,40 @@ contains
 
   end function threshold_unit
 
-  !> Find the unique and the repeated structures of the last
-  !> comparison in cs with the threshold in the form, if they are not
-  !> those already found: a structure repeats the first one before it
-  !> that repeats none and differs from it by less than the threshold,
-  !> as in COMPARE REDUCE.
+  !> Make the table of the unique and the repeated structures that
+  !> the last comparison in cs found, if it is not made: how many
+  !> repeats each structure has, and the order of the rows.
   subroutine groups_update(cs)
     type(compare_state), intent(inout) :: cs
 
-    integer :: i, j, k, ns, ikind
-    real*8 :: eps
+    integer :: i, j, k, ns
 
     ns = cs%cmp%ns
-    ikind = threshold_kind(cs%cmp%imethod_used)
-    eps = cs%reps(ikind)
-    if (allocated(cs%irepeat)) then
-       if (cs%grpgen == cs%gen .and. cs%grpeps == eps .and. size(cs%irepeat,1) == ns) return
+    if (allocated(cs%grporder)) then
+       if (cs%grpgen == cs%gen .and. size(cs%grporder,1) == ns) return
     end if
     cs%grpgen = cs%gen
-    cs%grpeps = eps
-    if (allocated(cs%irepeat)) deallocate(cs%irepeat)
     if (allocated(cs%nrepeat)) deallocate(cs%nrepeat)
     if (allocated(cs%grporder)) deallocate(cs%grporder)
-    allocate(cs%irepeat(ns),cs%nrepeat(ns),cs%grporder(ns))
+    allocate(cs%nrepeat(ns),cs%grporder(ns))
 
-    ! the repeats (the distances are compared in bohr), and the order
-    ! of the table: each unique structure, then its repeats (all found
-    ! in its own pass, since a repeat comes after its unique one). The
-    ! matrix is symmetric: it is read along its columns
-    if (ikind == 2) eps = eps / bohrtoa
-    cs%irepeat = 0
+    ! the order of the table: each unique structure, then its repeats
+    ! (a repeat comes after its unique one)
     cs%nrepeat = 0
     k = 0
     do i = 1, ns
-       if (cs%irepeat(i) > 0) cycle
+       if (cs%cmp%irepeat(i) > 0) cycle
        k = k + 1
        cs%grporder(k) = i
        do j = i+1, ns
-          if (cs%irepeat(j) > 0) cycle
-          if (cs%cmp%diff(j,i) < eps) then
-             cs%irepeat(j) = i
+          if (cs%cmp%irepeat(j) == i) then
              cs%nrepeat(i) = cs%nrepeat(i) + 1
              k = k + 1
              cs%grporder(k) = j
           end if
        end do
     end do
-    cs%nunique = count(cs%irepeat == 0)
+    cs%nunique = count(cs%cmp%irepeat == 0)
 
   end subroutine groups_update
 
@@ -1979,29 +2179,19 @@ contains
   !> structures there are of each.
   subroutine groups_header(w,ttshown)
     use systems, only: sys_init
-    use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8
+    use utils, only: iw_text, iw_button, iw_tooltip
     use tools_io, only: string
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
 
-    real*8, parameter :: speed(3) = (/1d-3,5d-3,5d-3/)
-    real*8, parameter :: top(3) = (/1d0,100d0,180d0/)
-
-    logical :: ch, iscur
+    logical :: iscur
     integer :: i, n, isys, ikind, icur
     integer, allocatable :: idsel(:)
 
-    ! the threshold (a value typed in may not be a number); the
-    ! message about the selection is of the one before
+    ! the threshold the unique structures were found with
     ikind = threshold_kind(w%cs%cmp%imethod_used)
     call iw_text("Threshold" // threshold_unit(ikind),alignframe=.true.)
-    ch = iw_dragfloat_real8("##comparereps",x1=w%cs%reps(ikind),speed=speed(ikind),min=0d0,max=top(ikind),&
-       decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-    if (.not.(w%cs%reps(ikind) >= 0d0)) w%cs%reps(ikind) = 0d0
-    if (ch) w%okmsg = ""
-    call iw_tooltip("Two structures are the same if their difference is less than this. A structure&
-       & is a repeat of the first one in the list that it is the same as, among those that repeat no&
-       & other",ttshown)
+    call iw_text(string(w%cs%opeps,'f',decimal=reps_decimal(ikind)),sameline=.true.)
     call groups_update(w%cs)
 
     ! select the unique structures in the tree: those that are still
@@ -2013,7 +2203,7 @@ contains
        icur = 0
        iscur = .false.
        do i = 1, w%cs%cmp%ns
-          if (w%cs%irepeat(i) > 0) cycle
+          if (w%cs%cmp%irepeat(i) > 0) cycle
           isys = w%cs%sref(i)%get(sys_init)
           if (isys == 0) cycle
           n = n + 1
@@ -2106,7 +2296,7 @@ contains
           call c_f_pointer(clipper,clipper_f)
           do k = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
              i = w%cs%grporder(k)
-             iu = w%cs%irepeat(i)
+             iu = w%cs%cmp%irepeat(i)
              call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
              if (k == krow) call igSetScrollHereY(0.5_c_float)
              if (igTableSetColumnIndex(0_c_int)) &
@@ -2148,8 +2338,10 @@ contains
        end do
        call ImGuiListClipper_End(clipper)
        call ImGuiListClipper_destroy(clipper)
-       call w%table_write_end(itable_groups,"Unique and repeated structures, " // method_name(imethod) //&
-          ", threshold" // threshold_unit(threshold_kind(imethod)) // " " // string(w%cs%grpeps,'f',decimal=4))
+       call w%table_write_end(itable_groups,"Unique and repeated structures, " //&
+          method_name(result_method(w%cs)) //&
+          ", threshold" // threshold_unit(threshold_kind(imethod)) // " " //&
+          string(w%cs%opeps,'f',decimal=reps_decimal(threshold_kind(imethod))))
        call igEndTable()
     end if
 
@@ -2163,7 +2355,7 @@ contains
 
       integer :: iu1
 
-      iu1 = w%cs%irepeat(i1)
+      iu1 = w%cs%cmp%irepeat(i1)
       if (iu1 > 0) then
          issel = all(w%cs%pair == (/iu1,i1/))
          if (.not.isrms) issel = (issel .or. all(w%cs%pair == (/i1,iu1/)))
@@ -2175,11 +2367,10 @@ contains
 
   end subroutine groups_table
 
-  !> Make the options of the reference combo of the last comparison in
-  !> cs, if they are not of that comparison, and the order of its
-  !> structures from the closest to the reference to the farthest, if
-  !> it is not for that comparison and reference. The reference comes
-  !> first; molecules with no match, last.
+  !> Make the order of the structures of the last comparison in cs
+  !> from the closest to the reference to the farthest, if it is not
+  !> for that comparison. The reference comes first; molecules with
+  !> no match, last.
   subroutine ref_update(cs)
     use tools, only: mergesort
     type(compare_state), intent(inout) :: cs
@@ -2190,20 +2381,11 @@ contains
     ns = cs%cmp%ns
     if (cs%iref < 1 .or. cs%iref > ns) cs%iref = 1
 
-    ! the options of the combo, one for each structure
-    if (cs%refgen /= cs%gen .or. .not.allocated(cs%refnames)) then
-       cs%refgen = cs%gen
-       cs%refnames = ""
-       do i = 1, ns
-          cs%refnames = cs%refnames // system_label(cs,i) // c_null_char
-       end do
-    end if
-
     ! the order of the table
     if (allocated(cs%reforder)) then
-       if (all(cs%refkey == (/cs%gen,cs%iref/)) .and. size(cs%reforder,1) == ns) return
+       if (cs%refgen == cs%gen .and. size(cs%reforder,1) == ns) return
     end if
-    cs%refkey = (/cs%gen,cs%iref/)
+    cs%refgen = cs%gen
     ! (the reference below every difference, so it sorts first even
     ! if another structure is identical to it; a stable sort keeps
     ! equal differences in the order of the structures)
@@ -2213,24 +2395,6 @@ contains
     call mergesort(dref,cs%reforder,1,ns)
 
   end subroutine ref_update
-
-  !> Draw the line above the table of differences from one structure
-  !> of the compare structures window w: the reference.
-  subroutine ref_header(w,ttshown)
-    use utils, only: iw_text, iw_combo_simple, iw_tooltip
-    class(window), intent(inout), target :: w
-    logical, intent(inout) :: ttshown
-
-    logical :: ch
-
-    call ref_update(w%cs)
-    call iw_text("Reference",alignframe=.true.)
-    call iw_combo_simple("##compareref",w%cs%refnames,w%cs%iref,sameline=.true.,changed=ch,startsatone=.true.)
-    call iw_tooltip("The structure the others are compared with",ttshown)
-    ! (the row of the new reference in view; ref_table sorts for it)
-    if (ch) w%cs%reftop = .true.
-
-  end subroutine ref_header
 
   !> Draw the table of the differences from one structure of the last
   !> comparison of window w, with size sz: the reference, then the
@@ -2321,14 +2485,19 @@ contains
              end if
 
              if (igTableSetColumnIndex(1_c_int)) call iw_text(w%cs%name(i)%s)
-             if (igTableSetColumnIndex(2_c_int)) &
-                call iw_cell_right(value_string(imethod,w%cs%cmp%diff(i,ir)))
+             if (igTableSetColumnIndex(2_c_int)) then
+                if (i == ir) then
+                   call iw_cell_right("reference")
+                else
+                   call iw_cell_right(value_string(imethod,w%cs%cmp%diff(i,ir)))
+                end if
+             end if
           end do
        end do
        call ImGuiListClipper_End(clipper)
        call ImGuiListClipper_destroy(clipper)
        call w%table_write_end(itable_ref,"Differences from " // system_label(w%cs,ir) // ", " //&
-          method_name(imethod))
+          method_name(result_method(w%cs)))
        call igEndTable()
     end if
 
@@ -2346,6 +2515,162 @@ contains
     end function row_selected
 
   end subroutine ref_table
+
+  !> Estimate the time that the comparison of the systems idx with
+  !> operation iop and method imethod (as molecules if ismol) and the
+  !> settings in the form cs would take. Returns the seconds the
+  !> built-in model gives (tmodel) and, if the time after the
+  !> correction measured in this session is long, a short message
+  !> with it (msg) and a longer explanation (tip); msg is blank
+  !> otherwise. The sizes are those of a sample of the systems.
+  subroutine cost_estimate(cs,iop,imethod,ismol,idx,tmodel,msg,tip)
+    use systems, only: sys
+    use tools_io, only: string
+    use param, only: pi
+    !$ use omp_lib, only: omp_get_max_threads
+    type(compare_state), intent(in) :: cs
+    integer, intent(in) :: iop, imethod
+    logical, intent(in) :: ismol
+    integer, intent(in) :: idx(:)
+    real*8, intent(out) :: tmodel
+    character(len=:), allocatable, intent(out) :: msg, tip
+
+    integer :: i, j, k, l, n, nsam, nthr, jn, zj, m, natvis
+    real*8 :: npair, dmin, nat, nrefl, lognp, ts, tp, t
+    real*8 :: s_at, s_at3, s_refl, s_reflat, s_refl15, s_refl3, s_rdf, s_ull
+
+    tmodel = 0d0
+    msg = ""
+    tip = ""
+    n = size(idx,1)
+    if (n < 2) return
+    nthr = 1
+    !$ nthr = omp_get_max_threads()
+
+    ! the sizes: averages over a sample of the structures
+    dmin = max(cs%lambda / (2d0 * sin(0.5d0 * min(cs%th2(2),180d0) * pi / 180d0)),0.5d0 * xrpd_lambda_def)
+    s_at = 0d0
+    s_at3 = 0d0
+    s_refl = 0d0
+    s_reflat = 0d0
+    s_refl15 = 0d0
+    s_refl3 = 0d0
+    s_rdf = 0d0
+    s_ull = 0d0
+    nsam = 0
+    natvis = 0
+    do i = 1, n, max(n / cost_nsample,1)
+       associate(c => sys(idx(i))%c)
+         nsam = nsam + 1
+         nat = real(c%ncel,8)
+         if (cs%noh) nat = real(count(c%spc(c%atcel(1:c%ncel)%is)%z /= 1),8)
+         if (ismol) then
+            ! the sequences of atoms that the bonds allow: at least
+            ! the orders of the equal atoms that hang from each atom
+            lognp = 0d0
+            do j = 1, c%ncel
+               if (imethod /= icompare_ullmann .or. .not.allocated(c%nstar)) exit
+               do k = 1, c%nstar(j)%ncon
+                  jn = c%nstar(j)%idcon(k)
+                  zj = c%spc(c%atcel(jn)%is)%z
+                  if (c%nstar(jn)%ncon /= 1 .or. (cs%noh .and. zj == 1)) cycle
+                  m = 1
+                  do l = 1, k-1
+                     if (c%nstar(c%nstar(j)%idcon(l))%ncon == 1 .and.&
+                        c%spc(c%atcel(c%nstar(j)%idcon(l))%is)%z == zj) m = m + 1
+                  end do
+                  lognp = lognp + log(real(m,8))
+               end do
+            end do
+            s_ull = s_ull + exp(min(lognp,500d0)) * nat**2
+            s_rdf = s_rdf + cost_s_rdfmol0 + nat**2
+         else
+            nrefl = c%omega * bohrtoa**3 / dmin**3
+            s_refl = s_refl + nrefl
+            s_reflat = s_reflat + nrefl * nat
+            s_refl15 = s_refl15 + nrefl**1.5d0
+            s_refl3 = s_refl3 + nrefl**3
+            s_rdf = s_rdf + nat**2 / (c%omega * bohrtoa**3) * cs%rend**3
+         end if
+         s_at = s_at + nat
+         s_at3 = s_at3 + nat**3
+         ! (this runs in every frame: fewer of them if they are large)
+         natvis = natvis + c%ncel
+       end associate
+       if (natvis > cost_maxatoms) exit
+    end do
+
+    ! the comparisons: all the pairs (also for the unique structures,
+    ! at most), those with the reference, or one search for the cell
+    npair = 0.5d0 * real(n,8) * real(n-1,8)
+    if (iop == iop_one) npair = real(n-1,8)
+    if (iop == iop_vc) npair = 1d0
+
+    ! seconds for each structure (ts) and each pair (tp), with the
+    ! threads the stage uses
+    ts = 0d0
+    tp = cost_p_dot / nthr
+    if (imethod == icompare_gpwdf) then
+       ts = cost_s_peaks * s_reflat / nthr
+       tp = cost_p_gpwdf * s_refl15 / nthr
+    elseif (imethod == icompare_vc) then
+       ! (the searches for the pairs run in parallel, each on one thread)
+       ts = cost_s_peaks * s_reflat / nthr
+       tp = cost_p_vc * cost_vc_neval(max(min(cs%vcsearch,2),0)) * s_refl15
+       if (iop /= iop_vc) tp = tp / max(cost_vc_pareff * min(real(nthr,8),npair),1d0)
+    elseif (imethod == icompare_powder) then
+       ts = cost_s_profile * s_refl / nthr
+       tp = cost_p_profile / nthr
+    elseif (imethod == icompare_emd) then
+       ts = cost_s_peaks * s_reflat
+       tp = cost_p_emd * s_refl3
+    elseif (imethod == icompare_rdf) then
+       ts = merge(cost_s_rdfmol,cost_s_rdf,ismol) * s_rdf / nthr
+       tp = cost_p_profile / nthr
+    elseif (imethod == icompare_amd) then
+       ts = cost_s_amd * s_at
+    elseif (imethod == icompare_umeyama) then
+       tp = cost_p_umeyama * s_at3
+    elseif (imethod == icompare_ullmann) then
+       tp = cost_p_ullmann * s_ull
+    end if
+    tmodel = (real(n,8) * ts + npair * tp) / real(nsam,8)
+
+    ! the message, if it is long
+    t = tmodel * cost_scale(imethod)
+    if (t < cost_warn) return
+    ! (graph matching: the sequences counted are a lower bound; unique
+    ! structures: the pairs are an upper bound)
+    if (imethod == icompare_ullmann .and. iop /= iop_unique) then
+       msg = "At least "
+    elseif (iop == iop_unique .and. imethod /= icompare_ullmann) then
+       msg = "Up to "
+    else
+       msg = "About "
+    end if
+    if (t < 5400d0) then
+       msg = msg // string(max(nint(t / 60d0),1)) // " min"
+    elseif (t < 172800d0) then
+       msg = msg // string(nint(t / 3600d0)) // " h"
+    elseif (t < 8640000d0) then
+       msg = msg // string(nint(t / 86400d0)) // " days"
+    else
+       msg = "Over 100 days"
+    end if
+    tip = "A rough estimate of the time this comparison takes: " // string(n) // " structures and "
+    if (iop == iop_vc) then
+       tip = tip // "one search for the cell."
+    elseif (iop == iop_unique) then
+       tip = tip // "at most " // string(nint(min(npair,2d9))) // " pairs (fewer if many repeat)."
+    else
+       tip = tip // string(nint(min(npair,2d9))) // " pairs."
+       if (nint(min(npair,2d9)) == 1) tip = tip(1:len(tip)-2) // "."
+    end if
+    if (imethod == icompare_ullmann) &
+       tip = tip // " Graph matching can take much longer in symmetric molecules."
+    tip = tip // " Press Esc to cancel a comparison that is running"
+
+  end subroutine cost_estimate
 
   !> Delete the texture of the heat map of the compare structures
   !> window (w).

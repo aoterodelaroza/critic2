@@ -1102,8 +1102,11 @@ module windows
      integer(c_int) :: scope = 0 ! systems compared (0=selected in the tree, 1=all in the tree)
      integer(c_int) :: kind = 0 ! which of them are compared (0=the crystals, 1=the molecules)
      logical :: kindauto = .true. ! the kind is the most numerous one (the user has not chosen it)
+     integer(c_int) :: iop = 0 ! what is done with them (iop_* in windows@compare)
+     type(sys_ref) :: ref ! all vs. one: the system the others are compared with (none until it is chosen)
      integer(c_int) :: icrys = 0 ! method for crystals, as a position in its combo
      integer(c_int) :: imol = 0 ! method for molecules, as a position in its combo
+     real*8 :: reps(3) = (/0.05d0,0.1d0,0.1d0/) ! unique: the threshold, for differences from 0 to 1, distances (Å), angles (°)
      logical :: noh = .false. ! remove the hydrogens before comparing
      real*8 :: th2(2) = (/xrpd_th2ini_def,xrpd_th2end_def/) ! 2*theta range of the powder patterns (degrees)
      real*8 :: lambda = xrpd_lambda_def ! wavelength of the radiation (Å)
@@ -1123,8 +1126,13 @@ module windows
      type(sys_ref), allocatable :: pending(:) ! systems to compare
      logical :: pending_ismol = .false. ! compare them as molecules
      integer :: pending_method = 0 ! method (icompare_*)
+     integer :: pending_op = 0 ! operation (iop_*)
+     integer :: pending_iref = 0 ! all vs. one: the reference, as a position in pending
+     real*8 :: pending_cost = 0d0 ! the time the built-in model gives for the job (s; 0 = none), to correct it
      ! results of the last comparison
      logical :: done = .false. ! there are results
+     integer :: op = 0 ! the operation that gave them (iop_*)
+     real*8 :: opeps = 0d0 ! unique structures: the threshold they were found with, as the window shows it
      type(struct_comparison) :: cmp ! the comparison: method used, differences (diff, bohr)
      integer, allocatable :: id(:) ! the system each one came from
      type(vstring), allocatable :: name(:) ! and its name at the time
@@ -1135,7 +1143,7 @@ module windows
      integer :: gen = 0 ! counter of the comparisons made in the window
      ! the differences between more than two structures: a table or a
      ! heat map, a texture with one texel per pair of structures
-     integer(c_int) :: resview = 0 ! what is shown (iview_* in windows@compare: table, heat map, groups, reference)
+     integer(c_int) :: resview = 0 ! all vs. all: what is shown (iview_* in windows@compare: table or heat map)
      integer(c_int) :: hmtex = 0 ! the texture of the heat map (0 = none)
      integer :: hmgen = 0 ! the comparison (gen) it was made from
      real*8 :: hmmax = 1d0 ! the difference at the top of its color scale, as the window shows it
@@ -1151,25 +1159,18 @@ module windows
      real*8 :: vccell(6,2) = 0d0 ! cell lengths (bohr) and angles (degrees): original, deformed
      real*8 :: vclim(2) = 0d0 ! limits of the search: relative change of the lengths, change of the angles (degrees)
      type(crystalseed) :: vcseed ! the crystal in the deformed cell, with all its atoms
-     ! the unique and repeated structures: a structure repeats the first
-     ! one before it that repeats none and differs from it by less than
-     ! the threshold, as COMPARE REDUCE (a cache: made again if irepeat
-     ! is not allocated, or for another comparison or threshold)
-     real*8 :: reps(3) = (/0.05d0,0.1d0,0.1d0/) ! the threshold: differences from 0 to 1, distances (Å), angles (degrees)
+     ! the unique and repeated structures found by the comparison
+     ! (cmp%irepeat), as COMPARE REDUCE (a cache: made again if grporder
+     ! is not allocated, or for another comparison)
      integer :: grpgen = 0 ! the comparison (gen) the groups were made from
-     real*8 :: grpeps = -1d0 ! and the threshold
      integer :: nunique = 0 ! number of unique structures
-     integer, allocatable :: irepeat(:) ! the structure each one repeats (0 = it is unique)
      integer, allocatable :: nrepeat(:) ! number of repeats of each structure
      integer, allocatable :: grporder(:) ! the structures, each unique one followed by its repeats
-     ! the differences from one structure, sorted (a cache: the names
-     ! for another comparison and the order for another reference are
-     ! made again)
+     ! the differences from the reference of all vs. one, sorted (a
+     ! cache: made again for another comparison)
      integer :: iref = 1 ! the reference, as a position in the comparison
-     integer :: refgen = 0 ! the comparison (gen) the names were made from
-     integer :: refkey(2) = 0 ! the comparison and the reference the order was made for
-     logical :: reftop = .false. ! scroll the table to the top (a new reference)
-     character(len=:), allocatable :: refnames ! the options of the reference combo
+     integer :: refgen = 0 ! the comparison (gen) the order was made for
+     logical :: reftop = .false. ! scroll the table to the top (a new comparison)
      integer, allocatable :: reforder(:) ! the structures, from the closest to the reference to the farthest
      ! the pair of structures in the Pair section
      integer :: pair(2) = 0 ! the two structures, as positions in the comparison (0 = none chosen)

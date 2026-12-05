@@ -2638,8 +2638,12 @@ contains
   !   value.
   ! - max_elong_def0 = maximum cell length deformation
   ! - max_ang_def0 = maximum angle deformation (degrees)
+  ! - noprogress0 = do not report the progress of the global search
+  !   (progress_start and progress_set in global): for a caller that
+  !   counts its own progress, or runs several searches in parallel.
+  !   The search still polls for a cancel request.
   module subroutine gaussian_compare(c1,p2,imode,diff,errmsg,seedout,verbose0,alpha0,&
-     lambda0,fpol0,maxfeval0,besteps0,max_elong_def0,max_ang_def0,sigma0)
+     lambda0,fpol0,maxfeval0,besteps0,max_elong_def0,max_ang_def0,sigma0,noprogress0)
     use crystalseedmod, only: crystalseed
 #ifdef HAVE_NLOPT
     use global, only: abort_poll, progress_start, progress_set
@@ -2662,6 +2666,7 @@ contains
     real*8, intent(in), optional :: max_elong_def0
     real*8, intent(in), optional :: max_ang_def0
     real*8, intent(in), optional :: sigma0
+    logical, intent(in), optional :: noprogress0
 
     ! bail out if NLOPT is not available
 #ifndef HAVE_NLOPT
@@ -2679,7 +2684,7 @@ contains
     real*8 :: lb(6), ub(6), th2ini, th2end, alpha, sigma, lambda, besteps
     real*8 :: max_elong_def, max_ang_def, fpol
     logical :: iresok
-    logical :: verbose
+    logical :: verbose, doprogress
     type(xrpd_peaklist) :: p1, p2r
     type(xrpd_sfcache) :: sfc
     integer :: ndiscard
@@ -2721,6 +2726,8 @@ contains
     if (present(fpol0)) fpol = fpol0
     verbose = .true.
     if (present(verbose0)) verbose = verbose0
+    doprogress = (imode == xrpd_vcmode_global)
+    if (present(noprogress0)) doprogress = doprogress .and. .not.noprogress0
 
     ! initialize
     neval = 0
@@ -2808,7 +2815,7 @@ contains
        ! run the minimization (the progress of the global search is
        ! the number of evaluations since the last improvement)
        iresok = .false.
-       if (imode == xrpd_vcmode_global) call progress_start(maxfeval,"steps without improvement")
+       if (doprogress) call progress_start(maxfeval,"steps without improvement")
        call nlo_optimize(ires, opt, x, diff)
 
        ! final message
@@ -2985,7 +2992,7 @@ contains
 
       ! cancelled (the GUI, see abort_poll in global)
       if (imode /= xrpd_vcmode_sp) then
-         if (imode == xrpd_vcmode_global) call progress_set(neval - nbesteval)
+         if (doprogress) call progress_set(neval - nbesteval)
          if (abort_poll()) then
             errmsg = "the comparison was cancelled"
             goto 999
