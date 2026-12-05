@@ -687,18 +687,20 @@ contains
   !> (the same list as in setup and descriptors) in cmp%diff. If
   !> cmp%epsreduce > 0, the structures closer than this value to a
   !> previous structure are marked as repeated in cmp%irepeat and not
-  !> compared with the rest. If cmp%iref > 0, only the differences
-  !> between that structure and the others are calculated, the rest
-  !> of cmp%diff is zero, and epsreduce is not used. gpwdf with
-  !> cmp%vcmode other than xrpd_vcmode_sp: the difference of a pair
-  !> is the lowest found by a search (gaussian_compare, with the
-  !> cmp%vc_* options) for the cell of one of its two crystals, with
-  !> the other as it is; the crystal that is not changed is the
-  !> reference (iref) or the one that comes first, and the searches
-  !> run in parallel. If verbose, write the progress to the
-  !> output. Returns non-empty errmsg on error, or if the calculation
-  !> is cancelled (the GUI, see abort_poll in global); the molecular
-  !> methods can only be cancelled between pairs of molecules.
+  !> compared with the rest. If cmp%seta and cmp%setb are allocated
+  !> (one flag per structure), only the pairs with one structure in
+  !> seta and the other in setb are compared, the rest of cmp%diff
+  !> is zero, and epsreduce is not used. gpwdf with cmp%vcmode other
+  !> than xrpd_vcmode_sp: the difference of a pair is the lowest
+  !> found by a search (gaussian_compare, with the cmp%vc_* options)
+  !> for the cell of one of its two crystals, with the other as it
+  !> is; the crystal that is not changed is the one in setb or, with
+  !> no sets or if both orientations qualify, the one that comes
+  !> first, and the searches run in parallel. If verbose, write the
+  !> progress to the output. Returns non-empty errmsg on error, or if
+  !> the calculation is cancelled (the GUI, see abort_poll in global);
+  !> the molecular methods can only be cancelled between pairs of
+  !> molecules.
   module subroutine compare_matrix(cmp,c,errmsg,verbose)
     use global, only: abort_poll, abort_requested, progress_start, progress_step
     use tools_math, only: triangle_convolve, emd
@@ -708,8 +710,9 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     logical, intent(in), optional :: verbose
 
-    logical :: verb, doreduce
-    integer :: i, j, k, ns, iref, ib, nbatch, np, ierr, ndone, nd
+    logical :: verb, doreduce, ok, hassets
+    integer :: i, j, k, ns, ib, nbatch, np, npair, ierr, ndone, nd
+    logical, allocatable :: ina(:), inb(:)
     integer, allocatable :: ipair(:,:)
     real*8 :: xnorm2, h, d
     real*8, allocatable :: xnorm(:), tg(:), ip(:)
@@ -728,19 +731,39 @@ contains
     allocate(cmp%diff(ns,ns),cmp%irepeat(ns))
     cmp%diff = 0d0
     cmp%irepeat = 0
-    iref = cmp%iref
-    if (iref < 0 .or. iref > ns) then
-       errmsg = "the reference structure is not one of the structures"
-       return
+    ! the pairs that are compared: all, or one structure of each set
+    hassets = allocated(cmp%seta) .or. allocated(cmp%setb)
+    allocate(ina(ns),inb(ns))
+    ina = .true.
+    inb = .true.
+    npair = ns * (ns - 1) / 2
+    if (hassets) then
+       ok = allocated(cmp%seta) .and. allocated(cmp%setb)
+       if (ok) ok = (size(cmp%seta,1) == ns .and. size(cmp%setb,1) == ns)
+       if (.not.ok) then
+          errmsg = "the two sets of structures to compare are not given for all the structures"
+          return
+       end if
+       ina = cmp%seta
+       inb = cmp%setb
+       npair = 0
+       do i = 1, ns
+          npair = npair + rowpairs(i)
+       end do
+       if (npair == 0) then
+          errmsg = "no pairs of structures to compare: the two sets have no two different structures"
+          return
+       end if
     end if
-    doreduce = (cmp%epsreduce > 0d0 .and. iref == 0)
-    call progress_start(merge(ns-1,ns*(ns-1)/2,iref > 0),"pairs")
+    doreduce = (cmp%epsreduce > 0d0 .and. .not.hassets)
+    call progress_start(npair,"pairs")
 
     if (cmp%imethod_used == icompare_gpwdf .and. cmp%vcmode /= xrpd_vcmode_sp) then
        ! gpwdf, variable cell: one search for each pair, for the cell
        ! of its second crystal that makes its pattern match the
        ! pattern of the first best. The first crystal of a pair is
-       ! the reference or the one that comes first in the list.
+       ! the one in setb or, with no sets or if both orientations
+       ! qualify, the one that comes first in the list.
        ! (the patterns of the crystals in their own cells, at the
        ! wavelength of the comparison)
        allocate(pl(ns))
@@ -759,7 +782,7 @@ contains
        ! one for each structure with those after it that are not
        ! repeated.
        nbatch = merge(ns-1,1,doreduce)
-       allocate(ipair(2,merge(ns-1,ns*(ns-1)/2,doreduce .or. iref > 0)))
+       allocate(ipair(2,merge(ns-1,npair,doreduce)))
        do ib = 1, nbatch
           if (compare_cancelled(errmsg,0)) return
           np = 0
@@ -772,17 +795,16 @@ contains
                 end do
              end if
              call progress_step(ns-ib-np)
-          elseif (iref > 0) then
-             do j = 1, ns
-                if (j == iref) cycle
-                np = np + 1
-                ipair(:,np) = (/iref,j/)
-             end do
           else
              do i = 1, ns
                 do j = i+1, ns
+                   if (.not.dopair(i,j)) cycle
                    np = np + 1
-                   ipair(:,np) = (/i,j/)
+                   if (ina(j) .and. inb(i)) then
+                      ipair(:,np) = (/i,j/)
+                   else
+                      ipair(:,np) = (/j,i/)
+                   end if
                 end do
              end do
           end if
@@ -869,14 +891,13 @@ contains
        do i = 1, ns
           if (verb .and. mod(i-1,compare_msg_counter) == 0) &
              write (uout,'("  ... comparing pattern ",A," of ",A,".")') string(i), string(ns)
-          if (iref > 0 .and. i > iref) exit
           if (compare_cancelled(errmsg,rowpairs(i))) return
           if (cmp%irepeat(i) > 0) cycle
 
           lerrmsg%s = ""
           !$omp parallel do private(xnorm2,lerrs) schedule(dynamic)
           do j = i+1, ns
-             if (iref > 0 .and. i /= iref .and. j /= iref) cycle
+             if (.not.dopair(i,j)) cycle
              if (cmp%irepeat(j) > 0) cycle
              call crosscorr_gaussian(cmp%pk(i),cmp%pk(j),cmp%alpha,cmp%sigma,xnorm2,lerrs,.false.)
              if (allocated(lerrs)) then
@@ -936,13 +957,13 @@ contains
        do i = 1, ns
           if (verb .and. mod(i-1,compare_msg_counter) == 0) &
              write (uout,'("  ... comparing pattern ",A," of ",A,".")') string(i), string(ns)
-          if (iref > 0 .and. i > iref) exit
           if (compare_cancelled(errmsg,rowpairs(i))) return
-          if (cmp%irepeat(i) > 0) cycle
+          ! (nothing to compare this structure with: no convolution)
+          if (cmp%irepeat(i) > 0 .or. rowpairs(i) == 0) cycle
           if (cmp%singleatom(i) < 0) call triangle_convolve(h,cmp%f(:,i),compare_triangle_alpha,tg)
           !$omp parallel do schedule(dynamic)
           do j = i+1, ns
-             if (iref > 0 .and. i /= iref .and. j /= iref) cycle
+             if (.not.dopair(i,j)) cycle
              if (cmp%irepeat(j) > 0) cycle
              if (cmp%singleatom(i) > 0 .and. cmp%singleatom(j) > 0) then
                 if (cmp%singleatom(i) == cmp%singleatom(j)) then
@@ -964,11 +985,10 @@ contains
     elseif (cmp%imethod_used == icompare_emd) then
        ! emd: the distance between the diffraction patterns
        do i = 1, ns
-          if (iref > 0 .and. i > iref) exit
           if (compare_cancelled(errmsg,rowpairs(i))) return
           if (cmp%irepeat(i) > 0) cycle
           do j = i+1, ns
-             if (iref > 0 .and. i /= iref .and. j /= iref) cycle
+             if (.not.dopair(i,j)) cycle
              if (cmp%irepeat(j) > 0) cycle
              cmp%diff(i,j) = emd(1,cmp%nf(i),cmp%fx(1:cmp%nf(i),i),cmp%f(1:cmp%nf(i),i),&
                 cmp%nf(j),cmp%fx(1:cmp%nf(j),j),cmp%f(1:cmp%nf(j),j),1)
@@ -981,11 +1001,10 @@ contains
        ! amd: the norm of the difference between the vectors
        allocate(ip(compare_amd_imax))
        do i = 1, ns
-          if (iref > 0 .and. i > iref) exit
           if (compare_cancelled(errmsg,rowpairs(i))) return
           if (cmp%irepeat(i) > 0) cycle
           do j = i+1, ns
-             if (iref > 0 .and. i /= iref .and. j /= iref) cycle
+             if (.not.dopair(i,j)) cycle
              if (cmp%irepeat(j) > 0) cycle
              ip = abs(cmp%f(:,i)-cmp%f(:,j))
              if (cmp%amd_norm == 0) then
@@ -1005,13 +1024,12 @@ contains
        ! positions. Setup has made sure that the atom counts are the
        ! same.
        do i = 1, ns
-          if (iref > 0 .and. i > iref) exit
           if (cmp%irepeat(i) > 0) then
-             call progress_step(ns-i)
+             call progress_step(rowpairs(i))
              cycle
           end if
           do j = i+1, ns
-             if (iref > 0 .and. i /= iref .and. j /= iref) cycle
+             if (.not.dopair(i,j)) cycle
              if (compare_cancelled(errmsg)) return
              if (cmp%irepeat(j) > 0) cycle
              call compare_molecule_pair(c(i),c(j),cmp%imethod_used,cmp%diff(i,j))
@@ -1022,15 +1040,30 @@ contains
     end if
 
   contains
+    !> Whether structures i0 and j0 are compared: all the pairs, or
+    !> those with one structure in each set.
+    function dopair(i0,j0)
+      integer, intent(in) :: i0, j0
+      logical :: dopair
+
+      dopair = (ina(i0) .and. inb(j0)) .or. (ina(j0) .and. inb(i0))
+
+    end function dopair
+
     !> Number of pairs of structure i0 with the structures after it
-    !> that are compared: all of them, or only the pair with the
-    !> reference.
+    !> that are compared.
     function rowpairs(i0) result(n)
       integer, intent(in) :: i0
       integer :: n
 
+      integer :: j0
+
       n = ns - i0
-      if (iref > i0) n = 1
+      if (.not.hassets) return
+      n = 0
+      do j0 = i0+1, ns
+         if (dopair(i0,j0)) n = n + 1
+      end do
 
     end function rowpairs
 

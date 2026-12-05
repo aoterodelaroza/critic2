@@ -3,55 +3,55 @@ keyword: COMPARE, COMPAREVC
 manual: structure/#c2-compare
 cite: gpwdf_2024 degelder_2001 amd_2022 emd_2000
 
-Compares two or more systems with each other, as the COMPARE keyword does, and reports how
-different they are: one number for two systems, or the matrix of differences for more. Use
-it to find out whether two structures are the same, to locate the duplicates in a set of
-structures, or to see which structures of a set resemble each other. The window does not
-belong to a view: it works on the systems of the tree.
+Compares systems with each other, as the COMPARE keyword does, and reports how different
+they are: every system chosen in the "Compare" table is compared with every system chosen
+in the "Against" table. Use it to find out whether two structures are the same, to locate
+the duplicates in a set of structures, to see which structures of a set resemble each
+other, or to find the ones closest to a given structure. The window does not belong to a
+view: it works on the systems of the tree.
 
 # Systems
 
-- "Systems": compare the systems selected in the tree (select them with control-click,
-  shift-click or the buttons of the tree) or all the systems in the tree. The table below
-  lists the systems that will be compared.
-- "Compare": compare the crystals or the molecules among those systems; the others are left
-  out, since a molecule and a crystal cannot be compared, and a line under the table says how
-  many. It is the most numerous of the two (the crystals, if they are as many) and follows
-  the systems until it is changed.
+- "Compare" (the selector at the top): list and compare the crystals or the molecules of
+  the tree; the others are left out, since a molecule and a crystal cannot be compared, and
+  a line under the tables says how many. It is the most numerous of the two (the crystals,
+  if they are as many), counted among the systems selected in the tree if they are several,
+  until it is changed here or one of the tables is changed.
+- The tables "Compare" and "Against" list the same systems, and the ones chosen in each are
+  highlighted; the number beside the name of the table says how many. Every system chosen
+  in the first table is compared with every system chosen in the second: each pair once,
+  and no system with itself. A system can be chosen in both.
+- Click a row to choose that system or to leave it out. Shift-click chooses all the rows
+  from the last one clicked. "All" and "None" choose all the systems of the table or none.
+- At first both tables follow the tree: if several of the listed systems are selected in
+  the tree (control-click, shift-click or the buttons of the tree), those are chosen in
+  both tables; otherwise all the systems are. Once a table is changed they stop following
+  the tree, and a system loaded afterwards is chosen in neither.
+- The same systems in both tables compare all of them with each other. One system in one
+  table and several in the other compare them with that one, which is faster than comparing
+  all the pairs, above all for molecules. See "Result" for what each choice shows.
 - Systems that are not loaded are left out: those still loading, and the members of
   collapsed groups (expand the group in the tree to load them).
 
-# Operation
+# Unique structures
 
-- "Compare all vs. all": every system in the list is compared with every other. The result
-  is the difference between each pair.
-- "Compare all vs. one": every system is compared with one of them, the reference. Click a
-  row in the table of systems to choose it; "Calculate" is disabled until then. With more
-  than two systems, the result is a table with the reference first and the other structures
-  from the closest to it to the farthest, with the molecules whose atoms could not be
-  matched at the end. Click a structure in that table to see it with the reference in the
-  Pair section. It is faster than comparing all the pairs, above all for molecules.
-- "Determine unique structures": the systems are sorted into those that are unique and
-  those that repeat one of them, as the REDUCE option of COMPARE does. Two structures are
-  the same if their difference is less than "Threshold", which is in the units the window
-  shows the difference in (a distance is in Å). A structure is a repeat of the first one in
-  the list that it is the same as, among those that repeat no other, and it is not compared
-  with the rest, which saves time. The result is a table with each unique structure and the
-  number of its repeats, followed by them, each with the difference to it. A new threshold
-  needs "Calculate" again. If the molecules do not have the same atoms and their radial
-  distribution functions are compared instead, the threshold is the one set for that
-  method. "Select Unique" makes the unique structures the selection of the tree, to save
-  them with "Save Multiple". The current system is always part of that selection: if it is
-  not unique, the first unique structure becomes the current system. With "Systems" set to
-  the selection of the tree, the list of systems to compare follows it.
-- "Variable-cell comparison of two crystals" (crystals only): takes two crystals and
-  searches for the cell of one of them that makes its powder diffraction pattern match the
-  pattern of the other best, as the COMPAREVC keyword does; the patterns are compared with
-  Gaussian cross-correlation functions (GPWDF). Use it for the same structure with
-  different cells: measured at another temperature or pressure, or calculated against
-  measured. It needs critic2 built with the NLOPT library, and it has no "Method": see
-  "Variable cell" below. The same search is a method of the other operations, for any
-  number of crystals; this operation also gives the cell that was found.
+With "Unique structures" (in the Method section), the systems chosen in the "Compare" table
+are sorted into those that are unique and those that repeat one of them, as the REDUCE
+option of COMPARE does. The "Against" table is not used.
+
+- Two structures are the same if their difference is less than "Threshold", which is in the
+  units the window shows the difference in (a distance is in Å). A new threshold needs
+  "Calculate" again.
+- A structure is a repeat of the first one in the table that it is the same as, among those
+  that repeat no other, and it is not compared with the rest, which saves time.
+- The result is a table with each unique structure and the number of its repeats, followed
+  by them, each with the difference to it.
+- If the molecules do not have the same atoms and their radial distribution functions are
+  compared instead, the threshold is the one set for that method.
+- "Select Unique" makes the unique structures the selection of the tree, to save them with
+  "Save Multiple". The current system is always part of that selection: if it is not
+  unique, the first unique structure becomes the current system. If the two tables still
+  follow the tree, they follow that selection too.
 
 # Methods for crystals
 
@@ -59,13 +59,11 @@ belong to a view: it works on the systems of the tree.
   Gaussian cross-correlation functions. The default.
 - "Gaussian powder patterns, variable cell (VC-GPWDF)": the same difference, after the cell
   of one crystal of each pair is changed to the one that makes its pattern match the
-  pattern of the other best. The crystal that is not changed is the reference in "Compare
-  all vs. one", and the one that comes first in the list otherwise. Two crystals that are
-  the same structure with different cells (temperature, pressure, calculated against
-  measured) come out as equal. There is one search for each pair, so it is much slower
-  than the other methods, and it needs critic2 built with the NLOPT library. The cells
-  that are found are not kept: for the cell of a pair, use the operation "Variable-cell
-  comparison of two crystals" on its two crystals.
+  pattern of the other best. Two crystals that are the same structure with different cells
+  (temperature, pressure, calculated against measured) come out as equal. There is one
+  search for each pair, as the COMPAREVC keyword does, so it is much slower than the other
+  methods, and it needs critic2 built with the NLOPT library. See "Variable cell" below
+  for the crystal that is changed and for the cell that is found.
 - "Powder patterns (de Gelder)": compares the powder diffraction patterns using de Gelder's
   cross-correlation function, with the triangle weight.
 - "Radial distribution functions (RDF)": compares the radial distribution functions with
@@ -80,28 +78,28 @@ AMD it is a distance (Å), and in EMD an angle (°); both are zero for equal cry
 
 # Variable cell
 
-The settings of the search for the cell, in the operation "Variable-cell comparison of two
-crystals" and in the method "Gaussian powder patterns, variable cell (VC-GPWDF)", and the
-result of the operation:
+The settings of the search for the cell in the method "Gaussian powder patterns, variable
+cell (VC-GPWDF)", and its result when two crystals are compared:
 
-- "Deformed crystal" (the operation): the crystal whose cell is changed; its atoms keep
-  their fractional coordinates. The other crystal is the reference.
 - "Search": "Global, quick" and "Global, safe" search all the cells within the limits
   and stop when a number of cells in a row (5000 and 10000) do not improve the match;
   each sets the limits to its own values (10% of the cell lengths and 5° of the angles;
   15% and 10°). "Local" goes to the closest cell that matches better than its neighbors,
   starting from the cell of the crystal: fast, for cells that are already close.
 - More: "Largest length change (%)" and "Largest angle change (°)" are the limits of the
-  search, relative to the cell of the deformed crystal.
-- The result of the operation is the difference with the cell that was found and with the
-  original cell, and a table with the two cells and the change of each parameter.
-  Right-click its header to write it. A parameter that ended at a limit of the search is
-  named below the table: the match may improve with wider limits, or the crystals may not
-  be the same structure.
-- The plot of the Pair section has the pattern of the reference and those of the deformed
-  crystal in the new cell and in its original one.
-- "Create System" adds the deformed crystal as a new system, with all its atoms (also if
-  the hydrogens were ignored in the comparison).
+  search, relative to the cell of the crystal that is deformed.
+- In each pair, the crystal of the "Against" table is the reference and keeps its cell,
+  and the one of the "Compare" table is deformed: its atoms keep their fractional
+  coordinates. If both crystals are in both tables, the first is the reference.
+- The cells that are found are not kept, except when two crystals are compared: then the
+  result is the difference with the cell that was found and with the original cell, and a
+  table with the two cells and the change of each parameter. Right-click its header
+  to write it. A parameter that ended at a limit of the search is named below the table:
+  the match may improve with wider limits, or the crystals may not be the same structure.
+- With two crystals, the plot of the Pair section has the pattern of the reference and
+  those of the deformed crystal in the new cell and in its original one, and "Create
+  System" adds the deformed crystal as a new system, with all its atoms (also if the
+  hydrogens were ignored in the comparison).
 - A cancelled search gives no result.
 
 # Methods for molecules
@@ -148,20 +146,29 @@ number of atoms of each element.
   beside "Calculate", with the time ("About 5 min"); its tooltip has the number of
   structures and pairs. The time is a rough estimate from the sizes of the structures and
   the number of threads, and it improves once a comparison with the same method has been
-  run in the session. For "Determine unique structures" it is the time for all the pairs
-  ("Up to"); for the graph matching with Ullmann's algorithm it is a lower bound ("At
-  least"), since very symmetric molecules can take much longer.
+  run in the session. For the unique structures it is the time for all the pairs ("Up
+  to"); for the graph matching with Ullmann's algorithm it is a lower bound ("At least"),
+  since very symmetric molecules can take much longer.
 - With two systems the result is one number (for the unique structures, their table with
-  the number in the Pair section). With more, and "Compare all vs. all", it is a table
-  with one row and one column per system; the columns are headed by the system number, and
-  the name shows when the mouse is over the header. Right-click the header to write the
-  table to the output window, a text file or the console.
-- "Show" (only with "Compare all vs. all") changes the table for a heat map: a square with
-  one point for each pair of systems, colored by their difference on the scale at its
-  right, with the first system of the pair down (the first at the top) and the second
-  across. It is what a comparison of more than 15 systems shows first. More than 63 systems
-  do not fit in a table: they are shown as the heat map only. The pair under the mouse is
-  named in a tooltip. Zoom with the mouse wheel, move the map by dragging it, and
+  the number in the Pair section; for two crystals and the variable-cell method, the cell:
+  see "Variable cell").
+- With one system in one of the tables and several in the other, it is a table with that
+  system first and the others from the closest to it to the farthest, with the molecules
+  whose atoms could not be matched at the end. It is labelled the reference if it is the
+  one of the "Against" table, and the compared one if it is the one of the "Compare" table.
+- Otherwise it is a table with one row for each system of the "Compare" table and one
+  column for each system of the "Against" table; with the same systems in both, the matrix
+  of all against all. The columns are headed by the system number, and the name shows when
+  the mouse is over the header. A system in a row and in a column has zero with itself.
+- Right-click the header of any of these tables to write it to the output window, a text
+  file or the console.
+- "Show" changes the table of rows and columns for a heat map: one point for each pair of
+  systems, colored by their difference on the scale at its right, with the systems of the
+  "Compare" table down (the first at the top) and those of the "Against" table across. The
+  axes number the rows and the columns, not the systems: the pair under the mouse is named
+  in a tooltip. It is what a comparison shows first when either table has more than 15
+  systems, and more than 63 systems in the "Against" table do not fit in a table: they are
+  shown as the heat map only. Zoom with the mouse wheel, move the map by dragging it, and
   double-click to see all of it again. Two molecules whose atoms could not be matched are
   gray.
 - The result is kept as it was calculated: it does not change when the systems are
@@ -170,15 +177,19 @@ number of atoms of each element.
 # Pair
 
 This section shows what was compared for two of the structures. With two systems it shows
-them; with more, click a value in the table or a point in the heat map to choose the pair:
-the first structure is the one in the row, and the second the one in the column. The heat
-map marks the pair with a small square. In the table of unique and repeated structures,
-click a repeated structure to see it with the unique one it repeats; in the table of
-differences from one structure, click a structure to see it with the reference.
+them; with more, click a value in the table or a point in the heat map to choose the pair.
+The heat map marks the pair with a small square. In the table of unique and repeated
+structures, click a repeated structure to see it with the unique one it repeats; in the
+table of differences from one structure, click a structure to see it with the first one.
+
+Two molecules have an order: the second is moved onto the first. The first is the molecule
+of the "Against" table and the second the one of the "Compare" table; if both are in both
+tables, the first is the one in the row (or the first of the table of differences from one
+structure).
 
 The methods that compare a function of each structure (all but the three that give the RMS
-of the atomic positions) plot those functions. A value in the diagonal plots that structure
-alone.
+of the atomic positions) plot those functions. The value of a structure with itself plots
+that structure alone.
 
 - Powder patterns (de Gelder): the two patterns that were compared, against 2θ at the
   wavelength of the form.

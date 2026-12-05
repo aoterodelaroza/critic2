@@ -574,7 +574,8 @@ contains
                   ! the row selectable selects the seed
                   xpos = igGetCursorPosX()
                   call iw_text("",alignframe=.true.)
-                  hov = iw_highlight_selectable("##gpcprow" // suffix,clicked=clicked,selected=w%gp%sel(k))
+                  hov = iw_highlight_selectable("##gpcprow" // suffix,clicked=clicked,selected=w%gp%sel(k),&
+                     nonav=.true.)
                   call igSameLine(0._c_float,0._c_float)
                   call igSetCursorPosX(xpos)
 

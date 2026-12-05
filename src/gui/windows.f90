@@ -1099,11 +1099,13 @@ module windows
   !> afterwards.
   type compare_state
      ! the form
-     integer(c_int) :: scope = 0 ! systems compared (0=selected in the tree, 1=all in the tree)
-     integer(c_int) :: kind = 0 ! which of them are compared (0=the crystals, 1=the molecules)
+     integer(c_int) :: kind = 0 ! the systems that are listed and compared (0=the crystals, 1=the molecules)
      logical :: kindauto = .true. ! the kind is the most numerous one (the user has not chosen it)
-     integer(c_int) :: iop = 0 ! what is done with them (iop_* in windows@compare)
-     type(sys_ref) :: ref ! all vs. one: the system the others are compared with (none until it is chosen)
+     logical, allocatable :: sel(:,:) ! (table,slot): the system is chosen in the Compare (1) or Against (2) table
+     integer*8, allocatable :: seluid(:) ! the system each slot had when its row of sel was set
+     logical :: selauto = .true. ! the two tables follow the selection of the tree (the user has not changed them)
+     integer :: selanchor(2) = 0 ! the slot last clicked in each table (a shift-click selects from it)
+     logical :: unique = .false. ! find the unique structures of the Compare table (the Against table is not used)
      integer(c_int) :: icrys = 0 ! method for crystals, as a position in its combo
      integer(c_int) :: imol = 0 ! method for molecules, as a position in its combo
      real*8 :: reps(3) = (/0.05d0,0.1d0,0.1d0/) ! unique: the threshold, for differences from 0 to 1, distances (Å), angles (°)
@@ -1116,22 +1118,22 @@ module windows
      real*8 :: rend = 25d0 * bohrtoa ! end of the radial distribution functions (Å)
      real*8 :: rsigma = 0.05d0 * bohrtoa ! width of their peaks (Å)
      integer(c_int) :: amdnorm = 0 ! norm for the AMD vectors (0=infinity, 1=one, 2=two)
-     integer(c_int) :: vcdef = 0 ! variable cell: the crystal that is deformed (0=second in the list, 1=first)
-     integer(c_int) :: vcsearch = 0 ! and the search for its cell (0=global quick, 1=global safe, 2=local)
+     integer(c_int) :: vcsearch = 0 ! variable cell: the search for the cell (0=global quick, 1=global safe, 2=local)
      real*8 :: vcelong = 100d0 * xrpd_max_elong_def_quick ! largest change of its cell lengths (percent)
      real*8 :: vcang = xrpd_max_ang_def_quick ! largest change of its cell angles (degrees)
      type(iw_section) :: secsys, secmethod, secres, secpair ! the sections of the window
      ! blocking job (run_compare): the systems and the method, taken
      ! when Calculate is pressed
-     type(sys_ref), allocatable :: pending(:) ! systems to compare
+     type(sys_ref), allocatable :: pending(:) ! systems to compare: those chosen in either table
+     logical, allocatable :: pending_a(:), pending_b(:) ! whether each is in the Compare and in the Against table
+     logical :: pending_unique = .false. ! find the unique structures among them
      logical :: pending_ismol = .false. ! compare them as molecules
      integer :: pending_method = 0 ! method (icompare_*)
-     integer :: pending_op = 0 ! operation (iop_*)
-     integer :: pending_iref = 0 ! all vs. one: the reference, as a position in pending
      real*8 :: pending_cost = 0d0 ! the time the built-in model gives for the job (s; 0 = none), to correct it
      ! results of the last comparison
      logical :: done = .false. ! there are results
-     integer :: op = 0 ! the operation that gave them (iop_*)
+     integer :: op = 0 ! what they are (iop_* in windows@compare: every pair, the pairs with one structure, unique structures)
+     integer, allocatable :: irow(:), icol(:) ! structures in the rows (Compare table) and columns (Against) of the matrix
      real*8 :: opeps = 0d0 ! unique structures: the threshold they were found with, as the window shows it
      type(struct_comparison) :: cmp ! the comparison: method used, differences (diff, bohr)
      integer, allocatable :: id(:) ! the system each one came from
@@ -1143,7 +1145,7 @@ module windows
      integer :: gen = 0 ! counter of the comparisons made in the window
      ! the differences between more than two structures: a table or a
      ! heat map, a texture with one texel per pair of structures
-     integer(c_int) :: resview = 0 ! all vs. all: what is shown (iview_* in windows@compare: table or heat map)
+     integer(c_int) :: resview = 0 ! the matrix: what is shown (iview_* in windows@compare: table or heat map)
      integer(c_int) :: hmtex = 0 ! the texture of the heat map (0 = none)
      integer :: hmgen = 0 ! the comparison (gen) it was made from
      real*8 :: hmmax = 1d0 ! the difference at the top of its color scale, as the window shows it
@@ -1166,7 +1168,7 @@ module windows
      integer :: nunique = 0 ! number of unique structures
      integer, allocatable :: nrepeat(:) ! number of repeats of each structure
      integer, allocatable :: grporder(:) ! the structures, each unique one followed by its repeats
-     ! the differences from the reference of all vs. one, sorted (a
+     ! the differences from one structure (one against several), sorted (a
      ! cache: made again for another comparison)
      integer :: iref = 1 ! the reference, as a position in the comparison
      integer :: refgen = 0 ! the comparison (gen) the order was made for

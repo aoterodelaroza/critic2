@@ -641,10 +641,11 @@ module utils
        character(len=:), allocatable, intent(out) :: why
        logical :: en
      end function chemfun_avail
-     module function iw_highlight_selectable(str,clicked,selected)
+     module function iw_highlight_selectable(str,clicked,selected,nonav)
        character(len=*,kind=c_char), intent(in) :: str
        logical, intent(out), optional :: clicked
        logical, intent(in), optional :: selected
+       logical, intent(in), optional :: nonav
        logical :: iw_highlight_selectable
      end function iw_highlight_selectable
      module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc)

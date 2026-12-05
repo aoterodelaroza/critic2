@@ -1987,7 +1987,8 @@ contains
                          end if
                          if (igTableSetColumnIndex(0)) call iw_text(string(i))
                          ! whole-row select/hover: emit even when column 0 is clipped off-screen
-                         if (iw_highlight_selectable("##symopselectmol_" // string(i),clicked=clicked)) ihl_symop = i
+                         if (iw_highlight_selectable("##symopselectmol_" // string(i),clicked=clicked,&
+                            nonav=.true.)) ihl_symop = i
                          if (clicked) call symop_click(i)
                          if (igTableSetColumnIndex(1)) call iw_text(trim(sys(isys)%c%pg%op(i)%sym))
                          if (igTableSetColumnIndex(2)) call iw_text(saxx)
@@ -2120,7 +2121,8 @@ contains
                          ! whole-row select/hover: the row-spanning selectable must be
                          ! emitted even when column 0 is clipped (window dragged past
                          ! the left edge), otherwise the highlight stops working
-                         if (iw_highlight_selectable("##symopselect_" // string(i),clicked=clicked)) ihl_symop = i
+                         if (iw_highlight_selectable("##symopselect_" // string(i),clicked=clicked,&
+                            nonav=.true.)) ihl_symop = i
                          if (clicked) call symop_click(i)
                          if (igTableSetColumnIndex(1)) call iw_text(string(w%geometry_sym_hm(i),length=3,justify=ioj_right))
                          if (igTableSetColumnIndex(2)) call iw_text(trim(w%geometry_sym_ops(i)))

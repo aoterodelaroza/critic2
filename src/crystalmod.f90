@@ -679,7 +679,7 @@ module crystalmod
      real*8 :: alpha = xrpd_alpha_def ! width of the triangle in gpwdf
      integer :: amd_norm = 0 ! norm for the amd vectors: 0 = infinity, 1, 2
      real*8 :: epsreduce = -1d0 ! if > 0, two structures closer than this are the same (REDUCE; sorted, umeyama, ullmann: rms in bohr)
-     integer :: iref = 0 ! if > 0, compare only this structure with the others (not with epsreduce)
+     logical, allocatable :: seta(:), setb(:) ! if allocated, compare only the pairs with one structure in each (no epsreduce)
      integer :: vcmode = xrpd_vcmode_sp ! gpwdf: search (xrpd_vcmode_*) for the cell of one crystal of each pair; needs nlopt
      integer :: vc_maxfeval = xrpd_maxfeval_def_quick ! global search for the cell: stop after this many steps without improvement
      real*8 :: vc_besteps = xrpd_besteps_def_quick ! global search for the cell: relative improvement that counts

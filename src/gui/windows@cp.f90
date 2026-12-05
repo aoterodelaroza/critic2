@@ -1516,7 +1516,7 @@ contains
            call iw_text("",alignframe=.true.)
            selrow = .false.
            if (i > c%nneq) selrow = w%cp%sel(i)
-           hov = iw_highlight_selectable("##cprowsel" // suffix,clicked=clk,selected=selrow)
+           hov = iw_highlight_selectable("##cprowsel" // suffix,clicked=clk,selected=selrow,nonav=.true.)
            if (i > c%nneq) then
               call igSameLine(0._c_float,0._c_float)
               if (iw_close_button("##cprowdel" // suffix)) then

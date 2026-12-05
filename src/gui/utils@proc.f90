@@ -3328,20 +3328,22 @@ contains
 
   !> Create a selectable that highlights the current row. Return true
   !> if the selectable is hovered. If clicked is present, return .true.
-  !> if clicked.
-  module function iw_highlight_selectable(str,clicked,selected)
+  !> if clicked. Moving to the row with the keyboard counts as a
+  !> click, unless nonav: for rows that a click toggles.
+  module function iw_highlight_selectable(str,clicked,selected,nonav)
     use interfaces_cimgui
     use gui_main, only: g, ColorTableHighlightRow
     character(len=*,kind=c_char), intent(in) :: str
     logical, intent(out), optional :: clicked
     logical, intent(in), optional :: selected
+    logical, intent(in), optional :: nonav
     logical :: iw_highlight_selectable
 
     type(ImVec2) :: sz1, szero, cpos
     real(c_float) :: pos
     integer(c_int) :: flags
     character(kind=c_char,len=:), allocatable, target :: str2
-    logical :: ldum
+    logical :: ldum, nonav_
     logical(c_bool) :: sel_
     type(ImGuiWindow), pointer :: wptr
 
@@ -3357,7 +3359,10 @@ contains
     pos = igGetCursorPosX()
     flags = ImGuiSelectableFlags_SpanAllColumns
     flags = ior(flags,ImGuiSelectableFlags_AllowItemOverlap)
-    flags = ior(flags,ImGuiSelectableFlags_SelectOnNav)
+    ! (moving to the row with the keyboard selects it, unless asked not to)
+    nonav_ = .false.
+    if (present(nonav)) nonav_ = nonav
+    if (.not.nonav_) flags = ior(flags,ImGuiSelectableFlags_SelectOnNav)
     str2 = trim(str) // c_null_char
 
     ! In a table, the selectable goes at the top of the cell (where the

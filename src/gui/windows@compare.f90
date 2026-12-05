@@ -50,7 +50,14 @@ submodule (windows) compare
   ! subroutine groups_table(w,sz,isrms,doscroll,ttshown)
   ! subroutine ref_update(cs)
   ! subroutine ref_table(w,sz,isrms,doscroll,ttshown)
-  ! subroutine cost_estimate(cs,iop,imethod,ismol,idx,tmodel,msg,tip)
+  ! subroutine cost_estimate(cs,imethod,ismol,idx,npair,isunique,isvcpair,tmodel,msg,tip)
+  ! subroutine sel_update(cs,usesel)
+  ! subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown)
+  ! function pair_ordered(cs,i,j) result(pair)
+  ! function pair_shown(cs,i,j,isrms) result(shown)
+  ! subroutine pair_cell(cs,i,j,ka,kb)
+  ! subroutine pair_choose(w,i,j,isrms)
+  ! function ref_isfirst(cs) result(isfirst)
 
   ! the methods offered for crystals and for molecules, in the order
   ! of their combos
@@ -59,18 +66,18 @@ submodule (windows) compare
   ! two crystals that matches the other best: for every pair, by the
   ! kernel (struct_comparison%vcmode), or for two crystals and with
   ! the cell that is found as part of the result, by the window
-  ! (iop_vc, gaussian_compare))
+  ! (one crystal in each table: compare_state%isvc, gaussian_compare))
   integer, parameter :: icompare_vc = -1
   integer, parameter :: met_crys(0:5) = (/icompare_gpwdf,icompare_vc,icompare_powder,icompare_rdf,&
      icompare_amd,icompare_emd/)
   integer, parameter :: met_mol(0:3) = (/icompare_ullmann,icompare_umeyama,icompare_sorted,&
      icompare_rdf/)
 
-  ! what is done with the systems (compare_state%iop)
-  integer, parameter :: iop_all = 0 ! every structure is compared with every other
-  integer, parameter :: iop_one = 1 ! every structure is compared with one of them, the reference
-  integer, parameter :: iop_unique = 2 ! the structures that are unique are found, as COMPARE REDUCE does
-  integer, parameter :: iop_vc = 3 ! two crystals: the cell of one that matches the other best (icompare_vc)
+  ! what the results are (compare_state%op), from the systems chosen in
+  ! the two tables
+  integer, parameter :: iop_all = 0 ! the differences between pairs of structures, as a matrix
+  integer, parameter :: iop_one = 1 ! the differences between one structure (the reference) and the others
+  integer, parameter :: iop_unique = 2 ! the structures that are unique and their repeats, as COMPARE REDUCE
 
   ! the time of a comparison (cost_estimate): seconds of one thread
   ! for each structure (cost_s_*) and for each pair (cost_p_*) per unit
@@ -150,20 +157,19 @@ submodule (windows) compare
 
 contains
 
-  !> Draw the compare structures window: the systems chosen in the
-  !> tree are compared with each other, as COMPARE does, and the
-  !> result is the difference between them (two systems) or the
-  !> matrix of differences (more), as a table or as a heat map, or
-  !> the structures that are unique and those that repeat them. Or
-  !> they are compared with one of them, the reference chosen in the
-  !> table of systems, and the result is the table of the differences
-  !> from it. The
-  !> Pair section shows what was compared for the pair chosen there:
-  !> a plot of the two functions or, for the rms of the atomic
-  !> positions, the atoms of the two molecules, with the second
-  !> molecule moved onto the first in the view. The variable-cell
-  !> comparison takes two crystals and gives the cell of one of them
-  !> that matches the other best.
+  !> Draw the compare structures window: every system chosen in the
+  !> Compare table is compared with every system chosen in the Against
+  !> table, as COMPARE does. The result is the difference between
+  !> them (two systems), the differences from one structure (one
+  !> against several, sorted), or the matrix of differences, as a
+  !> table or as a heat map. Or the structures of the Compare table
+  !> that are unique and those that repeat them. The Pair section
+  !> shows what was compared for the pair chosen there: a plot of the
+  !> two functions or, for the rms of the atomic positions, the atoms
+  !> of the two molecules, with the second molecule moved onto the
+  !> first in the view. Two crystals with the variable-cell method:
+  !> the cell of the Compare crystal that matches the Against crystal
+  !> best.
   module subroutine draw_compare(w)
     use systems, only: sys, sysc, sys_init, ok_system
     use gui_main, only: g
@@ -180,41 +186,35 @@ contains
     integer, parameter :: itable_atoms = 2
 
     logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, isrms, withbox, doscroll, oknew
-    logical :: isvc, ch, hasnew, isheat, isgroups, isref, isone, askref, clicked
+    logical :: isvc, ch, hasnew, isheat, isgroups, isref, usesel, isunique, isvcpair, ina, inb
+    logical, allocatable :: ua(:), ub(:)
     logical(c_bool) :: issel
     integer :: i, j, k, n, ns, nok, nloading, nhidden, nmol, ncrys, nbot, nlin, iwrite, imethod, isys, iview
-    integer :: irefpos, iop, ikind, nchar, nbutton
-    integer, allocatable :: idx(:)
-    integer(c_int) :: tflags, legendloc, iopc
-    real(c_float) :: hmin, hbelow
-    real*8 :: tcost
+    integer :: ikind, nchar, nbutton, nmolsel, ncryssel, na, nb, nab, nu, nrow, ncol, ir, jc, krow
+    integer, allocatable :: idx(:), iu(:)
+    integer(c_int) :: tflags, legendloc
+    real(c_float) :: hmin, hbelow, wtab
+    real*8 :: tcost, npair
     type(ImVec2) :: sz0, szero
     type(c_ptr) :: clipper
     type(ImGuiListClipper), pointer :: clipper_f
-    character(len=:), allocatable :: reason, tips, xlabel, ylabel, hint, costmsg, costtip
+    character(len=:), allocatable :: reason, tips, xlabel, ylabel, hint, costmsg, costtip, skind
     character(len=:,kind=c_char), allocatable, target :: str1
 
     logical, save :: ttshown = .false. ! tooltip flag
 
     doquit = .false.
 
-    ! on the first pass, use the tree selection if the user made one
-    if (w%firstpass) then
-       w%errmsg = ""
-       w%okmsg = ""
-       w%cs%scope = 0
-       if (tree_nselected() <= 1) w%cs%scope = 1
-       w%cs%kindauto = .true.
-    end if
-
-    ! the systems in the scope that are loaded. The members of a
+    ! the systems in the tree that are loaded. The members of a
     ! collapsed group stay unloaded until the user expands the group
     ! in the tree
-    call tree_system_list(idx,(w%cs%scope == 0))
+    call tree_system_list(idx,.false.)
     nok = 0
     nloading = 0
     nhidden = 0
     nmol = 0
+    nmolsel = 0
+    ncryssel = 0
     do i = 1, size(idx,1)
        if (.not.ok_system(idx(i),sys_init)) then
           if (sysc(idx(i))%hidden) then
@@ -227,16 +227,31 @@ contains
        nok = nok + 1
        idx(nok) = idx(i)
        if (sys(idx(nok))%c%ismolecule) nmol = nmol + 1
+       if (sysc(idx(nok))%tselected) then
+          if (sys(idx(nok))%c%ismolecule) then
+             nmolsel = nmolsel + 1
+          else
+             ncryssel = ncryssel + 1
+          end if
+       end if
     end do
     ncrys = nok - nmol
 
-    ! the systems that will be compared: the crystals or the molecules
-    ! among them, the most numerous of the two until the user chooses
+    ! the systems that are listed: the crystals or the molecules, the
+    ! most numerous of the two (among those selected in the tree, if
+    ! they are several) until the user chooses
     if (w%cs%kindauto) then
        w%cs%kind = 0
-       if (nmol > ncrys) w%cs%kind = 1
+       if (nmolsel + ncryssel > 1) then
+          if (nmolsel > ncryssel) w%cs%kind = 1
+       else
+          if (nmol > ncrys) w%cs%kind = 1
+       end if
     end if
     ismol = (w%cs%kind == 1)
+    ! (the tables follow the selection of the tree if it has more than
+    ! one of the systems that are listed)
+    usesel = (merge(nmolsel,ncryssel,ismol) > 1)
     n = 0
     do i = 1, nok
        if (sys(idx(i))%c%ismolecule .eqv. ismol) then
@@ -244,115 +259,80 @@ contains
           idx(n) = idx(i)
        end if
     end do
-    ! the operation and the method (the variable-cell search is its
-    ! own method, and only for crystals)
-    iop = w%cs%iop
-    if (ismol .and. iop == iop_vc) iop = iop_all
     imethod = method_requested(w%cs,ismol)
-    if (iop == iop_vc) imethod = icompare_vc
 
-    ! all vs. one: the reference, if it is one of them
-    isone = (iop == iop_one)
-    irefpos = 0
-    if (isone) then
-       do i = 1, n
-          if (w%cs%ref%is(idx(i),sys_init)) irefpos = i
-       end do
-    end if
-
-    ! whether the comparison can be run and, if not, the reason (in
-    ! red when it asks for the reference)
-    okcalc = (n >= 2)
-    reason = ""
-    askref = .false.
-    if (n < 2) then
-       if (ismol) then
-          reason = "Choose at least two molecules to compare"
-       else
-          reason = "Choose at least two crystals to compare"
+    ! the systems chosen in the two tables, and those of either: the
+    ! structures that are compared (unique structures: the Compare
+    ! table only)
+    call sel_update(w%cs,usesel)
+    isunique = w%cs%unique
+    na = 0
+    nb = 0
+    nab = 0
+    nu = 0
+    allocate(iu(n),ua(n),ub(n))
+    do i = 1, n
+       ina = w%cs%sel(1,idx(i))
+       inb = w%cs%sel(2,idx(i)) .and. .not.isunique
+       if (ina) na = na + 1
+       if (inb) nb = nb + 1
+       if (ina .and. inb) nab = nab + 1
+       if (ina .or. inb) then
+          nu = nu + 1
+          iu(nu) = idx(i)
+          ua(nu) = ina
+          ub(nu) = inb
        end if
+    end do
+    ! (the pairs: one structure of each table, each pair once and no
+    ! structure with itself)
+    if (isunique) then
+       npair = 0.5d0 * real(na,8) * real(na-1,8)
+    else
+       npair = real(na,8) * real(nb,8) - real(nab,8) - 0.5d0 * real(nab,8) * real(nab-1,8)
+    end if
+    ! (two crystals with the variable-cell method: the search for the
+    ! cell is part of the result)
+    isvcpair = (imethod == icompare_vc .and. .not.isunique .and. nu == 2)
+
+    ! whether the comparison can be run and, if not, the reason
+    okcalc = (npair >= 1d0)
+    reason = ""
+    skind = "crystals"
+    if (ismol) skind = "molecules"
+    if (isunique .and. na < 2) then
+       reason = "Select at least two " // skind // " in the Compare table"
+    elseif (na == 0) then
+       reason = "Select the " // skind // " to compare in the Compare table"
+    elseif (.not.isunique .and. nb == 0) then
+       reason = "Select the " // skind // " to compare them with in the Against table"
+    elseif (.not.okcalc) then
+       reason = "Select two different " // skind // " to compare"
     elseif (imethod == icompare_vc .and. .not.gaussian_compare_available()) then
        okcalc = .false.
        reason = "The variable-cell comparison needs critic2 built with NLOPT"
-    elseif (iop == iop_vc .and. n /= 2) then
-       okcalc = .false.
-       reason = "The variable-cell comparison takes two crystals"
-    elseif (isone .and. irefpos == 0) then
-       okcalc = .false.
-       askref = .true.
-       if (ismol) then
-          reason = "Click a molecule in the table of systems to be the reference"
-       else
-          reason = "Click a crystal in the table of systems to be the reference"
-       end if
     end if
 
     ! the systems
     call iw_separatortext("Systems (" // string(n) // ")",w%cs%secsys)
     if (w%cs%secsys%open) then
-       call iw_text("Systems",alignframe=.true.)
-       str1 = "Selected in the tree" // c_null_char // "All systems in the tree" // c_null_char
-       call iw_combo_simple("##comparescope",str1,w%cs%scope,sameline=.true.)
-       call iw_tooltip("Systems to compare with each other. Select systems in the&
-          & tree with control-click, shift-click, or the buttons",ttshown)
-       call iw_text("Compare",alignframe=.true.,gap=.true.)
+       call iw_text("Compare",alignframe=.true.)
        str1 = "Crystals" // c_null_char // "Molecules" // c_null_char
        call iw_combo_simple("##comparekind",str1,w%cs%kind,sameline=.true.,changed=ch)
        if (ch) w%cs%kindauto = .false.
-       call iw_tooltip("Compare the crystals or the molecules among those systems: the most&
-          & numerous of the two, until it is changed here",ttshown)
+       call iw_tooltip("List and compare the crystals or the molecules of the tree: the most&
+          & numerous of the two (among the systems selected in the tree, if they are several), until&
+          & it is changed here or in the tables",ttshown)
 
-       tflags = ImGuiTableFlags_None
-       tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
-       tflags = ior(tflags,ImGuiTableFlags_RowBg)
-       tflags = ior(tflags,ImGuiTableFlags_Borders)
-       tflags = ior(tflags,ImGuiTableFlags_ScrollY)
-       str1 = "##comparesystems" // c_null_char
-       sz0%x = 0._c_float
-       sz0%y = iw_calcheight(5,0,.false.)
-       if (igBeginTable(c_loc(str1),2,tflags,sz0,0._c_float)) then
-          call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-          call iw_table_column("System",id=1_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
-          call iw_table_headers_row(freezetop=.true.)
-          if (n > 0) then
-             clipper = ImGuiListClipper_ImGuiListClipper()
-             call ImGuiListClipper_Begin(clipper,n,-1._c_float)
-             do while (ImGuiListClipper_Step(clipper))
-                call c_f_pointer(clipper,clipper_f)
-                do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
-                   call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
-                   if (igTableSetColumnIndex(0_c_int)) &
-                      call iw_cell_right(string(idx(i)))
-                   ! (all vs. one: the row chooses the reference)
-                   if (isone) then
-                      ldum = iw_highlight_selectable("##comparesysrow" // string(idx(i)),clicked=clicked,&
-                         selected=(i == irefpos))
-                      if (clicked) call w%cs%ref%set(idx(i))
-                   end if
-                   if (igTableSetColumnIndex(1_c_int)) &
-                      call iw_text(trim(sysc(idx(i))%seed%name))
-                end do
-             end do
-             call ImGuiListClipper_End(clipper)
-             call ImGuiListClipper_destroy(clipper)
-          else
-             call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
-             if (igTableSetColumnIndex(1_c_int)) then
-                if (ismol) then
-                   call iw_text("No molecules")
-                else
-                   call iw_text("No crystals")
-                end if
-             end if
-          end if
-          call igEndTable()
-       end if
+       ! the two tables, side by side: every system chosen in the first
+       ! is compared with every system chosen in the second
+       call igGetContentRegionAvail(sz0)
+       wtab = 0.5_c_float * (sz0%x - g%Style%ItemSpacing%x)
+       call sel_table(w,1,idx(1:n),ismol,wtab,.false.,ttshown)
+       call igSameLine(0._c_float,-1._c_float)
+       call sel_table(w,2,idx(1:n),ismol,wtab,isunique,ttshown)
 
-       ! the reference, and the systems left out
-       if (isone .and. irefpos > 0) then
-          call iw_text("Reference")
-          call iw_text(string(idx(irefpos)) // ": " // trim(sysc(idx(irefpos))%seed%name),sameline=.true.)
-       end if
+       ! the systems left out
        if (ismol .and. ncrys == 1) then
           call iw_text("1 crystal is left out")
        elseif (ismol .and. ncrys > 1) then
@@ -373,76 +353,46 @@ contains
     hasset = .not.method_isrms(imethod)
     call iw_separatortext("Method",w%cs%secmethod,hasmore=hasset)
     if (w%cs%secmethod%open) then
-       call iw_text("Operation",alignframe=.true.)
-       str1 = "Compare all vs. all" // c_null_char // "Compare all vs. one" // c_null_char //&
-          "Determine unique structures" // c_null_char
-       tips = "Compare every system in the list with every other" // c_null_char //&
-          "Compare every system in the list with one of them, the reference: click it in the&
-          & table of systems" // c_null_char //&
-          "Find the systems that are unique and those that repeat one of them: two are the&
-          & same if their difference is less than a threshold. As the REDUCE option of&
-          & COMPARE" // c_null_char
-       if (.not.ismol) then
-          str1 = str1 // "Variable-cell comparison of two crystals" // c_null_char
-          tips = tips // "Search for the cell of one of two crystals that makes its powder&
-             & diffraction pattern match the other best, and compare the patterns with Gaussian&
-             & cross-correlation functions (GPWDF). For the same structure with a different cell&
-             & (temperature, pressure, calculated against measured)" // c_null_char
-       end if
-       ! (the choice of the variable-cell search is kept while the
-       ! systems are molecules)
-       iopc = int(iop,c_int)
-       call iw_combo_simple("##compareop",str1,iopc,sameline=.true.,changed=ch,tooltips=tips,ttshown=ttshown)
-       if (ch) w%cs%iop = iopc
-       if (iop /= iop_vc) then
-          call iw_text("Method",alignframe=.true.)
-          if (ismol) then
-             str1 = ""
-             do i = 0, ubound(met_mol,1)
-                str1 = str1 // method_name(met_mol(i)) // c_null_char
-             end do
-             call iw_combo_simple("##comparemetmol",str1,w%cs%imol,sameline=.true.,&
-                tooltips="Find the sequence of atoms of one molecule that matches the other using the&
-                & bonds (all the sequences compatible with them, then the one with the lowest RMS), and&
-                & report the RMS of the atomic positions after the best rotation. Reliable, but it can&
-                & be slow in large or very symmetric molecules" // c_null_char //&
-                "Find the sequence of atoms with Umeyama's weighted graph matching and report the RMS of&
-                & the atomic positions after the best rotation. Fast but approximate: check that the RMS&
-                & is reasonable" // c_null_char //&
-                "The atoms are in the same order in all the molecules: report the RMS of the atomic&
-                & positions after the best rotation" // c_null_char //&
-                "Compare the radial distribution functions of the molecules. The difference is zero&
-                & for equal molecules and one at most" // c_null_char,ttshown=ttshown)
-          else
-             str1 = ""
-             do i = 0, ubound(met_crys,1)
-                str1 = str1 // method_name(met_crys(i)) // c_null_char
-             end do
-             call iw_combo_simple("##comparemetcrys",str1,w%cs%icrys,sameline=.true.,&
-                tooltips="Compare the powder diffraction patterns with Gaussian cross-correlation&
-                & functions. The difference is zero for equal crystals and one at most" // c_null_char //&
-                "As GPWDF, after changing the cell of one crystal of each pair to the one that matches&
-                & the other crystal best: for the same structure with different cells (temperature,&
-                & pressure, calculated against measured). One search for each pair: slow" // c_null_char //&
-                "Compare the powder diffraction patterns with de Gelder's cross-correlation function&
-                & (triangle weight). The difference is zero for equal crystals and one at most" // c_null_char //&
-                "Compare the radial distribution functions of the crystals. The difference is zero&
-                & for equal crystals and one at most" // c_null_char //&
-                "Compare the average minimum distances: the average distance from an atom to its first,&
-                & second... hundredth neighbor. The difference is a distance" // c_null_char //&
-                "Compare the lists of powder diffraction peaks with the earth mover's distance. The&
-                & difference is an angle" // c_null_char,ttshown=ttshown)
-          end if
+       call iw_text("Method",alignframe=.true.)
+       if (ismol) then
+          str1 = ""
+          do i = 0, ubound(met_mol,1)
+             str1 = str1 // method_name(met_mol(i)) // c_null_char
+          end do
+          call iw_combo_simple("##comparemetmol",str1,w%cs%imol,sameline=.true.,&
+             tooltips="Find the sequence of atoms of one molecule that matches the other using the&
+             & bonds (all the sequences compatible with them, then the one with the lowest RMS), and&
+             & report the RMS of the atomic positions after the best rotation. Reliable, but it can&
+             & be slow in large or very symmetric molecules" // c_null_char //&
+             "Find the sequence of atoms with Umeyama's weighted graph matching and report the RMS of&
+             & the atomic positions after the best rotation. Fast but approximate: check that the RMS&
+             & is reasonable" // c_null_char //&
+             "The atoms are in the same order in all the molecules: report the RMS of the atomic&
+             & positions after the best rotation" // c_null_char //&
+             "Compare the radial distribution functions of the molecules. The difference is zero&
+             & for equal molecules and one at most" // c_null_char,ttshown=ttshown)
+       else
+          str1 = ""
+          do i = 0, ubound(met_crys,1)
+             str1 = str1 // method_name(met_crys(i)) // c_null_char
+          end do
+          call iw_combo_simple("##comparemetcrys",str1,w%cs%icrys,sameline=.true.,&
+             tooltips="Compare the powder diffraction patterns with Gaussian cross-correlation&
+             & functions. The difference is zero for equal crystals and one at most" // c_null_char //&
+             "As GPWDF, after changing the cell of the crystal of the Compare table to the one that&
+             & matches the crystal of the Against table best: for the same structure with different cells&
+             & (temperature, pressure, calculated against measured). One search for each pair: slow.&
+             & Two crystals: the result has the cell that was found" // c_null_char //&
+             "Compare the powder diffraction patterns with de Gelder's cross-correlation function&
+             & (triangle weight). The difference is zero for equal crystals and one at most" // c_null_char //&
+             "Compare the radial distribution functions of the crystals. The difference is zero&
+             & for equal crystals and one at most" // c_null_char //&
+             "Compare the average minimum distances: the average distance from an atom to its first,&
+             & second... hundredth neighbor. The difference is a distance" // c_null_char //&
+             "Compare the lists of powder diffraction peaks with the earth mover's distance. The&
+             & difference is an angle" // c_null_char,ttshown=ttshown)
        end if
        if (imethod == icompare_vc) then
-          if (iop == iop_vc .and. n == 2) then
-             call iw_text("Deformed crystal",alignframe=.true.)
-             str1 = string(idx(2)) // ": " // trim(sysc(idx(2))%seed%name) // c_null_char //&
-                string(idx(1)) // ": " // trim(sysc(idx(1))%seed%name) // c_null_char
-             call iw_combo_simple("##comparevcdef",str1,w%cs%vcdef,sameline=.true.)
-             call iw_tooltip("The crystal whose cell is deformed to match the other one, which is&
-                & the reference",ttshown)
-          end if
           call iw_text("Search",alignframe=.true.)
           str1 = "Global, quick" // c_null_char // "Global, safe" // c_null_char // "Local" // c_null_char
           call iw_combo_simple("##comparevcsearch",str1,w%cs%vcsearch,sameline=.true.,changed=ch,&
@@ -464,14 +414,18 @@ contains
        end if
        ! (unique structures: the threshold, in the units of the method;
        ! a value typed in may not be a number)
-       if (iop == iop_unique) then
+       ldum = iw_checkbox("Unique structures##compareunique",w%cs%unique,labelleft=.true.)
+       call iw_tooltip("Find the structures of the Compare table that are unique and those that repeat&
+          & one of them: two are the same if their difference is less than the threshold. As the REDUCE&
+          & option of COMPARE. The Against table is not used",ttshown)
+       if (w%cs%unique) then
           ikind = threshold_kind(imethod)
-          call iw_text("Threshold" // threshold_unit(ikind),alignframe=.true.)
+          call iw_text("Threshold" // threshold_unit(ikind),alignframe=.true.,gap=.true.)
           ldum = iw_dragfloat_real8("##compareformreps",x1=w%cs%reps(ikind),speed=reps_speed(ikind),min=0d0,&
              max=reps_top(ikind),decimal=reps_decimal(ikind),flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
           if (.not.(w%cs%reps(ikind) >= 0d0)) w%cs%reps(ikind) = 0d0
           call iw_tooltip("Two structures are the same if their difference is less than this. A structure&
-             & is a repeat of the first one in the list that it is the same as, among those that repeat no&
+             & is a repeat of the first one in the table that it is the same as, among those that repeat no&
              & other",ttshown)
        end if
        ldum = iw_checkbox("Ignore hydrogens##comparenoh",w%cs%noh,labelleft=.true.)
@@ -591,6 +545,8 @@ contains
           call iw_text("No comparison has been calculated",disabled=.true.)
        else
           ns = w%cs%cmp%ns
+          nrow = size(w%cs%irow,1)
+          ncol = size(w%cs%icol,1)
           call iw_text("Method")
           call iw_text(method_name(result_method(w%cs)),sameline=.true.)
           ! the molecular methods need the same atoms in all the molecules
@@ -616,29 +572,35 @@ contains
              call iw_text(quantity_name(w%cs%cmp%imethod_used))
              call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(1,2)),sameline=.true.)
              ! (two molecules: the first is the one the other is moved onto)
-             if (isrms .and. w%cs%pair(1) == 2) then
-                call iw_text("Between " // system_label(w%cs,2) // " and " // system_label(w%cs,1),wrap=.true.)
-             else
-                call iw_text("Between " // system_label(w%cs,1) // " and " // system_label(w%cs,2),wrap=.true.)
-             end if
+             call iw_text("Between " // system_label(w%cs,w%cs%pair(1)) // " and " //&
+                system_label(w%cs,w%cs%pair(2)),wrap=.true.)
           else
-             ! the matrix: a table with one row and one column per
-             ! structure, or a heat map with one point per pair (the
-             ! table has too many columns for many structures); or the
+             ! the matrix: a table with one row per structure of the
+             ! Compare table and one column per structure of the Against
+             ! table, or a heat map with one point per pair (the table
+             ! has too many columns for many structures); or the
              ! differences from the reference; or the structures that
              ! are unique, each with its repeats
              ch = .false.
              if (w%cs%op == iop_one) then
-                ! (all vs. one: the differences from the reference)
-                call iw_text("Reference")
+                ! (one against several: the differences from it)
+                ! (the reference, if it is the one of the Against table: the
+                ! crystal that keeps its cell in the variable-cell method)
+                if (ref_isfirst(w%cs)) then
+                   call iw_text("Reference")
+                else
+                   call iw_text("Compared")
+                end if
                 call iw_text(system_label(w%cs,w%cs%iref),sameline=.true.)
-             elseif (w%cs%op /= iop_unique .and. ns <= compare_maxtable) then
+             elseif (w%cs%op /= iop_unique .and. ncol <= compare_maxtable) then
                 call iw_text("Show",alignframe=.true.)
                 call iw_combo_simple("##compareview","Table" // c_null_char // "Heat map" // c_null_char,&
                    w%cs%resview,sameline=.true.,changed=ch,&
-                   tooltips="The differences as numbers, in a table with a row and a column for each&
-                   & structure" // c_null_char // "The differences as colors, in a map with a point for&
-                   & each pair of structures" // c_null_char,ttshown=ttshown)
+                   tooltips="The differences as numbers, in a table with a row for each structure of&
+                   & the Compare table and a column for each structure of the Against&
+                   & table" // c_null_char // "The differences as colors, in a map with a point for&
+                   & each pair of structures: those of the Compare table down and those of the&
+                   & Against table across" // c_null_char,ttshown=ttshown)
              end if
              ! (the tables bring the row of the pair into view)
              if (ch) w%cs%pairscroll = .true.
@@ -660,13 +622,15 @@ contains
              tflags = ior(tflags,ImGuiTableFlags_ScrollY)
              ! imgui keeps the columns of a table by its id: a new table
              ! when their number changes
-             str1 = "##comparematrix" // string(ns) // c_null_char
+             str1 = "##comparematrix" // string(ncol) // c_null_char
              call igGetContentRegionAvail(sz0)
              sz0%x = 0._c_float
              if (withbox) then
                 ! a small map or a few rows: the plot or the atoms of the
                 ! pair take the rest
-                sz0%y = iw_calcheight(merge(compare_heat_withplot,min(ns+2,compare_rows_withplot),isheat),&
+                ! (the lists have a row per structure)
+                k = merge(ns,nrow,isref .or. isgroups)
+                sz0%y = iw_calcheight(merge(compare_heat_withplot,min(k+2,compare_rows_withplot),isheat),&
                    0,.false.)
              else
                 ! the rest of the window, less the pair section and the
@@ -694,54 +658,58 @@ contains
                 call groups_table(w,sz0,isrms,doscroll,ttshown)
              elseif (isref) then
                 call ref_table(w,sz0,isrms,doscroll,ttshown)
-             elseif (igBeginTable(c_loc(str1),int(ns+1,c_int),tflags,sz0,0._c_float)) then
+             elseif (igBeginTable(c_loc(str1),int(ncol+1,c_int),tflags,sz0,0._c_float)) then
                 ! the names and the header stay in view
                 call igTableSetupScrollFreeze(1_c_int,1_c_int)
                 call iw_table_column("System",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
                 tips = c_null_char
-                do j = 1, ns
-                   call iw_table_column(string(w%cs%id(j)) // "##comparecol" // string(j),id=int(j,c_int),&
+                do j = 1, ncol
+                   jc = w%cs%icol(j)
+                   call iw_table_column(string(w%cs%id(jc)) // "##comparecol" // string(j),id=int(j,c_int),&
                       flags=ImGuiTableColumnFlags_WidthFixed)
-                   tips = tips // system_label(w%cs,j) // c_null_char
+                   tips = tips // system_label(w%cs,jc) // c_null_char
                 end do
                 call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=tips)
+
+                ! (the row with the pair, in either order)
+                krow = 0
+                if (doscroll) then
+                   call pair_cell(w%cs,w%cs%pair(1),w%cs%pair(2),krow,k)
+                   if (krow == 0) call pair_cell(w%cs,w%cs%pair(2),w%cs%pair(1),krow,k)
+                end if
 
                 ! (the values are selectable when there is a pair to show for them)
                 szero%x = 0._c_float
                 szero%y = 0._c_float
                 call igPushStyleVar_Vec2(ImGuiStyleVar_SelectableTextAlign,ImVec2(1._c_float,0._c_float))
                 clipper = ImGuiListClipper_ImGuiListClipper()
-                call ImGuiListClipper_Begin(clipper,ns,-1._c_float)
-                if (doscroll) call ImGuiListClipper_ForceDisplayRangeByIndices(clipper,&
-                   int(w%cs%pair(1)-1,c_int),int(w%cs%pair(1),c_int))
+                call ImGuiListClipper_Begin(clipper,nrow,-1._c_float)
+                if (krow > 0) call ImGuiListClipper_ForceDisplayRangeByIndices(clipper,&
+                   int(krow-1,c_int),int(krow,c_int))
                 call w%table_write_begin(itable_matrix,iwrite,clipper)
                 do while (ImGuiListClipper_Step(clipper))
                    call c_f_pointer(clipper,clipper_f)
                    do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
+                      ir = w%cs%irow(i)
                       call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
-                      if (doscroll .and. i == w%cs%pair(1)) call igSetScrollHereY(0.5_c_float)
+                      if (i == krow) call igSetScrollHereY(0.5_c_float)
                       ! (the columns scrolled out of view are written too)
                       ok = igTableSetColumnIndex(0_c_int)
                       if (ok .or. iw_capturing) &
-                         call iw_text(system_label(w%cs,i))
-                      do j = 1, ns
+                         call iw_text(system_label(w%cs,ir))
+                      do j = 1, ncol
+                         jc = w%cs%icol(j)
                          ok = igTableSetColumnIndex(int(j,c_int))
                          if (.not.ok .and. .not.iw_capturing) cycle
-                         str1 = value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(i,j))
-                         if (iw_capturing .or. (isrms .and. i == j)) then
+                         str1 = value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(ir,jc))
+                         if (iw_capturing .or. (isrms .and. ir == jc)) then
                             call iw_cell_right(str1)
                          else
                             ! click to choose the pair for the pair section
-                            ! (in a pair of molecules, the one in the row is the first)
-                            issel = all(w%cs%pair == (/i,j/))
-                            if (.not.isrms) issel = (issel .or. all(w%cs%pair == (/j,i/)))
+                            issel = pair_shown(w%cs,ir,jc,isrms)
                             str1 = str1 // "##comparecell" // string(i) // "_" // string(j) // c_null_char
-                            if (igSelectable_Bool(c_loc(str1),issel,ImGuiSelectableFlags_None,szero)) then
-                               w%cs%pair = (/i,j/)
-                               w%cs%pairscroll = .true.
-                               ! (the second molecule is drawn on the first)
-                               if (isrms) call view_system(w%cs%sref(i))
-                            end if
+                            if (igSelectable_Bool(c_loc(str1),issel,ImGuiSelectableFlags_None,szero)) &
+                               call pair_choose(w,ir,jc,isrms)
                          end if
                       end do
                    end do
@@ -913,7 +881,7 @@ contains
 
     ! why the comparison cannot be run, the error message from the last
     ! one or from writing the table, and the system that was created
-    if (len_trim(reason) > 0) call iw_text(reason,danger=askref,wrap=.true.)
+    if (len_trim(reason) > 0) call iw_text(reason,wrap=.true.)
     if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
     if (len_trim(w%okmsg) > 0) call iw_text(w%okmsg,wrap=.true.)
 
@@ -925,7 +893,7 @@ contains
     ! (and the time the comparison would take, if it is long)
     tcost = 0d0
     costmsg = ""
-    if (okcalc) call cost_estimate(w%cs,iop,imethod,ismol,idx(1:n),tcost,costmsg,costtip)
+    if (okcalc) call cost_estimate(w%cs,imethod,ismol,iu(1:nu),npair,isunique,isvcpair,tcost,costmsg,costtip)
     ! (the row: the text of the estimate counts as one more button,
     ! less the padding of its frame)
     nchar = len(costmsg) + len("Calculate") + len("Close")
@@ -960,30 +928,25 @@ contains
     end if
 
     ! run the comparison: a blocking job (run_compare) with the systems
-    ! in the list now
+    ! chosen in the two tables now
     if (iw_button("Calculate##comparecalc",danger=.true.,disabled=.not.okcalc,&
        sameline=(hasnew .or. len(costmsg) > 0))) then
        if (w%request_block()) then
           w%okmsg = ""
           if (allocated(w%cs%pending)) deallocate(w%cs%pending)
-          allocate(w%cs%pending(n))
-          do i = 1, n
-             call w%cs%pending(i)%set(idx(i))
+          allocate(w%cs%pending(nu))
+          do i = 1, nu
+             call w%cs%pending(i)%set(iu(i))
           end do
-          ! (variable-cell comparison of two crystals: the reference,
-          ! then the crystal that is deformed)
-          if (iop == iop_vc .and. w%cs%vcdef == 1) then
-             call w%cs%pending(1)%set(idx(2))
-             call w%cs%pending(2)%set(idx(1))
-          end if
+          w%cs%pending_a = ua(1:nu)
+          w%cs%pending_b = ub(1:nu)
+          w%cs%pending_unique = isunique
           w%cs%pending_ismol = ismol
           w%cs%pending_method = imethod
-          w%cs%pending_op = iop
           w%cs%pending_cost = tcost
-          w%cs%pending_iref = irefpos
        end if
     end if
-    call iw_tooltip("Run the comparison with the systems in the list",ttshown)
+    call iw_tooltip("Compare the systems chosen in the two tables",ttshown)
 
     ! close button
     if (iw_button("Close",sameline=.true.)) doquit = .true.
@@ -1016,13 +979,16 @@ contains
 
   !> Run the blocking job of the compare structures window: compare
   !> the systems taken when Calculate was pressed with the settings of
-  !> the form. The results on the screen are kept if the calculation
-  !> is cancelled, and dropped if it fails. With two molecules and
-  !> the rms of the atomic positions, the main view shows the first.
-  !> The variable-cell comparison takes the reference crystal and the
-  !> one that is deformed, in this order: it searches for the cell of
-  !> the second, then compares the powder patterns of the reference,
-  !> the second crystal and the second crystal in the cell it found.
+  !> the form. Only the pairs with one system of each table are
+  !> compared, or the unique structures are found. The results on the
+  !> screen are kept if the calculation is cancelled, and dropped if it
+  !> fails. With two molecules and the rms of the atomic positions,
+  !> the main view shows the first. Two crystals with the
+  !> variable-cell method: the Against crystal is the reference
+  !> and the Compare crystal is deformed; the job searches for the
+  !> cell of the second, then compares the powder patterns of the
+  !> reference, the second crystal and the second crystal in the cell
+  !> it found.
   module subroutine run_compare(w)
     use systems, only: sys, sysc, sys_init
     use gui_main, only: begin_cancellable, end_cancellable
@@ -1034,11 +1000,12 @@ contains
     use param, only: isformat_r_derived
     class(window), intent(inout), target :: w
 
-    integer :: i, ns, nc, nmsg, imode, maxfeval, iop, ikind
+    integer :: i, ns, nc, nmsg, imode, maxfeval, iop, ikind, iref, na, nb, ka, kb
     integer*8 :: tick(2), tickrate
     real*8 :: telap
     integer, allocatable :: isys(:)
     logical :: cancelled, samesys, isvc
+    logical, allocatable :: seta(:), setb(:)
     real*8 :: vcdiff, besteps, vclim(2), opeps
     type(crystal), allocatable :: c(:)
     type(struct_comparison) :: cmp
@@ -1057,16 +1024,47 @@ contains
        isys(i) = w%cs%pending(i)%get(sys_init)
     end do
     deallocate(w%cs%pending)
+    ! (and the table each was chosen in: taken with them)
+    call move_alloc(w%cs%pending_a,seta)
+    call move_alloc(w%cs%pending_b,setb)
     if (any(isys == 0)) then
        w%cs%done = .false.
        w%errmsg = "Some of the systems are no longer available"
        return
     end if
 
+    ! what is done with them: the unique structures are found, or the
+    ! pairs with one structure of each table are compared. One
+    ! structure against several: it is the reference of the result.
+    ! Two crystals with the variable-cell method: the search for the
+    ! cell is made here, with the reference (Against) first and the
+    ! crystal that is deformed (Compare) second; if both are in both
+    ! tables, in their order
+    na = count(seta)
+    nb = count(setb)
+    iop = iop_all
+    iref = 0
+    isvc = .false.
+    if (w%cs%pending_unique) then
+       iop = iop_unique
+    else
+       if (ns > 2 .and. (na == 1 .or. nb == 1)) then
+          iop = iop_one
+          do i = 1, ns
+             if (merge(setb(i),seta(i),nb == 1)) iref = i
+          end do
+       end if
+       isvc = (w%cs%pending_method == icompare_vc .and. ns == 2)
+       if (isvc .and. .not.(setb(1) .and. seta(2))) isys = isys(2:1:-1)
+       if (.not.isvc .and. .not.all(seta .and. setb)) then
+          cmp%seta = seta
+          cmp%setb = setb
+       end if
+    end if
+
     ! the settings of the comparison. The end of the range and the
     ! peak width are those of the RDF if that is the method, or the
     ! method the molecular comparison falls back to
-    isvc = (w%cs%pending_op == iop_vc)
     cmp%ismol = w%cs%pending_ismol
     cmp%imethod = w%cs%pending_method
     if (cmp%imethod == icompare_vc) cmp%imethod = icompare_gpwdf
@@ -1077,10 +1075,6 @@ contains
     cmp%fpolset = .true.
     cmp%alpha = w%cs%alpha
     cmp%amd_norm = w%cs%amdnorm
-    ! (all vs. one, if the reference came with the job)
-    iop = w%cs%pending_op
-    if (iop == iop_one .and. (w%cs%pending_iref < 1 .or. w%cs%pending_iref > ns)) iop = iop_all
-    if (iop == iop_one) cmp%iref = w%cs%pending_iref
     if (cmp%ismol .or. cmp%imethod == icompare_rdf) then
        cmp%xend = w%cs%rend / bohrtoa
        cmp%sigma = w%cs%rsigma / bohrtoa
@@ -1101,8 +1095,7 @@ contains
        imode = xrpd_vcmode_local
     end if
     vclim = (/w%cs%vcelong / 100d0,w%cs%vcang/)
-    ! (as a method of the other operations: one search for each pair,
-    ! by the kernel)
+    ! (otherwise: one search for each pair, by the kernel)
     if (w%cs%pending_method == icompare_vc .and. .not.isvc) then
        cmp%vcmode = imode
        cmp%vc_maxfeval = maxfeval
@@ -1180,6 +1173,15 @@ contains
        end if
     end if
     w%cs%cmp = cmp
+    ! (the rows and the columns of the matrix: the structures of the
+    ! Compare and of the Against table, or all of them)
+    if (allocated(cmp%seta)) then
+       w%cs%irow = pack((/(i,i=1,ns)/),seta)
+       w%cs%icol = pack((/(i,i=1,ns)/),setb)
+    else
+       w%cs%irow = (/(i,i=1,ns)/)
+       w%cs%icol = w%cs%irow
+    end if
     if (allocated(w%cs%id)) deallocate(w%cs%id)
     if (allocated(w%cs%name)) deallocate(w%cs%name)
     if (allocated(w%cs%sref)) deallocate(w%cs%sref)
@@ -1225,25 +1227,32 @@ contains
     ! (the heat map is made again; for other systems, the differences
     ! are shown as the heat map if they are many)
     w%cs%gen = w%cs%gen + 1
-    if (.not.samesys) w%cs%resview = merge(iview_heat,iview_table,ns > compare_maxtable_def)
-    ! (all vs. one: the reference is the one of the form)
+    if (.not.samesys) w%cs%resview = merge(iview_heat,iview_table,&
+       max(size(w%cs%irow,1),size(w%cs%icol,1)) > compare_maxtable_def)
+    ! (one against several: the reference is that one)
     w%cs%op = iop
     w%cs%opeps = opeps
     if (w%cs%op == iop_one) then
-       w%cs%iref = cmp%iref
+       w%cs%iref = iref
        w%cs%reftop = .true.
     end if
 
     ! the pair in the plot: the one it had if the systems are the
     ! same, the only one there is, or none yet
     if (.not.samesys) w%cs%pair = 0
-    ! (a structure alone has a plot, but nothing to match)
-    if (method_isrms(cmp%imethod_used) .and. w%cs%pair(1) == w%cs%pair(2)) w%cs%pair = 0
-    ! (all vs. one: only the pairs with the reference were compared,
-    ! and it is the first of two molecules)
-    if (w%cs%op == iop_one) then
-       if (w%cs%pair(1) /= cmp%iref .and. (w%cs%pair(2) /= cmp%iref .or. method_isrms(cmp%imethod_used))) &
+    ! (a structure alone has a plot, but nothing to match; and the
+    ! pair is a point of the matrix in either order, or the reference
+    ! of one against several alone)
+    if (all(w%cs%pair > 0)) then
+       call pair_cell(w%cs,w%cs%pair(1),w%cs%pair(2),ka,kb)
+       if (ka == 0) call pair_cell(w%cs,w%cs%pair(2),w%cs%pair(1),ka,kb)
+       if (w%cs%pair(1) == w%cs%pair(2) .and. method_isrms(cmp%imethod_used)) then
           w%cs%pair = 0
+       elseif (w%cs%pair(1) == w%cs%pair(2) .and. iop == iop_one) then
+          if (w%cs%pair(1) /= iref) w%cs%pair = 0
+       elseif (ka == 0) then
+          w%cs%pair = 0
+       end if
     end if
     ! (unique structures: only a repeat and its unique structure, which
     ! is the first of two molecules, or a structure alone)
@@ -1251,8 +1260,7 @@ contains
        if (cmp%irepeat(w%cs%pair(2)) /= w%cs%pair(1) .and. (cmp%irepeat(w%cs%pair(1)) /= w%cs%pair(2) .or.&
           method_isrms(cmp%imethod_used))) w%cs%pair = 0
     end if
-    if (ns == 2) w%cs%pair = (/1,2/)
-    if (ns == 2 .and. w%cs%op == iop_one) w%cs%pair = (/cmp%iref,3-cmp%iref/)
+    if (ns == 2) w%cs%pair = pair_ordered(w%cs,1,2)
     if (isvc) w%cs%pair = (/1,3/)
     w%cs%pairkey = 0
     if (allocated(w%cs%pc)) deallocate(w%cs%pc)
@@ -1828,16 +1836,16 @@ contains
 
   !> Draw the heat map of the differences between the structures of
   !> the last comparison of window w, as wide as the window and with
-  !> height hgt: a point for each pair, with the first structure of the
-  !> pair down (the first one at the top, as in the table) and the
-  !> second across, and the color bar on its right. The colors run from
-  !> zero to the largest difference; the pairs of molecules that could
-  !> not be matched are gray. The pair under the mouse is named in a
-  !> tooltip, a click on it chooses it for the pair section, and a
-  !> double click shows the whole map again; the map cannot be made
-  !> smaller than that, and it follows the shape of the plot until the
-  !> user moves it. isrms: the differences are the rms of the atomic
-  !> positions of two molecules.
+  !> height hgt: a point for each pair, with the structures of the
+  !> Compare table down (the first one at the top, as in the table)
+  !> and those of the Against table across, and the color bar on its
+  !> right. The colors run from zero to the largest difference; the
+  !> pairs of molecules that could not be matched are gray. The pair
+  !> under the mouse is named in a tooltip, a click on it chooses it
+  !> for the pair section, and a double click shows the whole map
+  !> again; the map cannot be made smaller than that, and it follows
+  !> the shape of the plot until the user moves it. isrms: the
+  !> differences are the rms of the atomic positions of two molecules.
   subroutine heat_map(w,hgt,isrms,ttshown)
     use interfaces_opengl3
     use utils, only: iw_text, iw_tooltip, iw_calcwidth, iw_colormap_lut, iw_colormap_id,&
@@ -1855,19 +1863,21 @@ contains
     real*8, parameter :: crop_tol = 2d-3 ! fraction of the whole map that may be out of the plot
     real(c_float), parameter :: noclick = -1e30_c_float ! no click on the map is under way
 
-    integer :: i, j, k, ns, imethod
+    integer :: i, j, k, nr, nc, ir, jc, ka, kb, imethod
     integer(c_int), target :: maxtex
     integer(c_int) :: flags, colin, colout
     logical :: justfit
-    real*8 :: fac, vmax, tol
+    real*8 :: fac, vmax, tol, d
     real(c_float) :: lut(3,nlut), rgb(3), wbar, px(2), py(2)
-    real(c_double) :: xmin, xmax, ymin, ymax, mu, mv, dn, ctr, rx, ry
+    real(c_double) :: xmin, xmax, ymin, ymax, mu, mv, rx, ry, scl
     character(kind=c_char), allocatable, target :: pix(:)
     character(kind=c_char,len=:), allocatable, target :: str1, str2
     type(ImVec2) :: avail, szp, pmin, pmax, mpos
     type(c_ptr) :: dl
 
-    ns = w%cs%cmp%ns
+    ! the structures down and across
+    nr = size(w%cs%irow,1)
+    nc = size(w%cs%icol,1)
     imethod = w%cs%cmp%imethod_used
 
     ! the texture: one texel per pair, made again after each comparison
@@ -1875,7 +1885,7 @@ contains
        maxtex = 0
        call glGetIntegerv(GL_MAX_TEXTURE_SIZE,c_loc(maxtex))
        ! (the bytes of the texture are counted with a default integer)
-       if (ns > maxtex .or. 4d0 * real(ns,8)**2 > real(huge(1),8)) then
+       if (max(nr,nc) > maxtex .or. 4d0 * real(nr,8) * real(nc,8) > real(huge(1),8)) then
           call iw_text("Too many structures to draw the heat map",danger=.true.)
           return
        end if
@@ -1885,26 +1895,28 @@ contains
        fac = 1d0
        if (isrms .or. imethod == icompare_amd) fac = bohrtoa
        vmax = 0d0
-       do j = 1, ns
-          do i = 1, ns
-             if (.not.value_nomatch(imethod,w%cs%cmp%diff(i,j))) vmax = max(vmax,w%cs%cmp%diff(i,j))
+       do j = 1, nc
+          do i = 1, nr
+             d = w%cs%cmp%diff(w%cs%irow(i),w%cs%icol(j))
+             if (.not.value_nomatch(imethod,d)) vmax = max(vmax,d)
           end do
        end do
        if (.not.(vmax > 0d0)) vmax = 1d0 / fac
        w%cs%hmmax = vmax * fac
 
-       ! the colors, as RGBA bytes: the second structure of the pair
-       ! runs fastest, along the width of the texture
+       ! the colors, as RGBA bytes: the structure across runs fastest,
+       ! along the width of the texture
        call iw_colormap_lut(iw_cmap_hot,lut)
-       allocate(pix(4*ns*ns))
+       allocate(pix(4*nr*nc))
        k = 0
-       do i = 1, ns
-          do j = 1, ns
+       do i = 1, nr
+          do j = 1, nc
              k = k + 1
-             if (value_nomatch(imethod,w%cs%cmp%diff(i,j))) then
+             d = w%cs%cmp%diff(w%cs%irow(i),w%cs%icol(j))
+             if (value_nomatch(imethod,d)) then
                 rgb = rgb_nomatch
              else
-                rgb = lut(:,1 + nint(min(max(w%cs%cmp%diff(i,j) / vmax,0d0),1d0) * (nlut-1)))
+                rgb = lut(:,1 + nint(min(max(d / vmax,0d0),1d0) * (nlut-1)))
              end if
              pix(4*k-3) = char(nint(rgb(1) * 255))
              pix(4*k-2) = char(nint(rgb(2) * 255))
@@ -1918,7 +1930,7 @@ contains
        if (w%cs%hmtex == 0) call glGenTextures(1,c_loc(w%cs%hmtex))
        call glBindTexture(GL_TEXTURE_2D,w%cs%hmtex)
        call glPixelStorei(GL_UNPACK_ALIGNMENT,1)
-       call glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,int(ns,c_int),int(ns,c_int),0,GL_RGBA,&
+       call glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,int(nc,c_int),int(nr,c_int),0,GL_RGBA,&
           GL_UNSIGNED_BYTE,c_loc(pix))
        call glGenerateMipmap(GL_TEXTURE_2D)
        call glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR)
@@ -1936,8 +1948,7 @@ contains
     szp%x = max(avail%x - wbar,iw_calcwidth(20,0))
     szp%y = hgt
 
-    ! structure i is between i-1/2 and i+1/2 in both axes
-    dn = real(ns,c_double) + 0.5_c_double
+    ! the structure in place i is between i-1/2 and i+1/2 in its axis
     str1 = "##compareheat" // c_null_char
     flags = ior(ImPlotFlags_NoTitle,ImPlotFlags_Equal)
     flags = ior(flags,ImPlotFlags_NoLegend)
@@ -1954,15 +1965,16 @@ contains
           ! the whole map, with the scale of both axes already the
           ! same (in two frames: the size of the plot is that of the
           ! last one, and it changes with the labels of the axes)
-          rx = real(ns,c_double)
-          ry = real(ns,c_double)
+          rx = real(nc,c_double)
+          ry = real(nr,c_double)
           if (all(w%cs%hmarea > 0._c_float)) then
-             rx = rx * w%cs%hmarea(1) / minval(w%cs%hmarea)
-             ry = ry * w%cs%hmarea(2) / minval(w%cs%hmarea)
+             ! (the scale that fits the map both across and down)
+             scl = max(rx / w%cs%hmarea(1),ry / w%cs%hmarea(2))
+             rx = scl * w%cs%hmarea(1)
+             ry = scl * w%cs%hmarea(2)
           end if
-          ctr = 0.5_c_double * (real(ns,c_double) + 1._c_double)
-          call ipSetupAxisLimits(ImAxis_X1,ctr-0.5_c_double*rx,ctr+0.5_c_double*rx,ImPlotCond_Always)
-          call ipSetupAxisLimits(ImAxis_Y1,ctr-0.5_c_double*ry,ctr+0.5_c_double*ry,ImPlotCond_Always)
+          call ipSetupAxisLimits(ImAxis_X1,0.5_c_double*(nc+1-rx),0.5_c_double*(nc+1+rx),ImPlotCond_Always)
+          call ipSetupAxisLimits(ImAxis_Y1,0.5_c_double*(nr+1-ry),0.5_c_double*(nr+1+ry),ImPlotCond_Always)
           w%cs%hmfit = w%cs%hmfit - 1
           justfit = (w%cs%hmfit == 0)
        end if
@@ -1984,25 +1996,33 @@ contains
           if ((ymax-ymin) / w%cs%hmarea(2) > zoomout_max * w%cs%hmview(4)) w%cs%hmfit = 2
           ! the plot changed shape with the whole map in it, and the map
           ! does not fit across now (implot keeps the limits down)
-          tol = 1d-6 * ns
+          tol = 1d-6 * max(nr,nc)
           if (abs(0.5d0*(xmin+xmax) - w%cs%hmview(1)) < tol .and. abs(ymin - w%cs%hmview(2)) < tol .and.&
-             abs(ymax - w%cs%hmview(3)) < tol .and. xmax-xmin < ns * (1d0 - crop_tol)) w%cs%hmfit = 2
+             abs(ymax - w%cs%hmview(3)) < tol .and. xmax-xmin < nc * (1d0 - crop_tol)) w%cs%hmfit = 2
        end if
        dl = igGetWindowDrawList()
        call ImDrawList_PushClipRect(dl,pmin,pmax,.true._c_bool)
        call ipPlotToPixels(0.5_c_double,0.5_c_double,ImAxis_X1,ImAxis_Y1,px(1),py(1))
-       call ipPlotToPixels(dn,dn,ImAxis_X1,ImAxis_Y1,px(2),py(2))
+       call ipPlotToPixels(real(nc,c_double)+0.5_c_double,real(nr,c_double)+0.5_c_double,&
+          ImAxis_X1,ImAxis_Y1,px(2),py(2))
        call ImDrawList_AddImageQuad(dl,int(w%cs%hmtex,c_intptr_t),&
           ImVec2(px(1),py(1)),ImVec2(px(2),py(1)),ImVec2(px(2),py(2)),ImVec2(px(1),py(2)),&
           ImVec2(0._c_float,0._c_float),ImVec2(1._c_float,0._c_float),&
           ImVec2(1._c_float,1._c_float),ImVec2(0._c_float,1._c_float),-1_c_int)
 
-       ! the pair in the pair section (either order, if it is the same pair)
+       ! the pair in the pair section: its point and, if the pair is
+       ! the same there, the one with its structures the other way
+       ! round (pair_shown)
        if (all(w%cs%pair > 0)) then
           colin = igGetColorU32_Vec4(ImVec4(1._c_float,1._c_float,1._c_float,1._c_float))
           colout = igGetColorU32_Vec4(ImVec4(0._c_float,0._c_float,0._c_float,1._c_float))
-          call outline(w%cs%pair(1),w%cs%pair(2))
-          if (.not.isrms .and. w%cs%pair(1) /= w%cs%pair(2)) call outline(w%cs%pair(2),w%cs%pair(1))
+          do k = 1, 2
+             ir = w%cs%pair(k)
+             jc = w%cs%pair(3-k)
+             call pair_cell(w%cs,ir,jc,ka,kb)
+             if (ka > 0 .and. pair_shown(w%cs,ir,jc,isrms)) call outline(ka,kb)
+             if (ir == jc) exit
+          end do
        end if
        call ImDrawList_PopClipRect(dl)
 
@@ -2010,27 +2030,26 @@ contains
           call ipGetPlotMousePos(mu,mv)
           i = nint(mv)
           j = nint(mu)
-          if (i >= 1 .and. i <= ns .and. j >= 1 .and. j <= ns) then
+          if (i >= 1 .and. i <= nr .and. j >= 1 .and. j <= nc) then
              ! the pair under the mouse
+             ir = w%cs%irow(i)
+             jc = w%cs%icol(j)
              call igBeginTooltip()
-             if (i == j) then
-                call iw_text(system_label(w%cs,i))
+             if (ir == jc) then
+                call iw_text(system_label(w%cs,ir))
              else
-                call iw_text("Between " // system_label(w%cs,i) // " and " // system_label(w%cs,j))
-                call iw_text(quantity_name(imethod) // " " // value_string(imethod,w%cs%cmp%diff(i,j)))
+                call iw_text("Between " // system_label(w%cs,ir) // " and " // system_label(w%cs,jc))
+                call iw_text(quantity_name(imethod) // " " // value_string(imethod,w%cs%cmp%diff(ir,jc)))
              end if
              call igEndTooltip()
 
              ! a click chooses it for the pair section (not the end of
-             ! a drag, which moves the map; in a pair of molecules, the
-             ! one down is the first, and the second is drawn on it)
+             ! a drag, which moves the map; the second of a pair of
+             ! molecules is drawn on the first)
              call igGetMousePos(mpos)
              if (igIsMouseClicked(0_c_int,.false._c_bool)) w%cs%hmclick = (/mpos%x,mpos%y/)
-             if (igIsMouseReleased(0_c_int) .and. .not.(isrms .and. i == j)) then
-                if (all(abs((/mpos%x,mpos%y/) - w%cs%hmclick) < click_slop)) then
-                   w%cs%pair = (/i,j/)
-                   if (isrms) call view_system(w%cs%sref(i))
-                end if
+             if (igIsMouseReleased(0_c_int) .and. .not.(isrms .and. ir == jc)) then
+                if (all(abs((/mpos%x,mpos%y/) - w%cs%hmclick) < click_slop)) call pair_choose(w,ir,jc,isrms)
              end if
           end if
           ! a double click shows the whole map (implot has nothing to
@@ -2055,8 +2074,8 @@ contains
     call iw_tooltip(quantity_name(imethod),ttshown)
 
   contains
-    !> Draw an outline around the point of the pair with structure i1
-    !> down and i2 across, large enough to be seen.
+    !> Draw an outline around the point in place i1 down and i2
+    !> across, large enough to be seen.
     subroutine outline(i1,i2)
       integer, intent(in) :: i1, i2
 
@@ -2081,10 +2100,10 @@ contains
   end subroutine heat_map
 
   !> What the result section shows for the structures of the last
-  !> comparison in cs (iview_*): the table or the heat map for all
-  !> vs. all (the choice of the user, or the heat map if they are too
-  !> many for the table), the differences from the reference, or the
-  !> unique structures and their repeats.
+  !> comparison in cs (iview_*): the table or the heat map of the
+  !> matrix of differences (the choice of the user, or the heat map if
+  !> they are too many for the table), the differences from one
+  !> structure, or the unique structures and their repeats.
   function result_view(cs) result(iview)
     type(compare_state), intent(in) :: cs
     integer :: iview
@@ -2093,7 +2112,7 @@ contains
        iview = iview_ref
     elseif (cs%op == iop_unique) then
        iview = iview_groups
-    elseif (cs%cmp%ns > compare_maxtable .or. cs%resview == iview_heat) then
+    elseif (size(cs%icol,1) > compare_maxtable .or. cs%resview == iview_heat) then
        iview = iview_heat
     else
        iview = iview_table
@@ -2308,16 +2327,7 @@ contains
              if (iu > 0 .or. .not.isrms) then
                 ldum = iw_highlight_selectable("##comparegrouprow" // string(i),clicked=clicked,&
                    selected=row_selected(i))
-                if (clicked) then
-                   if (iu > 0) then
-                      w%cs%pair = (/iu,i/)
-                      ! (the second molecule is drawn on the first)
-                      if (isrms) call view_system(w%cs%sref(iu))
-                   else
-                      w%cs%pair = i
-                   end if
-                   w%cs%pairscroll = .true.
-                end if
+                if (clicked) call pair_choose(w,merge(iu,i,iu > 0),i,isrms)
              end if
 
              if (igTableSetColumnIndex(1_c_int)) then
@@ -2356,12 +2366,7 @@ contains
       integer :: iu1
 
       iu1 = w%cs%cmp%irepeat(i1)
-      if (iu1 > 0) then
-         issel = all(w%cs%pair == (/iu1,i1/))
-         if (.not.isrms) issel = (issel .or. all(w%cs%pair == (/i1,iu1/)))
-      else
-         issel = all(w%cs%pair == i1)
-      end if
+      issel = pair_shown(w%cs,merge(iu1,i1,iu1 > 0),i1,isrms)
 
     end function row_selected
 
@@ -2446,14 +2451,14 @@ contains
        call iw_table_column("Difference",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
        call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=&
           "Number of the system" // c_null_char //&
-          "Name of the system. The reference is the first" // c_null_char //&
-          "The difference with the reference. " // quantity_name(imethod) // c_null_char)
+          "Name of the system. The one the others are compared with is the first" // c_null_char //&
+          "The difference with the first system. " // quantity_name(imethod) // c_null_char)
        ! (the table is smaller with the plot: the row of the pair, if
        ! it has one, is brought into view)
        krow = 0
        if (doscroll) then
           do k = 1, ns
-             if (row_selected(w%cs%reforder(k))) krow = k
+             if (pair_shown(w%cs,ir,w%cs%reforder(k),isrms)) krow = k
              if (krow > 0) exit
           end do
        end if
@@ -2475,19 +2480,18 @@ contains
              ! is nothing to match it with)
              if (i /= ir .or. .not.isrms) then
                 ldum = iw_highlight_selectable("##comparerefrow" // string(i),clicked=clicked,&
-                   selected=row_selected(i))
-                if (clicked) then
-                   w%cs%pair = (/ir,i/)
-                   ! (the second molecule is drawn on the first)
-                   if (isrms) call view_system(w%cs%sref(ir))
-                   w%cs%pairscroll = .true.
-                end if
+                   selected=pair_shown(w%cs,ir,i,isrms))
+                if (clicked) call pair_choose(w,ir,i,isrms)
              end if
 
              if (igTableSetColumnIndex(1_c_int)) call iw_text(w%cs%name(i)%s)
              if (igTableSetColumnIndex(2_c_int)) then
                 if (i == ir) then
-                   call iw_cell_right("reference")
+                   if (ref_isfirst(w%cs)) then
+                      call iw_cell_right("reference")
+                   else
+                      call iw_cell_right("compared")
+                   end if
                 else
                    call iw_cell_right(value_string(imethod,w%cs%cmp%diff(i,ir)))
                 end if
@@ -2501,42 +2505,288 @@ contains
        call igEndTable()
     end if
 
-  contains
-    !> Whether the row of structure i1 is that of the pair in the pair
-    !> section: the reference and this structure (in that order, for
-    !> two molecules), or the reference alone.
-    function row_selected(i1) result(issel)
-      integer, intent(in) :: i1
-      logical :: issel
-
-      issel = all(w%cs%pair == (/ir,i1/))
-      if (.not.isrms) issel = (issel .or. all(w%cs%pair == (/i1,ir/)))
-
-    end function row_selected
-
   end subroutine ref_table
 
+  !> Bring the choice of systems in the two tables of the form cs up
+  !> to date (cs%sel): until the user changes a table, both follow the
+  !> selection of the tree, with the systems selected in it (usesel:
+  !> more than one of those listed are) or all the systems otherwise.
+  !> Afterwards, a new system is in neither table, and so is one that
+  !> was not loaded yet.
+  subroutine sel_update(cs,usesel)
+    use systems, only: nsys, sysc, sys_init, ok_system
+    type(compare_state), intent(inout) :: cs
+    logical, intent(in) :: usesel
+
+    integer :: i, nold
+    logical, allocatable :: sel(:,:)
+    integer*8, allocatable :: seluid(:)
+
+    ! room for all the systems
+    nold = 0
+    if (allocated(cs%sel)) nold = size(cs%sel,2)
+    if (nold < nsys .or. .not.allocated(cs%sel)) then
+       allocate(sel(2,nsys),seluid(nsys))
+       sel = .false.
+       seluid = 0
+       ! (sel and seluid are always allocated together, here)
+       if (nold > 0) then
+          sel(:,1:nold) = cs%sel
+          seluid(1:nold) = cs%seluid
+       end if
+       call move_alloc(sel,cs%sel)
+       call move_alloc(seluid,cs%seluid)
+    end if
+
+    do i = 1, nsys
+       if (cs%selauto) then
+          ! (a system that is not loaded yet is a new system when it is)
+          cs%sel(:,i) = .false.
+          cs%seluid(i) = 0
+          if (.not.ok_system(i,sys_init)) cycle
+          cs%sel(:,i) = (sysc(i)%tselected .or. .not.usesel)
+       elseif (cs%seluid(i) /= sysc(i)%uid) then
+          cs%sel(:,i) = .false.
+       end if
+       cs%seluid(i) = sysc(i)%uid
+    end do
+
+  end subroutine sel_update
+
+  !> Draw one of the two tables of systems of the compare structures
+  !> window w, with the given width: the Compare table (itab = 1) or
+  !> the Against table (2), with the systems in idx (molecules if
+  !> ismol) and the ones chosen in it highlighted. A click on a row
+  !> chooses the system or leaves it out, a shift-click chooses all
+  !> the rows from the last one clicked, and the buttons choose all
+  !> or none. disabled: the table is not used.
+  subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown)
+    use systems, only: sysc
+    use utils, only: iw_text, iw_button, iw_tooltip, iw_table_column, iw_table_headers_row,&
+       iw_calcheight, iw_cell_right, iw_highlight_selectable
+    use tools_io, only: string
+    class(window), intent(inout), target :: w
+    integer, intent(in) :: itab
+    integer, intent(in) :: idx(:)
+    logical, intent(in) :: ismol
+    real(c_float), intent(in) :: width
+    logical, intent(in) :: disabled
+    logical, intent(inout) :: ttshown
+
+    integer, parameter :: nrows = 6 ! rows of the table in view
+
+    integer :: i, n, nsel, ianchor, i0, i1
+    logical :: ldum, clicked, changed
+    integer(c_int) :: tflags
+    type(ImVec2) :: sz
+    type(c_ptr) :: clipper
+    type(ImGuiListClipper), pointer :: clipper_f
+    character(len=:), allocatable :: sid, tip
+    character(len=:,kind=c_char), allocatable, target :: str1
+
+    n = size(idx,1)
+    sid = string(itab)
+    changed = .false.
+    nsel = count(w%cs%sel(itab,idx))
+
+    call igBeginGroup()
+    call igBeginDisabled(logical(disabled,c_bool))
+    ! the name of the table, the number of systems chosen, and the buttons
+    if (itab == 1) then
+       call iw_text("Compare (" // string(nsel) // ")",alignframe=.true.)
+       tip = "The systems that are compared with those of the Against table"
+    else
+       call iw_text("Against (" // string(nsel) // ")",alignframe=.true.)
+       tip = "The systems that those of the Compare table are compared with"
+    end if
+    call iw_tooltip(tip // ". Click a system to choose it or leave it out; shift-click to choose&
+       & all from the last one clicked",ttshown)
+    if (iw_button("All##comparesel" // sid,sameline=.true.)) then
+       w%cs%sel(itab,idx) = .true.
+       changed = .true.
+    end if
+    call iw_tooltip("Choose all the systems in this table",ttshown)
+    if (iw_button("None##comparesel" // sid,sameline=.true.)) then
+       w%cs%sel(itab,idx) = .false.
+       changed = .true.
+    end if
+    call iw_tooltip("Leave out all the systems in this table",ttshown)
+
+    tflags = ImGuiTableFlags_None
+    tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+    tflags = ior(tflags,ImGuiTableFlags_RowBg)
+    tflags = ior(tflags,ImGuiTableFlags_Borders)
+    tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+    str1 = "##comparesystems" // sid // c_null_char
+    sz%x = width
+    sz%y = iw_calcheight(nrows,0,.false.)
+    if (igBeginTable(c_loc(str1),2,tflags,sz,0._c_float)) then
+       call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       call iw_table_column("System",id=1_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
+       call iw_table_headers_row(freezetop=.true.)
+       if (n > 0) then
+          clipper = ImGuiListClipper_ImGuiListClipper()
+          call ImGuiListClipper_Begin(clipper,n,-1._c_float)
+          do while (ImGuiListClipper_Step(clipper))
+             call c_f_pointer(clipper,clipper_f)
+             do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
+                call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+                if (igTableSetColumnIndex(0_c_int)) &
+                   call iw_cell_right(string(idx(i)))
+                ! (a click toggles the row: moving to it with the keyboard
+                ! is not one)
+                ldum = iw_highlight_selectable("##comparesysrow" // sid // "_" // string(idx(i)),&
+                   clicked=clicked,selected=w%cs%sel(itab,idx(i)),nonav=.true.)
+                if (clicked) then
+                   ! (the row last clicked, if it is still in the table)
+                   ianchor = findloc(idx,w%cs%selanchor(itab),dim=1)
+                   if (igIsKeyDown(ImGuiKey_ModShift) .and. ianchor > 0) then
+                      i0 = min(ianchor,i)
+                      i1 = max(ianchor,i)
+                      w%cs%sel(itab,idx(i0:i1)) = .true.
+                   else
+                      w%cs%sel(itab,idx(i)) = .not.w%cs%sel(itab,idx(i))
+                      w%cs%selanchor(itab) = idx(i)
+                   end if
+                   changed = .true.
+                end if
+                if (igTableSetColumnIndex(1_c_int)) &
+                   call iw_text(trim(sysc(idx(i))%seed%name))
+             end do
+          end do
+          call ImGuiListClipper_End(clipper)
+          call ImGuiListClipper_destroy(clipper)
+       else
+          call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+          if (igTableSetColumnIndex(1_c_int)) then
+             if (ismol) then
+                call iw_text("No molecules")
+             else
+                call iw_text("No crystals")
+             end if
+          end if
+       end if
+       call igEndTable()
+    end if
+    call igEndDisabled()
+    call igEndGroup()
+
+    ! the tables and the kind of system are the choice of the user now
+    if (changed) then
+       w%cs%selauto = .false.
+       w%cs%kindauto = .false.
+    end if
+
+  end subroutine sel_table
+
+  !> Structures i and j of the last comparison in cs in the order of
+  !> the pair section (the second of two molecules is moved onto the
+  !> first): the structure of the Against table first. That is i
+  !> first if all the pairs were compared, or if i is in the Against
+  !> table and j in the Compare table; j first otherwise.
+  function pair_ordered(cs,i,j) result(pair)
+    type(compare_state), intent(in) :: cs
+    integer, intent(in) :: i, j
+    integer :: pair(2)
+
+    pair = (/i,j/)
+    if (allocated(cs%cmp%seta) .and. allocated(cs%cmp%setb)) then
+       if (.not.(cs%cmp%setb(i) .and. cs%cmp%seta(j))) pair = (/j,i/)
+    end if
+
+  end function pair_ordered
+
+  !> Whether the pair in the pair section of cs is the one that
+  !> structures i and j give (pair_ordered). The other order counts
+  !> too, unless it is another point of the result: two molecules
+  !> (isrms) that pair_ordered left as i and j.
+  function pair_shown(cs,i,j,isrms) result(shown)
+    type(compare_state), intent(in) :: cs
+    integer, intent(in) :: i, j
+    logical, intent(in) :: isrms
+    logical :: shown
+
+    integer :: ip(2)
+
+    ip = pair_ordered(cs,i,j)
+    shown = all(cs%pair == ip)
+    if (.not.isrms .or. ip(1) /= i) shown = (shown .or. all(cs%pair == ip(2:1:-1)))
+
+  end function pair_shown
+
+  !> Find the point of the matrix of the last comparison in cs with
+  !> structure i down and structure j across: its row (ka) and its
+  !> column (kb), or zero in both if the matrix does not have it.
+  subroutine pair_cell(cs,i,j,ka,kb)
+    type(compare_state), intent(in) :: cs
+    integer, intent(in) :: i, j
+    integer, intent(out) :: ka, kb
+
+    ka = findloc(cs%irow,i,dim=1)
+    kb = findloc(cs%icol,j,dim=1)
+    if (ka == 0 .or. kb == 0) then
+       ka = 0
+       kb = 0
+    end if
+
+  end subroutine pair_cell
+
+  !> Choose structures i and j of the last comparison of window w for
+  !> the pair section, in their order (pair_ordered), or structure i
+  !> alone if they are the same. The tables bring the row of the pair
+  !> into view. Two molecules (isrms): the main view changes to the
+  !> first, and the second is drawn on it.
+  subroutine pair_choose(w,i,j,isrms)
+    class(window), intent(inout), target :: w
+    integer, intent(in) :: i, j
+    logical, intent(in) :: isrms
+
+    w%cs%pair = pair_ordered(w%cs,i,j)
+    w%cs%pairscroll = .true.
+    if (isrms .and. i /= j) call view_system(w%cs%sref(w%cs%pair(1)))
+
+  end subroutine pair_choose
+
+  !> Whether the structure the others are compared with in the last
+  !> comparison in cs (one against several, cs%iref) is the first of
+  !> its pairs (pair_ordered): the one of the Against table, which is
+  !> the reference. Otherwise it is the one compared with each of them.
+  function ref_isfirst(cs) result(isfirst)
+    type(compare_state), intent(in) :: cs
+    logical :: isfirst
+
+    integer :: ip(2)
+
+    ip = pair_ordered(cs,cs%iref,merge(2,1,cs%iref == 1))
+    isfirst = (ip(1) == cs%iref)
+
+  end function ref_isfirst
+
   !> Estimate the time that the comparison of the systems idx with
-  !> operation iop and method imethod (as molecules if ismol) and the
-  !> settings in the form cs would take. Returns the seconds the
+  !> method imethod (as molecules if ismol) and the settings in the
+  !> form cs would take: npair pairs of them are compared (at most,
+  !> if isunique: the unique structures are found), or one search for
+  !> the cell is made (isvcpair). Returns the seconds the
   !> built-in model gives (tmodel) and, if the time after the
   !> correction measured in this session is long, a short message
   !> with it (msg) and a longer explanation (tip); msg is blank
   !> otherwise. The sizes are those of a sample of the systems.
-  subroutine cost_estimate(cs,iop,imethod,ismol,idx,tmodel,msg,tip)
+  subroutine cost_estimate(cs,imethod,ismol,idx,npair,isunique,isvcpair,tmodel,msg,tip)
     use systems, only: sys
     use tools_io, only: string
     use param, only: pi
     !$ use omp_lib, only: omp_get_max_threads
     type(compare_state), intent(in) :: cs
-    integer, intent(in) :: iop, imethod
+    integer, intent(in) :: imethod
     logical, intent(in) :: ismol
     integer, intent(in) :: idx(:)
+    real*8, intent(in) :: npair
+    logical, intent(in) :: isunique, isvcpair
     real*8, intent(out) :: tmodel
     character(len=:), allocatable, intent(out) :: msg, tip
 
     integer :: i, j, k, l, n, nsam, nthr, jn, zj, m, natvis
-    real*8 :: npair, dmin, nat, nrefl, lognp, ts, tp, t
+    real*8 :: dmin, nat, nrefl, lognp, ts, tp, t
     real*8 :: s_at, s_at3, s_refl, s_reflat, s_refl15, s_refl3, s_rdf, s_ull
 
     tmodel = 0d0
@@ -2600,12 +2850,6 @@ contains
        if (natvis > cost_maxatoms) exit
     end do
 
-    ! the comparisons: all the pairs (also for the unique structures,
-    ! at most), those with the reference, or one search for the cell
-    npair = 0.5d0 * real(n,8) * real(n-1,8)
-    if (iop == iop_one) npair = real(n-1,8)
-    if (iop == iop_vc) npair = 1d0
-
     ! seconds for each structure (ts) and each pair (tp), with the
     ! threads the stage uses
     ts = 0d0
@@ -2617,7 +2861,7 @@ contains
        ! (the searches for the pairs run in parallel, each on one thread)
        ts = cost_s_peaks * s_reflat / nthr
        tp = cost_p_vc * cost_vc_neval(max(min(cs%vcsearch,2),0)) * s_refl15
-       if (iop /= iop_vc) tp = tp / max(cost_vc_pareff * min(real(nthr,8),npair),1d0)
+       if (.not.isvcpair) tp = tp / max(cost_vc_pareff * min(real(nthr,8),npair),1d0)
     elseif (imethod == icompare_powder) then
        ts = cost_s_profile * s_refl / nthr
        tp = cost_p_profile / nthr
@@ -2641,9 +2885,9 @@ contains
     if (t < cost_warn) return
     ! (graph matching: the sequences counted are a lower bound; unique
     ! structures: the pairs are an upper bound)
-    if (imethod == icompare_ullmann .and. iop /= iop_unique) then
+    if (imethod == icompare_ullmann .and. .not.isunique) then
        msg = "At least "
-    elseif (iop == iop_unique .and. imethod /= icompare_ullmann) then
+    elseif (isunique .and. imethod /= icompare_ullmann) then
        msg = "Up to "
     else
        msg = "About "
@@ -2658,9 +2902,9 @@ contains
        msg = "Over 100 days"
     end if
     tip = "A rough estimate of the time this comparison takes: " // string(n) // " structures and "
-    if (iop == iop_vc) then
+    if (isvcpair) then
        tip = tip // "one search for the cell."
-    elseif (iop == iop_unique) then
+    elseif (isunique) then
        tip = tip // "at most " // string(nint(min(npair,2d9))) // " pairs (fewer if many repeat)."
     else
        tip = tip // string(nint(min(npair,2d9))) // " pairs."
