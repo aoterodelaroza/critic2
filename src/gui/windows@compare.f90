@@ -323,6 +323,10 @@ contains
        call iw_tooltip("List and compare the crystals or the molecules of the tree: the most&
           & numerous of the two (among the systems selected in the tree, if they are several), until&
           & it is changed here or in the tables",ttshown)
+       ldum = iw_checkbox("Unique structures##compareunique",w%cs%unique,labelleft=.true.,gap=.true.)
+       call iw_tooltip("Find the structures of the Compare table that are unique and those that repeat&
+          & one of them: two are the same if their difference is less than the threshold of the Method&
+          & section. As the REDUCE option of COMPARE. The Against table is not used",ttshown)
 
        ! the two tables, side by side: every system chosen in the first
        ! is compared with every system chosen in the second
@@ -414,13 +418,9 @@ contains
        end if
        ! (unique structures: the threshold, in the units of the method;
        ! a value typed in may not be a number)
-       ldum = iw_checkbox("Unique structures##compareunique",w%cs%unique,labelleft=.true.)
-       call iw_tooltip("Find the structures of the Compare table that are unique and those that repeat&
-          & one of them: two are the same if their difference is less than the threshold. As the REDUCE&
-          & option of COMPARE. The Against table is not used",ttshown)
        if (w%cs%unique) then
           ikind = threshold_kind(imethod)
-          call iw_text("Threshold" // threshold_unit(ikind),alignframe=.true.,gap=.true.)
+          call iw_text("Threshold" // threshold_unit(ikind),alignframe=.true.)
           ldum = iw_dragfloat_real8("##compareformreps",x1=w%cs%reps(ikind),speed=reps_speed(ikind),min=0d0,&
              max=reps_top(ikind),decimal=reps_decimal(ikind),flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
           if (.not.(w%cs%reps(ikind) >= 0d0)) w%cs%reps(ikind) = 0d0
@@ -2558,8 +2558,8 @@ contains
   !> the Against table (2), with the systems in idx (molecules if
   !> ismol) and the ones chosen in it highlighted. A click on a row
   !> chooses the system or leaves it out, a shift-click chooses all
-  !> the rows from the last one clicked, and the buttons choose all
-  !> or none. disabled: the table is not used.
+  !> the rows from the last one clicked, and the buttons choose all,
+  !> none or the others. disabled: the table is not used.
   subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown)
     use systems, only: sysc
     use utils, only: iw_text, iw_button, iw_tooltip, iw_table_column, iw_table_headers_row,&
@@ -2593,10 +2593,10 @@ contains
     call igBeginDisabled(logical(disabled,c_bool))
     ! the name of the table, the number of systems chosen, and the buttons
     if (itab == 1) then
-       call iw_text("Compare (" // string(nsel) // ")",alignframe=.true.)
+       call iw_text("Compare (" // string(nsel) // ")",highlight=.true.,alignframe=.true.)
        tip = "The systems that are compared with those of the Against table"
     else
-       call iw_text("Against (" // string(nsel) // ")",alignframe=.true.)
+       call iw_text("Against (" // string(nsel) // ")",highlight=.true.,alignframe=.true.)
        tip = "The systems that those of the Compare table are compared with"
     end if
     call iw_tooltip(tip // ". Click a system to choose it or leave it out; shift-click to choose&
@@ -2611,6 +2611,12 @@ contains
        changed = .true.
     end if
     call iw_tooltip("Leave out all the systems in this table",ttshown)
+    if (iw_button("Toggle##comparesel" // sid,sameline=.true.)) then
+       w%cs%sel(itab,idx) = .not.w%cs%sel(itab,idx)
+       changed = .true.
+    end if
+    call iw_tooltip("Choose the systems that are left out in this table, and leave out those that&
+       & are chosen",ttshown)
 
     tflags = ImGuiTableFlags_None
     tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)

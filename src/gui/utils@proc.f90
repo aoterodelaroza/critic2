@@ -3329,7 +3329,8 @@ contains
   !> Create a selectable that highlights the current row. Return true
   !> if the selectable is hovered. If clicked is present, return .true.
   !> if clicked. Moving to the row with the keyboard counts as a
-  !> click, unless nonav: for rows that a click toggles.
+  !> click, unless nonav: for rows that a click toggles. In a table,
+  !> a selected row is painted as the background of the row.
   module function iw_highlight_selectable(str,clicked,selected,nonav)
     use interfaces_cimgui
     use gui_main, only: g, ColorTableHighlightRow
@@ -3343,7 +3344,7 @@ contains
     real(c_float) :: pos
     integer(c_int) :: flags
     character(kind=c_char,len=:), allocatable, target :: str2
-    logical :: ldum, nonav_
+    logical :: ldum, nonav_, intable
     logical(c_bool) :: sel_
     type(ImGuiWindow), pointer :: wptr
 
@@ -3373,14 +3374,20 @@ contains
     ! is in the previous row when this column is clipped off the window
     ! and the caller skipped its text. Outside a table, the selectable
     ! shares the line of the last item
-    if (c_associated(g%CurrentTable) .and. c_associated(g%CurrentWindow)) then
+    intable = c_associated(g%CurrentTable) .and. c_associated(g%CurrentWindow)
+    if (intable) then
        call c_f_pointer(g%CurrentWindow,wptr)
        call igGetCursorScreenPos(cpos)
        call igSetCursorPosY(igGetCursorPosY() - (cpos%y - wptr%WorkRect%Min%y))
+       ! (the selectables of consecutive rows overlap, and so would
+       ! their selected colors: the row background does not. It is the
+       ! second layer, drawn over the row color of the caller, if any)
+       if (sel_) &
+          call igTableSetBgColor(ImGuiTableBgTarget_RowBg1,igGetColorU32_Col(ImGuiCol_Header,1._c_float),-1_c_int)
     else
        call igSameLine(0._c_float,0._c_float)
     end if
-    ldum = igSelectable_Bool(c_loc(str2),sel_,flags,szero)
+    ldum = igSelectable_Bool(c_loc(str2),logical(sel_ .and. .not.intable,c_bool),flags,szero)
     if (present(clicked)) clicked = ldum
     call igSetCursorPosX(pos)
     iw_highlight_selectable = .false.

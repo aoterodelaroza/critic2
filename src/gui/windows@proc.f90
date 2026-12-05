@@ -1996,7 +1996,7 @@ contains
        elseif (w%type == wintype_kpoints) then
           call init_window("K-Point Grid",50,30)
        elseif (w%type == wintype_compare) then
-          call init_window("Compare Structures",66,34)
+          call init_window("Compare Structures",68,34)
        elseif (w%type == wintype_environ) then
           call init_window("Atomic Environments",80,46,grow=.true.)
        elseif (w%type == wintype_cp) then

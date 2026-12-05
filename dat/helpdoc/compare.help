@@ -22,7 +22,8 @@ view: it works on the systems of the tree.
   in the first table is compared with every system chosen in the second: each pair once,
   and no system with itself. A system can be chosen in both.
 - Click a row to choose that system or to leave it out. Shift-click chooses all the rows
-  from the last one clicked. "All" and "None" choose all the systems of the table or none.
+  from the last one clicked. "All" and "None" choose all the systems of the table or none,
+  and "Toggle" chooses the ones that were left out instead of the chosen ones.
 - At first both tables follow the tree: if several of the listed systems are selected in
   the tree (control-click, shift-click or the buttons of the tree), those are chosen in
   both tables; otherwise all the systems are. Once a table is changed they stop following
@@ -35,13 +36,13 @@ view: it works on the systems of the tree.
 
 # Unique structures
 
-With "Unique structures" (in the Method section), the systems chosen in the "Compare" table
-are sorted into those that are unique and those that repeat one of them, as the REDUCE
-option of COMPARE does. The "Against" table is not used.
+With "Unique structures" (beside the selector at the top), the systems chosen in the
+"Compare" table are sorted into those that are unique and those that repeat one of them, as
+the REDUCE option of COMPARE does. The "Against" table is not used.
 
-- Two structures are the same if their difference is less than "Threshold", which is in the
-  units the window shows the difference in (a distance is in Å). A new threshold needs
-  "Calculate" again.
+- Two structures are the same if their difference is less than "Threshold" (in the Method
+  section), which is in the units the window shows the difference in (a distance is in Å).
+  A new threshold needs "Calculate" again.
 - A structure is a repeat of the first one in the table that it is the same as, among those
   that repeat no other, and it is not compared with the rest, which saves time.
 - The result is a table with each unique structure and the number of its repeats, followed
