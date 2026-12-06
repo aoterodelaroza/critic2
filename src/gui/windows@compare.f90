@@ -29,6 +29,7 @@ submodule (windows) compare
   ! function method_name(imethod) result(str)
   ! function method_short(imethod) result(str)
   ! function result_quantity(cs,long) result(str)
+  ! function result_value(cs,imethod,x) result(str)
   ! function method_isrms(imethod) result(isrms)
   ! function quantity_name(imethod) result(str)
   ! function value_string(imethod,x) result(str)
@@ -635,11 +636,14 @@ contains
                 if (haspair) then
                    hbelow = hbelow + iw_separatortext_height()
                    if (w%cs%secpair%open) then
-                      ! (a pair with nothing to plot: its names, the
-                      ! value if they are two, and the notice)
+                      ! (a pair with nothing to plot: the value if they
+                      ! are two, the names of two molecules, and the
+                      ! notice)
                       nlin = 1
-                      if (all(w%cs%pair > 0)) nlin = 2
-                      if (all(w%cs%pair > 0) .and. w%cs%pair(1) /= w%cs%pair(2)) nlin = 3
+                      if (all(w%cs%pair > 0)) then
+                         if (w%cs%pair(1) /= w%cs%pair(2)) nlin = nlin + 1
+                         if (w%cs%pair(1) /= w%cs%pair(2) .and. isrms) nlin = nlin + 1
+                      end if
                       hbelow = hbelow + nlin * igGetTextLineHeightWithSpacing()
                    end if
                 end if
@@ -726,15 +730,12 @@ contains
        if (w%cs%secpair%open) then
           if (all(w%cs%pair > 0)) then
              associate(i1 => w%cs%pair(1), i2 => w%cs%pair(2))
-               if (.not.isvc) then
-                  if (i1 == i2) then
-                     call iw_text(system_label(w%cs,i1),wrap=.true.)
-                  else
-                     call iw_text("Between " // system_label(w%cs,i1) // " and " //&
-                        system_label(w%cs,i2),wrap=.true.)
-                     call iw_text(quantity_name(w%cs%cmp%imethod_used))
-                     call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(i1,i2)),sameline=.true.)
-                  end if
+               ! (the legend of the plot names the structures; the
+               ! two molecules have no plot)
+               if (.not.isvc .and. i1 /= i2) then
+                  if (isrms) call iw_text("Between " // system_label(w%cs,i1) // " and " //&
+                     system_label(w%cs,i2),wrap=.true.)
+                  call iw_text(result_value(w%cs,w%cs%cmp%imethod_used,w%cs%cmp%diff(i1,i2)))
                end if
                ! (variable cell as a method, also for two crystals)
                if (w%cs%cmp%vcmode /= xrpd_vcmode_sp .and. i1 /= i2) &
@@ -1399,6 +1400,31 @@ contains
 
   end function result_quantity
 
+  !> The difference x between two structures of the last comparison
+  !> in cs, given by comparison method imethod, on a line of its own:
+  !> the method that gave it, the value and its units as the window
+  !> shows them.
+  function result_value(cs,imethod,x) result(str)
+    type(compare_state), intent(in) :: cs
+    integer, intent(in) :: imethod
+    real*8, intent(in) :: x
+    character(len=:), allocatable :: str
+
+    str = method_short(result_method(cs)) // ": " // value_string(imethod,x)
+    if (value_nomatch(imethod,x)) then
+       continue
+    elseif (method_isrms(imethod)) then
+       str = str // " Å (RMS of the atomic positions)"
+    elseif (imethod == icompare_amd) then
+       str = str // " Å"
+    elseif (imethod == icompare_emd) then
+       str = str // "°"
+    else
+       str = str // " (0 = equal, 1 = maximum)"
+    end if
+
+  end function result_value
+
   !> Whether comparison method imethod gives the rms of the atomic
   !> positions of two molecules.
   function method_isrms(imethod) result(isrms)
@@ -1781,10 +1807,8 @@ contains
     call iw_text(system_label(w%cs,1),sameline=.true.)
     call iw_text("Deformed crystal")
     call iw_text(system_label(w%cs,2),sameline=.true.)
-    call iw_text(result_quantity(w%cs))
-    call iw_text(value_string(icompare_gpwdf,w%cs%vcdiff),sameline=.true.)
-    call iw_text("With the original cell")
-    call iw_text(value_string(icompare_gpwdf,w%cs%cmp%diff(1,2)),sameline=.true.)
+    call iw_text(result_value(w%cs,icompare_gpwdf,w%cs%vcdiff))
+    call iw_text("Original cell: " // value_string(icompare_gpwdf,w%cs%cmp%diff(1,2)))
 
     ! the two cells, as the window shows them, and the parameters that
     ! ended at a limit of the search
