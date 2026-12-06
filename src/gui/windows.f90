@@ -2293,6 +2293,22 @@ module windows
   ! largest size of the font atlas glyphs of an image for print (pixels; ipPrintContextCreate)
   real(c_float), parameter :: print_bakemax = 128._c_float
 
+  ! An image of a plot drawn in a print context, for the windows that
+  ! export their plots (print_image_start/next/finish):
+  !   call print_image_start(pj,szmap,scale)
+  !   do while (print_image_next(pj))
+  !      (draw the plot, for print)
+  !   end do
+  !   call print_image_finish(pj,file,what,errmsg[,okmsg])
+  type print_job
+     type(c_ptr) :: pc = c_null_ptr ! the print context
+     type(c_ptr) :: dd = c_null_ptr ! draw data of its last frame
+     real(c_float) :: wsz(2) = 0._c_float ! size of its window (pixels of the GUI)
+     integer(c_int) :: npix(2) = 0 ! size of the image (pixels)
+     integer :: frame = 0 ! frames begun
+     logical :: open = .false. ! a frame is begun and not ended
+  end type print_job
+
   ! dialog token: the EAM potential file chosen with the Browse button of
   ! draw_ff_eam_potential (any window that draws the picker may receive it)
   integer, parameter, public :: itoken_eamfile = 901
@@ -2548,12 +2564,20 @@ module windows
        real(c_float), intent(out) :: wsz(2), xs
        integer(c_int), intent(out) :: npix(2)
      end subroutine print_image_size
-     module subroutine print_image_write(dd,npix,file,errmsg)
-       type(c_ptr), intent(in) :: dd
-       integer(c_int), intent(in) :: npix(2)
-       character(len=*), intent(in) :: file
+     module subroutine print_image_start(pj,szmap,scale)
+       type(print_job), intent(out) :: pj
+       real(c_float), intent(in) :: szmap(2), scale
+     end subroutine print_image_start
+     module function print_image_next(pj) result(more)
+       type(print_job), intent(inout) :: pj
+       logical :: more
+     end function print_image_next
+     module subroutine print_image_finish(pj,file,what,errmsg,okmsg)
+       type(print_job), intent(inout) :: pj
+       character(len=*), intent(in) :: file, what
        character(len=:), allocatable, intent(inout) :: errmsg
-     end subroutine print_image_write
+       character(len=:), allocatable, intent(inout), optional :: okmsg
+     end subroutine print_image_finish
      module function quantity_form(isys,isexpr,fref,nti,expr,exprerr,sfx,place,pts,ttshown,fieldw) result(changed)
        integer, intent(in) :: isys
        logical, intent(inout) :: isexpr

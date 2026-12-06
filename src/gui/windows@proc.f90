@@ -2924,7 +2924,7 @@ contains
   !xx! shared forms: image export through a print context, field quantity
 
   !> Size of the image exported from a window (the editor of a plane
-  !> map, the NCI plot) whose plot and color bar take szmap (pixels of
+  !> map, the NCI plot, ...) whose plot and color bar take szmap (pixels of
   !> the window), at the given scale: its size in the window, with the
   !> padding of the print context (wsz), the scale used (xs, from 1 to
   !> scale, so the image fits in maxpix), and its size in pixels
@@ -2944,59 +2944,117 @@ contains
 
   end subroutine print_image_size
 
-  !> Render the draw data dd of a frame of a print context (the
-  !> current one) to an image of npix pixels on white and write it to
-  !> the PNG file. errmsg is empty on success.
-  module subroutine print_image_write(dd,npix,file,errmsg)
+  !> Start the image of a plot that takes szmap (pixels of the
+  !> window) at the given scale (print_image_size): a print context
+  !> for it. The plot is drawn in the frames that print_image_next
+  !> gives, and the image is written by print_image_finish.
+  module subroutine print_image_start(pj,szmap,scale)
+    use gui_main, only: shader_version, font_ranges
+    type(print_job), intent(out) :: pj
+    real(c_float), intent(in) :: szmap(2), scale
+
+    character(kind=c_char,len=:), allocatable, target :: str
+    real(c_float) :: xs
+
+    call print_image_size(szmap,scale,pj%wsz,xs,pj%npix)
+    str = shader_version
+    pj%pc = ipPrintContextCreate(igGetFontSize(),xs,print_bakemax,font_dejavu_base85_ptr,&
+       c_loc(font_ranges),c_loc(str))
+
+  end subroutine print_image_start
+
+  !> Begin the next frame of the image pj, after ending the one
+  !> before; false (and no frame) when they are done. There are two:
+  !> the plot lays itself out in the first.
+  module function print_image_next(pj) result(more)
+    type(print_job), intent(inout) :: pj
+    logical :: more
+
+    integer, parameter :: nframe = 2
+
+    if (pj%open) pj%dd = ipPrintFrameEnd()
+    pj%open = .false.
+    more = (pj%frame < nframe)
+    if (.not.more) return
+    pj%frame = pj%frame + 1
+    call ipPrintFrameBegin(pj%pc,pj%wsz(1),pj%wsz(2))
+    pj%open = .true.
+
+  end function print_image_next
+
+  !> Render the last frame of the image pj to the PNG file, on white,
+  !> and destroy its print context. On success, errmsg is empty, okmsg
+  !> (if present) and the output say that the image (what: "Plane
+  !> map", ...) was written, and the directory of the file is the one
+  !> of the next dialog.
+  module subroutine print_image_finish(pj,file,what,errmsg,okmsg)
     use interfaces_opengl3
     use interfaces_stb
-    type(c_ptr), intent(in) :: dd
-    integer(c_int), intent(in) :: npix(2)
-    character(len=*), intent(in) :: file
+    use tools_io, only: uout, string
+    type(print_job), intent(inout) :: pj
+    character(len=*), intent(in) :: file, what
     character(len=:), allocatable, intent(inout) :: errmsg
+    character(len=:), allocatable, intent(inout), optional :: okmsg
 
     character(kind=c_char,len=:), allocatable, target :: str
     character(kind=c_char), allocatable, target :: pix(:)
     integer(c_int), target :: fbo, rbo
     integer(c_int) :: idum
 
-    ! render it to a framebuffer and read it back
-    call glGenFramebuffers(1_c_int,c_loc(fbo))
-    call glGenRenderbuffers(1_c_int,c_loc(rbo))
-    call glBindRenderbuffer(GL_RENDERBUFFER,rbo)
-    call glRenderbufferStorage(GL_RENDERBUFFER,GL_RGBA8,npix(1),npix(2))
-    call glBindRenderbuffer(GL_RENDERBUFFER,0_c_int)
-    call glBindFramebuffer(GL_FRAMEBUFFER,fbo)
-    call glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,rbo)
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) then
-       call glViewport(0_c_int,0_c_int,npix(1),npix(2))
-       call glClearColor(1._c_float,1._c_float,1._c_float,1._c_float)
-       call glClear(GL_COLOR_BUFFER_BIT)
-       call ImGui_ImplOpenGL3_RenderDrawData(dd)
-       allocate(pix(4*npix(1)*npix(2)))
-       call glReadPixels(0_c_int,0_c_int,npix(1),npix(2),GL_RGBA,GL_UNSIGNED_BYTE,c_loc(pix))
-    end if
-    call glBindFramebuffer(GL_FRAMEBUFFER,0_c_int)
-    call glDeleteFramebuffers(1_c_int,c_loc(fbo))
-    call glDeleteRenderbuffers(1_c_int,c_loc(rbo))
-
-    ! write the file (the rows of the framebuffer go bottom to top)
-    if (.not.allocated(pix)) then
-       errmsg = "Could not create the framebuffer for the image (too large?)"
+    if (.not.c_associated(pj%pc)) then
+       errmsg = "The image was not started"
        return
     end if
+
+    ! a frame left open by a drawing loop that did not run to the end
+    if (pj%open) pj%dd = ipPrintFrameEnd()
+    pj%open = .false.
+
+    ! render the last frame to a framebuffer and read it back
+    if (c_associated(pj%dd)) then
+       call glGenFramebuffers(1_c_int,c_loc(fbo))
+       call glGenRenderbuffers(1_c_int,c_loc(rbo))
+       call glBindRenderbuffer(GL_RENDERBUFFER,rbo)
+       call glRenderbufferStorage(GL_RENDERBUFFER,GL_RGBA8,pj%npix(1),pj%npix(2))
+       call glBindRenderbuffer(GL_RENDERBUFFER,0_c_int)
+       call glBindFramebuffer(GL_FRAMEBUFFER,fbo)
+       call glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,rbo)
+       if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) then
+          call glViewport(0_c_int,0_c_int,pj%npix(1),pj%npix(2))
+          call glClearColor(1._c_float,1._c_float,1._c_float,1._c_float)
+          call glClear(GL_COLOR_BUFFER_BIT)
+          call ImGui_ImplOpenGL3_RenderDrawData(pj%dd)
+          allocate(pix(4*pj%npix(1)*pj%npix(2)))
+          call glReadPixels(0_c_int,0_c_int,pj%npix(1),pj%npix(2),GL_RGBA,GL_UNSIGNED_BYTE,c_loc(pix))
+       end if
+       call glBindFramebuffer(GL_FRAMEBUFFER,0_c_int)
+       call glDeleteFramebuffers(1_c_int,c_loc(fbo))
+       call glDeleteRenderbuffers(1_c_int,c_loc(rbo))
+       if (.not.allocated(pix)) errmsg = "Could not create the framebuffer for the image (too large?)"
+    else
+       errmsg = "No frame was drawn for the image"
+    end if
+    call ipPrintContextDestroy(pj%pc)
+    if (.not.allocated(pix)) return
+
+    ! write the file (the rows of the framebuffer go bottom to top)
     pix(4::4) = char(255,c_char)
     str = trim(file) // c_null_char
     call stbi_flip_vertically_on_write(1_c_int)
-    idum = stbi_write_png(c_loc(str),npix(1),npix(2),4_c_int,c_loc(pix),4_c_int*npix(1))
+    idum = stbi_write_png(c_loc(str),pj%npix(1),pj%npix(2),4_c_int,c_loc(pix),4_c_int*pj%npix(1))
     call stbi_flip_vertically_on_write(0_c_int)
     if (idum == 0) then
        errmsg = "Error writing the image file: " // trim(file)
-    else
-       errmsg = ""
+       return
     end if
 
-  end subroutine print_image_write
+    errmsg = ""
+    write (uout,'("* ",A," image (",A,"x",A," pixels) written to: ",A/)') what, string(pj%npix(1)),&
+       string(pj%npix(2)), trim(file)
+    call okfile_save_dir(file)
+    if (present(okmsg)) okmsg = what // " image written to: " // trim(file)
+
+  end subroutine print_image_finish
 
   !> The quantity of a form (the plane map and isosurface editors,
   !> the cube window) in system isys: quantity nti of a field

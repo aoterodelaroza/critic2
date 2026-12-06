@@ -970,16 +970,10 @@ contains
     !> Save the scatter plot to the PNG file w%nc%pngfile, for a
     !> publication: drawn again in a separate ImGui context, black on
     !> white, at its size and with its axes in the window, and rendered
-    !> into a framebuffer w%smap%imgscale times larger (see export_map
-    !> in the editrep_plane submodule).
+    !> into a framebuffer w%smap%imgscale times larger
+    !> (print_image_start).
     subroutine export_plot()
-      use gui_main, only: shader_version, font_ranges
-      use tools_io, only: uout
-      type(c_ptr) :: pc, dd
-      character(kind=c_char,len=:), allocatable, target :: str
-      integer(c_int) :: npix(2)
-      real(c_float) :: wsz(2), xs
-      integer :: i
+      type(print_job) :: pj
 
       w%okmsg = ""
       if (.not.associated(w%nc%res) .or. .not.associated(w%nc%drv) .or. any(w%smap%szmap <= 0._c_float)) then
@@ -987,24 +981,12 @@ contains
          return
       end if
 
-      ! the plot in the print context (two frames: the plot lays
-      ! itself out in the first)
-      call print_image_size(w%smap%szmap,w%smap%imgscale,wsz,xs,npix)
-      str = shader_version
-      pc = ipPrintContextCreate(igGetFontSize(),xs,print_bakemax,font_dejavu_base85_ptr,c_loc(font_ranges),c_loc(str))
-      do i = 1, 2
-         call ipPrintFrameBegin(pc,wsz(1),wsz(2))
+      ! the plot in the print context
+      call print_image_start(pj,w%smap%szmap,w%smap%imgscale)
+      do while (print_image_next(pj))
          call draw_scatter(.true.)
-         dd = ipPrintFrameEnd()
       end do
-      call print_image_write(dd,npix,w%nc%pngfile,w%errmsg)
-      call ipPrintContextDestroy(pc)
-      if (len(w%errmsg) == 0) then
-         write (uout,'("* NCI plot image (",A,"x",A," pixels) written to: ",A/)') string(npix(1)), string(npix(2)),&
-            trim(w%nc%pngfile)
-         w%okmsg = "Plot image written to: " // trim(w%nc%pngfile)
-         call okfile_save_dir(w%nc%pngfile)
-      end if
+      call print_image_finish(pj,w%nc%pngfile,"NCI plot",w%errmsg,w%okmsg)
 
     end subroutine export_plot
 

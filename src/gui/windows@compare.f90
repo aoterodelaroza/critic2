@@ -3088,20 +3088,16 @@ contains
   !> dialog gave, for a publication: drawn again in a separate ImGui
   !> context, black on white, at its size and with its axes in the
   !> window, and rendered into a framebuffer w%smap%imgscale times
-  !> larger (see export_map in the editrep_plane submodule).
+  !> larger (print_image_start).
   subroutine export_plot(w)
-    use gui_main, only: shader_version, font_ranges
     use utils, only: iw_plot_curves
-    use tools_io, only: uout, string
     class(window), intent(inout), target :: w
 
-    type(c_ptr) :: pc, dd
+    type(print_job) :: pj
     character(len=:), allocatable :: xlabel, ylabel, what
-    character(kind=c_char,len=:), allocatable, target :: str
-    integer(c_int) :: npix(2), legendloc
-    real(c_float) :: wsz(2), xs
+    integer(c_int) :: legendloc
     logical :: ok, ldum
-    integer :: i, ipl
+    integer :: ipl
 
     ! the plot must still be the one in the window: the heat map of
     ! the last comparison, the curves of the pair chosen now
@@ -3127,14 +3123,10 @@ contains
     w%smap%szmap = w%cs%plotsize(:,ipl)
     if (ipl == iplot_pair) call pair_axes(w%cs%cmp%imethod_used,xlabel,ylabel,legendloc)
 
-    ! the plot in the print context (two frames: the plot lays itself
-    ! out in the first; the plot of the pair takes the room of the
-    ! color bar, which it does not have)
-    call print_image_size(w%smap%szmap,w%smap%imgscale,wsz,xs,npix)
-    str = shader_version
-    pc = ipPrintContextCreate(igGetFontSize(),xs,print_bakemax,font_dejavu_base85_ptr,c_loc(font_ranges),c_loc(str))
-    do i = 1, 2
-       call ipPrintFrameBegin(pc,wsz(1),wsz(2))
+    ! the plot in the print context (the plot of the pair takes the
+    ! room of the color bar, which it does not have)
+    call print_image_start(pj,w%smap%szmap,w%smap%imgscale)
+    do while (print_image_next(pj))
        ldum = .false.
        if (ipl == iplot_heat) then
           call heat_map(w,w%smap%szmap(2),.false.,ldum,.true.)
@@ -3142,16 +3134,8 @@ contains
           call iw_plot_curves("##compareplot",w%cs%pc,xlabel,ylabel,-1._c_float,w%smap%szmap(2),ldum,&
              legendloc=legendloc,lims=w%cs%plotlims(:,iplot_pair),forprint=.true.)
        end if
-       dd = ipPrintFrameEnd()
     end do
-    call print_image_write(dd,npix,w%okfile,w%errmsg)
-    call ipPrintContextDestroy(pc)
-    if (len(w%errmsg) == 0) then
-       write (uout,'("* ",A," image (",A,"x",A," pixels) written to: ",A/)') what, string(npix(1)),&
-          string(npix(2)), trim(w%okfile)
-       w%okmsg = what // " image written to: " // trim(w%okfile)
-       call okfile_save_dir(w%okfile)
-    end if
+    call print_image_finish(pj,w%okfile,what,w%errmsg,w%okmsg)
 
   end subroutine export_plot
 
