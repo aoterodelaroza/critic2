@@ -27,6 +27,8 @@ submodule (windows) compare
   ! function method_requested(cs,ismol) result(imethod)
   ! function result_method(cs) result(imethod)
   ! function method_name(imethod) result(str)
+  ! function method_short(imethod) result(str)
+  ! function result_quantity(cs) result(str)
   ! function method_isrms(imethod) result(isrms)
   ! function quantity_name(imethod) result(str)
   ! function value_string(imethod,x) result(str)
@@ -185,7 +187,7 @@ contains
     integer, parameter :: itable_matrix = 1 ! the tables, for table_write_*
     integer, parameter :: itable_atoms = 2
 
-    logical :: doquit, ldum, ismol, okcalc, hasset, ok, haspair, isrms, withbox, doscroll, oknew
+    logical :: doquit, ldum, ismol, okcalc, ok, haspair, isrms, withbox, doscroll, oknew
     logical :: isvc, ch, hasnew, isheat, isgroups, isref, usesel, isunique, isvcpair, ina, inb
     logical, allocatable :: ua(:), ub(:)
     logical(c_bool) :: issel
@@ -354,8 +356,7 @@ contains
     end if
 
     ! the method and its settings
-    hasset = .not.method_isrms(imethod)
-    call iw_separatortext("Method",w%cs%secmethod,hasmore=hasset)
+    call iw_separatortext("Method",w%cs%secmethod,hasmore=.true.)
     if (w%cs%secmethod%open) then
        call iw_text("Method",alignframe=.true.)
        if (ismol) then
@@ -428,10 +429,14 @@ contains
              & is a repeat of the first one in the table that it is the same as, among those that repeat no&
              & other",ttshown)
        end if
-       ldum = iw_checkbox("Ignore hydrogens##comparenoh",w%cs%noh,labelleft=.true.)
-       call iw_tooltip("Remove the hydrogen atoms from the structures before comparing them",ttshown)
 
-       if (w%cs%secmethod%more .and. hasset) then
+       ! the rarely used settings: those of every method, and those of
+       ! the method chosen
+       if (w%cs%secmethod%more) then
+          ldum = iw_checkbox("Ignore hydrogens##comparenoh",w%cs%noh,labelleft=.true.)
+          call iw_tooltip("Remove the hydrogen atoms from the structures before comparing them",ttshown)
+       end if
+       if (w%cs%secmethod%more .and. .not.method_isrms(imethod)) then
           if (imethod == icompare_rdf) then
              call iw_text("End distance (Å)",alignframe=.true.)
              ldum = iw_dragfloat_real8("##comparerend",x1=w%cs%rend,speed=0.1d0,min=1d0,max=50d0,&
@@ -547,8 +552,6 @@ contains
           ns = w%cs%cmp%ns
           nrow = size(w%cs%irow,1)
           ncol = size(w%cs%icol,1)
-          call iw_text("Method")
-          call iw_text(method_name(result_method(w%cs)),sameline=.true.)
           ! the molecular methods need the same atoms in all the molecules
           if (w%cs%cmp%imethod_used /= w%cs%cmp%imethod) then
              if (w%cs%op == iop_unique) then
@@ -569,7 +572,7 @@ contains
              call vc_result(w,ttshown)
           elseif (ns == 2 .and. w%cs%op /= iop_unique) then
              ! two structures: one number
-             call iw_text(quantity_name(w%cs%cmp%imethod_used))
+             call iw_text(result_quantity(w%cs))
              call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(1,2)),sameline=.true.)
              ! (two molecules: the first is the one the other is moved onto)
              call iw_text("Between " // system_label(w%cs,w%cs%pair(1)) // " and " //&
@@ -608,7 +611,7 @@ contains
              isheat = (iview == iview_heat)
              isgroups = (iview == iview_groups)
              isref = (iview == iview_ref)
-             call iw_text(quantity_name(w%cs%cmp%imethod_used))
+             call iw_text(result_quantity(w%cs))
              ! (the threshold, and how many structures are unique)
              if (isgroups) call groups_header(w,ttshown)
 
@@ -915,7 +918,7 @@ contains
           if (iw_button("Create System##comparenew",disabled=.not.oknew)) call pair_new_system(w)
           if (w%cs%cmp%noh) then
              call iw_tooltip("Not available without the hydrogens: compare the molecules again with&
-                & Ignore hydrogens off",ttshown,whendisabled=.true.)
+                & Ignore hydrogens off (under More, in the Method section)",ttshown,whendisabled=.true.)
           else
              call iw_tooltip("Add a system with the second molecule of the pair and its atoms in the&
                 & order of the first molecule",ttshown,whendisabled=.true.)
@@ -1348,6 +1351,47 @@ contains
 
   end function method_name
 
+  !> Short name of comparison method imethod (icompare_*), for the
+  !> lines with no room for its name.
+  function method_short(imethod) result(str)
+    integer, intent(in) :: imethod
+    character(len=:), allocatable :: str
+
+    if (imethod == icompare_gpwdf) then
+       str = "GPWDF"
+    elseif (imethod == icompare_powder) then
+       str = "de Gelder"
+    elseif (imethod == icompare_rdf) then
+       str = "RDF"
+    elseif (imethod == icompare_amd) then
+       str = "AMD"
+    elseif (imethod == icompare_emd) then
+       str = "EMD"
+    elseif (imethod == icompare_vc) then
+       str = "VC-GPWDF"
+    elseif (imethod == icompare_ullmann) then
+       str = "Ullmann"
+    elseif (imethod == icompare_umeyama) then
+       str = "Umeyama"
+    elseif (imethod == icompare_sorted) then
+       str = "Same atom order"
+    else
+       str = ""
+    end if
+
+  end function method_short
+
+  !> The line that heads the result of the last comparison in cs: the
+  !> method that gave it and the quantity it calculated, with its
+  !> units as the window shows it.
+  function result_quantity(cs) result(str)
+    type(compare_state), intent(in) :: cs
+    character(len=:), allocatable :: str
+
+    str = method_short(result_method(cs)) // ": " // quantity_name(cs%cmp%imethod_used)
+
+  end function result_quantity
+
   !> Whether comparison method imethod gives the rms of the atomic
   !> positions of two molecules.
   function method_isrms(imethod) result(isrms)
@@ -1730,7 +1774,7 @@ contains
     call iw_text(system_label(w%cs,1),sameline=.true.)
     call iw_text("Deformed crystal")
     call iw_text(system_label(w%cs,2),sameline=.true.)
-    call iw_text(quantity_name(icompare_gpwdf))
+    call iw_text(result_quantity(w%cs))
     call iw_text(value_string(icompare_gpwdf,w%cs%vcdiff),sameline=.true.)
     call iw_text("With the original cell")
     call iw_text(value_string(icompare_gpwdf,w%cs%cmp%diff(1,2)),sameline=.true.)
@@ -1839,17 +1883,20 @@ contains
   !> height hgt: a point for each pair, with the structures of the
   !> Compare table down (the first one at the top, as in the table)
   !> and those of the Against table across, and the color bar on its
-  !> right. The colors run from zero to the largest difference; the
-  !> pairs of molecules that could not be matched are gray. The pair
-  !> under the mouse is named in a tooltip, a click on it chooses it
-  !> for the pair section, and a double click shows the whole map
-  !> again; the map cannot be made smaller than that, and it follows
+  !> right. The colors run from zero to one in the methods whose
+  !> difference is one at most, and to the largest difference in the
+  !> others; the pairs of molecules that could not be matched are
+  !> gray. A tooltip gives the systems of the pair under the mouse
+  !> and their difference, a click on it chooses it for the pair
+  !> section, and a double click shows the whole map again; the map
+  !> cannot be made smaller than that, and it follows
   !> the shape of the plot until the user moves it. isrms: the
   !> differences are the rms of the atomic positions of two molecules.
   subroutine heat_map(w,hgt,isrms,ttshown)
     use interfaces_opengl3
     use utils, only: iw_text, iw_tooltip, iw_calcwidth, iw_colormap_lut, iw_colormap_id,&
        iw_cmap_hot
+    use tools_io, only: string
     class(window), intent(inout), target :: w
     real(c_float), intent(in) :: hgt
     logical, intent(in) :: isrms
@@ -1891,17 +1938,22 @@ contains
        end if
 
        ! the top of the scale, as the window shows it (distances in
-       ! angstrom); all the structures equal: any scale
+       ! angstrom): one if the difference is one at most, the largest
+       ! difference otherwise; all the structures equal: any scale
        fac = 1d0
        if (isrms .or. imethod == icompare_amd) fac = bohrtoa
-       vmax = 0d0
-       do j = 1, nc
-          do i = 1, nr
-             d = w%cs%cmp%diff(w%cs%irow(i),w%cs%icol(j))
-             if (.not.value_nomatch(imethod,d)) vmax = max(vmax,d)
+       if (threshold_kind(imethod) == 1) then
+          vmax = 1d0
+       else
+          vmax = 0d0
+          do j = 1, nc
+             do i = 1, nr
+                d = w%cs%cmp%diff(w%cs%irow(i),w%cs%icol(j))
+                if (.not.value_nomatch(imethod,d)) vmax = max(vmax,d)
+             end do
           end do
-       end do
-       if (.not.(vmax > 0d0)) vmax = 1d0 / fac
+          if (.not.(vmax > 0d0)) vmax = 1d0 / fac
+       end if
        w%cs%hmmax = vmax * fac
 
        ! the colors, as RGBA bytes: the structure across runs fastest,
@@ -2031,16 +2083,12 @@ contains
           i = nint(mv)
           j = nint(mu)
           if (i >= 1 .and. i <= nr .and. j >= 1 .and. j <= nc) then
-             ! the pair under the mouse
              ir = w%cs%irow(i)
              jc = w%cs%icol(j)
+             ! the pair under the mouse: the two systems and their difference
              call igBeginTooltip()
-             if (ir == jc) then
-                call iw_text(system_label(w%cs,ir))
-             else
-                call iw_text("Between " // system_label(w%cs,ir) // " and " // system_label(w%cs,jc))
-                call iw_text(quantity_name(imethod) // " " // value_string(imethod,w%cs%cmp%diff(ir,jc)))
-             end if
+             call iw_text(string(w%cs%id(ir)) // "/" // string(w%cs%id(jc)) // ": " //&
+                value_string(imethod,w%cs%cmp%diff(ir,jc)))
              call igEndTooltip()
 
              ! a click chooses it for the pair section (not the end of

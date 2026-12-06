@@ -124,8 +124,8 @@ number of atoms of each element.
 
 # Options
 
-- "Ignore hydrogens": removes the hydrogen atoms from the structures before comparing
-  them. The systems themselves are not modified.
+- More, all methods: "Ignore hydrogens" removes the hydrogen atoms from the structures
+  before comparing them. The systems themselves are not modified.
 - More, powder methods: "2θ range (°)" and "Wavelength (Å)" of the diffraction patterns
   (5 to 50 degrees and Cu Kα by default), and the "Polarization" of the radiation (0 =
   unpolarized, 0.95 = synchrotron). The patterns are compared at constant interplanar
@@ -166,14 +166,18 @@ number of atoms of each element.
 - "Show" changes the table of rows and columns for a heat map: one point for each pair of
   systems, colored by their difference on the scale at its right, with the systems of the
   "Compare" table down (the first at the top) and those of the "Against" table across. The
-  axes number the rows and the columns, not the systems: the pair under the mouse is named
-  in a tooltip. It is what a comparison shows first when either table has more than 15
-  systems, and more than 63 systems in the "Against" table do not fit in a table: they are
-  shown as the heat map only. Zoom with the mouse wheel, move the map by dragging it, and
-  double-click to see all of it again. Two molecules whose atoms could not be matched are
-  gray.
+  scale goes from zero to one in the methods whose difference is one at most, and from zero
+  to the largest difference in the others. The axes number the rows and the columns, not
+  the systems: a tooltip gives the numbers of the two systems under the mouse (the one of
+  the row first) and their difference. It is what a comparison shows first when either
+  table has more than 15 systems, and more than 63 systems in the "Against" table do not
+  fit in a table: they are shown as the heat map only. Zoom with the mouse wheel, move the
+  map by dragging it, and double-click to see all of it again. Two molecules whose atoms
+  could not be matched are gray.
 - The result is kept as it was calculated: it does not change when the systems are
-  edited, renamed or closed afterwards. Press "Calculate" again to update it.
+  edited, renamed or closed afterwards, or when the method or its settings are changed in
+  the window. The line above it names the method that gave it. Press "Calculate" again to
+  update it.
 
 # Pair
 
