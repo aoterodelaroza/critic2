@@ -166,14 +166,15 @@ number of atoms of each element.
 - "Show" changes the table of rows and columns for a heat map: one point for each pair of
   systems, colored by their difference on the scale at its right, with the systems of the
   "Compare" table down (the first at the top) and those of the "Against" table across. The
-  scale goes from zero to one in the methods whose difference is one at most, and from zero
-  to the largest difference in the others. The axes number the rows and the columns, not
-  the systems: a tooltip gives the numbers of the two systems under the mouse (the one of
-  the row first) and their difference. It is what a comparison shows first when either
-  table has more than 15 systems, and more than 63 systems in the "Against" table do not
-  fit in a table: they are shown as the heat map only. Zoom with the mouse wheel, move the
-  map by dragging it, and double-click to see all of it again. Two molecules whose atoms
-  could not be matched are gray.
+  scale goes from white (zero, equal structures) to black: one in the methods whose
+  difference is one at most, and the largest difference in the others. The axes number the
+  rows and the columns, not the systems: a tooltip gives the numbers of the two systems
+  under the mouse (the one of the row first) and their difference. It is what a comparison
+  shows first when either table has more than 15 systems, and more than 63 systems in the
+  "Against" table do not fit in a table: they are shown as the heat map only. Zoom with the
+  mouse wheel, move the map by dragging it, and double-click to see all of it again. Two
+  molecules whose atoms could not be matched are gray. "Save Plot..." writes the map and
+  its scale, as shown, to a PNG image.
 - The result is kept as it was calculated: it does not change when the systems are
   edited, renamed or closed afterwards, or when the method or its settings are changed in
   the window. The line above it names the method that gave it. Press "Calculate" again to
@@ -211,7 +212,8 @@ that structure alone.
 The patterns and the radial distribution functions are scaled so that the integral of
 their square is one, as the comparison does, so the heights of two structures can be
 compared. Drag in the plot to move it, use the wheel to zoom, double-click to fit the
-curves again, and click a name in the legend to hide that structure.
+curves again, and click a name in the legend to hide that structure. "Save Plot..." writes
+the plot, with its axes as shown, to a PNG image (with all the structures).
 
 The three methods that give the RMS of the atomic positions show how the atoms of the two
 molecules match:

@@ -648,7 +648,7 @@ module utils
        logical, intent(in), optional :: nonav
        logical :: iw_highlight_selectable
      end function iw_highlight_selectable
-     module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc)
+     module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc,lims,forprint)
        character(len=*,kind=c_char), intent(in) :: strid
        type(iw_plotcurve), intent(in), target :: curves(:)
        character(len=*,kind=c_char), intent(in) :: xlabel
@@ -656,6 +656,8 @@ module utils
        real(c_float), intent(in) :: width, height
        logical, intent(inout) :: refit
        integer(c_int), intent(in), optional :: legendloc
+       real*8, intent(inout), optional :: lims(4)
+       logical, intent(in), optional :: forprint
      end subroutine iw_plot_curves
      module function igIsItemHovered_delayed(flags,thr,already_shown)
        integer(c_int), value :: flags

@@ -1130,6 +1130,13 @@ module windows
      logical :: pending_ismol = .false. ! compare them as molecules
      integer :: pending_method = 0 ! method (icompare_*)
      real*8 :: pending_cost = 0d0 ! the time the built-in model gives for the job (s; 0 = none), to correct it
+     ! the plots that can be saved as an image (iplot_* in windows@compare:
+     ! the heat map, the plot of the pair section): their size in the last
+     ! frame (pixels; with the color bar) and the limits of their axes
+     ! (xmin, xmax, ymin, ymax), and the one the file dialog (okfile) is for
+     real(c_float) :: plotsize(2,2) = 0._c_float
+     real*8 :: plotlims(4,2) = 0d0
+     integer :: pngplot = 0
      ! results of the last comparison
      logical :: done = .false. ! there are results
      integer :: op = 0 ! what they are (iop_* in windows@compare: every pair, the pairs with one structure, unique structures)
@@ -1679,8 +1686,8 @@ module windows
      integer(c_int) :: purpose ! the purpose of the dialog
      logical :: molcubic = .false. ! whether to read the cell as cubic in a molecule
      real(c_float) :: rborder = real(rborder_def,c_float) ! border for the cell in a molecule
-     real(c_float) :: imgscale = 4._c_float ! scale of the exported image (plane map, NCI plot, radial distribution)
-     real(c_float) :: szmap(2) = 0._c_float ! size of the plot in its window (plane map, NCI plot, radial distribution)
+     real(c_float) :: imgscale = 4._c_float ! scale of the exported image (plane map, NCI plot, radial distribution, compare)
+     real(c_float) :: szmap(2) = 0._c_float ! size of the plot in its window (plane map, NCI plot, radial distribution, compare)
   end type dialog_userdata
 
   ! Wrapper class to handle ImGui windows
@@ -2002,7 +2009,7 @@ module windows
      ! point properties window
      type(point_state) :: pt ! the form, pick, and the report at the point
      type(line_state) :: ln ! the endpoints, curves, pick, and values of the line profile
-     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot and atomic environments windows
+     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments and compare structures windows
      type(cube_state) :: cu ! the quantity, region, and grid of the cube window
      type(nci_state) :: nc ! the form, fragments, and results of the NCI plot window
      ! help window

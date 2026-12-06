@@ -4037,8 +4037,11 @@ contains
   !> show all the curves and return refit as false: the caller sets
   !> it when the curves change and keeps it between frames, because
   !> a plot that is out of view is not drawn. Otherwise the zoom of
-  !> the user is kept.
-  module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc)
+  !> the user is kept. If lims is present, it returns the limits of
+  !> the axes (xmin, xmax, ymin, ymax). With forprint (for an image
+  !> in a print context), the plot takes no input and its axes are
+  !> lims.
+  module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc,lims,forprint)
     use interfaces_cimgui
     character(len=*,kind=c_char), intent(in) :: strid
     type(iw_plotcurve), intent(in), target :: curves(:)
@@ -4047,10 +4050,12 @@ contains
     real(c_float), intent(in) :: width, height
     logical, intent(inout) :: refit
     integer(c_int), intent(in), optional :: legendloc
+    real*8, intent(inout), optional :: lims(4)
+    logical, intent(in), optional :: forprint
 
     integer :: i, k, n
-    integer(c_int) :: loc
-    logical :: sticks
+    integer(c_int) :: loc, flags
+    logical :: sticks, isprint
     real*8 :: xlo, xhi, ylo, yhi, pad
     type(ImVec2) :: sz
     type(ImVec4) :: col
@@ -4059,10 +4064,14 @@ contains
 
     real(c_float), parameter :: lineweight = 2._c_float
 
+    isprint = .false.
+    if (present(forprint)) isprint = forprint .and. present(lims)
     sz%x = width
     sz%y = height
     str1 = trim(strid) // c_null_char
-    if (.not.ipBeginPlot(c_loc(str1),sz,ImPlotFlags_NoTitle)) return
+    flags = ImPlotFlags_NoTitle
+    if (isprint) flags = ior(flags,ImPlotFlags_NoInputs)
+    if (.not.ipBeginPlot(c_loc(str1),sz,flags)) return
     str1 = trim(xlabel) // c_null_char
     str2 = trim(ylabel) // c_null_char
     call ipSetupAxes(c_loc(str1),c_loc(str2),ImPlotAxisFlags_None,ImPlotAxisFlags_None)
@@ -4074,7 +4083,10 @@ contains
     ! the axes that show all the curves: zero is always in the value
     ! axis, and there is some room above and below, and on the sides
     ! if there are sticks (the first and the last would be on the frame)
-    if (refit) then
+    if (isprint) then
+       call ipSetupAxisLimits(ImAxis_X1,lims(1),lims(2),ImPlotCond_Always)
+       call ipSetupAxisLimits(ImAxis_Y1,lims(3),lims(4),ImPlotCond_Always)
+    elseif (refit) then
        sticks = .false.
        xlo = huge(1d0)
        xhi = -huge(1d0)
@@ -4133,6 +4145,7 @@ contains
              ImPlotLineFlags_SkipNaN,0_c_int)
        end if
     end do
+    if (present(lims) .and. .not.isprint) call ipGetPlotCurrentLimits(lims(1),lims(2),lims(3),lims(4))
     call ipEndPlot()
 
   contains

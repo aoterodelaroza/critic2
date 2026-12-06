@@ -35,7 +35,7 @@ submodule (windows) compare
   ! function value_string(imethod,x) result(str)
   ! function system_label(cs,i) result(str)
   ! subroutine pair_curves(cs)
-  ! subroutine pair_axes(imethod,xlabel,ylabel)
+  ! subroutine pair_axes(imethod,xlabel,ylabel,legendloc)
   ! subroutine pair_update(cs)
   ! subroutine pair_molecules(cs)
   ! subroutine pair_new_system(w)
@@ -44,7 +44,7 @@ submodule (windows) compare
   ! subroutine vc_result(w,ttshown)
   ! subroutine vc_new_system(w)
   ! function value_nomatch(imethod,x) result(nomatch)
-  ! subroutine heat_map(w,hgt,isrms,ttshown)
+  ! subroutine heat_map(w,hgt,isrms,ttshown,forprint)
   ! function result_view(cs) result(iview)
   ! function threshold_kind(imethod) result(ikind)
   ! function threshold_unit(ikind) result(str)
@@ -54,6 +54,7 @@ submodule (windows) compare
   ! subroutine ref_update(cs)
   ! subroutine ref_table(w,sz,isrms,doscroll,ttshown)
   ! subroutine cost_estimate(cs,imethod,ismol,idx,npair,isunique,isvcpair,tmodel,msg,tip)
+  ! subroutine export_plot(w)
   ! subroutine sel_update(cs,usesel)
   ! subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown)
   ! function pair_ordered(cs,i,j) result(pair)
@@ -81,6 +82,11 @@ submodule (windows) compare
   integer, parameter :: iop_all = 0 ! the differences between pairs of structures, as a matrix
   integer, parameter :: iop_one = 1 ! the differences between one structure (the reference) and the others
   integer, parameter :: iop_unique = 2 ! the structures that are unique and their repeats, as COMPARE REDUCE
+
+  ! the plots that can be saved as an image (compare_state%pngplot, the
+  ! second index of plotsize and plotlims)
+  integer, parameter :: iplot_heat = 1 ! the heat map
+  integer, parameter :: iplot_pair = 2 ! the plot of the pair section
 
   ! the time of a comparison (cost_estimate): seconds of one thread
   ! for each structure (cost_s_*) and for each pair (cost_p_*) per unit
@@ -188,7 +194,7 @@ contains
     integer, parameter :: itable_atoms = 2
 
     logical :: doquit, ldum, ismol, okcalc, ok, haspair, isrms, withbox, doscroll, oknew
-    logical :: isvc, ch, hasnew, isheat, isgroups, isref, usesel, isunique, isvcpair, ina, inb
+    logical :: isvc, ch, hasnew, isheat, isgroups, isref, usesel, isunique, isvcpair, ina, inb, hasplot, hasvalue, dlgopen
     logical, allocatable :: ua(:), ub(:)
     logical(c_bool) :: issel
     integer :: i, j, k, n, ns, nok, nloading, nhidden, nmol, ncrys, nbot, nlin, iwrite, imethod, isys, iview
@@ -314,6 +320,15 @@ contains
        okcalc = .false.
        reason = "The variable-cell comparison needs critic2 built with NLOPT"
     end if
+
+    ! a file dialog for the image of a plot is open (the two plots share
+    ! it: it keeps the name and the size of the first)
+    dlgopen = .false.
+    do i = 1, nwin
+       if (win(i)%isopen .and. win(i)%type == wintype_dialog) then
+          if (win(i)%purpose == wpurp_dialog_savemapfile .and. win(i)%parent() == w%id) dlgopen = .true.
+       end if
+    end do
 
     ! the systems
     call iw_separatortext("Systems (" // string(n) // ")",w%cs%secsys)
@@ -604,7 +619,12 @@ contains
              isheat = (iview == iview_heat)
              isgroups = (iview == iview_groups)
              isref = (iview == iview_ref)
-             call iw_text(result_quantity(w%cs))
+             call iw_text(result_quantity(w%cs),alignframe=isheat)
+             if (isheat) then
+                if (iw_button("Save Plot...##compareheatpng",sameline=.true.,disabled=dlgopen)) &
+                   call ask_png(iplot_heat)
+                call iw_tooltip("Save the heat map, as shown, to a PNG image file",ttshown,whendisabled=.true.)
+             end if
              ! (the threshold, and how many structures are unique)
              if (isgroups) call groups_header(w,ttshown)
 
@@ -652,7 +672,7 @@ contains
                 w%heightslack = sz0%y - hmin
              end if
              if (isheat) then
-                call heat_map(w,sz0%y,isrms,ttshown)
+                call heat_map(w,sz0%y,isrms,ttshown,.false.)
              elseif (isgroups) then
                 call groups_table(w,sz0,isrms,doscroll,ttshown)
              elseif (isref) then
@@ -729,21 +749,31 @@ contains
        call iw_separatortext("Pair",w%cs%secpair)
        if (w%cs%secpair%open) then
           if (all(w%cs%pair > 0)) then
+             ! (the curves or the fit of a pair chosen in this frame)
+             call pair_update(w%cs)
+             hasplot = .false.
+             if (.not.isrms .and. allocated(w%cs%pc)) hasplot = (size(w%cs%pc,1) > 0)
+
              associate(i1 => w%cs%pair(1), i2 => w%cs%pair(2))
                ! (the legend of the plot names the structures; the
-               ! two molecules have no plot)
-               if (.not.isvc .and. i1 /= i2) then
+               ! two molecules have no plot; the button that saves the
+               ! plot goes on the line of the value, if there is one)
+               hasvalue = (.not.isvc .and. i1 /= i2)
+               if (hasvalue) then
                   if (isrms) call iw_text("Between " // system_label(w%cs,i1) // " and " //&
                      system_label(w%cs,i2),wrap=.true.)
-                  call iw_text(result_value(w%cs,w%cs%cmp%imethod_used,w%cs%cmp%diff(i1,i2)))
+                  call iw_text(result_value(w%cs,w%cs%cmp%imethod_used,w%cs%cmp%diff(i1,i2)),&
+                     alignframe=hasplot)
+               end if
+               if (hasplot) then
+                  if (iw_button("Save Plot...##comparepairpng",sameline=hasvalue,disabled=dlgopen)) &
+                     call ask_png(iplot_pair)
+                  call iw_tooltip("Save the plot, as shown, to a PNG image file",ttshown,whendisabled=.true.)
                end if
                ! (variable cell as a method, also for two crystals)
                if (w%cs%cmp%vcmode /= xrpd_vcmode_sp .and. i1 /= i2) &
                   call iw_text("After the search for the cell; the plot has the original cells",disabled=.true.)
              end associate
-
-             ! (the curves or the fit of a pair chosen in this frame)
-             call pair_update(w%cs)
              if (isrms) then
                 if (.not.w%cs%molok) then
                    call iw_text("The atoms of these molecules could not be matched",disabled=.true.)
@@ -830,19 +860,17 @@ contains
                    call iw_text("There is nothing to plot for these structures",disabled=.true.)
                 else
                    ! the plot fills the rest of the window
-                   call pair_axes(w%cs%cmp%imethod_used,xlabel,ylabel)
+                   call pair_axes(w%cs%cmp%imethod_used,xlabel,ylabel,legendloc)
                    call igGetContentRegionAvail(sz0)
                    hmin = iw_calcheight(compare_plot_minlines,0,.false.)
                    sz0%y = max(sz0%y - nbot * igGetTextLineHeightWithSpacing(),hmin)
                    ! (added to the stretch of the table: in the frame the
                    ! pair is chosen, the table has filled the window)
                    w%heightslack = w%heightslack + sz0%y - hmin
-                   ! (the legend where the curves leave room: the average
-                   ! minimum distances grow with the neighbor)
-                   legendloc = ImPlotLocation_NorthEast
-                   if (w%cs%cmp%imethod_used == icompare_amd) legendloc = ImPlotLocation_SouthEast
+                   ! (its size and its axes, for the image)
+                   w%cs%plotsize(:,iplot_pair) = (/sz0%x,sz0%y/)
                    call iw_plot_curves("##compareplot",w%cs%pc,xlabel,ylabel,-1._c_float,sz0%y,w%cs%pairfit,&
-                      legendloc=legendloc)
+                      legendloc=legendloc,lims=w%cs%plotlims(:,iplot_pair))
                 end if
              end if
           else
@@ -875,8 +903,15 @@ contains
        end if
     end if
 
+    ! the image of a plot that the file dialog asked for
+    if (w%okfile_set) then
+       call export_plot(w)
+       w%okfile_set = .false.
+    end if
+
     ! why the comparison cannot be run, the error message from the last
-    ! one or from writing the table, and the system that was created
+    ! one or from writing the table or the image, and the system that
+    ! was created
     if (len_trim(reason) > 0) call iw_text(reason,wrap=.true.)
     if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
     if (len_trim(w%okmsg) > 0) call iw_text(w%okmsg,wrap=.true.)
@@ -952,6 +987,22 @@ contains
 
     ! quit = close the window
     if (doquit) call w%end()
+
+  contains
+
+    !> Ask for the PNG file of plot ipl (iplot_*), at its size in the
+    !> window.
+    subroutine ask_png(ipl)
+      integer, intent(in) :: ipl
+
+      integer :: idum
+
+      w%cs%pngplot = ipl
+      w%smap%szmap = w%cs%plotsize(:,ipl)
+      w%okfile = okfile_default(0,trim(merge("compare_heat_map","compare_pair    ",ipl == iplot_heat)),"png")
+      idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
+
+    end subroutine ask_png
 
   end subroutine draw_compare
 
@@ -1572,11 +1623,16 @@ contains
   end subroutine pair_curves
 
   !> The labels of the axes in the plot of a pair for comparison
-  !> method imethod.
-  subroutine pair_axes(imethod,xlabel,ylabel)
+  !> method imethod, and the corner of its legend (legendloc), where
+  !> the curves leave room: the average minimum distances grow with
+  !> the neighbor.
+  subroutine pair_axes(imethod,xlabel,ylabel,legendloc)
     integer, intent(in) :: imethod
     character(len=:), allocatable, intent(out) :: xlabel, ylabel
+    integer(c_int), intent(out) :: legendloc
 
+    legendloc = ImPlotLocation_NorthEast
+    if (imethod == icompare_amd) legendloc = ImPlotLocation_SouthEast
     if (imethod == icompare_rdf) then
        xlabel = "Distance (Å)"
        ylabel = "RDF"
@@ -1914,16 +1970,19 @@ contains
   !> height hgt: a point for each pair, with the structures of the
   !> Compare table down (the first one at the top, as in the table)
   !> and those of the Against table across, and the color bar on its
-  !> right. The colors run from zero to one in the methods whose
-  !> difference is one at most, and to the largest difference in the
-  !> others; the pairs of molecules that could not be matched are
-  !> gray. A tooltip gives the systems of the pair under the mouse
-  !> and their difference, a click on it chooses it for the pair
-  !> section, and a double click shows the whole map again; the map
-  !> cannot be made smaller than that, and it follows
+  !> right. The colors run from white (zero) to black (one in the
+  !> methods whose difference is one at most, and the largest
+  !> difference in the others); the pairs of molecules that could not
+  !> be matched are gray. A tooltip gives the systems of the pair
+  !> under the mouse and their difference, a click on it chooses it
+  !> for the pair section, and a double click shows the whole map
+  !> again; the map cannot be made smaller than that, and it follows
   !> the shape of the plot until the user moves it. isrms: the
   !> differences are the rms of the atomic positions of two molecules.
-  subroutine heat_map(w,hgt,isrms,ttshown)
+  !> With forprint, it is drawn for the image (export_plot): at its
+  !> size and with its axes in the window, with no input and no mark
+  !> on the chosen pair.
+  subroutine heat_map(w,hgt,isrms,ttshown,forprint)
     use interfaces_opengl3
     use utils, only: iw_text, iw_tooltip, iw_calcwidth, iw_colormap_lut, iw_colormap_id,&
        iw_cmap_hot
@@ -1932,6 +1991,7 @@ contains
     real(c_float), intent(in) :: hgt
     logical, intent(in) :: isrms
     logical, intent(inout) :: ttshown
+    logical, intent(in) :: forprint
 
     integer, parameter :: nlut = 256 ! colors in the scale
     real(c_float), parameter :: click_slop = 4._c_float ! most movement of the mouse in a click (pixels)
@@ -1959,7 +2019,9 @@ contains
     imethod = w%cs%cmp%imethod_used
 
     ! the texture: one texel per pair, made again after each comparison
-    if (w%cs%hmtex == 0 .or. w%cs%hmgen /= w%cs%gen) then
+    ! (the image uses the one in the window)
+    if (forprint .and. w%cs%hmtex == 0) return
+    if (.not.forprint .and. (w%cs%hmtex == 0 .or. w%cs%hmgen /= w%cs%gen)) then
        maxtex = 0
        call glGetIntegerv(GL_MAX_TEXTURE_SIZE,c_loc(maxtex))
        ! (the bytes of the texture are counted with a default integer)
@@ -1988,7 +2050,8 @@ contains
        w%cs%hmmax = vmax * fac
 
        ! the colors, as RGBA bytes: the structure across runs fastest,
-       ! along the width of the texture
+       ! along the width of the texture; the scale goes the other way
+       ! round, from white (equal) to black (the top of the scale)
        call iw_colormap_lut(iw_cmap_hot,lut)
        allocate(pix(4*nr*nc))
        k = 0
@@ -1999,7 +2062,7 @@ contains
              if (value_nomatch(imethod,d)) then
                 rgb = rgb_nomatch
              else
-                rgb = lut(:,1 + nint(min(max(d / vmax,0d0),1d0) * (nlut-1)))
+                rgb = lut(:,nlut - nint(min(max(d / vmax,0d0),1d0) * (nlut-1)))
              end if
              pix(4*k-3) = char(nint(rgb(1) * 255))
              pix(4*k-2) = char(nint(rgb(2) * 255))
@@ -2025,18 +2088,29 @@ contains
        w%cs%hmfit = 2
     end if
 
-    ! the plot leaves room for the color bar on its right
-    call igGetContentRegionAvail(avail)
+    ! the plot leaves room for the color bar on its right (the image:
+    ! the size in the window)
     wbar = iw_calcwidth(10,0)
-    szp%x = max(avail%x - wbar,iw_calcwidth(20,0))
-    szp%y = hgt
+    if (forprint) then
+       szp%x = w%cs%plotsize(1,iplot_heat) - wbar
+       szp%y = w%cs%plotsize(2,iplot_heat)
+    else
+       call igGetContentRegionAvail(avail)
+       szp%x = max(avail%x - wbar,iw_calcwidth(20,0))
+       szp%y = hgt
+       w%cs%plotsize(:,iplot_heat) = (/szp%x + wbar,szp%y/)
+    end if
 
     ! the structure in place i is between i-1/2 and i+1/2 in its axis
     str1 = "##compareheat" // c_null_char
     flags = ior(ImPlotFlags_NoTitle,ImPlotFlags_Equal)
     flags = ior(flags,ImPlotFlags_NoLegend)
-    flags = ior(flags,ImPlotFlags_Crosshairs)
     flags = ior(flags,ImPlotFlags_NoMouseText)
+    if (forprint) then
+       flags = ior(flags,ImPlotFlags_NoInputs)
+    else
+       flags = ior(flags,ImPlotFlags_Crosshairs)
+    end if
     if (ipBeginPlot(c_loc(str1),szp,flags)) then
        call ipSetupAxes(c_null_ptr,c_null_ptr,ImPlotAxisFlags_NoGridLines,&
           ior(ImPlotAxisFlags_NoGridLines,ImPlotAxisFlags_Invert))
@@ -2044,7 +2118,13 @@ contains
        call ipSetupAxisFormat(ImAxis_X1,c_loc(str2))
        call ipSetupAxisFormat(ImAxis_Y1,c_loc(str2))
        justfit = .false.
-       if (w%cs%hmfit > 0) then
+       if (forprint) then
+          ! (the image: the axes as in the window)
+          call ipSetupAxisLimits(ImAxis_X1,w%cs%plotlims(1,iplot_heat),w%cs%plotlims(2,iplot_heat),&
+             ImPlotCond_Always)
+          call ipSetupAxisLimits(ImAxis_Y1,w%cs%plotlims(3,iplot_heat),w%cs%plotlims(4,iplot_heat),&
+             ImPlotCond_Always)
+       elseif (w%cs%hmfit > 0) then
           ! the whole map, with the scale of both axes already the
           ! same (in two frames: the size of the plot is that of the
           ! last one, and it changes with the labels of the axes)
@@ -2070,18 +2150,21 @@ contains
        pmin%y = min(py(1),py(2))
        pmax%x = max(px(1),px(2))
        pmax%y = max(py(1),py(2))
-       w%cs%hmarea = (/pmax%x-pmin%x,pmax%y-pmin%y/)
-       if (justfit .and. w%cs%hmarea(2) > 0._c_float) then
-          ! the plot with the whole map in it, to tell when it changes
-          w%cs%hmview = (/0.5d0*(xmin+xmax),ymin,ymax,(ymax-ymin)/w%cs%hmarea(2)/)
-       elseif (w%cs%hmfit == 0 .and. w%cs%hmarea(2) > 0._c_float .and. w%cs%hmview(4) > 0d0) then
-          ! there is nothing to see around the whole map: back to it
-          if ((ymax-ymin) / w%cs%hmarea(2) > zoomout_max * w%cs%hmview(4)) w%cs%hmfit = 2
-          ! the plot changed shape with the whole map in it, and the map
-          ! does not fit across now (implot keeps the limits down)
-          tol = 1d-6 * max(nr,nc)
-          if (abs(0.5d0*(xmin+xmax) - w%cs%hmview(1)) < tol .and. abs(ymin - w%cs%hmview(2)) < tol .and.&
-             abs(ymax - w%cs%hmview(3)) < tol .and. xmax-xmin < nc * (1d0 - crop_tol)) w%cs%hmfit = 2
+       if (.not.forprint) then
+          w%cs%hmarea = (/pmax%x-pmin%x,pmax%y-pmin%y/)
+          w%cs%plotlims(:,iplot_heat) = (/xmin,xmax,ymin,ymax/)
+          if (justfit .and. w%cs%hmarea(2) > 0._c_float) then
+             ! the plot with the whole map in it, to tell when it changes
+             w%cs%hmview = (/0.5d0*(xmin+xmax),ymin,ymax,(ymax-ymin)/w%cs%hmarea(2)/)
+          elseif (w%cs%hmfit == 0 .and. w%cs%hmarea(2) > 0._c_float .and. w%cs%hmview(4) > 0d0) then
+             ! there is nothing to see around the whole map: back to it
+             if ((ymax-ymin) / w%cs%hmarea(2) > zoomout_max * w%cs%hmview(4)) w%cs%hmfit = 2
+             ! the plot changed shape with the whole map in it, and the map
+             ! does not fit across now (implot keeps the limits down)
+             tol = 1d-6 * max(nr,nc)
+             if (abs(0.5d0*(xmin+xmax) - w%cs%hmview(1)) < tol .and. abs(ymin - w%cs%hmview(2)) < tol .and.&
+                abs(ymax - w%cs%hmview(3)) < tol .and. xmax-xmin < nc * (1d0 - crop_tol)) w%cs%hmfit = 2
+          end if
        end if
        dl = igGetWindowDrawList()
        call ImDrawList_PushClipRect(dl,pmin,pmax,.true._c_bool)
@@ -2095,8 +2178,8 @@ contains
 
        ! the pair in the pair section: its point and, if the pair is
        ! the same there, the one with its structures the other way
-       ! round (pair_shown)
-       if (all(w%cs%pair > 0)) then
+       ! round (pair_shown); not in the image
+       if (.not.forprint .and. all(w%cs%pair > 0)) then
           colin = igGetColorU32_Vec4(ImVec4(1._c_float,1._c_float,1._c_float,1._c_float))
           colout = igGetColorU32_Vec4(ImVec4(0._c_float,0._c_float,0._c_float,1._c_float))
           do k = 1, 2
@@ -2109,7 +2192,7 @@ contains
        end if
        call ImDrawList_PopClipRect(dl)
 
-       if (ipIsPlotHovered()) then
+       if (.not.forprint .and. ipIsPlotHovered()) then
           call ipGetPlotMousePos(mu,mv)
           i = nint(mv)
           j = nint(mu)
@@ -2140,17 +2223,17 @@ contains
           end if
        end if
        ! (a click ends with the button, wherever it is released)
-       if (igIsMouseReleased(0_c_int)) w%cs%hmclick = noclick
+       if (.not.forprint .and. igIsMouseReleased(0_c_int)) w%cs%hmclick = noclick
        call ipEndPlot()
     end if
 
-    ! the color bar
+    ! the color bar, reversed (zero, white, at the top)
     call igSameLine(0._c_float,-1._c_float)
     str1 = "##compareheatbar" // c_null_char
     str2 = "%.3g" // c_null_char
-    call ipColormapScale(c_loc(str1),0._c_double,real(w%cs%hmmax,c_double),ImVec2(wbar,szp%y),&
+    call ipColormapScale(c_loc(str1),real(w%cs%hmmax,c_double),0._c_double,ImVec2(wbar,szp%y),&
        c_loc(str2),iw_colormap_id(iw_cmap_hot))
-    call iw_tooltip(quantity_name(imethod),ttshown)
+    if (.not.forprint) call iw_tooltip(quantity_name(imethod),ttshown)
 
   contains
     !> Draw an outline around the point in place i1 down and i2
@@ -3000,6 +3083,77 @@ contains
     tip = tip // " Press Esc to cancel a comparison that is running"
 
   end subroutine cost_estimate
+
+  !> Save the plot w%cs%pngplot (iplot_*) to the PNG file w%okfile, which the file
+  !> dialog gave, for a publication: drawn again in a separate ImGui
+  !> context, black on white, at its size and with its axes in the
+  !> window, and rendered into a framebuffer w%smap%imgscale times
+  !> larger (see export_map in the editrep_plane submodule).
+  subroutine export_plot(w)
+    use gui_main, only: shader_version, font_ranges
+    use utils, only: iw_plot_curves
+    use tools_io, only: uout, string
+    class(window), intent(inout), target :: w
+
+    type(c_ptr) :: pc, dd
+    character(len=:), allocatable :: xlabel, ylabel, what
+    character(kind=c_char,len=:), allocatable, target :: str
+    integer(c_int) :: npix(2), legendloc
+    real(c_float) :: wsz(2), xs
+    logical :: ok, ldum
+    integer :: i, ipl
+
+    ! the plot must still be the one in the window: the heat map of
+    ! the last comparison, the curves of the pair chosen now
+    w%errmsg = ""
+    w%okmsg = ""
+    ipl = w%cs%pngplot
+    if (ipl == iplot_heat) then
+       what = "Heat map"
+       ok = w%cs%done .and. w%cs%hmtex /= 0 .and. w%cs%hmgen == w%cs%gen
+       if (ok) ok = (result_view(w%cs) == iview_heat)
+    elseif (ipl == iplot_pair) then
+       what = "Plot"
+       ok = allocated(w%cs%pc) .and. all(w%cs%pair > 0) .and. all(w%cs%pairkey == w%cs%pair)
+       if (ok) ok = (size(w%cs%pc,1) > 0)
+    else
+       ok = .false.
+    end if
+    if (ok) ok = all(w%cs%plotsize(:,ipl) > 0._c_float)
+    if (.not.ok) then
+       w%errmsg = "There is no plot to save"
+       return
+    end if
+    w%smap%szmap = w%cs%plotsize(:,ipl)
+    if (ipl == iplot_pair) call pair_axes(w%cs%cmp%imethod_used,xlabel,ylabel,legendloc)
+
+    ! the plot in the print context (two frames: the plot lays itself
+    ! out in the first; the plot of the pair takes the room of the
+    ! color bar, which it does not have)
+    call print_image_size(w%smap%szmap,w%smap%imgscale,wsz,xs,npix)
+    str = shader_version
+    pc = ipPrintContextCreate(igGetFontSize(),xs,print_bakemax,font_dejavu_base85_ptr,c_loc(font_ranges),c_loc(str))
+    do i = 1, 2
+       call ipPrintFrameBegin(pc,wsz(1),wsz(2))
+       ldum = .false.
+       if (ipl == iplot_heat) then
+          call heat_map(w,w%smap%szmap(2),.false.,ldum,.true.)
+       else
+          call iw_plot_curves("##compareplot",w%cs%pc,xlabel,ylabel,-1._c_float,w%smap%szmap(2),ldum,&
+             legendloc=legendloc,lims=w%cs%plotlims(:,iplot_pair),forprint=.true.)
+       end if
+       dd = ipPrintFrameEnd()
+    end do
+    call print_image_write(dd,npix,w%okfile,w%errmsg)
+    call ipPrintContextDestroy(pc)
+    if (len(w%errmsg) == 0) then
+       write (uout,'("* ",A," image (",A,"x",A," pixels) written to: ",A/)') what, string(npix(1)),&
+          string(npix(2)), trim(w%okfile)
+       w%okmsg = what // " image written to: " // trim(w%okfile)
+       call okfile_save_dir(w%okfile)
+    end if
+
+  end subroutine export_plot
 
   !> Delete the texture of the heat map of the compare structures
   !> window (w).
