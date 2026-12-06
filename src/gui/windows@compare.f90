@@ -28,7 +28,7 @@ submodule (windows) compare
   ! function result_method(cs) result(imethod)
   ! function method_name(imethod) result(str)
   ! function method_short(imethod) result(str)
-  ! function result_quantity(cs) result(str)
+  ! function result_quantity(cs,long) result(str)
   ! function method_isrms(imethod) result(isrms)
   ! function quantity_name(imethod) result(str)
   ! function value_string(imethod,x) result(str)
@@ -121,7 +121,7 @@ submodule (windows) compare
   real*8, parameter :: reps_top(3) = (/1d0,100d0,180d0/)
   integer, parameter :: reps_decimal(3) = (/6,4,4/)
 
-  ! what the result section shows for more than two structures
+  ! what the result section shows
   ! (result_view; compare_state%resview is one of the first two)
   integer, parameter :: iview_table = 0 ! the differences in a table
   integer, parameter :: iview_heat = 1 ! the differences in a heat map
@@ -161,17 +161,16 @@ contains
 
   !> Draw the compare structures window: every system chosen in the
   !> Compare table is compared with every system chosen in the Against
-  !> table, as COMPARE does. The result is the difference between
-  !> them (two systems), the differences from one structure (one
-  !> against several, sorted), or the matrix of differences, as a
-  !> table or as a heat map. Or the structures of the Compare table
-  !> that are unique and those that repeat them. The Pair section
-  !> shows what was compared for the pair chosen there: a plot of the
-  !> two functions or, for the rms of the atomic positions, the atoms
-  !> of the two molecules, with the second molecule moved onto the
-  !> first in the view. Two crystals with the variable-cell method:
-  !> the cell of the Compare crystal that matches the Against crystal
-  !> best.
+  !> table, as COMPARE does. The result is the differences from one
+  !> structure (one against several, sorted), or the matrix of
+  !> differences, as a table or as a heat map. Or the structures of
+  !> the Compare table that are unique and those that repeat them.
+  !> The Pair section shows what was compared for the pair chosen
+  !> there: a plot of the two functions or, for the rms of the atomic
+  !> positions, the atoms of the two molecules, with the second
+  !> molecule moved onto the first in the view. Two crystals with the
+  !> variable-cell method: the cell of the Compare crystal that
+  !> matches the Against crystal best.
   module subroutine draw_compare(w)
     use systems, only: sys, sysc, sys_init, ok_system
     use gui_main, only: g
@@ -570,13 +569,6 @@ contains
           if (isvc) then
              ! two crystals and the cell of the second that matches the first
              call vc_result(w,ttshown)
-          elseif (ns == 2 .and. w%cs%op /= iop_unique) then
-             ! two structures: one number
-             call iw_text(result_quantity(w%cs))
-             call iw_text(value_string(w%cs%cmp%imethod_used,w%cs%cmp%diff(1,2)),sameline=.true.)
-             ! (two molecules: the first is the one the other is moved onto)
-             call iw_text("Between " // system_label(w%cs,w%cs%pair(1)) // " and " //&
-                system_label(w%cs,w%cs%pair(2)),wrap=.true.)
           else
              ! the matrix: a table with one row per structure of the
              ! Compare table and one column per structure of the Against
@@ -721,7 +713,7 @@ contains
                 call ImGuiListClipper_destroy(clipper)
                 call igPopStyleVar(1_c_int)
                 call w%table_write_end(itable_matrix,"Comparison of structures, " //&
-                   method_name(result_method(w%cs)) // ": " // quantity_name(w%cs%cmp%imethod_used))
+                   result_quantity(w%cs,long=.true.))
                 call igEndTable()
              end if
           end if
@@ -734,7 +726,7 @@ contains
        if (w%cs%secpair%open) then
           if (all(w%cs%pair > 0)) then
              associate(i1 => w%cs%pair(1), i2 => w%cs%pair(2))
-               if ((w%cs%cmp%ns > 2 .or. w%cs%op == iop_unique) .and. .not.isvc) then
+               if (.not.isvc) then
                   if (i1 == i2) then
                      call iw_text(system_label(w%cs,i1),wrap=.true.)
                   else
@@ -1051,14 +1043,14 @@ contains
     if (w%cs%pending_unique) then
        iop = iop_unique
     else
-       if (ns > 2 .and. (na == 1 .or. nb == 1)) then
+       isvc = (w%cs%pending_method == icompare_vc .and. ns == 2)
+       if (isvc .and. .not.(setb(1) .and. seta(2))) isys = isys(2:1:-1)
+       if (.not.isvc .and. max(na,nb) > 1 .and. (na == 1 .or. nb == 1)) then
           iop = iop_one
           do i = 1, ns
              if (merge(setb(i),seta(i),nb == 1)) iref = i
           end do
        end if
-       isvc = (w%cs%pending_method == icompare_vc .and. ns == 2)
-       if (isvc .and. .not.(setb(1) .and. seta(2))) isys = isys(2:1:-1)
        if (.not.isvc .and. .not.all(seta .and. setb)) then
           cmp%seta = seta
           cmp%setb = setb
@@ -1241,7 +1233,7 @@ contains
     end if
 
     ! the pair in the plot: the one it had if the systems are the
-    ! same, the only one there is, or none yet
+    ! same, the first pair for two structures, or none yet
     if (.not.samesys) w%cs%pair = 0
     ! (a structure alone has a plot, but nothing to match; and the
     ! pair is a point of the matrix in either order, or the reference
@@ -1257,13 +1249,17 @@ contains
           w%cs%pair = 0
        end if
     end if
+    if (ns == 2 .and. any(w%cs%pair == 0)) w%cs%pair = pair_ordered(w%cs,1,2)
+    ! (two molecules: the one of the Against table first, also in a
+    ! pair kept from the last comparison)
+    if (method_isrms(cmp%imethod_used) .and. all(w%cs%pair > 0)) &
+       w%cs%pair = pair_ordered(w%cs,w%cs%pair(1),w%cs%pair(2))
     ! (unique structures: only a repeat and its unique structure, which
     ! is the first of two molecules, or a structure alone)
     if (w%cs%op == iop_unique .and. all(w%cs%pair > 0) .and. w%cs%pair(1) /= w%cs%pair(2)) then
        if (cmp%irepeat(w%cs%pair(2)) /= w%cs%pair(1) .and. (cmp%irepeat(w%cs%pair(1)) /= w%cs%pair(2) .or.&
           method_isrms(cmp%imethod_used))) w%cs%pair = 0
     end if
-    if (ns == 2) w%cs%pair = pair_ordered(w%cs,1,2)
     if (isvc) w%cs%pair = (/1,3/)
     w%cs%pairkey = 0
     if (allocated(w%cs%pc)) deallocate(w%cs%pc)
@@ -1273,7 +1269,7 @@ contains
     ! on the first)
     if (method_isrms(cmp%imethod_used)) then
        call pair_update(w%cs)
-       if (ns == 2) call view_system(w%cs%sref(w%cs%pair(1)))
+       if (ns == 2 .and. all(w%cs%pair > 0)) call view_system(w%cs%sref(w%cs%pair(1)))
     end if
 
   contains
@@ -1383,12 +1379,23 @@ contains
 
   !> The line that heads the result of the last comparison in cs: the
   !> method that gave it and the quantity it calculated, with its
-  !> units as the window shows it.
-  function result_quantity(cs) result(str)
+  !> units as the window shows it. long: the full name of the method
+  !> (for the tables written out), not the short one.
+  function result_quantity(cs,long) result(str)
     type(compare_state), intent(in) :: cs
+    logical, intent(in), optional :: long
     character(len=:), allocatable :: str
 
-    str = method_short(result_method(cs)) // ": " // quantity_name(cs%cmp%imethod_used)
+    logical :: long_
+
+    long_ = .false.
+    if (present(long)) long_ = long
+    if (long_) then
+       str = method_name(result_method(cs))
+    else
+       str = method_short(result_method(cs))
+    end if
+    str = str // ": " // quantity_name(cs%cmp%imethod_used)
 
   end function result_quantity
 

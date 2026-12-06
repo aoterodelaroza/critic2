@@ -150,17 +150,17 @@ number of atoms of each element.
   run in the session. For the unique structures it is the time for all the pairs ("Up
   to"); for the graph matching with Ullmann's algorithm it is a lower bound ("At least"),
   since very symmetric molecules can take much longer.
-- With two systems the result is one number (for the unique structures, their table with
-  the number in the Pair section; for two crystals and the variable-cell method, the cell:
-  see "Variable cell").
+- With two crystals and the variable-cell method, the result is the cell that was found:
+  see "Variable cell".
 - With one system in one of the tables and several in the other, it is a table with that
   system first and the others from the closest to it to the farthest, with the molecules
   whose atoms could not be matched at the end. It is labelled the reference if it is the
   one of the "Against" table, and the compared one if it is the one of the "Compare" table.
-- Otherwise it is a table with one row for each system of the "Compare" table and one
-  column for each system of the "Against" table; with the same systems in both, the matrix
-  of all against all. The columns are headed by the system number, and the name shows when
-  the mouse is over the header. A system in a row and in a column has zero with itself.
+- Otherwise (also with two systems) it is a table with one row for each system of the
+  "Compare" table and one column for each system of the "Against" table; with the same
+  systems in both, the matrix of all against all. The columns are headed by the system
+  number, and the name shows when the mouse is over the header. A system in a row and in a
+  column has zero with itself.
 - Right-click the header of any of these tables to write it to the output window, a text
   file or the console.
 - "Show" changes the table of rows and columns for a heat map: one point for each pair of
@@ -181,8 +181,8 @@ number of atoms of each element.
 
 # Pair
 
-This section shows what was compared for two of the structures. With two systems it shows
-them; with more, click a value in the table or a point in the heat map to choose the pair.
+This section shows what was compared for two of the structures. Click a value in the table
+or a point in the heat map to choose the pair; with two systems it starts with those two.
 The heat map marks the pair with a small square. In the table of unique and repeated
 structures, click a repeated structure to see it with the unique one it repeats; in the
 table of differences from one structure, click a structure to see it with the first one.
