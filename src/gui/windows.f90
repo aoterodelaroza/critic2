@@ -1202,6 +1202,55 @@ module windows
   end type compare_state
   public :: compare_state
 
+  !> A pattern of the powder diffraction window: the system it is
+  !> calculated from, how it is drawn, and its reflections.
+  type powder_pattern
+     integer :: id = 0 ! its number in the window (for the names of its widgets and its color)
+     type(sys_ref) :: sref ! the system the pattern is calculated from
+     character(len=:), allocatable :: name ! the name of the system when the curves were made
+     logical :: show = .true. ! draw it in the plot
+     real(c_float) :: rgb(3) = 1._c_float ! color of its curve
+     real*8 :: sigma = xrpd_sigma_def ! width of its peaks (degrees)
+     real*8 :: scale = 1d0 ! factor on its intensities (the highest point of the pattern is 100)
+     real*8 :: offset = 0d0 ! added to its intensities
+     ! the reflections: made again when the system or the radiation
+     ! change, or when they do not cover the 2*theta range
+     logical :: done = .false. ! they have been calculated
+     logical :: cancelled = .false. ! the calculation was cancelled: there are none
+     real*8 :: tgeom = -1d0 ! the geometry of the system they are for (timelastchange_geometry)
+     real*8 :: lambda = 0d0 ! the wavelength they are for (Å)
+     real*8 :: fpol = 0d0 ! the polarization they are for
+     real*8 :: th2(2) = 0d0 ! the 2*theta range they cover (degrees)
+     real*8, allocatable :: th2p(:) ! their angles (degrees)
+     real*8, allocatable :: ip(:) ! their intensities
+     integer, allocatable :: hvecp(:,:) ! their indices
+     character(len=:), allocatable :: errmsg ! why they could not be calculated
+  end type powder_pattern
+  public :: powder_pattern
+
+  !> The powder diffraction window (the POWDER keyword): the radiation,
+  !> the patterns and the plot.
+  type powder_state
+     logical :: init = .false. ! the first patterns have been taken from the tree
+     real*8 :: th2(2) = (/5d0,90d0/) ! 2*theta range of the patterns (degrees; as the POWDER keyword)
+     real*8 :: lambda = xrpd_lambda_def ! wavelength of the radiation (Å)
+     real*8 :: fpol = xrpd_fpol_def ! polarization of the radiation
+     integer(c_int) :: npts = 10001 ! number of points of each pattern
+     logical :: soft = .true. ! the patterns have the tails of the peaks outside the range
+     logical :: stack = .false. ! each pattern is drawn above the one before
+     integer :: npat = 0 ! number of patterns
+     type(powder_pattern), allocatable :: pat(:) ! the patterns, in the order of the table
+     integer :: nextid = 0 ! the last id given to a pattern
+     integer :: isel = 0 ! the pattern selected in the table (0 = none)
+     type(iw_section) :: secrad, secpat, secset ! the sections of the window
+     ! the plot
+     type(iw_plotcurve), allocatable :: pc(:) ! its curves (a cache: made again if not allocated)
+     logical :: refit = .true. ! set its axes to show all the curves
+     ! (its size in the last frame is w%smap%szmap, for the image)
+     real*8 :: plotlims(4) = 0d0 ! the limits of its axes (xmin, xmax, ymin, ymax), for the image
+  end type powder_state
+  public :: powder_state
+
   !> The neighbour list of the atomic environments window
   !> (environ_state), calculated again when what it was made from
   !> (key*) changes (the centre: its cell atom, 0 for a point, which
@@ -2002,6 +2051,8 @@ module windows
      type(kpoints_state) :: kp ! the form of the k-point grid window
      ! compare structures window
      type(compare_state) :: cs ! the form and results of the compare structures window
+     ! powder diffraction window
+     type(powder_state) :: pw ! the radiation, the patterns and the plot
      ! atomic environments window
      type(environ_state) :: env ! the centre, form, pick, and neighbour list
      ! critical points window
@@ -2011,7 +2062,7 @@ module windows
      ! point properties window
      type(point_state) :: pt ! the form, pick, and the report at the point
      type(line_state) :: ln ! the endpoints, curves, pick, and values of the line profile
-     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments and compare structures windows
+     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments, compare structures and powder diffraction windows
      type(cube_state) :: cu ! the quantity, region, and grid of the cube window
      type(nci_state) :: nc ! the form, fragments, and results of the NCI plot window
      ! help window
@@ -2166,6 +2217,9 @@ module windows
      procedure :: block_compare
      procedure :: run_compare
      procedure :: compare_free_texture
+     procedure :: draw_powder
+     procedure :: block_powder
+     procedure :: run_powder
      procedure :: draw_environ
      ! critical points
      procedure :: draw_cp
@@ -2268,6 +2322,7 @@ module windows
   integer, parameter, public :: wintype_help = 36
   integer, parameter, public :: wintype_environ = 37
   integer, parameter, public :: wintype_compare = 38
+  integer, parameter, public :: wintype_powder = 39
 
   ! window purposes
   integer, parameter, public :: wpurp_unknown = 0
@@ -3192,6 +3247,16 @@ module windows
      module subroutine compare_free_texture(w)
        class(window), intent(inout), target :: w
      end subroutine compare_free_texture
+     !xx! powder submodule !xx!
+     module subroutine draw_powder(w)
+       class(window), intent(inout), target :: w
+     end subroutine draw_powder
+     module subroutine block_powder(w)
+       class(window), intent(inout), target :: w
+     end subroutine block_powder
+     module subroutine run_powder(w)
+       class(window), intent(inout), target :: w
+     end subroutine run_powder
      !xx! environ submodule !xx!
      module subroutine draw_environ(w)
        class(window), intent(inout), target :: w

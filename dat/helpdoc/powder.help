@@ -1,0 +1,54 @@
+title: Powder Diffraction
+keyword: POWDER
+manual: structure/#c2-powder
+
+Plots the X-ray powder diffraction patterns of one or more crystals, as the POWDER keyword
+calculates them. Use it to see the pattern of a structure, or to put the patterns of
+several structures in one plot. The window does not belong to a view: it works on the
+crystals of the tree. To measure how different two patterns are, use Compare Structures.
+
+# Radiation
+
+All the patterns are calculated with the same radiation and in the same range of angles.
+
+- "Wavelength (Å)": the wavelength of the radiation. The default, 1.5406 Å, is Cu Kα.
+- "Polarization": 0 for unpolarized radiation (the default), 0.95 for synchrotron radiation.
+- "2θ range (°)": the initial and final angles of the patterns.
+- "More" shows the number of points of each pattern and "Peaks outside the range": if it is
+  on, a peak right outside the range still shows its tail inside it (SOFT in the keyword);
+  if it is off, only the peaks in the range are in the patterns (HARD).
+
+# Patterns
+
+- "Add from Systems" lists the crystals of the tree: click one to add its pattern. "Selected
+  in Tree" adds the crystals selected in the tree, and "All Crystals" adds all of them. A
+  crystal that already has a pattern is ticked in the list. When the window opens, it has
+  the patterns of the crystals selected in the tree if they are several, and otherwise the
+  pattern of the system in the main view.
+- The table has one row per pattern: the box that shows or hides it in the plot, its color,
+  the system, and its number of reflections in the range of angles. Click a row to select
+  it. "Remove" removes the selected pattern.
+- A pattern follows its system: it is calculated again when the structure changes (the
+  geometry is edited, the cell is changed, an edit is undone). In a large cell this takes
+  some time, and it is done once the structure has stopped changing. The pattern of a
+  system that is closed is removed.
+- "Stack" draws each pattern above the one before, instead of all on the same baseline.
+
+# Selected pattern
+
+The settings of the pattern selected in the table.
+
+- "Peak width (°)": each reflection is a Gaussian peak with this standard deviation (the
+  SIGMA of the keyword).
+- "Color": the color of the pattern in the plot.
+- "Scale": the highest point of every pattern in the range of angles is 100, times this
+  factor.
+- "Offset": added to the intensities, to move the pattern up or down in the plot.
+
+# Plot
+
+- Drag the plot to move it, use the mouse wheel to zoom, and double click to show all of
+  the patterns again.
+- A long calculation (a large cell, a short wavelength) shows a wait message; press Esc to
+  cancel it. A cancelled pattern has a "Calculate" button in the table.
+- "Save Plot..." writes the plot, as shown, to a PNG image file.

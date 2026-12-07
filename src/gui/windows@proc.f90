@@ -963,6 +963,10 @@ contains
        ! compare structures window: the slot may carry the form and
        ! the results of a previous window
        w%cs = compare_state()
+    elseif (type == wintype_powder) then
+       ! powder diffraction window: the slot may carry the patterns of
+       ! a previous window
+       w%pw = powder_state()
     elseif (type == wintype_environ) then
        ! atomic environments window
        if (.not.present(idparent)) &
@@ -1097,6 +1101,10 @@ contains
        ! comparison (not the fit of a pair of molecules: it is small
        ! and can take long to make)
        if (allocated(w%cs%pc)) deallocate(w%cs%pc)
+    elseif (w%type == wintype_powder) then
+       ! the curves of the plot, made again from the reflections (not
+       ! the reflections: they can take long to calculate)
+       if (allocated(w%pw%pc)) deallocate(w%pw%pc)
     end if
 
   end subroutine window_drop_caches
@@ -1131,6 +1139,8 @@ contains
        call w%block_voids()
     elseif (w%type == wintype_compare) then
        call w%block_compare()
+    elseif (w%type == wintype_powder) then
+       call w%block_powder()
     elseif (w%type == wintype_editrep) then
        call w%block_editrep()
     elseif (w%type == wintype_mo) then
@@ -1158,6 +1168,8 @@ contains
        call w%run_voids()
     elseif (w%type == wintype_compare) then
        call w%run_compare()
+    elseif (w%type == wintype_powder) then
+       call w%run_powder()
     elseif (w%type == wintype_editrep) then
        call w%run_editrep()
     elseif (w%type == wintype_mo) then
@@ -1409,6 +1421,7 @@ contains
     w%mo_diag = mo_diagram_state()
     w%vd = voids_state() ! the sampled grid and its labels, one per point of it
     w%cs = compare_state() ! the comparison, with the patterns of the structures
+    w%pw = powder_state() ! the patterns, with their reflections
     w%cp = cp_state() ! the seed list and the pending job
     w%env = environ_state() ! the neighbour lists
     w%mt = melting_state() ! the per-atom order and the history of the run
@@ -1997,6 +2010,8 @@ contains
           call init_window("K-Point Grid",50,30)
        elseif (w%type == wintype_compare) then
           call init_window("Compare Structures",68,34)
+       elseif (w%type == wintype_powder) then
+          call init_window("Powder Diffraction",68,36)
        elseif (w%type == wintype_environ) then
           call init_window("Atomic Environments",80,46,grow=.true.)
        elseif (w%type == wintype_cp) then
@@ -2239,6 +2254,8 @@ contains
                 call w%draw_kpoints()
              elseif (w%type == wintype_compare) then
                 call w%draw_compare()
+             elseif (w%type == wintype_powder) then
+                call w%draw_powder()
              elseif (w%type == wintype_environ) then
                 call w%draw_environ()
              elseif (w%type == wintype_cp) then

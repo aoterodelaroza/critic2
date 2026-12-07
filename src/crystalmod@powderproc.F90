@@ -41,7 +41,7 @@ contains
   !>   sigma =  parameter for the Gaussian broadening.
   !>   ishard = if false represent the tails of the peaks outside the plot range.
   !> Output, global:
-  !>   th2p = 2*theta for the located maxima (in degrees, optional)
+  !>   th2p = 2*theta for the located maxima (in radians, optional)
   !>   ip = itensities at the peak maxima (optional)
   !>   hvecp= reciprocal lattice vector corresponding to the peaks (optional)
   !> Output, mode 0 (simulated diffractogram):
@@ -50,6 +50,8 @@ contains
   !> If errmsg is present, return a non-empty errmsg if the pattern
   !> cannot be calculated (an atom with no scattering factors, no
   !> peaks in the 2*theta range) instead of stopping with an error.
+  !> In that case the calculation can also be cancelled (abort_poll
+  !> in global): it returns with an errmsg and no results.
   module subroutine powder(c,mode,& ! mode
      th2ini0,th2end0,lambda0,fpol,& ! global input
      npts,sigma,ishard,& ! mode 0 input
@@ -57,6 +59,7 @@ contains
      t,ih,& ! mode 0 output
      errmsg)
     use param, only: pi, bohrtoa, cscatt, c2scatt
+    use global, only: abort_poll
     use tools_io, only: ferror, faterr
     use tools, only: qcksort
     use tools_math, only: gaussian_window
@@ -159,6 +162,13 @@ contains
        again = (hcell <= hmax)
        do h = -hcell, hcell
           do k = -hcell, hcell
+             ! (a caller that takes errors can cancel the calculation)
+             if (present(errmsg)) then
+                if (abort_poll()) then
+                   errmsg = 'the calculation was cancelled'
+                   return
+                end if
+             end if
              do l = -hcell, hcell
                 if (abs(h)/=hcell.and.abs(k)/=hcell.and.abs(l)/=hcell) cycle
 

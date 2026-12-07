@@ -4037,11 +4037,16 @@ contains
   !> show all the curves and return refit as false: the caller sets
   !> it when the curves change and keeps it between frames, because
   !> a plot that is out of view is not drawn. Otherwise the zoom of
-  !> the user is kept. If lims is present, it returns the limits of
+  !> the user is kept. With legendout, the legend goes outside the
+  !> area of the plot, beside that corner, where it hides no curve,
+  !> and a click on one of its entries does not hide the curve (the
+  !> caller has its own way, which an image of the plot follows).
+  !> If lims is present, it returns the limits of
   !> the axes (xmin, xmax, ymin, ymax). With forprint (for an image
   !> in a print context), the plot takes no input and its axes are
   !> lims.
-  module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc,lims,forprint)
+  module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc,lims,forprint,&
+     legendout)
     use interfaces_cimgui
     character(len=*,kind=c_char), intent(in) :: strid
     type(iw_plotcurve), intent(in), target :: curves(:)
@@ -4052,9 +4057,10 @@ contains
     integer(c_int), intent(in), optional :: legendloc
     real*8, intent(inout), optional :: lims(4)
     logical, intent(in), optional :: forprint
+    logical, intent(in), optional :: legendout
 
     integer :: i, k, n
-    integer(c_int) :: loc, flags
+    integer(c_int) :: loc, flags, lflags
     logical :: sticks, isprint
     real*8 :: xlo, xhi, ylo, yhi, pad
     type(ImVec2) :: sz
@@ -4078,7 +4084,11 @@ contains
     ! (always: the plot remembers the corner of its last legend)
     loc = ImPlotLocation_NorthWest
     if (present(legendloc)) loc = legendloc
-    call ipSetupLegend(loc,0_c_int)
+    lflags = 0_c_int
+    if (present(legendout)) then
+       if (legendout) lflags = ior(ImPlotLegendFlags_Outside,ImPlotLegendFlags_NoButtons)
+    end if
+    call ipSetupLegend(loc,lflags)
 
     ! the axes that show all the curves: zero is always in the value
     ! axis, and there is some room above and below, and on the sides

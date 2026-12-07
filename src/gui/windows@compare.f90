@@ -347,13 +347,10 @@ contains
        str1 = "Crystals" // c_null_char // "Molecules" // c_null_char
        call iw_combo_simple("##comparekind",str1,w%cs%kind,sameline=.true.,changed=ch)
        if (ch) w%cs%kindauto = .false.
-       call iw_tooltip("List and compare the crystals or the molecules of the tree: the most&
-          & numerous of the two (among the systems selected in the tree, if they are several), until&
-          & it is changed here or in the tables",ttshown)
+       call iw_tooltip("List and compare the crystals or molecules of the tree",ttshown)
        ldum = iw_checkbox("Unique structures##compareunique",w%cs%unique,labelleft=.true.,gap=.true.)
-       call iw_tooltip("Find the structures of the Compare table that are unique and those that repeat&
-          & one of them: two are the same if their difference is less than the threshold of the Method&
-          & section. As the REDUCE option of COMPARE. The Against table is not used",ttshown)
+       call iw_tooltip("Find the structures in the Compare table that are unique and those that are&
+          & repeated",ttshown)
 
        ! the two tables, side by side: every system chosen in the first
        ! is compared with every system chosen in the second
@@ -391,14 +388,14 @@ contains
           end do
           call iw_combo_simple("##comparemetmol",str1,w%cs%imol,sameline=.true.,&
              tooltips="Find the sequence of atoms of one molecule that matches the other using the&
-             & bonds (all the sequences compatible with them, then the one with the lowest RMS), and&
-             & report the RMS of the atomic positions after the best rotation. Reliable, but it can&
-             & be slow in large or very symmetric molecules" // c_null_char //&
-             "Find the sequence of atoms with Umeyama's weighted graph matching and report the RMS of&
-             & the atomic positions after the best rotation. Fast but approximate: check that the RMS&
-             & is reasonable" // c_null_char //&
+             & bond connectivity, and report the RMS of the atomic positions after applying the&
+             & best rotation. Reliable, but it can be slow in large or very symmetric&
+             & molecules" // c_null_char //&
+             "Find the sequence of atoms with Umeyama's weighted graph matching and report the RMS&
+             & of the atomic positions after applying the best rotation. Fast but only&
+             & approximate" // c_null_char //&
              "The atoms are in the same order in all the molecules: report the RMS of the atomic&
-             & positions after the best rotation" // c_null_char //&
+             & positions after applying the best rotation" // c_null_char //&
              "Compare the radial distribution functions of the molecules. The difference is zero&
              & for equal molecules and one at most" // c_null_char,ttshown=ttshown)
        else
@@ -410,9 +407,9 @@ contains
              tooltips="Compare the powder diffraction patterns with Gaussian cross-correlation&
              & functions. The difference is zero for equal crystals and one at most" // c_null_char //&
              "As GPWDF, after changing the cell of the crystal of the Compare table to the one that&
-             & matches the crystal of the Against table best: for the same structure with different cells&
-             & (temperature, pressure, calculated against measured). One search for each pair: slow.&
-             & Two crystals: the result has the cell that was found" // c_null_char //&
+             & matches the crystal of the Against table best. Use this when you need to take into&
+             & account distortions of the structure (temperature, pressure, calculated against&
+             & measured,...). Much slower than GPWDF" // c_null_char //&
              "Compare the powder diffraction patterns with de Gelder's cross-correlation function&
              & (triangle weight). The difference is zero for equal crystals and one at most" // c_null_char //&
              "Compare the radial distribution functions of the crystals. The difference is zero&
@@ -430,9 +427,9 @@ contains
              & 5° of the angles), until 5000 cells in a row do not improve the match" // c_null_char //&
              "Search all the cells within the limits (set to 15% of the cell lengths and 10° of&
              & the angles), until 10000 cells in a row do not improve the match. Slower" // c_null_char //&
-             "Go to the closest cell that matches better than its neighbors, starting from the cell&
-             & of the crystal and within the limits. Fast, for cells that are already&
-             & close" // c_null_char,ttshown=ttshown)
+             "Go to the closest cell that matches better than its neighbors, starting from the&
+             & original cell and within the limits. Fast, for cells that are already&
+             & similar" // c_null_char,ttshown=ttshown)
           ! (the limits of the search follow it)
           if (ch .and. w%cs%vcsearch == 0) then
              w%cs%vcelong = 100d0 * xrpd_max_elong_def_quick
@@ -450,9 +447,8 @@ contains
           ldum = iw_dragfloat_real8("##compareformreps",x1=w%cs%reps(ikind),speed=reps_speed(ikind),min=0d0,&
              max=reps_top(ikind),decimal=reps_decimal(ikind),flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
           if (.not.(w%cs%reps(ikind) >= 0d0)) w%cs%reps(ikind) = 0d0
-          call iw_tooltip("Two structures are the same if their difference is less than this. A structure&
-             & is a repeat of the first one in the table that it is the same as, among those that repeat no&
-             & other",ttshown)
+          call iw_tooltip("Two structures are considered the same if their difference is&
+             & less than this",ttshown)
        end if
 
        ! the rarely used settings: those of every method, and those of
@@ -466,35 +462,32 @@ contains
              call iw_text("End distance (Å)",alignframe=.true.)
              ldum = iw_dragfloat_real8("##comparerend",x1=w%cs%rend,speed=0.1d0,min=1d0,max=50d0,&
                 decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-             call iw_tooltip("The radial distribution functions are calculated from zero to this&
-                & distance. The time grows with its cube",ttshown)
+             call iw_tooltip("The radial distribution functions are calculated from zero to&
+                & this distance",ttshown)
              call iw_text("Peak width (Å)",alignframe=.true.,gap=.true.)
              ldum = iw_dragfloat_real8("##comparersigma",x1=w%cs%rsigma,speed=0.001d0,min=0.001d0,max=2d0,&
                 decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
              call iw_tooltip("Gaussian broadening of the peaks of the radial distribution&
-                & functions (sigma)",ttshown)
+                & functions",ttshown)
           elseif (imethod == icompare_amd) then
              call iw_text("Norm",alignframe=.true.)
              str1 = "Maximum" // c_null_char // "Sum" // c_null_char // "Euclidean" // c_null_char
              call iw_combo_simple("##compareamdnorm",str1,w%cs%amdnorm,sameline=.true.,&
                 tooltips="The largest of the absolute differences between the two vectors of&
-                & average minimum distances (infinity-norm)" // c_null_char //&
-                "The sum of the absolute differences (1-norm)" // c_null_char //&
-                "The square root of the sum of the squared differences (2-norm)" // c_null_char,&
+                & average minimum distances" // c_null_char //&
+                "The sum of the absolute differences" // c_null_char //&
+                "The square root of the sum of the squared differences" // c_null_char,&
                 ttshown=ttshown)
           else
              call iw_text("2θ range (°)",alignframe=.true.)
              ldum = iw_dragfloat_real8("##compareth2",x2=w%cs%th2,speed=0.1d0,min=0.01d0,max=180d0,&
                 decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-             call iw_tooltip("Initial and final angles of the powder diffraction patterns, at the&
-                & wavelength below. The reflections with interplanar distance below 0.7703 Å are&
-                & not compared",ttshown)
+             call iw_tooltip("Initial and final angles of the powder diffraction patterns,&
+                & at the wavelength below",ttshown)
              call iw_text("Wavelength (Å)",alignframe=.true.)
              ldum = iw_dragfloat_real8("##comparelambda",x1=w%cs%lambda,speed=0.001d0,min=0.01d0,max=10d0,&
                 decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-             call iw_tooltip("Wavelength of the radiation (1.5406 Å is Cu Kα). The patterns are&
-                & compared at constant interplanar distance, so the differences calculated with&
-                & different wavelengths are comparable",ttshown)
+             call iw_tooltip("Wavelength of the radiation (1.5406 Å is Cu Kα)",ttshown)
              call iw_text("Polarization",alignframe=.true.,gap=.true.)
              ldum = iw_dragfloat_real8("##comparefpol",x1=w%cs%fpol,speed=0.01d0,min=0d0,max=1d0,&
                 decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
@@ -504,16 +497,15 @@ contains
                 call iw_text("Peak width (°)",alignframe=.true.)
                 ldum = iw_dragfloat_real8("##comparesigma",x1=w%cs%sigma,speed=0.001d0,min=0.001d0,max=5d0,&
                    decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-                call iw_tooltip("Gaussian broadening of the diffraction peaks (sigma), in degrees&
-                   & of 2θ for Cu Kα radiation",ttshown)
+                call iw_tooltip("Gaussian broadening of the diffraction peaks, in degrees of 2θ for&
+                   & Cu Kα radiation",ttshown)
              end if
              if (imethod == icompare_gpwdf .or. imethod == icompare_vc) then
                 call iw_text("Triangle width (°)",alignframe=.true.,gap=.true.)
                 ldum = iw_dragfloat_real8("##comparealpha",x1=w%cs%alpha,speed=0.001d0,min=0d0,max=10d0,&
                    decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-                call iw_tooltip("Width of the triangle in the Gaussian cross-correlation function&
-                   & (alpha), in degrees of 2θ for Cu Kα radiation: how far apart two peaks can be&
-                   & and still count as overlapping",ttshown)
+                call iw_tooltip("Width of the triangle in the Gaussian cross-correlation function,&
+                   & in degrees of 2θ for Cu Kα radiation",ttshown)
              end if
              if (imethod == icompare_vc) then
                 call iw_text("Largest length change (%)",alignframe=.true.)
@@ -633,7 +625,7 @@ contains
              if (isheat) then
                 if (iw_button("Save Plot...##compareheatpng",sameline=.true.,disabled=dlgopen)) &
                    call ask_png(iplot_heat)
-                call iw_tooltip("Save the heat map, as shown, to a PNG image file",ttshown,whendisabled=.true.)
+                call iw_tooltip("Save the heat map to a PNG image file",ttshown,whendisabled=.true.)
              end if
              ! (the threshold, and how many structures are unique)
              if (isgroups) call groups_header(w,ttshown)
@@ -818,7 +810,7 @@ contains
                         w%cs%pairscroll = .true.
                         call view_system(w%cs%sref(w%cs%pair(1)))
                      end if
-                     call iw_tooltip("Exchange the two molecules: the second becomes the first",ttshown)
+                     call iw_tooltip("Exchange the two molecules",ttshown)
 
                      ! the table fills the rest of the window
                      tflags = ImGuiTableFlags_None
@@ -841,8 +833,7 @@ contains
                         call iw_table_column("Matched atom",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
                         call iw_table_column("Distance (Å)",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
                         call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=&
-                           "Atom of the first molecule (numbered without the hydrogens, if they were&
-                           & ignored)" // c_null_char //&
+                           "Atom of the first molecule" // c_null_char //&
                            "Atom of the second molecule that matches it" // c_null_char //&
                            "Distance between the two atoms with the second molecule moved onto the&
                            & first" // c_null_char)
@@ -2497,9 +2488,7 @@ contains
        w%okmsg = "Unique systems selected in the tree: " // string(n)
        if (n < w%cs%nunique) w%okmsg = w%okmsg // " (" // string(w%cs%nunique - n) // " not in it any more)"
     end if
-    call iw_tooltip("Make the unique structures the selection of the tree, to save them with Save&
-       & Multiple. If the current system is not one of them, the first unique structure becomes&
-       & the current system",ttshown)
+    call iw_tooltip("Make the unique structures the selection of the tree",ttshown)
 
     call iw_text(string(w%cs%nunique) // " unique, " // string(w%cs%cmp%ns - w%cs%nunique) // " repeated")
 

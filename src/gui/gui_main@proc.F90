@@ -61,6 +61,10 @@ submodule (gui_main) proc
   integer, parameter :: glfwerr_ignore = 2
   integer :: glfw_errmode = glfwerr_fatal
 
+  ! the progress (done, total) that cancel_hook drew last in the
+  ! progress bar of the running job, to draw it only when it changes
+  integer :: job_progress_last(2) = -1
+
   !xx! private procedures
   ! subroutine render_draw_data()
   ! subroutine cancel_hook()
@@ -708,6 +712,7 @@ contains
     idum = glfw_any_window_key(GLFW_KEY_ESCAPE,1)
     abort_requested = .false.
     call progress_start(0,"")
+    job_progress_last = -1
     abort_hook => cancel_hook
     in_cancellable_job = .true.
 
@@ -760,7 +765,6 @@ contains
     use global, only: abort_requested, progress_done, progress_total, progress_what
     use tools_io, only: string
 
-    integer, save :: nlast(2) = -1
     integer(c_int) :: display_w, display_h
     integer :: ndone, ntot
     character(kind=c_char,len=:), allocatable, target :: text
@@ -779,7 +783,7 @@ contains
     !$omp atomic read
     ndone = progress_done
     ntot = progress_total
-    if (ntot <= 0 .or. (ndone == nlast(1) .and. ntot == nlast(2))) return
+    if (ntot <= 0 .or. (ndone == job_progress_last(1) .and. ntot == job_progress_last(2))) return
 
     ! the OS window of the overlay and its draw data
     glwin = rootwin
@@ -794,7 +798,7 @@ contains
     end if
     call glfwGetFramebufferSize(glwin,display_w,display_h)
     if (display_w <= 0 .or. display_h <= 0) return
-    nlast = (/ndone,ntot/)
+    job_progress_last = (/ndone,ntot/)
     text = string(ndone) // " / " // string(ntot) // " " // trim(progress_what) // c_null_char
     if (.not.c_associated(glwin,rootwin)) call glfwMakeContextCurrent(glwin)
     call render_draw_data(glwin,dd)
@@ -935,7 +939,8 @@ contains
     use windows, only: stack_create_window, wintype_geometry,&
        wintype_vibrations, wintype_dynamics, wintype_builder, wintype_extract,&
        wintype_rattle, wintype_mo, wintype_voids, wintype_kpoints, wintype_environ, wintype_cp,&
-       wintype_gpaths, wintype_point, wintype_line, wintype_cube, wintype_nci, wintype_compare, win
+       wintype_gpaths, wintype_point, wintype_line, wintype_cube, wintype_nci, wintype_compare, win,&
+       wintype_powder
     use utils, only: iw_tooltip, iw_menuitem, iw_beginmenu
     use representations, only: reptype_slice, repflavor_slice, reptype_isosurface,&
        repflavor_isosurface, reptype_kpath, repflavor_kpath
@@ -1014,6 +1019,13 @@ contains
           idum = stack_create_window(wintype_compare,.true.,orraise=-1)
        call iw_tooltip("Compare the crystals or molecules selected in the tree with each&
           & other (COMPARE)",ttshown)
+
+       ! the powder diffraction patterns of the crystals in the tree
+       ! (POWDER): one window, which does not belong to a view
+       if (iw_menuitem("Powder Diffraction...")) &
+          idum = stack_create_window(wintype_powder,.true.,orraise=-1)
+       call iw_tooltip("Plot the powder diffraction patterns of the crystals in the tree&
+          & (POWDER)",ttshown)
 
        ! measure the empty space in the crystal
        ok = .not.sys(isys)%c%ismolecule
