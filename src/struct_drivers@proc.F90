@@ -1498,7 +1498,7 @@ contains
     use crystalseedmod, only: struct_detect_read_format, struct_detect_ismol
     use global, only: doguess, eval_next, dunit0, iunit, iunitname0, abort_requested
     use tools_io, only: getword, equal, faterr, ferror, uout, string, ioj_center,&
-       ioj_left, ioj_right, lower, lgetword, warning
+       ioj_left, lower, lgetword, warning
     use types, only: realloc
     use param, only: isformat_r_unknown
     type(system), intent(in), optional :: s
@@ -1827,7 +1827,7 @@ contains
           do j = 1, ns
              do k = 1, min(5,ns-i*5)
                 auxdif(k) = string(diff(j,5*i+k),'f',15,7,3)
-                if (nomatch(j,5*i+k)) auxdif(k) = string("no match",15,ioj_right)
+                if (nomatch(j,5*i+k)) auxdif(k) = " no match"
                 if (cmp%epsreduce > 0d0) then
                    if (notcalc(j,5*i+k)) auxdif(k) = string(" not-calculated")
                 end if
@@ -6196,7 +6196,7 @@ contains
     integer :: i, n, is, ns, nat
     real*8 :: rms1, rms2, rmsmin, q1(3,3), q2(3,3), xcm1(3), xcm2(3), xnew(3)
     integer, allocatable :: isuse(:), isperm(:,:)
-    integer, allocatable :: cidxorig(:,:)
+    integer, allocatable :: cidxorig(:,:), izref(:), izx(:)
     real*8, allocatable :: x1(:,:), x2(:,:), rmsd(:)
     logical, allocatable :: isinv(:)
     real*8, allocatable :: dref(:,:), ddg(:,:), ddh(:,:), mrot(:,:,:)
@@ -6319,17 +6319,19 @@ contains
     ! if the permutation is not found, deactivate the structure.
     if (umeyama) then
        ! use the umeyama method
-       allocate(dref(nat,nat),ddg(nat,nat),ddh(nat,nat))
+       ! (pairing atoms of the same element if possible)
+       allocate(dref(nat,nat),ddg(nat,nat),ddh(nat,nat),izref(nat),izx(nat))
        call cref%distmatrix(dref,conn=.true.)
+       izref = cref%spc(cref%atcel(1:nat)%is)%z
        do is = 1, ns
           if (isuse(is) /= isuse_valid) cycle
           ddg = dref
           call c(is)%distmatrix(ddh,conn=.true.)
-          call umeyama_graph_matching(nat,ddg,ddh,isperm(:,is))
-          if (any(cref%spc(cref%at(1:nat)%is)%z /= c(is)%spc(c(is)%at(isperm(1:nat,is))%is)%z)) &
-             isuse(is) = isuse_incompatible_z
+          izx = c(is)%spc(c(is)%atcel(1:nat)%is)%z
+          call umeyama_graph_matching(nat,ddg,ddh,isperm(:,is),izref,izx)
+          if (any(izref /= izx(isperm(1:nat,is)))) isuse(is) = isuse_incompatible_z
        end do
-       deallocate(dref,ddg,ddh)
+       deallocate(dref,ddg,ddh,izref,izx)
     else
        ! use the ullmann method
        ! obtain the maximum number of bonds per atom

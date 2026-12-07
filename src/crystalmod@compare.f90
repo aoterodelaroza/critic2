@@ -723,9 +723,9 @@ contains
 
     logical :: verb, doreduce, ok, hassets
     integer :: i, j, k, ns, ib, nbatch, np, npair, ierr, ndone, nd
-    integer :: k0, k1, nb
+    integer :: k0, k1, nb, ia
     logical, allocatable :: ina(:), inb(:)
-    integer, allocatable :: ipair(:,:), jlist(:)
+    integer, allocatable :: ipair(:,:), plist(:,:)
     real*8 :: xnorm2, h, d
     real*8, allocatable :: xnorm(:), tg(:), ip(:)
     character(len=:), allocatable :: lerrs
@@ -1038,37 +1038,45 @@ contains
        ! molecules (sorted, umeyama, ullmann): the rms of the atomic
        ! positions. Setup has made sure that the atom counts are the
        ! same.
-       ! (the pairs of a row that are calculated, in blocks, in
-       ! parallel; a cancel is seen between blocks, because a pair can
-       ! take long. In row i, irepeat(j) changes only in pair j.)
-       allocate(jlist(ns))
+       ! (the pairs that are calculated go into a list that is run
+       ! in blocks, in parallel; a cancel is seen between blocks,
+       ! because a pair can take long. All the pairs at once, or one
+       ! row at a time with reduce: in row i, irepeat(j) changes only
+       ! in pair (i,j).)
+       ! (with reduce, the pairs of one row)
+       allocate(plist(2,max(merge(ns,npair,doreduce),1)))
+       nb = 0
        do i = 1, ns
           if (cmp%irepeat(i) > 0) then
              call progress_step(rowpairs(i))
-             cycle
+          else
+             ! (the repeated structures are not calculated)
+             k0 = nb
+             do j = i+1, ns
+                if (.not.dopair(i,j) .or. cmp%irepeat(j) > 0) cycle
+                nb = nb + 1
+                plist(:,nb) = (/i,j/)
+             end do
+             call progress_step(rowpairs(i) - (nb - k0))
           end if
-          nb = 0
-          do j = i+1, ns
-             if (.not.dopair(i,j) .or. cmp%irepeat(j) > 0) cycle
-             nb = nb + 1
-             jlist(nb) = j
-          end do
-          ! the repeated structures are not calculated
-          call progress_step(rowpairs(i) - nb)
+          if (.not.doreduce .and. i < ns) cycle
+
           k0 = 1
           do while (k0 <= nb)
              k1 = min(k0 + molblock - 1,nb)
              if (compare_cancelled(errmsg,k1-k0+1)) return
-             !$omp parallel do private(j) schedule(dynamic)
+             !$omp parallel do private(ia,j) schedule(dynamic)
              do k = k0, k1
-                j = jlist(k)
-                call compare_molecule_pair(c(i),c(j),cmp%imethod_used,cmp%diff(i,j))
-                cmp%diff(j,i) = cmp%diff(i,j)
-                if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
+                ia = plist(1,k)
+                j = plist(2,k)
+                call compare_molecule_pair(c(ia),c(j),cmp%imethod_used,cmp%diff(ia,j))
+                cmp%diff(j,ia) = cmp%diff(ia,j)
+                if (doreduce .and. cmp%diff(ia,j) < cmp%epsreduce) cmp%irepeat(j) = ia
              end do
              !$omp end parallel do
              k0 = k1 + 1
           end do
+          nb = 0
        end do
     end if
 
@@ -1391,15 +1399,18 @@ contains
     if (c2%ncel /= n) return
 
     ! the atomic coordinates of the first molecule
-    allocate(isperm(n),x1(3,n),x2(3,n))
+    allocate(isperm(n),x1(3,n),x2(3,n),iz1(n),iz2(n))
     do k = 1, n
        x1(:,k) = c1%atcel(k)%r + c1%molx0
+       iz1(k) = c1%spc(c1%atcel(k)%is)%z
+       iz2(k) = c2%spc(c2%atcel(k)%is)%z
     end do
 
     if (imethod == icompare_umeyama) then
+       ! (pairing atoms of the same element if possible)
        call c1%distmatrix(ddg,conn=.true.)
        call c2%distmatrix(ddh,conn=.true.)
-       call umeyama_graph_matching(n,ddg,ddh,isperm)
+       call umeyama_graph_matching(n,ddg,ddh,isperm,iz1,iz2)
        do k = 1, n
           x2(:,k) = c2%atcel(isperm(k))%r + c2%molx0
        end do
@@ -1411,14 +1422,12 @@ contains
        do k = 1, n
           mcon = max(mcon,c1%nstar(k)%ncon,c2%nstar(k)%ncon)
        end do
-       allocate(iz1(n),ncon1(n),idcon1(mcon,n),iz2(n),ncon2(n),idcon2(mcon,n))
+       allocate(ncon1(n),idcon1(mcon,n),ncon2(n),idcon2(mcon,n))
        idcon1 = 0
        idcon2 = 0
        do k = 1, n
-          iz1(k) = c1%spc(c1%atcel(k)%is)%z
           ncon1(k) = c1%nstar(k)%ncon
           idcon1(1:ncon1(k),k) = c1%nstar(k)%idcon(1:ncon1(k))
-          iz2(k) = c2%spc(c2%atcel(k)%is)%z
           ncon2(k) = c2%nstar(k)%ncon
           idcon2(1:ncon2(k),k) = c2%nstar(k)%idcon(1:ncon2(k))
        end do
@@ -1454,11 +1463,13 @@ contains
        rms = rmsd_walker(x1,x2,mrot)
     end if
 
-    ! the atoms paired must be of the same element: Umeyama's method
-    ! and the same order do not check it (no match otherwise)
+    ! the atoms paired must be of the same element (no match
+    ! otherwise): the same order does not check it, and Umeyama's
+    ! method pairs different elements only if the molecules have
+    ! different atoms
     if (all(isperm > 0)) then
        do k = 1, n
-          if (c1%spc(c1%atcel(k)%is)%z /= c2%spc(c2%atcel(isperm(k))%is)%z) then
+          if (iz1(k) /= iz2(isperm(k))) then
              rms = huge(1d0)
              isperm = 0
              if (present(mrot)) mrot = eye

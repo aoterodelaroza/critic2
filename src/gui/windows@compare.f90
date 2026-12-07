@@ -111,7 +111,8 @@ submodule (windows) compare
   real*8, parameter :: cost_p_ullmann = 2.5d-7
   real*8, parameter :: cost_p_vc = 8d-7
   real*8, parameter :: cost_vc_neval(0:2) = (/5d3,1d4,5d1/) ! cells tried by each search (quick, safe, local)
-  real*8, parameter :: cost_vc_pareff = 0.6d0 ! searches in parallel: fraction of the threads that counts
+  real*8, parameter :: cost_molblock = 32d0 ! pairs of molecules: at most this many in parallel (molblock in the kernel)
+  real*8, parameter :: cost_pareff = 0.6d0 ! pairs in parallel (VC, molecules): fraction of the threads that counts
   integer, parameter :: cost_nsample = 50 ! structures the sizes are taken from
   integer, parameter :: cost_maxatoms = 20000 ! or fewer, once they have this many atoms in all
   real*8, parameter :: cost_warn = 30d0
@@ -2955,7 +2956,7 @@ contains
     character(len=:), allocatable, intent(out) :: msg, tip
 
     integer :: i, j, k, l, n, nsam, nthr, jn, zj, m, natvis
-    real*8 :: dmin, nat, nrefl, lognp, ts, tp, t
+    real*8 :: dmin, nat, nrefl, lognp, ts, tp, t, pfac
     real*8 :: s_at, s_at3, s_refl, s_reflat, s_refl15, s_refl3, s_rdf, s_ull
 
     tmodel = 0d0
@@ -3021,6 +3022,8 @@ contains
 
     ! seconds for each structure (ts) and each pair (tp), with the
     ! threads the stage uses
+    ! (pairs run in parallel, each on one thread: effective number of threads)
+    pfac = max(cost_pareff * min(real(nthr,8),npair),1d0)
     ts = 0d0
     tp = cost_p_dot / nthr
     if (imethod == icompare_gpwdf) then
@@ -3030,7 +3033,7 @@ contains
        ! (the searches for the pairs run in parallel, each on one thread)
        ts = cost_s_peaks * s_reflat / nthr
        tp = cost_p_vc * cost_vc_neval(max(min(cs%vcsearch,2),0)) * s_refl15
-       if (.not.isvcpair) tp = tp / max(cost_vc_pareff * min(real(nthr,8),npair),1d0)
+       if (.not.isvcpair) tp = tp / pfac
     elseif (imethod == icompare_powder) then
        ts = cost_s_profile * s_refl / nthr
        tp = cost_p_profile / nthr
@@ -3043,9 +3046,9 @@ contains
     elseif (imethod == icompare_amd) then
        ts = cost_s_amd * s_at
     elseif (imethod == icompare_umeyama) then
-       tp = cost_p_umeyama * s_at3
+       tp = cost_p_umeyama * s_at3 / min(pfac,max(cost_pareff * cost_molblock,1d0))
     elseif (imethod == icompare_ullmann) then
-       tp = cost_p_ullmann * s_ull
+       tp = cost_p_ullmann * s_ull / min(pfac,max(cost_pareff * cost_molblock,1d0))
     end if
     tmodel = (real(n,8) * ts + npair * tp) / real(nsam,8)
 

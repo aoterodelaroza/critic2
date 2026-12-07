@@ -2390,19 +2390,23 @@ contains
   ! brings the two graphs into the best matching order. Works with zero or
   ! non-zero elements in the diagonals of ag and ah. The ag and ah
   ! matrices have to be symmetric and their contents are overwritten.
-  ! Node i in graph G matches node perm(i) in H.
+  ! Node i in graph G matches node perm(i) in H. If izg and izh are
+  ! given (the atomic numbers of the nodes of G and H), nodes with
+  ! different numbers are paired only if there is no assignment that
+  ! pairs equal numbers only.
   ! From:
   !   Umeyama, S., "An eigendecomposition approach to weighted graph matching problems". IEEE PAMI, 10 (1988) 695-703.
   !   http://dx.doi.org/10.1109/34.6778
-  module subroutine umeyama_graph_matching(n,ag,ah,perm)
+  module subroutine umeyama_graph_matching(n,ag,ah,perm,izg,izh)
     use tools_io, only: ferror, faterr
     integer, intent(in) :: n
     real*8, intent(inout) :: ag(n,n)
     real*8, intent(inout) :: ah(n,n)
     integer, intent(out) :: perm(n)
+    integer, intent(in), optional :: izg(n), izh(n)
 
-    integer :: ier
-    real*8 :: eval(n), cost
+    integer :: ier, i, j
+    real*8 :: eval(n), cost, penalty
 
     ! diagonalize both matrices
     call eigsym(ag,n,eval,ier)
@@ -2417,7 +2421,21 @@ contains
     ah = abs(ah)
 
     ! calculate the ah*ag product (we want to maximize later on, so minus)
+    ! (row i is node i of H, column j is node j of G)
     ag = -matmul(ah,transpose(ag))
+
+    ! penalize the pairs of nodes with different atomic numbers. The
+    ! entries are between -1 and 0 (the eigenvectors are normalized),
+    ! so any assignment with a penalized pair costs more than any
+    ! assignment without them if the penalty is above n.
+    if (present(izg) .and. present(izh)) then
+       penalty = real(2*n,8)
+       do j = 1, n
+          do i = 1, n
+             if (izh(i) /= izg(j)) ag(i,j) = ag(i,j) + penalty
+          end do
+       end do
+    end if
 
     ! use the Hungarian method to get the best assignment
     call munkres(n,ag,perm,cost)

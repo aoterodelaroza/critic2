@@ -447,11 +447,12 @@ module tools_math
        integer, intent(out) :: as(n)
        real*8, intent(out), optional :: cost
      end subroutine munkres
-     module subroutine umeyama_graph_matching(n,ag,ah,perm)
+     module subroutine umeyama_graph_matching(n,ag,ah,perm,izg,izh)
        integer, intent(in) :: n
        real*8, intent(inout) :: ag(n,n)
        real*8, intent(inout) :: ah(n,n)
        integer, intent(out) :: perm(n)
+       integer, intent(in), optional :: izg(n), izh(n)
      end subroutine umeyama_graph_matching
      module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list)
        integer, intent(in) :: iz1(:)

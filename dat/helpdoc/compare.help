@@ -115,8 +115,8 @@ number of atoms of each element.
   very symmetric molecules. If the bonds of the two molecules do not match, the result
   is "no match".
 - "Graph matching (Umeyama)": the atoms can be in any order. The sequence is found with
-  Umeyama's weighted graph matching, which is fast but approximate: check that the RMS is
-  reasonable. If it pairs atoms of different elements, the result is "no match".
+  Umeyama's weighted graph matching, which pairs atoms of the same element. It is fast but
+  approximate: check that the RMS is reasonable.
 - "Same atom order": the atoms are in the same order in all the molecules. If the elements
   are not in the same order, the result is "no match".
 - "Radial distribution functions (RDF)": as in crystals. This method is used instead of
