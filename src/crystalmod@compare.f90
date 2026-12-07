@@ -24,6 +24,7 @@ submodule (crystalmod) compare
   ! function compare_cancelled(errmsg,n) result(cancelled)
   ! subroutine compare_check_discard(cmp,i,ndis,nleft,errmsg)
   ! subroutine common_value(have,val,x,ok)
+  ! subroutine merge_equal_peaks(p)
 
   integer, parameter :: compare_npts = 10001 ! number of points in the powder and rdf profiles
   real*8, parameter :: compare_rend0 = 25d0 ! default final distance in the rdf (bohr)
@@ -203,6 +204,10 @@ contains
 
     ! defaults and checks for each method
     if (cmp%imethod_used == icompare_rdf) then
+       if (cmp%sigma <= 0d0) then
+          errmsg = 'SIGMA must be positive in the RDF comparison'
+          return
+       end if
        if (cmp%xend_used < 0d0) cmp%xend_used = compare_rend0
        if (cmp%xend_used <= compare_triangle_alpha) then
           errmsg = 'XEND must be larger than ' // string(compare_triangle_alpha,'f',decimal=1) //&
@@ -491,6 +496,12 @@ contains
           if (len_trim(errmsg) > 0) return
        end do
 
+       ! one peak for the reflections at the same angle (the symmetry
+       ! equivalents): the same cross-correlation, in fewer terms
+       do i = 1, ns
+          call merge_equal_peaks(cmp%pk(i))
+       end do
+
     elseif (cmp%imethod_used == icompare_powder .or. cmp%imethod_used == icompare_rdf) then
        ! powder and rdf: calculate the profiles
        allocate(cmp%f(compare_npts,ns),cmp%singleatom(ns),t(compare_npts))
@@ -712,6 +723,7 @@ contains
 
     logical :: verb, doreduce, ok, hassets
     integer :: i, j, k, ns, ib, nbatch, np, npair, ierr, ndone, nd
+    integer :: j0, j1, nb
     logical, allocatable :: ina(:), inb(:)
     integer, allocatable :: ipair(:,:)
     real*8 :: xnorm2, h, d
@@ -719,6 +731,9 @@ contains
     character(len=:), allocatable :: lerrs
     type(vstring) :: lerrmsg
     type(xrpd_peaklist), allocatable :: pl(:)
+
+    ! pairs of molecules in each parallel block of a row
+    integer, parameter :: molblock = 32
 
     ! initialize
     errmsg = ""
@@ -1023,18 +1038,31 @@ contains
        ! molecules (sorted, umeyama, ullmann): the rms of the atomic
        ! positions. Setup has made sure that the atom counts are the
        ! same.
+       ! (the pairs of a row in blocks, in parallel; a cancel is seen
+       ! between blocks, because a pair can take long)
        do i = 1, ns
           if (cmp%irepeat(i) > 0) then
              call progress_step(rowpairs(i))
              cycle
           end if
-          do j = i+1, ns
-             if (.not.dopair(i,j)) cycle
-             if (compare_cancelled(errmsg)) return
-             if (cmp%irepeat(j) > 0) cycle
-             call compare_molecule_pair(c(i),c(j),cmp%imethod_used,cmp%diff(i,j))
-             cmp%diff(j,i) = cmp%diff(i,j)
-             if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
+          j0 = i + 1
+          do while (j0 <= ns)
+             j1 = min(j0 + molblock - 1,ns)
+             nb = 0
+             do j = j0, j1
+                if (dopair(i,j)) nb = nb + 1
+             end do
+             if (compare_cancelled(errmsg,nb)) return
+             !$omp parallel do schedule(dynamic)
+             do j = j0, j1
+                if (.not.dopair(i,j)) cycle
+                if (cmp%irepeat(j) > 0) cycle
+                call compare_molecule_pair(c(i),c(j),cmp%imethod_used,cmp%diff(i,j))
+                cmp%diff(j,i) = cmp%diff(i,j)
+                if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
+             end do
+             !$omp end parallel do
+             j0 = j1 + 1
           end do
        end do
     end if
@@ -1320,7 +1348,8 @@ contains
   !> i of c2 moved onto c1. If the two molecules have different
   !> number of atoms or Ullmann's method finds no matching sequence,
   !> rms is huge, perm is zero, mrot is the identity, and xfit1 and
-  !> xfit2 have no atoms.
+  !> xfit2 have no atoms. The same happens if the atoms paired by
+  !> Umeyama's method or in the same order are not of the same element.
   module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2)
     use tools_math, only: rmsd_walker, umeyama_graph_matching, ullmann_graph_matching
     use param, only: eye
@@ -1418,6 +1447,19 @@ contains
           x2(:,k) = c2%atcel(k)%r + c2%molx0
        end do
        rms = rmsd_walker(x1,x2,mrot)
+    end if
+
+    ! the atoms paired must be of the same element: Umeyama's method
+    ! and the same order do not check it (no match otherwise)
+    if (all(isperm > 0)) then
+       do k = 1, n
+          if (c1%spc(c1%atcel(k)%is)%z /= c2%spc(c2%atcel(isperm(k))%is)%z) then
+             rms = huge(1d0)
+             isperm = 0
+             if (present(mrot)) mrot = eye
+             exit
+          end if
+       end do
     end if
     if (present(perm)) perm = isperm
 
@@ -1527,5 +1569,39 @@ contains
     end do
 
   end subroutine common_value
+
+  !> Merge the consecutive peaks of p (sorted by angle) that are at
+  !> the same angle into one, with the sum of their intensities. Only
+  !> the angles and the intensities of the list are kept.
+  subroutine merge_equal_peaks(p)
+    type(xrpd_peaklist), intent(inout) :: p
+
+    integer :: i, k
+
+    real*8, parameter :: eps = 1d-8 ! same angle (degrees)
+
+    if (p%npeak <= 1) return
+    k = 1
+    do i = 2, p%npeak
+       if (abs(p%th2(i) - p%th2(k)) < eps) then
+          p%ip(k) = p%ip(k) + p%ip(i)
+       else
+          k = k + 1
+          p%th2(k) = p%th2(i)
+          p%ip(k) = p%ip(i)
+       end if
+    end do
+    if (k == p%npeak) return
+    p%npeak = k
+    p%havehvec = .false.
+    p%havegradients = .false.
+    p%havepeakshape = .false.
+    if (allocated(p%hvec)) deallocate(p%hvec)
+    if (allocated(p%th2g)) deallocate(p%th2g)
+    if (allocated(p%ipg)) deallocate(p%ipg)
+    if (allocated(p%fwhm)) deallocate(p%fwhm)
+    if (allocated(p%cgau)) deallocate(p%cgau)
+
+  end subroutine merge_equal_peaks
 
 end submodule compare

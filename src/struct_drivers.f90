@@ -93,13 +93,13 @@ module struct_drivers
        type(system), intent(inout) :: s
        character*(*), intent(in) :: line
      end subroutine struct_amd
-     module subroutine struct_compare(s,line)
-       type(system), intent(in) :: s
+     module subroutine struct_compare(line,s)
        character*(*), intent(in) :: line
+       type(system), intent(in), optional :: s
      end subroutine struct_compare
-     module subroutine struct_comparevc(s,line)
-       type(system), intent(in) :: s
+     module subroutine struct_comparevc(line,s)
        character*(*), intent(in) :: line
+       type(system), intent(in), optional :: s
      end subroutine struct_comparevc
      module subroutine struct_environ(s,line)
        type(system), intent(inout), target :: s

@@ -1307,8 +1307,9 @@ contains
     if (method_isrms(cmp%imethod_used) .and. all(w%cs%pair > 0)) &
        w%cs%pair = pair_ordered(w%cs,w%cs%pair(1),w%cs%pair(2))
     ! (unique structures: only a repeat and its unique structure, which
-    ! is the first of two molecules, or a structure alone)
-    if (w%cs%op == iop_unique .and. all(w%cs%pair > 0) .and. w%cs%pair(1) /= w%cs%pair(2)) then
+    ! is the first of two molecules, or a structure alone; two
+    ! structures are the pair whatever they are)
+    if (w%cs%op == iop_unique .and. ns > 2 .and. all(w%cs%pair > 0) .and. w%cs%pair(1) /= w%cs%pair(2)) then
        if (cmp%irepeat(w%cs%pair(2)) /= w%cs%pair(1) .and. (cmp%irepeat(w%cs%pair(1)) /= w%cs%pair(2) .or.&
           method_isrms(cmp%imethod_used))) w%cs%pair = 0
     end if
@@ -2520,7 +2521,7 @@ contains
   contains
     !> Whether the row of structure i1 is that of the pair in the pair
     !> section: a repeated structure and the unique one it repeats (in
-    !> that order, for two molecules), or a unique structure alone.
+    !> either order: Swap), or a unique structure alone.
     function row_selected(i1) result(issel)
       integer, intent(in) :: i1
       logical :: issel
@@ -2528,7 +2529,7 @@ contains
       integer :: iu1
 
       iu1 = w%cs%cmp%irepeat(i1)
-      issel = pair_shown(w%cs,merge(iu1,i1,iu1 > 0),i1,isrms)
+      issel = pair_shown(w%cs,merge(iu1,i1,iu1 > 0),i1,.false.)
 
     end function row_selected
 
@@ -3110,7 +3111,7 @@ contains
        if (ok) ok = (result_view(w%cs) == iview_heat)
     elseif (ipl == iplot_pair) then
        what = "Plot"
-       ok = allocated(w%cs%pc) .and. all(w%cs%pair > 0) .and. all(w%cs%pairkey == w%cs%pair)
+       ok = w%cs%done .and. allocated(w%cs%pc) .and. all(w%cs%pair > 0) .and. all(w%cs%pairkey == w%cs%pair)
        if (ok) ok = (size(w%cs%pc,1) > 0)
     else
        ok = .false.

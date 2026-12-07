@@ -149,7 +149,11 @@ contains
     real*8, allocatable, intent(inout) :: t(:)
     real*8, allocatable, intent(inout) :: ih(:)
 
-    integer :: i
+    integer :: i, klo, khi
+    real*8 :: dt, wcut
+
+    ! a Gaussian is added where it is above this fraction of its height
+    real*8, parameter :: geps = 1d-25
 
     ! allocate
     if (allocated(t)) deallocate(t)
@@ -162,9 +166,20 @@ contains
     end do
 
     ! calculate the intensity
+    ! (only the grid points where each peak is not negligible)
     ih = 0d0
+    dt = (th2end-th2ini) / real(max(npts-1,1),8)
+    wcut = sigma * sqrt(-2d0 * log(geps))
     do i = 1, size(th2p,1)
-       ih = ih + ip(i) * exp(-(t-th2p(i))**2 / 2d0 / (sigma*sigma))
+       if (dt > 0d0) then
+          klo = max(floor((th2p(i) - wcut - th2ini) / dt) + 1,1)
+          khi = min(ceiling((th2p(i) + wcut - th2ini) / dt) + 1,npts)
+       else
+          klo = 1
+          khi = npts
+       end if
+       if (klo > khi) cycle
+       ih(klo:khi) = ih(klo:khi) + ip(i) * exp(-(t(klo:khi)-th2p(i))**2 / 2d0 / (sigma*sigma))
     end do
 
     ! normalize (zero if there are no peaks in the range)

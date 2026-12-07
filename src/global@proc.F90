@@ -225,11 +225,21 @@ contains
 
           ! compare
        elseif (equal(word,'compare')) then
-          call struct_compare(sy,line(lp:))
+          call check_structure_defined(ok,silent=.true.)
+          if (ok) then
+             call struct_compare(line(lp:),sy)
+          else
+             call struct_compare(line(lp:))
+          end if
 
           ! comparevc
        elseif (equal(word,'comparevc')) then
-          call struct_comparevc(sy,line(lp:))
+          call check_structure_defined(ok,silent=.true.)
+          if (ok) then
+             call struct_comparevc(line(lp:),sy)
+          else
+             call struct_comparevc(line(lp:))
+          end if
 
           ! setfield
        elseif (equal(word,'setfield')) then

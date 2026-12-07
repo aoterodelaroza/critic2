@@ -1489,7 +1489,7 @@ contains
   !> patterns or the radial distribution functions. Uses the
   !> similarity based on cross-correlation functions proposed in
   !>   de Gelder et al., J. Comput. Chem., 22 (2001) 273.
-  module subroutine struct_compare(s,line)
+  module subroutine struct_compare(line,s)
     use citations, only: cite_print, cite_gpwdf_2024, cite_degelder_2001, cite_emd_2000, cite_amd_2022
     use systemmod, only: system
     use crystalmod, only: crystal, struct_comparison, icompare_default, icompare_gpwdf,&
@@ -1498,10 +1498,10 @@ contains
     use crystalseedmod, only: struct_detect_read_format, struct_detect_ismol
     use global, only: doguess, eval_next, dunit0, iunit, iunitname0, abort_requested
     use tools_io, only: getword, equal, faterr, ferror, uout, string, ioj_center,&
-       ioj_left, lower, lgetword, warning
+       ioj_left, ioj_right, lower, lgetword, warning
     use types, only: realloc
     use param, only: isformat_r_unknown
-    type(system), intent(in) :: s
+    type(system), intent(in), optional :: s
     character*(*), intent(in) :: line
 
     character(len=:), allocatable :: word, lword, tname, difstr, errmsg
@@ -1511,7 +1511,7 @@ contains
     type(crystal), allocatable :: c(:)
     character*15 :: auxdif(5)
     real*8, allocatable :: diff(:,:)
-    logical, allocatable :: notcalc(:,:)
+    logical, allocatable :: notcalc(:,:), nomatch(:,:)
     logical :: ok, isrms
     logical :: ismol, laux
     character*1024, allocatable :: fname(:), pkfile(:)
@@ -1652,7 +1652,7 @@ contains
        ismol = .true.
        do i = 1, ns
           if (fname_type(i) == fname_current) then
-             if (.not.s%c%isinit) &
+             if (.not.present(s)) &
                 call ferror('struct_compare','Current structure (".") is not initialized.',faterr)
              ismol = ismol .and. s%c%ismolecule
           elseif (fname_type(i) == fname_peaks) then
@@ -1688,6 +1688,8 @@ contains
     allocate(c(ns))
     do i = 1, ns
        if (fname_type(i) == fname_current) then
+          if (.not.present(s)) &
+             call ferror('struct_compare','Current structure (".") is not initialized.',faterr)
           write (uout,'("  ",A," ",A,": <current>")') string(tname), string(i,2)
           c(i) = s%c
        elseif (fname_type(i) == fname_peaks) then
@@ -1701,7 +1703,7 @@ contains
           write (uout,'("  ",A," ",A,": ",A)') string(tname), string(i,2), string(fname(i))
           call struct_crystal_input(fname(i),imol,.false.,.false.,cr0=c(i))
           if (.not.c(i)%isinit) &
-             call ferror("struct_compare","could not load crystal structure" // string(fname(i)),faterr)
+             call ferror("struct_compare","could not load crystal structure " // string(fname(i)),faterr)
        end if
     end do
 
@@ -1803,13 +1805,23 @@ contains
     ! used in the comparison
     if (cmp%epsreduce > 0d0) notcalc = (cmp%diff < cmp%epsreduce)
 
-    ! the rms of the atomic positions, in the output units
+    ! the rms of the atomic positions, in the output units (huge:
+    ! the atoms could not be matched)
     call move_alloc(cmp%diff,diff)
-    if (isrms) diff = diff * dunit0(iunit)
+    if (isrms) then
+       nomatch = (diff == huge(1d0))
+       where (.not.nomatch) diff = diff * dunit0(iunit)
+    end if
 
     ! write output
     if (ns == 2) then
-       write (uout,'("+ ",A," = ",A)') string(difstr), string(diff(1,2),'e',12,6)
+       laux = .false.
+       if (isrms) laux = nomatch(1,2)
+       if (laux) then
+          write (uout,'("+ ",A," = no match")') string(difstr)
+       else
+          write (uout,'("+ ",A," = ",A)') string(difstr), string(diff(1,2),'e',12,6)
+       end if
     else
        do i = 0, (ns-1)/5
           write (uout,'(99(A," "))') string(tname,15,ioj_center), &
@@ -1819,6 +1831,9 @@ contains
           do j = 1, ns
              do k = 1, min(5,ns-i*5)
                 auxdif(k) = string(diff(j,5*i+k),'f',15,7,3)
+                if (isrms) then
+                   if (nomatch(j,5*i+k)) auxdif(k) = string("no match",15,ioj_right)
+                end if
                 if (cmp%epsreduce > 0d0) then
                    if (notcalc(j,5*i+k)) auxdif(k) = string(" not-calculated")
                 end if
@@ -1873,10 +1888,10 @@ contains
   !> other such as may be cause by temperature or pressure effects
   !> without a phase change. Variable-cell version of the POWDIFF
   !> comparison method in struct_compare.
-  module subroutine struct_comparevc(s,line)
+  module subroutine struct_comparevc(line,s)
     use tools_io, only: lgetword, equal
-    type(system), intent(in) :: s
     character*(*), intent(in) :: line
+    type(system), intent(in), optional :: s
 
     integer :: lp
     character(len=:), allocatable :: word
@@ -1885,14 +1900,14 @@ contains
     lp = 1
     word = lgetword(line,lp)
     if (equal(word,'vcpwdf')) then
-       call struct_comparevc_vcpwdf(s,line(lp:))
+       call struct_comparevc_vcpwdf(line(lp:),s)
     elseif (equal(word,'vcgpwdf')) then
-       call struct_comparevc_vcgpwdf(s,line(lp:))
+       call struct_comparevc_vcgpwdf(line(lp:),s)
     else
 #ifdef HAVE_NLOPT
-       call struct_comparevc_vcgpwdf(s,line)
+       call struct_comparevc_vcgpwdf(line,s)
 #else
-       call struct_comparevc_vcpwdf(s,line)
+       call struct_comparevc_vcpwdf(line,s)
 #endif
     end if
 
@@ -1902,15 +1917,15 @@ contains
   !> calculate the deformation that brings one into agreement with the other.
   !> Returns the minimal powder diffraction pattern (de Gelder) overlap. See:
   !>   Mayo et al., CrystEngComm 24 (2022) 8326-8338.
-  subroutine struct_comparevc_vcpwdf(s,line)
+  subroutine struct_comparevc_vcpwdf(line,s)
     use citations, only: cite_print, cite_vcpwdf_2022
     use spglib, only: spg_delaunay_reduce, spg_standardize_cell
     use crystalmod, only: crystal, vcpwdf_compare
     use crystalseedmod, only: crystalseed
     use tools_math, only: matinv, m_c2x_from_cellpar, det3, m_x2c_from_cellpar
     use tools_io, only: getword, faterr, ferror, uout, string, isreal, equal, lgetword
-    type(system), intent(in) :: s
     character*(*), intent(in) :: line
+    type(system), intent(in), optional :: s
 
     type(crystalseed) :: seed
     integer :: lp
@@ -1964,53 +1979,15 @@ contains
        elseif (equal(word,'noh')) then
           noh = .true.
        elseif (len_trim(word) > 0) then
-          if (.not.ok) call ferror('struct_comparevc_vcpwdf','Unknown keyword',faterr)
+          call ferror('struct_comparevc_vcpwdf','Unknown keyword: ' // word,faterr)
        else
           exit
        end if
     end do
 
     ! read the structures, force symmetry recalculation
-    if (equal(file1,".")) then
-       write (uout,'("+ Structure from currently loaded file: ",A)') s%c%origin_label()
-       c1 = s%c
-       file1 = s%c%origin_label()
-    else
-       write (uout,'("+ Reading the structure from: ",A)') trim(file1)
-       call seed%read_any_file(file1,-1,errmsg)
-       if (len_trim(errmsg) > 0) &
-          call ferror('struct_comparevc_vcpwdf','error reading geometry file: ' // file1,faterr)
-       if (noh) call seed%strip_hydrogens()
-       call c1%struct_new(seed,errmsg)
-       if (len_trim(errmsg) > 0) then
-          call ferror('struct_drivers',errmsg,faterr,syntax=.true.)
-          return
-       end if
-       call c1%calcsym(.false.,errmsg)
-       if (len_trim(errmsg) > 0) &
-          call ferror('struct_comparevc_vcpwdf','error recalculating symmetry: ' // file1,faterr)
-    end if
-
-    ! read the second structure, force symmetry recalculation
-    if (equal(file2,".")) then
-       write (uout,'("+ Structure from currently loaded file: ",A)') s%c%origin_label()
-       c2 = s%c
-       file2 = s%c%origin_label()
-    else
-       write (uout,'("+ Reading the structure from: ",A)') trim(file2)
-       call seed%read_any_file(file2,-1,errmsg)
-       if (len_trim(errmsg) > 0) &
-          call ferror('struct_comparevc_vcpwdf','error reading geometry file: ' // file2,faterr)
-       if (noh) call seed%strip_hydrogens()
-       call c2%struct_new(seed,errmsg)
-       if (len_trim(errmsg) > 0) then
-          call ferror('struct_drivers',errmsg,faterr,syntax=.true.)
-          return
-       end if
-       call c2%calcsym(.false.,errmsg)
-       if (len_trim(errmsg) > 0) &
-          call ferror('struct_comparevc_vcpwdf','error recalculating symmetry: ' // file1,faterr)
-    end if
+    call read_structure(file1,c1)
+    call read_structure(file2,c2)
 
     ! run the comparison
     if (len(writefile) > 0) then
@@ -2023,12 +2000,41 @@ contains
 
     ! write the final structure to output
     if (len(writefile) > 0) then
-       write (uout,'("+ Structure 2 written to file: ",A/)') trim(writefile)
+       write (uout,'("+ Deformed structure written to file: ",A/)') trim(writefile)
        call c2out%write_any_file(writefile,errmsg)
        if (len_trim(errmsg) > 0) &
           call ferror('struct_comparevc_vcpwdf',errmsg,faterr)
     end if
 
+  contains
+    !> Read the structure in file (the current one if "."), without
+    !> the hydrogens if noh, and recalculate its symmetry. On output,
+    !> file is the name of the structure.
+    subroutine read_structure(file,c)
+      character(len=:), allocatable, intent(inout) :: file
+      type(crystal), intent(inout) :: c
+
+      if (equal(file,".")) then
+         if (.not.present(s)) &
+            call ferror('struct_comparevc_vcpwdf','Current structure (".") is not initialized',faterr)
+         write (uout,'("+ Structure from currently loaded file: ",A)') s%c%origin_label()
+         call s%c%makeseed(seed,.false.)
+         file = s%c%origin_label()
+      else
+         write (uout,'("+ Reading the structure from: ",A)') trim(file)
+         call seed%read_any_file(file,-1,errmsg)
+         if (len_trim(errmsg) > 0) &
+            call ferror('struct_comparevc_vcpwdf','error reading geometry file: ' // file,faterr)
+      end if
+      if (noh) call seed%strip_hydrogens()
+      call c%struct_new(seed,errmsg)
+      if (len_trim(errmsg) > 0) &
+         call ferror('struct_comparevc_vcpwdf',errmsg,faterr)
+      call c%calcsym(.false.,errmsg)
+      if (len_trim(errmsg) > 0) &
+         call ferror('struct_comparevc_vcpwdf','error recalculating symmetry: ' // file,faterr)
+
+    end subroutine read_structure
   end subroutine struct_comparevc_vcpwdf
 
   !> COMPAREVC: vcgpwdf version. Do a global search over lattice
@@ -2036,9 +2042,9 @@ contains
   !> angles and intensities that best matches a second structure or an
   !> experimental pattern. See:
   !> Otero-de-la-Roza, J. Appl. Cryst. 57 (2024) 1401-1414 (doi:10.1107/S1600576724007489)
-  subroutine struct_comparevc_vcgpwdf(s,line)
+  subroutine struct_comparevc_vcgpwdf(line,s)
     use citations, only: cite_print, cite_gpwdf_2024
-    use tools_io, only: uout, ferror, faterr
+    use tools_io, only: uout, ferror, faterr, warning
 #ifdef HAVE_NLOPT
     use global, only: fileroot, abort_requested
     use crystalseedmod, only: crystalseed
@@ -2051,8 +2057,8 @@ contains
        fopen_read, fclose, getline, isreal, isinteger, fopen_write, ioj_center
     use types, only: realloc
 #endif
-    type(system), intent(in) :: s
     character*(*), intent(in) :: line
+    type(system), intent(in), optional :: s
 
 #ifdef HAVE_NLOPT
     integer :: lp
@@ -2101,13 +2107,19 @@ contains
     file1 = getword(line,lp)
     write (uout,'("  Crystal 1: ",A)') string(file1)
     if (file1 == ".") then
+       if (.not.present(s)) &
+          call ferror('struct_comparevc_vcgpwdf','Current structure (".") is not initialized',faterr)
        c1 = s%c
     else
        call struct_crystal_input(file1,0,.false.,.false.,cr0=c1)
     end if
+    if (.not.c1%isinit) &
+       call ferror('struct_comparevc_vcgpwdf','could not load crystal structure ' // string(file1),faterr)
     word = getword(line,lp)
     write (uout,'("  Crystal 2: ",A)') string(word)
     if (word == ".") then
+       if (.not.present(s)) &
+          call ferror('struct_comparevc_vcgpwdf','Current structure (".") is not initialized',faterr)
        c2 = s%c
        readc2 = .true.
     elseif (index(word,".peaks") > 0 .and. len(word) - index(word,".peaks") == 6) then
@@ -2118,6 +2130,8 @@ contains
     else
        ! read crystal structure 2
        call struct_crystal_input(word,0,.false.,.false.,cr0=c2)
+       if (.not.c2%isinit) &
+          call ferror('struct_comparevc_vcgpwdf','could not load crystal structure ' // string(word),faterr)
        readc2 = .true.
     end if
 
@@ -2210,10 +2224,15 @@ contains
           end if
        elseif (equal(word,'write')) then
           writefile = getword(line,lp)
+       elseif (len_trim(word) > 0) then
+          call ferror("struct_comparevc_vcgpwdf","unknown keyword: " // word,faterr,syntax=.true.)
+          return
        else
           exit
        end if
     end do
+    if (len(writefile) > 0 .and. imode == xrpd_vcmode_sp) &
+       call ferror("struct_comparevc_vcgpwdf","WRITE is ignored with SP (no new cell)",warning)
 
     ! radiation, in order of preference: the LAMBDA and FPOL keywords,
     ! the peaks file, the defaults
@@ -6226,12 +6245,13 @@ contains
 
     ! get the reference structure and check it is a molecule
     if (trim(fname(1)) == ".") then
+       call check_current()
        cref = sy%c
     else
        call struct_crystal_input(fname(1),-1,.false.,.false.,cr0=cref)
     end if
     if (.not.cref%isinit) &
-       call ferror("struct_molreorder","could not load structure" // string(fname(1)),faterr)
+       call ferror("struct_molreorder","could not load structure " // string(fname(1)),faterr)
     if (.not.cref%ismolecule) &
        call ferror("struct_molreorder","the first structure is not a molecule",faterr)
     if (cref%nmol > 1) &
@@ -6239,12 +6259,13 @@ contains
 
     ! get the other structure (do not guess the symmetry)
     if (trim(fname(2)) == ".") then
+       call check_current()
        cx = sy%c
     else
        call struct_crystal_input(fname(2),-1,.false.,.false.,cr0=cx)
     end if
     if (.not.cx%isinit) &
-       call ferror("struct_molreorder","could not load structure" // string(fname(2)),faterr)
+       call ferror("struct_molreorder","could not load structure " // string(fname(2)),faterr)
     if (.not.cx%ismolecule) then
        if (.not.cx%ismol3d) &
           call ferror("struct_molreorder","the target structure is not a molecular crystal",faterr)
@@ -6430,7 +6451,7 @@ contains
        end if
     end do
     write (uout,*)
-    deallocate(rmsd,isinv)
+    deallocate(rmsd)
 
     ! write the final structure
     if (len_trim(wfile) > 0 .and. all(isuse == isuse_valid)) then
@@ -6447,6 +6468,8 @@ contains
              if (moveatoms) then
                 xnew = cref%mol(1)%at(i)%r - xcm1
                 xnew = matmul(mrot(:,:,is),xnew)
+                ! (the fit was to the inverted target)
+                if (isinv(is)) xnew = -xnew
                 xnew = xnew + xcm2
                 xnew = cx%c2x(xnew)
              else
@@ -6472,7 +6495,7 @@ contains
        if (len_trim(errmsg) > 0) &
           call ferror("struct_molreorder",errmsg,faterr)
     end if
-    deallocate(isperm,cidxorig,isuse,c)
+    deallocate(isperm,cidxorig,isuse,c,isinv)
 
   contains
 
@@ -6504,6 +6527,16 @@ contains
       if (present(mrot)) mrot = q
 
     end subroutine calculate_rms
+
+    !> Stop with an error if there is no current structure (".").
+    subroutine check_current()
+
+      if (.not.associated(sy)) &
+         call ferror("struct_molreorder",'Current structure (".") is not initialized',faterr)
+      if (.not.allocated(sy%c)) &
+         call ferror("struct_molreorder",'Current structure (".") is not initialized',faterr)
+
+    end subroutine check_current
 
   end subroutine struct_molreorder
 

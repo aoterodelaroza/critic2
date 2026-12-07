@@ -116,8 +116,9 @@ number of atoms of each element.
   is "no match".
 - "Graph matching (Umeyama)": the atoms can be in any order. The sequence is found with
   Umeyama's weighted graph matching, which is fast but approximate: check that the RMS is
-  reasonable.
-- "Same atom order": the atoms are in the same order in all the molecules.
+  reasonable. If it pairs atoms of different elements, the result is "no match".
+- "Same atom order": the atoms are in the same order in all the molecules. If the elements
+  are not in the same order, the result is "no match".
 - "Radial distribution functions (RDF)": as in crystals. This method is used instead of
   the others, whatever the choice, when the molecules do not have the same atoms; the
   result says so.
@@ -141,7 +142,7 @@ number of atoms of each element.
 # Result
 
 - "Calculate" runs the comparison; press Esc to cancel it. A cancel takes effect when the
-  structures being processed at that moment (or the pair of molecules, in the molecular
+  structures being processed at that moment (or the pairs of molecules, in the molecular
   methods) are finished, which can take a while for large structures or a long RDF.
 - A comparison that is expected to take more than about half a minute is announced in red
   beside "Calculate", with the time ("About 5 min"); its tooltip has the number of

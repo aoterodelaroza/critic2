@@ -80,8 +80,8 @@ contains
     real*8 :: th2ini, th2end, lambda, hvec(3), kvec(3), th, sth, th2, cth, cth2
     real*8 :: sigma2, smax, dh2, dh, dh3, sthlam, cterm, sterm
     real*8 :: ffac, as(4), bs(4), cs, c2s(4), int, mcorr, afac
-    real*8 :: ipmax, ihmax, tshift
-    integer :: hmax
+    real*8 :: ipmax, ihmax, tshift, dt, wcut, x
+    integer :: hmax, klo, khi
     logical :: again
     integer, allocatable :: io(:)
     real*8, allocatable :: isum(:)
@@ -91,6 +91,8 @@ contains
     real*8, parameter :: theps = 1d-5
     real*8, parameter :: iepscont = 1d-10
     real*8, parameter :: intmax = 1d15
+    ! a Gaussian is added where it is above this fraction of its height
+    real*8, parameter :: geps = 1d-25
 
     ! check input consistency
     if (present(errmsg)) errmsg = ""
@@ -124,6 +126,8 @@ contains
        if (allocated(ih)) deallocate(ih)
        allocate(ih(npts),isum(npts))
        ih = 0d0
+       dt = (th2end0-th2ini0) / real(max(npts-1,1),8)
+       wcut = sigma * sqrt(-2d0 * log(geps))
     end if
     th2ini = th2ini0 * pi / 180d0
     th2end = th2end0 * pi / 180d0
@@ -221,9 +225,20 @@ contains
                 if (int > ieps) then
                    again = .true.
                    ! use a gaussian profile, add the intensity
+                   ! (only the grid points where it is not negligible)
                    if (present(ih)) then
-                      isum = int * exp(-(t-th2*180/pi)**2 / 2d0 / sigma2)
-                      ih = ih + isum
+                      x = th2 * 180d0 / pi
+                      if (dt > 0d0) then
+                         klo = max(floor((x - wcut - th2ini0) / dt) + 1,1)
+                         khi = min(ceiling((x + wcut - th2ini0) / dt) + 1,npts)
+                      else
+                         klo = 1
+                         khi = npts
+                      end if
+                      if (klo <= khi) then
+                         isum(klo:khi) = int * exp(-(t(klo:khi)-x)**2 / 2d0 / sigma2)
+                         ih(klo:khi) = ih(klo:khi) + isum(klo:khi)
+                      end if
                    end if
 
                    ! identify the new peak
@@ -350,13 +365,15 @@ contains
     real*8, intent(in), optional :: intpeak(:)
 
     integer :: i, j, k, nat, iz, jz, kz, npairs, iaux
-    integer :: idx, mmult, mza
-    real*8 :: int, sigma2, tshift, imax
+    integer :: idx, mmult, mza, klo, khi
+    real*8 :: int, sigma2, tshift, imax, h, wcut
     logical :: found
     integer, allocatable :: eid(:), ipairs(:,:)
     real*8, allocatable :: dist(:), ihaux(:)
 
     real*8, parameter :: ieps = 1d-10
+    ! a Gaussian is added where it is above this fraction of its height
+    real*8, parameter :: geps = 1d-25
 
     ! set up the chosen pairs (ipairs(1,k) <= ipairs(2,k))
     npairs = 0
@@ -406,6 +423,8 @@ contains
     end do
     ih = 0d0
     ihaux = 0d0
+    h = (rend-rini) / real(max(npts-1,1),8)
+    wcut = sigma * sqrt(-2d0 * log(geps))
 
     ! calculate the radial distribution function for the crystal
     ! RDF(r) = 1/2 * sum_i=1...c%nneq mult_i * sum_j=1...nat sqrt(Zi*Zj) * delta(r-rij)
@@ -413,7 +432,7 @@ contains
     ! Every pair of atoms is visited twice, once from each atom, and
     ! contributes one half each time, so the result does not depend on
     ! the symmetry of the crystal.
-    !$omp parallel do private(iz,nat,j,k,kz,jz,idx,found,int,ihaux) &
+    !$omp parallel do private(iz,nat,j,k,kz,jz,idx,found,int,ihaux,klo,khi) &
     !$omp firstprivate(eid,dist) reduction(+:ih) schedule(dynamic)
     do i = 1, c%nneq
        ! skip if the species of this atom is not in any of the chosen pairs
@@ -450,10 +469,19 @@ contains
           else
              int = 0.5d0 * sqrt(real(iz * jz,8)) * c%at(i)%mult
           end if
-          ihaux = int * exp(-(t - dist(j))**2 / 2d0 / sigma2)
-          ih = ih + ihaux
+          ! (only the grid points where the Gaussian is not negligible)
+          if (h > 0d0) then
+             klo = max(floor((dist(j) - wcut - rini) / h) + 1,1)
+             khi = min(ceiling((dist(j) + wcut - rini) / h) + 1,npts)
+          else
+             klo = 1
+             khi = npts
+          end if
+          if (klo > khi) cycle
+          ihaux(klo:khi) = int * exp(-(t(klo:khi) - dist(j))**2 / 2d0 / sigma2)
+          ih(klo:khi) = ih(klo:khi) + ihaux(klo:khi)
           if (present(ihat)) &
-             ihat(:,i) = ihat(:,i) + ihaux
+             ihat(klo:khi,i) = ihat(klo:khi,i) + ihaux(klo:khi)
        end do
     end do
     !$omp end parallel do
