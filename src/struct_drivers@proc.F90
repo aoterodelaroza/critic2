@@ -6338,7 +6338,8 @@ contains
           call umeyama_match(nat,ddg,ddh,isperm(:,is),izref,izx)
           if (any(izref /= izx(isperm(1:nat,is)))) isuse(is) = isuse_incompatible_z
        end do
-       deallocate(ddg,ddh,izref,izx)
+       deallocate(ddg,izref,izx)
+       if (allocated(ddh)) deallocate(ddh)
     else
        ! use the ullmann method: the sequence compatible with the bonds
        ! with the lowest rms (also inverted, if doinv)

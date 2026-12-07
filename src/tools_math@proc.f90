@@ -2444,12 +2444,12 @@ contains
 
     integer :: i, j
     real*8 :: cost, penalty
-    real*8, allocatable :: ag(:,:)
+    real*8, allocatable :: cmat(:,:)
 
-    ! calculate the uh*ug product (we want to maximize later on, so minus)
+    ! the cost matrix: minus the uh*ug product (we want to maximize)
     ! (row i is node i of H, column j is node j of G)
-    allocate(ag(n,n))
-    ag = -matmul(uh,transpose(ug))
+    allocate(cmat(n,n))
+    cmat = -matmul(uh,transpose(ug))
 
     ! penalize the pairs of nodes with different atomic numbers. The
     ! entries are between -1 and 0 (the eigenvectors are normalized),
@@ -2459,13 +2459,13 @@ contains
        penalty = real(2*n,8)
        do j = 1, n
           do i = 1, n
-             if (izh(i) /= izg(j)) ag(i,j) = ag(i,j) + penalty
+             if (izh(i) /= izg(j)) cmat(i,j) = cmat(i,j) + penalty
           end do
        end do
     end if
 
     ! use the Hungarian method to get the best assignment
-    call munkres(n,ag,perm,cost)
+    call munkres(n,cmat,perm,cost)
 
   end subroutine umeyama_match
 
