@@ -11,13 +11,11 @@
   ... finished calculating patterns
   ... comparing pattern 1 of 5.
   ... finished comparing patterns
-   Molecule       neopentane    ../zz_source/g16A.03/benzene/benzene.wfn ../zz_source/g16A.03/benzene/benzene.wfx ../zz_source/g16A.03/benzene/benzene.fchk ../zz_source/g16A.03/benzene/benzene.log 
-     DIFF              1               2               3               4               5        
-  neopentane      not-calculated   0.1425325       0.1425325       0.1425325       0.1425331      
-  ../zz_source/g16A.03/benzene/benzene.wfn  0.1425325      not-calculated  not-calculated  not-calculated  not-calculated  
-  ../zz_source/g16A.03/benzene/benzene.wfx  0.1425325      not-calculated  not-calculated  not-calculated  not-calculated  
-  ../zz_source/g16A.03/benzene/benzene.fchk  0.1425325      not-calculated  not-calculated  not-calculated  not-calculated  
-  ../zz_source/g16A.03/benzene/benzene.log  0.1425331      not-calculated  not-calculated  not-calculated  not-calculated  
++ DIFF between the unique structures
+   Molecule       neopentane    ../zz_source/g16A.03/benzene/benzene.wfn 
+     DIFF              1               2        
+  neopentane       0.0000000       0.1425325      
+  ../zz_source/g16A.03/benzene/benzene.wfn  0.1425325       0.0000000      
 
 
 + List of unique structures (2): 

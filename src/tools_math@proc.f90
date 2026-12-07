@@ -110,25 +110,37 @@ contains
     real*8, intent(in) :: g(:)
     real*8, intent(out) :: tg(:)
 
-    integer :: n, m, i
-    real*8 :: w
+    integer :: n, m, x, a, b
+    real*8 :: rl, s0, s1
+    real*8, allocatable :: p(:), q(:)
 
     ! check that the lengths are equal
     n = size(g)
     if (size(tg) /= n) call ferror('triangle_convolve','inconsistent spectra',faterr)
 
     ! calculate maximum displacement
-    m = floor(l / h)
+    rl = l / h
+    m = floor(rl)
     if (m <= 0 .or. m >= n) &
        call ferror('triangle_convolve','incorrect triangle slope',faterr)
 
-    ! tg(x) = sum_i w(|i|) * g(x+i), with g = 0 outside the grid
-    tg = g
-    do i = 1, m
-       ! triangle weight
-       w = max(1d0 - real(i,8) * h / l,0d0)
-       tg(1:n-i) = tg(1:n-i) + w * g(i+1:n)
-       tg(i+1:n) = tg(i+1:n) + w * g(1:n-i)
+    ! tg(x) = sum_{|i|<=m} (1-|i|/rl) * g(x+i), with g = 0 outside the
+    ! grid, from the prefix sums of g(k) (p) and of k*g(k) (q)
+    allocate(p(0:n),q(0:n))
+    p(0) = 0d0
+    q(0) = 0d0
+    do x = 1, n
+       p(x) = p(x-1) + g(x)
+       q(x) = q(x-1) + real(x,8) * g(x)
+    end do
+    do x = 1, n
+       a = max(x-m,1)
+       b = min(x+m,n)
+       ! (sum of g in the window, and of |k-x|*g(k))
+       s0 = p(b) - p(a-1)
+       s1 = (q(b) - q(x)) - real(x,8) * (p(b) - p(x)) +&
+          real(x,8) * (p(x-1) - p(a-1)) - (q(x-1) - q(a-1))
+       tg(x) = s0 - s1 / rl
     end do
     tg = tg * h**2
 
@@ -2653,7 +2665,8 @@ contains
   !> This is a wrapper for the C routine provded by Rubner et al. in
   !> the emd subdirectory. Returns a negative value on error: -1 if
   !> a distribution has more than 5000 vectors (MAX_SIG_SIZE in
-  !> emd.h), -2 if out of memory, -3 if the algorithm fails.
+  !> emd.h), -2 if out of memory, -3 if the algorithm fails, -4 if it
+  !> does not converge (MAX_ITERATIONS + 2*(mp+mq) iterations, emd.c).
   !> FIXME: This routine is NOT thread safe (static state and the
   !> jmp_buf of its errors in emd.c): never call it in a parallel region.
   module function emd(n,mp,p,wp,mq,q,wq,distfun)

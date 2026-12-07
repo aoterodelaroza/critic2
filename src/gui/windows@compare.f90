@@ -107,6 +107,7 @@ submodule (windows) compare
   real*8, parameter :: cost_p_profile = 1.5d-4 ! (powder and RDF: about constant)
   real*8, parameter :: cost_p_dot = 2d-6 ! (AMD and same atom order: about constant)
   real*8, parameter :: cost_p_emd = 2.5d-8
+  real*8, parameter :: cost_emd_peakfac = 1.47d0 ! emd: distinct peaks = this * nrefl / symmetry operations
   real*8, parameter :: cost_s_umeyama = 7d-9 ! (eigenvectors, once per molecule)
   real*8, parameter :: cost_p_umeyama = 2.2d-9
   real*8, parameter :: cost_p_ullmann = 2.5d-7
@@ -1059,6 +1060,8 @@ contains
     type(crystal), allocatable :: c(:)
     type(struct_comparison) :: cmp
     type(xrpd_peaklist) :: p2
+    real*8, allocatable :: mdiff(:,:), mf(:,:), mfx(:,:), mt(:)
+    type(xrpd_peaklist), allocatable :: mpk(:)
     type(crystalseed) :: seed
     type(vstring), allocatable :: msg(:)
     character(len=:), allocatable :: errmsg
@@ -1221,7 +1224,19 @@ contains
           end do
        end if
     end if
+    ! (the large arrays are moved, not copied: the matrix and the
+    ! patterns can take hundreds of MB)
+    call move_alloc(cmp%diff,mdiff)
+    call move_alloc(cmp%f,mf)
+    call move_alloc(cmp%fx,mfx)
+    call move_alloc(cmp%t,mt)
+    call move_alloc(cmp%pk,mpk)
     w%cs%cmp = cmp
+    call move_alloc(mdiff,w%cs%cmp%diff)
+    call move_alloc(mf,w%cs%cmp%f)
+    call move_alloc(mfx,w%cs%cmp%fx)
+    call move_alloc(mt,w%cs%cmp%t)
+    call move_alloc(mpk,w%cs%cmp%pk)
     ! (the rows and the columns of the matrix: the structures of the
     ! Compare and of the Against table, or all of them)
     if (allocated(cmp%seta)) then
@@ -2960,7 +2975,8 @@ contains
     integer :: i, j, k, l, n, nsam, nthr, jn, zj, m, natvis, i0
     logical, allocatable :: gone(:), leaf(:)
     integer, allocatable :: deg(:)
-    real*8 :: dmin, nat, nrefl, lognp, ts, tp, t, pfac
+    real*8 :: dmin, nat, nrefl, lognp, ts, tp, t, pfac, npk
+    logical :: emdbig
     real*8 :: s_at, s_at3, s_refl, s_reflat, s_refl15, s_refl3, s_rdf, s_ull
 
     tmodel = 0d0
@@ -2981,6 +2997,7 @@ contains
     s_refl3 = 0d0
     s_rdf = 0d0
     s_ull = 0d0
+    emdbig = .false.
     nsam = 0
     natvis = 0
     do i = 1, n, max(n / cost_nsample,1)
@@ -3037,6 +3054,9 @@ contains
             s_reflat = s_reflat + nrefl * nat
             s_refl15 = s_refl15 + nrefl**1.5d0
             s_refl3 = s_refl3 + nrefl**3
+            ! (emd: the distinct peaks; above the limit, it stops at once)
+            npk = cost_emd_peakfac * nrefl / real(max(c%neqv,1) * max(c%ncv,1),8)
+            if (npk > real(compare_emd_maxpeaks,8)) emdbig = .true.
             s_rdf = s_rdf + nat**2 / (c%omega * bohrtoa**3) * cs%rend**3
          end if
          s_at = s_at + nat
@@ -3079,6 +3099,15 @@ contains
        tp = cost_p_ullmann * s_ull / min(pfac,max(cost_pareff * cost_molblock,1d0))
     end if
     tmodel = (real(n,8) * ts + npair * tp) / real(nsam,8)
+
+    ! (emd: structures with too many peaks)
+    if (imethod == icompare_emd .and. emdbig) then
+       msg = "May fail: too many peaks"
+       tip = "Some structures may have more than " // string(compare_emd_maxpeaks) // " diffraction peaks, &
+          &which EMD cannot compare (the comparison then stops at once). Use a narrower 2θ range &
+          &or another method."
+       return
+    end if
 
     ! the message, if it is long
     t = tmodel * cost_scale(imethod)

@@ -424,6 +424,13 @@ contains
     integer, allocatable :: ndisv(:)
     real*8 :: tini, tend, nor, tshift, xinil, xendl, h
     real*8, allocatable :: t(:), ih(:), th2p(:), ip(:), xaux(:)
+
+    ! (emd: the peaks of a calculated pattern)
+    type emd_peaks
+       real*8, allocatable :: th2(:), ip(:)
+       character(len=:), allocatable :: errmsg
+    end type emd_peaks
+    type(emd_peaks), allocatable :: epk(:)
     character(len=:), allocatable :: lerrs
     type(vstring) :: lerrmsg
 
@@ -621,21 +628,39 @@ contains
     elseif (cmp%imethod_used == icompare_emd) then
        ! emd: calculate the peaks, with intensities that sum to one
        allocate(cmp%nf(ns),cmp%fx(100,ns),cmp%f(100,ns))
+
+       ! the peaks of the calculated patterns, in parallel
+       allocate(epk(ns))
+       !$omp parallel do private(lerrs) schedule(dynamic)
        do i = 1, ns
-          if (compare_cancelled(errmsg)) return
+          if (abort_poll()) cycle
+          call progress_step()
+          if (cmp%ispeaks(i)) cycle
+          call c(i)%powder(0,cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,npts=compare_npts,&
+             sigma=cmp%sigma,ishard=.false.,th2p=epk(i)%th2,ip=epk(i)%ip,discardp=compare_emd_discardp,errmsg=lerrs)
+          epk(i)%errmsg = lerrs
+       end do
+       !$omp end parallel do
+       if (abort_requested) then
+          errmsg = compare_cancelmsg
+          return
+       end if
+
+       ! the rest, in order
+       do i = 1, ns
           if (cmp%ispeaks(i)) then
              ! already in the range and at the reference wavelength
              n = cmp%pk(i)%npeak
              th2p = cmp%pk(i)%th2(1:n)
              ip = cmp%pk(i)%ip(1:n)
           else
-             ! calculate the powder diffraction pattern
-             call c(i)%powder(0,cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,npts=compare_npts,sigma=cmp%sigma,&
-                ishard=.false.,th2p=th2p,ip=ip,discardp=compare_emd_discardp,errmsg=lerrs)
-             if (len(lerrs) > 0) then
-                errmsg = "error calculating pattern " // string(i) // " (" // cmp%label(i)%s // "): " // lerrs
+             if (len(epk(i)%errmsg) > 0) then
+                errmsg = "error calculating pattern " // string(i) // " (" // cmp%label(i)%s // "): " //&
+                   epk(i)%errmsg
                 return
              end if
+             call move_alloc(epk(i)%th2,th2p)
+             call move_alloc(epk(i)%ip,ip)
              n = size(ip,1)
              th2p(1:n) = th2p(1:n) * 180d0 / pi
           end if
@@ -659,6 +684,12 @@ contains
           end if
           call compare_check_discard(cmp,i,ndis,n,errmsg)
           if (len_trim(errmsg) > 0) return
+          if (n > compare_emd_maxpeaks) then
+             errmsg = "too many diffraction peaks for EMD (" // string(n) // ", more than " //&
+                string(compare_emd_maxpeaks) // ") in structure " // string(i) //&
+                "; use a narrower 2theta range or another method"
+             return
+          end if
 
           ! normalize: the EMD compares distributions with the same
           ! total intensity
@@ -686,10 +717,17 @@ contains
     elseif (cmp%imethod_used == icompare_amd) then
        ! amd: calculate the vectors
        allocate(cmp%f(compare_amd_imax,ns))
+       !$omp parallel do schedule(dynamic)
        do i = 1, ns
-          if (compare_cancelled(errmsg)) return
+          if (abort_poll()) cycle
+          call progress_step()
           call c(i)%amd(compare_amd_imax,cmp%f(:,i))
        end do
+       !$omp end parallel do
+       if (abort_requested) then
+          errmsg = compare_cancelmsg
+          return
+       end if
     end if
 
   end subroutine compare_descriptors
@@ -792,15 +830,32 @@ contains
        ! (the patterns of the crystals in their own cells, at the
        ! wavelength of the comparison)
        allocate(pl(ns))
+       ierr = 0
+       lerrmsg%s = ""
+       !$omp parallel do private(lerrs) schedule(dynamic)
        do i = 1, ns
-          if (compare_cancelled(errmsg,0)) return
+          if (abort_poll()) cycle
           call pl(i)%from_crystal(c(i),cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,&
              .false.,.false.,lerrs)
           if (len_trim(lerrs) > 0) then
-             errmsg = "error calculating pattern " // string(i) // " (" // cmp%label(i)%s // "): " // lerrs
-             return
+             ! report the first pattern that fails
+             !$omp critical (errmsg_)
+             if (ierr == 0 .or. i < ierr) then
+                ierr = i
+                lerrmsg%s = "error calculating pattern " // string(i) // " (" // cmp%label(i)%s // "): " // lerrs
+             end if
+             !$omp end critical (errmsg_)
           end if
        end do
+       !$omp end parallel do
+       if (abort_requested) then
+          errmsg = compare_cancelmsg
+          return
+       end if
+       if (ierr > 0) then
+          errmsg = lerrmsg%s
+          return
+       end if
 
        ! The pairs are compared in batches, each in parallel: one
        ! batch with all the pairs or, to find the repeated structures,
@@ -1020,10 +1075,13 @@ contains
              if (cmp%diff(i,j) < 0d0) then
                 select case (nint(cmp%diff(i,j)))
                 case (-1)
-                   errmsg = "too many diffraction peaks for EMD (more than 5000) in structure " //&
+                   errmsg = "too many diffraction peaks for EMD (more than " // string(compare_emd_maxpeaks) // ") in structure " //&
                       string(merge(i,j,cmp%nf(i) > cmp%nf(j))) // "; use a narrower 2theta range or another method"
                 case (-2)
                    errmsg = "out of memory in EMD, structures " // string(i) // " and " // string(j)
+                case (-4)
+                   errmsg = "the EMD algorithm did not converge for structures " // string(i) // " and " //&
+                      string(j) // "; use a narrower 2theta range or another method"
                 case default
                    errmsg = "the EMD algorithm failed for structures " // string(i) // " and " // string(j)
                 end select
@@ -1076,6 +1134,8 @@ contains
           if (real(nd,8) * real(c(1)%ncel,8)**2 <= umvmaxmem) allocate(uvec(ns))
        end if
        if (allocated(uvec)) then
+          ! (its own progress count, then the pairs again)
+          call progress_start(nd,"molecules")
           do k0 = 1, ns, umvblock
              if (compare_cancelled(errmsg,0)) return
              !$omp parallel do schedule(dynamic)
@@ -1083,9 +1143,11 @@ contains
                 if (.not.ina(k) .and. .not.inb(k)) cycle
                 call c(k)%distmatrix(uvec(k)%u,conn=.true.)
                 call umeyama_vectors(c(k)%ncel,uvec(k)%u)
+                call progress_step()
              end do
              !$omp end parallel do
           end do
+          call progress_start(npair,"pairs")
        end if
 
        ! (with reduce, the pairs of one row)
@@ -1573,7 +1635,7 @@ contains
     real*8, intent(out), optional :: rmsinv
 
     integer :: i, k, n, nc, mcon, maxl, nlist, ncol
-    real*8 :: cmc1(3), cma1(3)
+    real*8 :: cmc1(3), cma1(3), cma2(3)
     logical :: ok, doinv
     integer, allocatable :: iz1(:), iz2(:), ncon1(:), ncon2(:), idcon1(:,:), idcon2(:,:)
     integer, allocatable :: ic1(:), ic2(:), pos1(:), pos2(:), col1(:), col2(:)
@@ -1736,13 +1798,21 @@ contains
 
     !> Complete each match of the core in list with the terminal atoms
     !> and keep the sequence with the lowest rms, if lower than rbest.
+    !> Then try the other orders of the terminal atoms of each atom
+    !> in the best sequence (a local search: the pairing by distance
+    !> can stop in a sequence that is not the best).
     subroutine best_core(pbest,rbest)
       integer, intent(inout) :: pbest(:)
       real*8, intent(inout) :: rbest
 
-      integer :: i, k, l, it
-      real*8 :: rms2, q(3,3), cm1(3), cm2(3)
+      integer :: i, j, l, m, iround
+      integer :: l1(maxl), ord(maxl)
+      real*8 :: rms2, q(3,3), cm2(3)
+      logical :: improved, ok
+      integer, allocatable :: ptry(:)
 
+      ! (the center of all the atoms: x2 changes sign for the inverse)
+      cma2 = sum(x2,2) / real(n,8)
       do l = 1, nlist
          p = 0
          do i = 1, nc
@@ -1752,29 +1822,119 @@ contains
          ! fit on the core; then pair the terminal atoms and fit all the
          ! atoms until the pairing does not change
          rms2 = rmsd_walker(x1(:,ic1),x2(:,p(ic1)),q)
-         cm1 = cmc1
          cm2 = sum(x2(:,p(ic1)),2) / real(nc,8)
-         pold = 0
-         do it = 1, 10
-            ! (the rotation takes the first molecule, about its center,
-            ! onto the second: the second moved onto the first)
-            do k = 1, n
-               y2(:,k) = matmul(transpose(q),x2(:,k) - cm2) + cm1
-            end do
-            call pair_leaves(p)
-            if (all(p == pold)) exit
-            pold = p
-            rms2 = rmsd_walker(x1,x2(:,p),q)
-            cm1 = cma1
-            cm2 = sum(x2(:,p),2) / real(n,8)
-         end do
+         call refine(p,q,cmc1,cm2,rms2)
          if (rms2 < rbest) then
             rbest = rms2
-            pbest = pold
+            pbest = p
          end if
+      end do
+      if (all(pbest == 0)) return
+
+      ! local search: the other orders of the terminal atoms of each
+      ! core atom (2 to 4 of them), keeping the elements paired
+      allocate(ptry(n))
+      do iround = 1, 5
+         improved = .false.
+         do i = 1, nc
+            m = 0
+            do j = 1, ncon1(ic1(i))
+               if (.not.leaf1(idcon1(j,ic1(i)))) cycle
+               m = m + 1
+               l1(m) = idcon1(j,ic1(i))
+            end do
+            if (m < 2 .or. m > 4) cycle
+            ord(1:m) = (/(j,j=1,m)/)
+            do while (next_order(ord(1:m)))
+               ptry = pbest
+               ok = .true.
+               do j = 1, m
+                  ptry(l1(j)) = pbest(l1(ord(j)))
+                  if (iz1(l1(j)) /= iz2(ptry(l1(j)))) ok = .false.
+               end do
+               if (.not.ok) cycle
+               ! (the new order, then its fit with the terminal
+               ! atoms paired again)
+               rms2 = rmsd_walker(x1,x2(:,ptry),q)
+               if (rms2 < rbest * (1d0 - 1d-10)) then
+                  rbest = rms2
+                  pbest = ptry
+                  improved = .true.
+               end if
+               cm2 = cma2
+               call refine(ptry,q,cma1,cm2,rms2)
+               if (rms2 < rbest * (1d0 - 1d-10)) then
+                  rbest = rms2
+                  pbest = ptry
+                  improved = .true.
+               end if
+            end do
+         end do
+         if (.not.improved) exit
       end do
 
     end subroutine best_core
+
+    !> Pair the terminal atoms (pair_leaves) of the sequence p with
+    !> the second molecule moved onto the first by the fit q (centers
+    !> cm1 and cm2), then fit all the atoms and repeat until the pairing
+    !> does not change. Returns the sequence in p and its rms in rms2.
+    subroutine refine(p,q,cm1,cm2,rms2)
+      integer, intent(inout) :: p(:)
+      real*8, intent(inout) :: q(3,3)
+      real*8, intent(in) :: cm1(3)
+      real*8, intent(inout) :: cm2(3)
+      real*8, intent(out) :: rms2
+
+      integer :: k, it
+      real*8 :: c1(3)
+
+      c1 = cm1
+      pold = 0
+      do it = 1, 10
+         ! (the rotation takes the first molecule, about its center,
+         ! onto the second: the second moved onto the first)
+         do k = 1, n
+            y2(:,k) = matmul(transpose(q),x2(:,k) - cm2) + c1
+         end do
+         call pair_leaves(p)
+         if (all(p == pold)) exit
+         pold = p
+         rms2 = rmsd_walker(x1,x2(:,p),q)
+         c1 = cma1
+         cm2 = cma2
+      end do
+      p = pold
+
+    end subroutine refine
+
+    !> The next order of ord in lexicographic order; false (and ord
+    !> unchanged) if it is the last one.
+    function next_order(ord) result(ok)
+      integer, intent(inout) :: ord(:)
+      logical :: ok
+
+      integer :: i, j, m, t
+
+      m = size(ord,1)
+      ok = .false.
+      i = m - 1
+      do while (i >= 1)
+         if (ord(i) < ord(i+1)) exit
+         i = i - 1
+      end do
+      if (i < 1) return
+      j = m
+      do while (ord(j) <= ord(i))
+         j = j - 1
+      end do
+      t = ord(i)
+      ord(i) = ord(j)
+      ord(j) = t
+      ord(i+1:m) = ord(m:i+1:-1)
+      ok = .true.
+
+    end function next_order
 
     !> The label of each core atom: the atomic number, then the atomic
     !> numbers of its terminal atoms, from lowest to highest, and zero.
@@ -1842,9 +2002,8 @@ contains
     subroutine pair_leaves(p)
       integer, intent(inout) :: p(:)
 
-      integer :: i, j, k1, k2, m, m2
+      integer :: i, j, k, k1, k2, m, m2
       integer :: l1(maxl), l2(maxl), as(maxl)
-      real*8 :: cost(maxl,maxl)
 
       ! (pairs of different elements cost more than any of equal ones)
       real*8, parameter :: penalty = 1d6
@@ -1871,13 +2030,16 @@ contains
          end if
          ! (row: terminal atom of the second molecule; column: of the
          ! first; as(column) = row)
-         do j = 1, m
-            do k = 1, m
-               cost(k,j) = sum((x1(:,l1(j)) - y2(:,l2(k)))**2)
-               if (iz1(l1(j)) /= iz2(l2(k))) cost(k,j) = cost(k,j) + penalty
-            end do
-         end do
-         call munkres(m,cost(1:m,1:m),as(1:m))
+         block
+           real*8 :: cost(m,m)
+           do j = 1, m
+              do k = 1, m
+                 cost(k,j) = sum((x1(:,l1(j)) - y2(:,l2(k)))**2)
+                 if (iz1(l1(j)) /= iz2(l2(k))) cost(k,j) = cost(k,j) + penalty
+              end do
+           end do
+           call munkres(m,cost,as(1:m))
+         end block
          do j = 1, m
             p(l1(j)) = l2(as(j))
          end do

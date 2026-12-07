@@ -1511,7 +1511,9 @@ contains
     type(crystal), allocatable :: c(:)
     character*15 :: auxdif(5)
     real*8, allocatable :: diff(:,:)
-    logical, allocatable :: notcalc(:,:), nomatch(:,:)
+    logical, allocatable :: nomatch(:,:)
+    integer, allocatable :: iu(:)
+    integer :: nu
     logical :: ok, isrms
     logical :: ismol, laux
     character*1024, allocatable :: fname(:), pkfile(:)
@@ -1801,9 +1803,12 @@ contains
     if (imethod == icompare_gpwdf .or. imethod == icompare_powder .or. imethod == icompare_rdf) &
        write (uout,'("  ... finished comparing patterns")')
 
-    ! REDUCE: the pairs below the difference level, with the same test
-    ! used in the comparison
-    if (cmp%epsreduce > 0d0) notcalc = (cmp%diff < cmp%epsreduce)
+    ! the structures in the table: all, or with REDUCE the unique
+    ! ones (every pair of unique structures is compared; the pairs
+    ! with a repeated structure are not)
+    ! (irepeat is zero for all of them without REDUCE)
+    iu = pack((/(i,i=1,ns)/),cmp%irepeat == 0)
+    nu = size(iu,1)
 
     ! the rms of the atomic positions, in the output units (huge:
     ! the atoms could not be matched)
@@ -1818,25 +1823,26 @@ contains
        else
           write (uout,'("+ ",A," = ",A)') string(difstr), string(diff(1,2),'e',12,6)
        end if
-    else
-       do i = 0, (ns-1)/5
+    elseif (nu > 1) then
+       if (cmp%epsreduce > 0d0) &
+          write (uout,'("+ ",A," between the unique structures")') string(difstr)
+       do i = 0, (nu-1)/5
           write (uout,'(99(A," "))') string(tname,15,ioj_center), &
-             (string(cmp%label(5*i+j)%s,15,ioj_center),j=1,min(5,ns-i*5))
+             (string(cmp%label(iu(5*i+j))%s,15,ioj_center),j=1,min(5,nu-i*5))
           write (uout,'(99(A," "))') string(difstr,15,ioj_center), &
-             (string(5*i+j,15,ioj_center),j=1,min(5,ns-i*5))
-          do j = 1, ns
-             do k = 1, min(5,ns-i*5)
-                auxdif(k) = string(diff(j,5*i+k),'f',15,7,3)
-                if (nomatch(j,5*i+k)) auxdif(k) = " no match"
-                if (cmp%epsreduce > 0d0) then
-                   if (notcalc(j,5*i+k)) auxdif(k) = string(" not-calculated")
-                end if
+             (string(iu(5*i+j),15,ioj_center),j=1,min(5,nu-i*5))
+          do j = 1, nu
+             do k = 1, min(5,nu-i*5)
+                auxdif(k) = string(diff(iu(j),iu(5*i+k)),'f',15,7,3)
+                if (nomatch(iu(j),iu(5*i+k))) auxdif(k) = " no match"
              end do
-             write (uout,'("  ",99(A," "))') string(cmp%label(j)%s,15,ioj_left), &
-                (auxdif(k),k=1,min(5,ns-i*5))
+             write (uout,'("  ",99(A," "))') string(cmp%label(iu(j))%s,15,ioj_left), &
+                (auxdif(k),k=1,min(5,nu-i*5))
           end do
           write (uout,*)
        end do
+    elseif (cmp%epsreduce > 0d0) then
+       write (uout,'("+ No ",A," between the unique structures: there is only one")') string(difstr)
     endif
     write (uout,*)
 

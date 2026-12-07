@@ -27,12 +27,11 @@
 # Assuming the atom sequence is the same in all molecules.
 # RMS of the atomic positions in ang_
 # REDUCE: Only repeated/unique structures will be listed, at difference level: 4.0000E-02 ang_
-   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
-      RMS              1               2               3               4        
-  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated   0.1384748      
-  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated  not-calculated  
-  058_compare_reduce_units_gen_b.xyz not-calculated  not-calculated  not-calculated  not-calculated  
-  058_compare_reduce_units_gen_c.xyz  0.1384748      not-calculated  not-calculated  not-calculated  
++ RMS between the unique structures
+   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_c.xyz 
+      RMS              1               4        
+  058_compare_reduce_units_gen_a.xyz  0.0000000       0.1384748      
+  058_compare_reduce_units_gen_c.xyz  0.1384748       0.0000000      
 
 
 + List of unique structures (2): 
@@ -51,12 +50,11 @@
 # Using Ullmann's graph matching algorithm.
 # RMS of the atomic positions in ang_
 # REDUCE: Only repeated/unique structures will be listed, at difference level: 4.0000E-02 ang_
-   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
-      RMS              1               2               3               4        
-  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated   0.1384748      
-  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated  not-calculated  
-  058_compare_reduce_units_gen_b.xyz not-calculated  not-calculated  not-calculated  not-calculated  
-  058_compare_reduce_units_gen_c.xyz  0.1384748      not-calculated  not-calculated  not-calculated  
++ RMS between the unique structures
+   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_c.xyz 
+      RMS              1               4        
+  058_compare_reduce_units_gen_a.xyz  0.0000000       0.1384748      
+  058_compare_reduce_units_gen_c.xyz  0.1384748       0.0000000      
 
 
 + List of unique structures (2): 
@@ -75,12 +73,12 @@
 # Assuming the atom sequence is the same in all molecules.
 # RMS of the atomic positions in bohr
 # REDUCE: Only repeated/unique structures will be listed, at difference level: 4.0000E-02 bohr
-   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
-      RMS              1               2               3               4        
-  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated   0.0522652       0.2616794      
-  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated  not-calculated  
-  058_compare_reduce_units_gen_b.xyz  0.0522652      not-calculated  not-calculated   0.2097629      
-  058_compare_reduce_units_gen_c.xyz  0.2616794      not-calculated   0.2097629      not-calculated  
++ RMS between the unique structures
+   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
+      RMS              1               3               4        
+  058_compare_reduce_units_gen_a.xyz  0.0000000       0.0522652       0.2616794      
+  058_compare_reduce_units_gen_b.xyz  0.0522652       0.0000000       0.2097629      
+  058_compare_reduce_units_gen_c.xyz  0.2616794       0.2097629       0.0000000      
 
 
 + List of unique structures (3): 
@@ -99,12 +97,12 @@
 # Using Ullmann's graph matching algorithm.
 # RMS of the atomic positions in bohr
 # REDUCE: Only repeated/unique structures will be listed, at difference level: 4.0000E-02 bohr
-   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
-      RMS              1               2               3               4        
-  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated   0.0522652       0.2616794      
-  058_compare_reduce_units_gen_a.xyz not-calculated  not-calculated  not-calculated  not-calculated  
-  058_compare_reduce_units_gen_b.xyz  0.0522652      not-calculated  not-calculated   0.2097629      
-  058_compare_reduce_units_gen_c.xyz  0.2616794      not-calculated   0.2097629      not-calculated  
++ RMS between the unique structures
+   Molecule     058_compare_reduce_units_gen_a.xyz 058_compare_reduce_units_gen_b.xyz 058_compare_reduce_units_gen_c.xyz 
+      RMS              1               3               4        
+  058_compare_reduce_units_gen_a.xyz  0.0000000       0.0522652       0.2616794      
+  058_compare_reduce_units_gen_b.xyz  0.0522652       0.0000000       0.2097629      
+  058_compare_reduce_units_gen_c.xyz  0.2616794       0.2097629       0.0000000      
 
 
 + List of unique structures (3): 

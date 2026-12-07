@@ -17,7 +17,9 @@
     Modified: float -> double, included the wrapper routine
     Modified (critic2, Dec 2026): the Delta matrix of russel() is
     allocated on the heap (it was 200 MB on the stack), and the errors
-    return from emd() with a negative value instead of exit().
+    return from emd() with a negative value instead of exit(). The
+    iteration limit grows with the size of the problem
+    (MAX_ITERATIONS + 2*(n1+n2)) and reaching it is an error (-4).
 */
 
 #include <stdio.h>
@@ -194,7 +196,7 @@ double emd(signature_t *Signature1, signature_t *Signature2,
 	  double (*Dist)(feature_t *, feature_t *),
 	  flow_t *Flow, int *FlowSize)
 {
-  int itr;
+  int itr, maxitr;
   double totalCost;
   double w;
   node2_t *XP;
@@ -202,12 +204,13 @@ double emd(signature_t *Signature1, signature_t *Signature2,
   node1_t U[MAX_SIG_SIZE1], V[MAX_SIG_SIZE1];
 
   /* AN ERROR RETURNS HERE: -1 = TOO MANY FEATURES, -2 = NO MEMORY,
-     -3 = UNEXPECTED ERROR IN THE ALGORITHM */
+     -3 = UNEXPECTED ERROR IN THE ALGORITHM, -4 = NOT CONVERGED */
   switch (setjmp(_errjmp))
     {
     case 0: break;
     case 1: return -1.0;
     case 2: return -2.0;
+    case 4: return -4.0;
     default: return -3.0;
     }
 
@@ -220,7 +223,8 @@ double emd(signature_t *Signature1, signature_t *Signature2,
 
   if (_n1 > 1 && _n2 > 1)  /* IF _n1 = 1 OR _n2 = 1 THEN WE ARE DONE */
     {
-      for (itr = 1; itr < MAX_ITERATIONS; itr++)
+      maxitr = MAX_ITERATIONS + 2 * (_n1 + _n2);
+      for (itr = 1; itr < maxitr; itr++)
 	{
 	  /* FIND BASIC VARIABLES */
 	  findBasicVariables(U, V);
@@ -238,9 +242,9 @@ double emd(signature_t *Signature1, signature_t *Signature2,
 #endif
 	}
 
-      if (itr == MAX_ITERATIONS)
-	fprintf(stderr, "emd: Maximum number of iterations has been reached (%d)\n",
-		MAX_ITERATIONS);
+      /* (the solution is not optimal: its cost is too high) */
+      if (itr == maxitr)
+	longjmp(_errjmp, 4);
     }
 
   /* COMPUTE THE TOTAL FLOW */

@@ -650,6 +650,7 @@ module crystalmod
   integer, parameter, public :: icompare_ullmann = 6 ! molecules: Ullmann's graph matching
   integer, parameter, public :: icompare_amd = 7 ! crystals: average minimum distances
   integer, parameter, public :: icompare_emd = 8 ! crystals: powder patterns, earth mover's distance
+  integer, parameter, public :: compare_emd_maxpeaks = 5000 ! emd: most peaks in a pattern (MAX_SIG_SIZE in emd/emd.h)
 
   !> Comparison of two or more structures (COMPARE keyword). The
   !> caller sets the options and then calls, in this order: setup
