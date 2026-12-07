@@ -3124,13 +3124,14 @@ contains
     class(window), intent(inout), target :: w
 
     type(print_job) :: pj
-    character(len=:), allocatable :: xlabel, ylabel, what
+    character(len=:), allocatable :: xlabel, ylabel, what, errprev
     integer(c_int) :: legendloc
     logical :: ok, ldum
     integer :: ipl
 
     ! the plot must still be the one in the window: the heat map of
     ! the last comparison, the curves of the pair chosen now
+    errprev = w%errmsg
     w%errmsg = ""
     w%okmsg = ""
     ipl = w%cs%pngplot
@@ -3147,7 +3148,12 @@ contains
     end if
     if (ok) ok = all(w%cs%plotsize(:,ipl) > 0._c_float)
     if (.not.ok) then
-       w%errmsg = "There is no plot to save"
+       ! (keep the reason of a failed comparison in view)
+       if (len_trim(errprev) > 0) then
+          w%errmsg = "There is no plot to save. " // errprev
+       else
+          w%errmsg = "There is no plot to save"
+       end if
        return
     end if
     w%smap%szmap = w%cs%plotsize(:,ipl)

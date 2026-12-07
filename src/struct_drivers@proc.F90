@@ -1972,6 +1972,9 @@ contains
           writefile = getword(line,lp)
        elseif (equal(word,'noh')) then
           noh = .true.
+       elseif (equal(word,'vcpwdf') .or. equal(word,'vcgpwdf')) then
+          call ferror('struct_comparevc_vcpwdf','VCPWDF and VCGPWDF go right after COMPAREVC, &
+             &before the structures',faterr)
        elseif (len_trim(word) > 0) then
 #ifdef HAVE_NLOPT
           call ferror('struct_comparevc_vcpwdf','Unknown keyword: ' // word,faterr)
@@ -2092,7 +2095,7 @@ contains
     write (uout,*)
 
 #ifndef HAVE_NLOPT
-    call ferror("struct_comparevc_vcgpwdf","COMPARE VCGPWDF can only be used if the NLOPT library is available",faterr)
+    call ferror("struct_comparevc_vcgpwdf","COMPAREVC VCGPWDF can only be used if the NLOPT library is available",faterr)
 #else
     ! initialize
     lp = 1
@@ -2224,6 +2227,10 @@ contains
           end if
        elseif (equal(word,'write')) then
           writefile = getword(line,lp)
+       elseif (equal(word,'vcpwdf') .or. equal(word,'vcgpwdf')) then
+          call ferror("struct_comparevc_vcgpwdf","VCPWDF and VCGPWDF go right after COMPAREVC, &
+             &before the structures",faterr,syntax=.true.)
+          return
        elseif (len_trim(word) > 0) then
           call ferror("struct_comparevc_vcgpwdf","unknown keyword: " // word,faterr,syntax=.true.)
           return
