@@ -259,7 +259,7 @@ subroutine glGenBuffers(n,buffers) bind(c,name="glGenBuffers_")
   type(c_ptr), value :: buffers
 end subroutine glGenBuffers
 ! void glGenerateMipmap(GLenum target);
-subroutine glGenerateMipmap(targt) bind(c,name="glGenerateMipmap")
+subroutine glGenerateMipmap(targt) bind(c,name="glGenerateMipmap_")
   import c_int
   integer(c_int), value :: targt
 end subroutine glGenerateMipmap
