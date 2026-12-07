@@ -2624,8 +2624,11 @@ contains
   !> Rubner et al. "The earth mover's distance as a metric for image
   !> retrieval." Int. J. Comput. Vis. 40.2 (2000) 99-121.
   !> This is a wrapper for the C routine provded by Rubner et al. in
-  !> the emd subdirectory.
-  !> FIXME: This routine is NOT thread safe!
+  !> the emd subdirectory. Returns a negative value on error: -1 if
+  !> a distribution has more than 5000 vectors (MAX_SIG_SIZE in
+  !> emd.h), -2 if out of memory, -3 if the algorithm fails.
+  !> FIXME: This routine is NOT thread safe (static state and the
+  !> jmp_buf of its errors in emd.c): never call it in a parallel region.
   module function emd(n,mp,p,wp,mq,q,wq,distfun)
     use iso_c_binding, only: c_int, c_ptr, c_double, c_loc
     integer, intent(in) :: n

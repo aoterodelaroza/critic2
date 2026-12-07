@@ -15,11 +15,15 @@
     Retrieved from http://robotics.stanford.edu/~rubner/emd/default.htm
     Dec 2022.
     Modified: float -> double, included the wrapper routine
+    Modified (critic2, Dec 2026): the Delta matrix of russel() is
+    allocated on the heap (it was 200 MB on the stack), and the errors
+    return from emd() with a negative value instead of exit().
 */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <setjmp.h>
 
 #include "emd.h"
 
@@ -56,6 +60,7 @@ typedef struct node2_t {
 
 
 /* GLOBAL VARIABLE DECLARATION */
+static jmp_buf _errjmp;  /* errors jump back to emd(), which returns -code */
 static int _n1, _n2;                          /* SIGNATURES SIZES */
 static double _C[MAX_SIG_SIZE1][MAX_SIG_SIZE1];/* THE COST MATRIX */
 static node2_t _X[MAX_SIG_SIZE1*2];            /* THE BASIC VARIABLES VECTOR */
@@ -99,8 +104,15 @@ Wrapper routine for critic2. Dec2 2022
 double emdwrap(int n, int mp, double *p, double *wp,
 	       int mq, double *q, double *wq, int df){
 
+  // too many features: return before allocating the distance matrix
+  // (the error codes are those of emd())
+  if (mp > MAX_SIG_SIZE || mq > MAX_SIG_SIZE)
+    return -1.0;
+
   // calculate the distance matrix
-  dij = malloc(mp * mq * sizeof(double));
+  dij = malloc((size_t)mp * mq * sizeof(double));
+  if (dij == NULL)
+    return -2.0;
   mq_ = mq;
   df_ = df;
   for (int i = 0; i < mp; i++){
@@ -123,13 +135,21 @@ double emdwrap(int n, int mp, double *p, double *wp,
   sp.n = mp;
   sp.Weights = malloc(mp * sizeof(double));
   sp.Features = malloc(mp * sizeof(feature_t));
+  sq.n = mq;
+  sq.Weights = malloc(mq * sizeof(double));
+  sq.Features = malloc(mq * sizeof(feature_t));
+  if (sp.Weights == NULL || sp.Features == NULL || sq.Weights == NULL || sq.Features == NULL){
+    free(sp.Weights);
+    free(sp.Features);
+    free(sq.Weights);
+    free(sq.Features);
+    free(dij);
+    return -2.0;
+  }
   for (int i = 0; i < mp ; i++){
     sp.Weights[i] = wp[i];
     sp.Features[i] = i;
   }
-  sq.n = mq;
-  sq.Weights = malloc(mq * sizeof(double));
-  sq.Features = malloc(mq * sizeof(feature_t));
   for (int i = 0; i < mq ; i++){
     sq.Weights[i] = wq[i];
     sq.Features[i] = i;
@@ -180,6 +200,16 @@ double emd(signature_t *Signature1, signature_t *Signature2,
   node2_t *XP;
   flow_t *FlowP;
   node1_t U[MAX_SIG_SIZE1], V[MAX_SIG_SIZE1];
+
+  /* AN ERROR RETURNS HERE: -1 = TOO MANY FEATURES, -2 = NO MEMORY,
+     -3 = UNEXPECTED ERROR IN THE ALGORITHM */
+  switch (setjmp(_errjmp))
+    {
+    case 0: break;
+    case 1: return -1.0;
+    case 2: return -2.0;
+    default: return -3.0;
+    }
 
   w = init(Signature1, Signature2, Dist);
 
@@ -267,8 +297,7 @@ static double init(signature_t *Signature1, signature_t *Signature2,
 
   if (_n1 > MAX_SIG_SIZE || _n2 > MAX_SIG_SIZE)
     {
-      fprintf(stderr, "emd: Signature size is limited to %d\n", MAX_SIG_SIZE);
-      exit(1);
+      longjmp(_errjmp, 1);
     }
 
   /* COMPUTE THE DISTANCE MATRIX */
@@ -463,10 +492,9 @@ static void findBasicVariables(node1_t *U, node1_t *V)
 	}
      if (! found)
        {
-	 fprintf(stderr, "emd: Unexpected error in findBasicVariables!\n");
-	 fprintf(stderr, "This typically happens when the EPSILON defined in\n");
-	 fprintf(stderr, "emd.h is not right for the scale of the problem.\n");
-	 exit(1);
+	 /* (typically, the EPSILON defined in emd.h is not right for
+	    the scale of the problem) */
+	 longjmp(_errjmp, 3);
        }
     }
 }
@@ -503,8 +531,7 @@ static int isOptimal(node1_t *U, node1_t *V)
 
    if (deltaMin == INFINITY_)
      {
-       fprintf(stderr, "emd: Unexpected error in isOptimal.\n");
-       exit(0);
+       longjmp(_errjmp, 3);
      }
 
    _EnterX->i = minI;
@@ -677,8 +704,7 @@ static int findLoop(node2_t **Loop)
 
   if (CurX == Loop)
     {
-      fprintf(stderr, "emd: Unexpected error in findLoop!\n");
-      exit(1);
+      longjmp(_errjmp, 3);
     }
 #if DEBUG_LEVEL > 3
   printf("FOUND LOOP:\n");
@@ -698,7 +724,7 @@ static void russel(double *S, double *D)
 {
   int i, j, found, minI, minJ;
   double deltaMin, oldVal, diff;
-  double Delta[MAX_SIG_SIZE1][MAX_SIG_SIZE1];
+  double (*Delta)[_n2];  /* (_n1 x _n2, ON THE HEAP) */
   node1_t Ur[MAX_SIG_SIZE1], Vr[MAX_SIG_SIZE1];
   node1_t uHead, *CurU, *PrevU;
   node1_t vHead, *CurV, *PrevV;
@@ -738,6 +764,9 @@ static void russel(double *S, double *D)
       }
 
   /* COMPUTE THE Delta MATRIX */
+  Delta = malloc((size_t)_n1 * sizeof(*Delta));
+  if (Delta == NULL)
+    longjmp(_errjmp, 2);
   for(i=0; i < _n1 ; i++)
     for(j=0; j < _n2 ; j++)
       Delta[i][j] = _C[i][j] - Ur[i].val - Vr[j].val;
@@ -847,6 +876,8 @@ static void russel(double *S, double *D)
 	    }
 	}
     } while (uHead.Next != NULL || vHead.Next != NULL);
+
+  free(Delta);
 }
 
 

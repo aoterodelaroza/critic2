@@ -1007,6 +1007,18 @@ contains
              if (cmp%irepeat(j) > 0) cycle
              cmp%diff(i,j) = emd(1,cmp%nf(i),cmp%fx(1:cmp%nf(i),i),cmp%f(1:cmp%nf(i),i),&
                 cmp%nf(j),cmp%fx(1:cmp%nf(j),j),cmp%f(1:cmp%nf(j),j),1)
+             if (cmp%diff(i,j) < 0d0) then
+                select case (nint(cmp%diff(i,j)))
+                case (-1)
+                   errmsg = "too many diffraction peaks for EMD (more than 5000) in structure " //&
+                      string(merge(i,j,cmp%nf(i) > cmp%nf(j))) // "; use a narrower 2theta range or another method"
+                case (-2)
+                   errmsg = "out of memory in EMD, structures " // string(i) // " and " // string(j)
+                case default
+                   errmsg = "the EMD algorithm failed for structures " // string(i) // " and " // string(j)
+                end select
+                return
+             end if
              cmp%diff(j,i) = cmp%diff(i,j)
              if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
           end do
