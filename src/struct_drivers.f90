@@ -152,9 +152,10 @@ module struct_drivers
        character*(*), intent(in) :: line0
        integer, intent(inout) :: lp
      end subroutine struct_makemols_neighcrys
-     module subroutine struct_molreorder(line,lp)
+     module subroutine struct_molreorder(line,lp,s)
        character*(*), intent(in) :: line
        integer, intent(inout) :: lp
+       type(system), intent(in), optional :: s
      end subroutine struct_molreorder
      module subroutine struct_molmove(line,lp)
        character*(*), intent(in) :: line

@@ -1643,6 +1643,10 @@ contains
     doguess0 = doguess
     doguess = 0
 
+    ! the current structure (".") must be available
+    if (.not.present(s) .and. any(fname_type(1:ns) == fname_current)) &
+       call ferror('struct_compare','Current structure (".") is not initialized.',faterr)
+
     ! determine whether to use crystal or molecule comparison
     if (imol == 0) then
        ismol = .false.
@@ -1652,8 +1656,6 @@ contains
        ismol = .true.
        do i = 1, ns
           if (fname_type(i) == fname_current) then
-             if (.not.present(s)) &
-                call ferror('struct_compare','Current structure (".") is not initialized.',faterr)
              ismol = ismol .and. s%c%ismolecule
           elseif (fname_type(i) == fname_peaks) then
              ismol = .false.
@@ -1688,8 +1690,6 @@ contains
     allocate(c(ns))
     do i = 1, ns
        if (fname_type(i) == fname_current) then
-          if (.not.present(s)) &
-             call ferror('struct_compare','Current structure (".") is not initialized.',faterr)
           write (uout,'("  ",A," ",A,": <current>")') string(tname), string(i,2)
           c(i) = s%c
        elseif (fname_type(i) == fname_peaks) then
@@ -1808,16 +1808,12 @@ contains
     ! the rms of the atomic positions, in the output units (huge:
     ! the atoms could not be matched)
     call move_alloc(cmp%diff,diff)
-    if (isrms) then
-       nomatch = (diff == huge(1d0))
-       where (.not.nomatch) diff = diff * dunit0(iunit)
-    end if
+    nomatch = isrms .and. (diff == huge(1d0))
+    if (isrms) where (.not.nomatch) diff = diff * dunit0(iunit)
 
     ! write output
     if (ns == 2) then
-       laux = .false.
-       if (isrms) laux = nomatch(1,2)
-       if (laux) then
+       if (nomatch(1,2)) then
           write (uout,'("+ ",A," = no match")') string(difstr)
        else
           write (uout,'("+ ",A," = ",A)') string(difstr), string(diff(1,2),'e',12,6)
@@ -1831,9 +1827,7 @@ contains
           do j = 1, ns
              do k = 1, min(5,ns-i*5)
                 auxdif(k) = string(diff(j,5*i+k),'f',15,7,3)
-                if (isrms) then
-                   if (nomatch(j,5*i+k)) auxdif(k) = string("no match",15,ioj_right)
-                end if
+                if (nomatch(j,5*i+k)) auxdif(k) = string("no match",15,ioj_right)
                 if (cmp%epsreduce > 0d0) then
                    if (notcalc(j,5*i+k)) auxdif(k) = string(" not-calculated")
                 end if
@@ -1979,7 +1973,13 @@ contains
        elseif (equal(word,'noh')) then
           noh = .true.
        elseif (len_trim(word) > 0) then
+#ifdef HAVE_NLOPT
           call ferror('struct_comparevc_vcpwdf','Unknown keyword: ' // word,faterr)
+#else
+          ! (COMPAREVC without VCPWDF/VCGPWDF comes here without NLOPT)
+          call ferror('struct_comparevc_vcpwdf','Unknown keyword: ' // word //&
+             ' (the options of VCGPWDF need critic2 compiled with NLOPT)',faterr)
+#endif
        else
           exit
        end if
@@ -6176,8 +6176,7 @@ contains
   end subroutine struct_makemols_neighcrys
 
   !> Put the atoms of one molecule in the same order as another.
-  module subroutine struct_molreorder(line,lp)
-    use systemmod, only: sy
+  module subroutine struct_molreorder(line,lp,s)
     use crystalmod, only: crystal
     use crystalseedmod, only: crystalseed
     use tools, only: qcksort
@@ -6187,6 +6186,7 @@ contains
     use types, only: realloc
     character*(*), intent(in) :: line
     integer, intent(inout) :: lp
+    type(system), intent(in), optional :: s
 
     type(crystal) :: cref, cx
     type(crystal), allocatable :: c(:)
@@ -6246,7 +6246,7 @@ contains
     ! get the reference structure and check it is a molecule
     if (trim(fname(1)) == ".") then
        call check_current()
-       cref = sy%c
+       cref = s%c
     else
        call struct_crystal_input(fname(1),-1,.false.,.false.,cr0=cref)
     end if
@@ -6260,7 +6260,7 @@ contains
     ! get the other structure (do not guess the symmetry)
     if (trim(fname(2)) == ".") then
        call check_current()
-       cx = sy%c
+       cx = s%c
     else
        call struct_crystal_input(fname(2),-1,.false.,.false.,cr0=cx)
     end if
@@ -6531,9 +6531,7 @@ contains
     !> Stop with an error if there is no current structure (".").
     subroutine check_current()
 
-      if (.not.associated(sy)) &
-         call ferror("struct_molreorder",'Current structure (".") is not initialized',faterr)
-      if (.not.allocated(sy%c)) &
+      if (.not.present(s)) &
          call ferror("struct_molreorder",'Current structure (".") is not initialized',faterr)
 
     end subroutine check_current

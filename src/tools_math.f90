@@ -26,6 +26,7 @@ module tools_math
   public :: triangle_convolve
   public :: synthetic_powder
   public :: gaussian
+  public :: gaussian_window
   public :: lorentzian
   public :: m_x2c_from_cellpar
   public :: m_c2x_from_cellpar
@@ -135,6 +136,11 @@ module tools_math
        real*8, allocatable, intent(inout) :: t(:)
        real*8, allocatable, intent(inout) :: ih(:)
      end subroutine synthetic_powder
+     pure module subroutine gaussian_window(x0,sigma,xini,dx,npts,klo,khi)
+       real*8, intent(in) :: x0, sigma, xini, dx
+       integer, intent(in) :: npts
+       integer, intent(out) :: klo, khi
+     end subroutine gaussian_window
      pure module function gaussian(x,x0,gamma) result(gau)
        real*8, intent(in) :: x(:), x0, gamma
        real*8 :: gau(size(x,1))

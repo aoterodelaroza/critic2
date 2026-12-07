@@ -537,7 +537,12 @@ contains
 
           ! molreorder
        elseif (equal(word,'molreorder')) then
-          call struct_molreorder(line,lp)
+          call check_structure_defined(ok,silent=.true.)
+          if (ok) then
+             call struct_molreorder(line,lp,sy)
+          else
+             call struct_molreorder(line,lp)
+          end if
 
           ! molmove
        elseif (equal(word,'molmove')) then

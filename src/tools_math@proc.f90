@@ -150,10 +150,7 @@ contains
     real*8, allocatable, intent(inout) :: ih(:)
 
     integer :: i, klo, khi
-    real*8 :: dt, wcut
-
-    ! a Gaussian is added where it is above this fraction of its height
-    real*8, parameter :: geps = 1d-25
+    real*8 :: dt
 
     ! allocate
     if (allocated(t)) deallocate(t)
@@ -169,16 +166,8 @@ contains
     ! (only the grid points where each peak is not negligible)
     ih = 0d0
     dt = (th2end-th2ini) / real(max(npts-1,1),8)
-    wcut = sigma * sqrt(-2d0 * log(geps))
     do i = 1, size(th2p,1)
-       if (dt > 0d0) then
-          klo = max(floor((th2p(i) - wcut - th2ini) / dt) + 1,1)
-          khi = min(ceiling((th2p(i) + wcut - th2ini) / dt) + 1,npts)
-       else
-          klo = 1
-          khi = npts
-       end if
-       if (klo > khi) cycle
+       call gaussian_window(th2p(i),sigma,th2ini,dt,npts,klo,khi)
        ih(klo:khi) = ih(klo:khi) + ip(i) * exp(-(t(klo:khi)-th2p(i))**2 / 2d0 / (sigma*sigma))
     end do
 
@@ -186,6 +175,32 @@ contains
     if (maxval(ih) > 0d0) ih = ih / maxval(ih) * 100d0
 
   end subroutine synthetic_powder
+
+  !> Range klo:khi of the points of the grid xini + (k-1)*dx (k =
+  !> 1..npts) where a Gaussian centered at x0 with standard deviation
+  !> sigma is above a negligible fraction (geps) of its height. All the
+  !> grid if dx <= 0. The range is empty (klo > khi) if no point
+  !> qualifies.
+  pure module subroutine gaussian_window(x0,sigma,xini,dx,npts,klo,khi)
+    real*8, intent(in) :: x0, sigma, xini, dx
+    integer, intent(in) :: npts
+    integer, intent(out) :: klo, khi
+
+    real*8 :: wcut
+
+    ! a Gaussian is added where it is above this fraction of its height
+    real*8, parameter :: geps = 1d-25
+
+    if (dx > 0d0) then
+       wcut = abs(sigma) * sqrt(-2d0 * log(geps))
+       klo = max(floor((x0 - wcut - xini) / dx) + 1,1)
+       khi = min(ceiling((x0 + wcut - xini) / dx) + 1,npts)
+    else
+       klo = 1
+       khi = npts
+    end if
+
+  end subroutine gaussian_window
 
   !> Calculate a normalized Gaussian function with center x0
   !> and FWHM gamma.

@@ -723,9 +723,9 @@ contains
 
     logical :: verb, doreduce, ok, hassets
     integer :: i, j, k, ns, ib, nbatch, np, npair, ierr, ndone, nd
-    integer :: j0, j1, nb
+    integer :: k0, k1, nb
     logical, allocatable :: ina(:), inb(:)
-    integer, allocatable :: ipair(:,:)
+    integer, allocatable :: ipair(:,:), jlist(:)
     real*8 :: xnorm2, h, d
     real*8, allocatable :: xnorm(:), tg(:), ip(:)
     character(len=:), allocatable :: lerrs
@@ -1038,31 +1038,36 @@ contains
        ! molecules (sorted, umeyama, ullmann): the rms of the atomic
        ! positions. Setup has made sure that the atom counts are the
        ! same.
-       ! (the pairs of a row in blocks, in parallel; a cancel is seen
-       ! between blocks, because a pair can take long)
+       ! (the pairs of a row that are calculated, in blocks, in
+       ! parallel; a cancel is seen between blocks, because a pair can
+       ! take long. In row i, irepeat(j) changes only in pair j.)
+       allocate(jlist(ns))
        do i = 1, ns
           if (cmp%irepeat(i) > 0) then
              call progress_step(rowpairs(i))
              cycle
           end if
-          j0 = i + 1
-          do while (j0 <= ns)
-             j1 = min(j0 + molblock - 1,ns)
-             nb = 0
-             do j = j0, j1
-                if (dopair(i,j)) nb = nb + 1
-             end do
-             if (compare_cancelled(errmsg,nb)) return
-             !$omp parallel do schedule(dynamic)
-             do j = j0, j1
-                if (.not.dopair(i,j)) cycle
-                if (cmp%irepeat(j) > 0) cycle
+          nb = 0
+          do j = i+1, ns
+             if (.not.dopair(i,j) .or. cmp%irepeat(j) > 0) cycle
+             nb = nb + 1
+             jlist(nb) = j
+          end do
+          ! the repeated structures are not calculated
+          call progress_step(rowpairs(i) - nb)
+          k0 = 1
+          do while (k0 <= nb)
+             k1 = min(k0 + molblock - 1,nb)
+             if (compare_cancelled(errmsg,k1-k0+1)) return
+             !$omp parallel do private(j) schedule(dynamic)
+             do k = k0, k1
+                j = jlist(k)
                 call compare_molecule_pair(c(i),c(j),cmp%imethod_used,cmp%diff(i,j))
                 cmp%diff(j,i) = cmp%diff(i,j)
                 if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
              end do
              !$omp end parallel do
-             j0 = j1 + 1
+             k0 = k1 + 1
           end do
        end do
     end if
