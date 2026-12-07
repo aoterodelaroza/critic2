@@ -6411,7 +6411,12 @@ contains
     if (len_trim(wfile) > 0 .and. all(isuse == isuse_valid)) then
        write (uout,'("* WRITE file: ",A/)') string(wfile)
 
-       xcm1 = cref%mol(1)%cmass(.false.)
+       ! (the reference atoms in the order of the permutation, atcel)
+       xcm1 = 0d0
+       do i = 1, nat
+          xcm1 = xcm1 + cref%atcel(i)%r
+       end do
+       xcm1 = xcm1 / real(nat,8)
 
        call cx%makeseed(seed,.false.)
        n = 0
@@ -6420,7 +6425,7 @@ contains
           do i = 1, nat
              n = n + 1
              if (moveatoms) then
-                xnew = cref%mol(1)%at(i)%r - xcm1
+                xnew = cref%atcel(i)%r - xcm1
                 xnew = matmul(mrot(:,:,is),xnew)
                 ! (the fit was to the inverted target)
                 if (isinv(is)) xnew = -xnew
@@ -6472,9 +6477,10 @@ contains
       rms = huge(1d0)
       if (isuse(is) /= isuse_valid) return
 
+      ! (isperm runs over the complete atom lists, atcel)
       do i = 1, nat
-         x1(:,i) = cref%at(i)%r
-         x2(:,i) = c(is)%at(isperm(i))%r
+         x1(:,i) = cref%atcel(i)%r
+         x2(:,i) = c(is)%atcel(isperm(i))%r
       end do
       if (inv) x2 = -x2
       rms = rmsd_walker(x1,x2,q)
