@@ -1129,6 +1129,7 @@ module windows
      logical :: pending_unique = .false. ! find the unique structures among them
      logical :: pending_ismol = .false. ! compare them as molecules
      integer :: pending_method = 0 ! method (icompare_*)
+     integer :: pending_kind = 0 ! the job: the comparison or the matching of a pair of molecules (cmpjob_*)
      real*8 :: pending_cost = 0d0 ! the time the built-in model gives for the job (s; 0 = none), to correct it
      ! the plots that can be saved as an image (iplot_* in windows@compare:
      ! the heat map, the plot of the pair section): their size in the last
@@ -1193,6 +1194,7 @@ module windows
      logical :: overlay = .true. ! draw the second molecule on the first one in the view
      logical :: movenew = .false. ! the new system is the second molecule moved onto the first
      logical :: molok = .false. ! the atoms of the two molecules were matched
+     logical :: molcancel = .false. ! the matching was cancelled (a job of its own: it was slow)
      integer, allocatable :: molperm(:) ! atom of the second molecule that matches each atom of the first
      real*8, allocatable :: molx(:,:) ! atoms of the second molecule, moved onto the first (bohr)
      real*8, allocatable :: moldev(:) ! distance from each atom of the first to its match (bohr)

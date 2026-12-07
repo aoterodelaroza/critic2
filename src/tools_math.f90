@@ -84,6 +84,7 @@ module tools_math
   public :: umeyama_vectors
   public :: umeyama_match
   public :: ullmann_graph_matching
+  public :: abort_check
   public :: invert_permutation
   public :: emd
   public :: splinefit
@@ -103,6 +104,15 @@ module tools_math
   integer, parameter, public :: niso_bader = 4
 
   ! overloaded functions
+  ! a function that returns whether the calculation is to stop (the
+  ! abortfun argument of ullmann_graph_matching; a callback, so that
+  ! tools_math does not depend on global and its abort_poll)
+  abstract interface
+     function abort_check() result(abort)
+       logical :: abort
+     end function abort_check
+  end interface
+
   interface gcd
      module procedure gcd2
      module procedure gcdn
@@ -467,7 +477,7 @@ module tools_math
        integer, intent(out) :: perm(n)
        integer, intent(in), optional :: izg(n), izh(n)
      end subroutine umeyama_match
-     module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list)
+     module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list,abortfun)
        integer, intent(in) :: iz1(:)
        integer, intent(in) :: ncon1(:)
        integer, intent(in) :: idcon1(:,:)
@@ -476,6 +486,7 @@ module tools_math
        integer, intent(in) :: idcon2(:,:)
        integer, intent(out) :: nlist
        integer, allocatable, intent(inout) :: list(:,:)
+       procedure(abort_check), optional :: abortfun
      end subroutine ullmann_graph_matching
      pure module function invert_permutation(iperm) result(res)
        integer, intent(in) :: iperm(:)

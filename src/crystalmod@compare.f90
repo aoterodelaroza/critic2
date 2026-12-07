@@ -87,6 +87,7 @@ contains
     if (allocated(cmp%nf)) deallocate(cmp%nf)
     if (allocated(cmp%singleatom)) deallocate(cmp%singleatom)
     if (allocated(cmp%diff)) deallocate(cmp%diff)
+    if (allocated(cmp%tdiff)) deallocate(cmp%tdiff)
     if (allocated(cmp%irepeat)) deallocate(cmp%irepeat)
     allocate(cmp%ispeaks(ns),cmp%label(ns))
     cmp%ispeaks = .false.
@@ -762,6 +763,7 @@ contains
     logical :: verb, doreduce, ok, hassets
     integer :: i, j, k, ns, ib, nbatch, np, npair, ierr, ndone, nd
     integer :: k0, k1, nb, ia
+    integer*8 :: tk0, tk1, tkrate
     logical, allocatable :: ina(:), inb(:)
     integer, allocatable :: ipair(:,:), plist(:,:)
     real*8 :: xnorm2, h, d
@@ -790,10 +792,15 @@ contains
     verb = .false.
     if (present(verbose)) verb = verbose
     if (allocated(cmp%diff)) deallocate(cmp%diff)
+    if (allocated(cmp%tdiff)) deallocate(cmp%tdiff)
     if (allocated(cmp%irepeat)) deallocate(cmp%irepeat)
     allocate(cmp%diff(ns,ns),cmp%irepeat(ns))
     cmp%diff = 0d0
     cmp%irepeat = 0
+    if (cmp%savetime .and. cmp%imethod_used == icompare_ullmann) then
+       allocate(cmp%tdiff(ns,ns))
+       cmp%tdiff = 0._4
+    end if
     ! the pairs that are compared: all, or one structure of each set
     hassets = allocated(cmp%seta) .or. allocated(cmp%setb)
     allocate(ina(ns),inb(ns))
@@ -1172,10 +1179,13 @@ contains
           do while (k0 <= nb)
              k1 = min(k0 + molblock - 1,nb)
              if (compare_cancelled(errmsg,k1-k0+1)) return
-             !$omp parallel do private(ia,j) schedule(dynamic)
+             ndone = 0
+             !$omp parallel private(ia,j,nd,tk0,tk1,tkrate)
+             !$omp do schedule(dynamic)
              do k = k0, k1
                 ia = plist(1,k)
                 j = plist(2,k)
+                call system_clock(tk0,tkrate)
                 if (allocated(uvec)) then
                    call compare_molecule_pair(c(ia),c(j),cmp%imethod_used,cmp%diff(ia,j),&
                       ug=uvec(ia)%u,uh=uvec(j)%u)
@@ -1183,9 +1193,32 @@ contains
                    call compare_molecule_pair(c(ia),c(j),cmp%imethod_used,cmp%diff(ia,j))
                 end if
                 cmp%diff(j,ia) = cmp%diff(ia,j)
+                if (allocated(cmp%tdiff)) then
+                   call system_clock(tk1)
+                   cmp%tdiff(ia,j) = real(real(tk1 - tk0,8) / real(max(tkrate,1_8),8),4)
+                   cmp%tdiff(j,ia) = cmp%tdiff(ia,j)
+                end if
                 if (doreduce .and. cmp%diff(ia,j) < cmp%epsreduce) cmp%irepeat(j) = ia
+                !$omp atomic update
+                ndone = ndone + 1
              end do
-             !$omp end parallel do
+             !$omp end do nowait
+             ! (graph matching can be long and stops on a cancel: the
+             ! main thread, the only one that sees it, keeps polling
+             ! while the others finish their pairs)
+             !$omp master
+             do
+                !$omp atomic read
+                nd = ndone
+                if (nd >= k1 - k0 + 1) exit
+                if (abort_poll()) cycle
+             end do
+             !$omp end master
+             !$omp end parallel
+             if (abort_requested) then
+                errmsg = compare_cancelmsg
+                return
+             end if
              k0 = k1 + 1
           end do
           nb = 0
@@ -1624,10 +1657,12 @@ contains
   !> conformations, the rms can be a little higher than the lowest over
   !> all the sequences. If the core cannot fix the rotation (fewer than
   !> three atoms, or on a line in either molecule), all the sequences
-  !> are tried and the rms is the lowest.
+  !> are tried and the rms is the lowest. The search polls for a
+  !> cancel (abort_poll); if cancelled, the molecules are not matched.
   module subroutine compare_molecule_ullmann(c1,c2,perm,rms,perminv,rmsinv)
     use tools_math, only: rmsd_walker, ullmann_graph_matching, munkres, eigsym
     use tools, only: qcksort
+    use global, only: abort_poll, abort_requested
     type(crystal), intent(in) :: c1, c2
     integer, intent(out) :: perm(:)
     real*8, intent(out) :: rms
@@ -1651,12 +1686,7 @@ contains
     ! initialize
     n = c1%ncel
     doinv = present(perminv) .and. present(rmsinv)
-    perm = 0
-    rms = huge(1d0)
-    if (doinv) then
-       perminv = 0
-       rmsinv = huge(1d0)
-    end if
+    call nomatch()
     if (c2%ncel /= n .or. n == 0) return
 
     ! positions, atomic numbers and bonds
@@ -1681,12 +1711,13 @@ contains
     end if
     if (.not.ok) then
        ! all the sequences of the atoms compatible with the bonds
-       call ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list)
+       call ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list,abort_poll)
        call best_full(perm,rms)
        if (doinv) then
           x2 = -x2
           call best_full(perminv,rmsinv)
        end if
+       if (abort_requested) call nomatch()
        return
     end if
 
@@ -1722,7 +1753,7 @@ contains
     call core_bonds(ic2,pos2,ncon2,idcon2,ncc2,idc2)
 
     ! all the matches of the core
-    call ullmann_graph_matching(col1,ncc1,idc1,col2,ncc2,idc2,nlist,list)
+    call ullmann_graph_matching(col1,ncc1,idc1,col2,ncc2,idc2,nlist,list,abort_poll)
 
     ! complete each match with the terminal atoms and keep the best
     allocate(p(n),pold(n),y2(3,n))
@@ -1732,8 +1763,21 @@ contains
        x2 = -x2
        call best_core(perminv,rmsinv)
     end if
+    if (abort_requested) call nomatch()
 
   contains
+    !> The molecules are not matched: no sequence, huge rms.
+    subroutine nomatch()
+
+      perm = 0
+      rms = huge(1d0)
+      if (doinv) then
+         perminv = 0
+         rmsinv = huge(1d0)
+      end if
+
+    end subroutine nomatch
+
     !> Positions, atomic numbers and bonds of molecule c.
     !> Second largest variance of the positions x(:,idx): small if the
     !> atoms are on a line.
@@ -1787,6 +1831,7 @@ contains
       real*8 :: rms2
 
       do l = 1, nlist
+         if (abort_poll()) return
          rms2 = rmsd_walker(x1,x2(:,list(:,l)))
          if (rms2 < rbest) then
             rbest = rms2
@@ -1814,6 +1859,7 @@ contains
       ! (the center of all the atoms: x2 changes sign for the inverse)
       cma2 = sum(x2,2) / real(n,8)
       do l = 1, nlist
+         if (abort_poll()) return
          p = 0
          do i = 1, nc
             p(ic1(i)) = ic2(list(i,l))

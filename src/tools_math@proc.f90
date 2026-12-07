@@ -2491,7 +2491,10 @@ contains
   ! same length. On output, the list matrix has number of rows equal
   ! to the length of iz1 and a number of columns equal to the number
   ! of permutations found (nlist). list(:,i) contains permutation i.
-  module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list)
+  ! If abortfun is given, it is called at each step of the search; if
+  ! it returns true, the search stops and no permutations are returned
+  ! (the caller tells this from no match by its own record of the stop).
+  module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list,abortfun)
     use tools_io, only: ferror, faterr
     use types, only: realloc
     integer, intent(in) :: iz1(:)
@@ -2502,11 +2505,13 @@ contains
     integer, intent(in) :: idcon2(:,:)
     integer, intent(out) :: nlist
     integer, allocatable, intent(inout) :: list(:,:)
+    procedure(abort_check), optional :: abortfun
 
     logical*1, allocatable :: passign(:,:)
     integer, allocatable :: as(:)
     integer :: ntot, nas
     integer :: i, j
+    logical :: stopped
 
     ! consistency check
     ntot = size(iz1,1)
@@ -2531,10 +2536,12 @@ contains
 
     ! run the recursive depth-first search
     nas = 0
+    stopped = .false.
     allocate(as(ntot))
     call ullmann_recurse(passign,nas,as)
 
     ! wrap up
+    if (stopped) nlist = 0
     call realloc(list,ntot,nlist)
 
   contains
@@ -2545,6 +2552,12 @@ contains
 
       integer :: i
       logical*1, allocatable :: passign_(:,:)
+
+      ! stop if asked to
+      if (present(abortfun)) then
+         stopped = abortfun()
+         if (stopped) return
+      end if
 
       ! update the possible assignments
       call update_passign(passign)
@@ -2587,6 +2600,7 @@ contains
 
          ! recurse
          call ullmann_recurse(passign_,nas+1,as)
+         if (stopped) return
 
          ! unassign
          as(nas+1) = 0

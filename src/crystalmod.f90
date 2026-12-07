@@ -670,6 +670,7 @@ module crystalmod
      integer :: imethod = icompare_default ! comparison method (icompare_*)
      logical :: ismol = .false. ! compare the structures as molecules
      logical :: noh = .false. ! remove the hydrogens from the structures
+     logical :: savetime = .false. ! Ullmann: keep the time of each pair (tdiff)
      real*8 :: th2ini = -1d0 ! powder: initial 2*theta at lambda (degrees); < 0 for the default
      real*8 :: xend = -1d0 ! powder: final 2*theta at lambda (degrees), rdf: final distance (bohr); < 0 for the default
      real*8 :: lambda = xrpd_lambda_def ! wavelength of the radiation (angstrom)
@@ -707,6 +708,7 @@ module crystalmod
      integer, allocatable :: singleatom(:) ! rdf: atomic number of a single-atom molecule, or -1
      ! results (matrix)
      real*8, allocatable :: diff(:,:) ! difference between each pair of structures (molecules: rms in bohr)
+     real*4, allocatable :: tdiff(:,:) ! if savetime, Ullmann: seconds that each pair took
      integer, allocatable :: irepeat(:) ! REDUCE: 0 if the structure is unique, or the structure it is equal to
      ! messages from the last stage
      integer :: nmsg = 0 ! number of messages

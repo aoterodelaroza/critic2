@@ -20,7 +20,7 @@
 submodule (windows) compare
   use interfaces_cimgui
   use crystalmod, only: xrpd_vcmode_sp, icompare_gpwdf, icompare_powder, icompare_rdf, icompare_sorted,&
-     icompare_umeyama, icompare_ullmann, icompare_amd, icompare_emd
+     icompare_umeyama, icompare_ullmann, icompare_amd, icompare_emd, compare_emd_maxpeaks
   implicit none
 
   !xx! private procedures
@@ -36,7 +36,9 @@ submodule (windows) compare
   ! function system_label(cs,i) result(str)
   ! subroutine pair_curves(cs)
   ! subroutine pair_axes(imethod,xlabel,ylabel,legendloc)
-  ! subroutine pair_update(cs)
+  ! subroutine pair_update(w)
+  ! function pair_slow(cs) result(slow)
+  ! subroutine pair_clear(cs)
   ! subroutine pair_molecules(cs)
   ! subroutine pair_new_system(w)
   ! subroutine add_new_system(w,seed,line)
@@ -114,6 +116,11 @@ submodule (windows) compare
   real*8, parameter :: cost_p_vc = 8d-7
   real*8, parameter :: cost_vc_neval(0:2) = (/5d3,1d4,5d1/) ! cells tried by each search (quick, safe, local)
   real*8, parameter :: cost_molblock = 32d0 ! pairs of molecules: at most this many in parallel (molblock in the kernel)
+  real*8, parameter :: pair_job_time = 0.3d0 ! matching a pair of molecules that took longer (s) is a job that can be cancelled
+
+  ! the blocking jobs of the window (pending_kind)
+  integer, parameter :: cmpjob_compare = 1 ! compare the systems (Calculate)
+  integer, parameter :: cmpjob_pair = 2 ! match the atoms of the pair of molecules chosen
   real*8, parameter :: cost_pareff = 0.6d0 ! pairs in parallel (VC, molecules): fraction of the threads that counts
   integer, parameter :: cost_nsample = 50 ! structures the sizes are taken from
   integer, parameter :: cost_maxatoms = 20000 ! or fewer, once they have this many atoms in all
@@ -549,7 +556,7 @@ contains
     isref = (iview == iview_ref)
     withbox = .false.
     if (haspair .and. all(w%cs%pair > 0) .and. (isrms .or. w%cs%secpair%open)) then
-       call pair_update(w%cs)
+       call pair_update(w)
        if (isrms) then
           withbox = w%cs%secpair%open .and. w%cs%molok
        else
@@ -753,7 +760,7 @@ contains
        if (w%cs%secpair%open) then
           if (all(w%cs%pair > 0)) then
              ! (the curves or the fit of a pair chosen in this frame)
-             call pair_update(w%cs)
+             call pair_update(w)
              hasplot = .false.
              if (.not.isrms .and. allocated(w%cs%pc)) hasplot = (size(w%cs%pc,1) > 0)
 
@@ -778,7 +785,13 @@ contains
                   call iw_text("After the search for the cell; the plot has the original cells",disabled=.true.)
              end associate
              if (isrms) then
-                if (.not.w%cs%molok) then
+                if (w%cs%pending_kind == cmpjob_pair) then
+                   ! (under the overlay of the job)
+                   call iw_text("Matching the atoms...",disabled=.true.)
+                elseif (w%cs%molcancel) then
+                   call iw_text("The matching was cancelled; click the value again to retry",&
+                      disabled=.true.,wrap=.true.)
+                elseif (.not.w%cs%molok) then
                    call iw_text("The atoms of these molecules could not be matched",disabled=.true.)
                 else
                    ! the atoms of the first molecule, each with the atom
@@ -897,7 +910,7 @@ contains
     ! chosen in the table in this frame is made here with the section
     ! closed; from here on, the fit belongs to the pair
     if (isrms .and. all(w%cs%pair > 0)) then
-       call pair_update(w%cs)
+       call pair_update(w)
        if (w%cs%overlay .and. w%cs%molok) then
           isys = w%cs%sref(w%cs%pair(1))%get(sys_init)
           if (isys > 0) then
@@ -978,6 +991,7 @@ contains
           w%cs%pending_ismol = ismol
           w%cs%pending_method = imethod
           w%cs%pending_cost = tcost
+          w%cs%pending_kind = cmpjob_compare
        end if
     end if
     call iw_tooltip("Compare the systems chosen in the two tables",ttshown)
@@ -1019,15 +1033,27 @@ contains
 
     character(len=:), allocatable :: info
 
-    info = ""
-    if (allocated(w%cs%pending)) &
-       info = "Systems: " // string(size(w%cs%pending,1)) // newline //&
-       "Method:  " // method_name(w%cs%pending_method)
-    call iw_wait_overlay("Comparing the structures...",info,.true.)
+    character(len=:), allocatable :: title
+
+    if (w%cs%pending_kind == cmpjob_pair) then
+       title = "Matching the atoms..."
+       info = "Molecules: " // system_label(w%cs,w%cs%pair(1)) // " and " //&
+          system_label(w%cs,w%cs%pair(2)) // newline //&
+          "Method:    " // method_name(w%cs%cmp%imethod_used)
+    else
+       title = "Comparing the structures..."
+       info = ""
+       if (allocated(w%cs%pending)) &
+          info = "Systems: " // string(size(w%cs%pending,1)) // newline //&
+          "Method:  " // method_name(w%cs%pending_method)
+    end if
+    call iw_wait_overlay(title,info,.true.)
 
   end subroutine block_compare
 
-  !> Run the blocking job of the compare structures window: compare
+  !> Run the blocking job of the compare structures window: match the
+  !> atoms of the pair of molecules chosen, if that is the job
+  !> (pair_update), or compare
   !> the systems taken when Calculate was pressed with the settings of
   !> the form. Only the pairs with one system of each table are
   !> compared, or the unique structures are found. The results on the
@@ -1062,10 +1088,21 @@ contains
     type(xrpd_peaklist) :: p2
     real*8, allocatable :: mdiff(:,:), mf(:,:), mfx(:,:), mt(:)
     type(xrpd_peaklist), allocatable :: mpk(:)
+    real*4, allocatable :: mtd(:,:)
     type(crystalseed) :: seed
     type(vstring), allocatable :: msg(:)
     character(len=:), allocatable :: errmsg
 
+    ! the atoms of the pair of molecules chosen (pair_update)
+    if (w%cs%pending_kind == cmpjob_pair) then
+       w%cs%pending_kind = 0
+       call begin_cancellable()
+       call pair_molecules(w%cs)
+       w%cs%molcancel = end_cancellable()
+       return
+    end if
+
+    w%cs%pending_kind = 0
     if (.not.allocated(w%cs%pending)) return
     w%errmsg = ""
 
@@ -1119,6 +1156,7 @@ contains
     ! method the molecular comparison falls back to
     cmp%ismol = w%cs%pending_ismol
     cmp%imethod = w%cs%pending_method
+    cmp%savetime = .true.
     if (cmp%imethod == icompare_vc) cmp%imethod = icompare_gpwdf
     cmp%noh = w%cs%noh
     cmp%lambda = w%cs%lambda
@@ -1231,12 +1269,14 @@ contains
     call move_alloc(cmp%fx,mfx)
     call move_alloc(cmp%t,mt)
     call move_alloc(cmp%pk,mpk)
+    call move_alloc(cmp%tdiff,mtd)
     w%cs%cmp = cmp
     call move_alloc(mdiff,w%cs%cmp%diff)
     call move_alloc(mf,w%cs%cmp%f)
     call move_alloc(mfx,w%cs%cmp%fx)
     call move_alloc(mt,w%cs%cmp%t)
     call move_alloc(mpk,w%cs%cmp%pk)
+    call move_alloc(mtd,w%cs%cmp%tdiff)
     ! (the rows and the columns of the matrix: the structures of the
     ! Compare and of the Against table, or all of them)
     if (allocated(cmp%seta)) then
@@ -1334,11 +1374,11 @@ contains
     w%cs%pairkey = 0
     if (allocated(w%cs%pc)) deallocate(w%cs%pc)
     if (allocated(w%cs%moldev)) deallocate(w%cs%moldev)
-    ! (the atoms of a pair of molecules are matched here: it can take
-    ! as long as the comparison did. Two molecules: the second is drawn
-    ! on the first)
+    ! (the atoms of a pair of molecules are matched here, or in a job
+    ! of their own if that may take long. Two molecules: the second is
+    ! drawn on the first)
     if (method_isrms(cmp%imethod_used)) then
-       call pair_update(w%cs)
+       call pair_update(w)
        if (ns == 2 .and. all(w%cs%pair > 0)) call view_system(w%cs%sref(w%cs%pair(1)))
     end if
 
@@ -1664,20 +1704,68 @@ contains
 
   end subroutine pair_axes
 
-  !> Make the cache of the pair chosen in cs (the fit of the molecules
-  !> for the rms of the atomic positions, the curves otherwise) if it
-  !> belongs to another pair or was dropped.
-  subroutine pair_update(cs)
-    type(compare_state), intent(inout) :: cs
+  !> Make the cache of the pair chosen in window w (the fit of the
+  !> molecules for the rms of the atomic positions, the curves
+  !> otherwise) if it belongs to another pair or was dropped. A
+  !> matching of the molecules that may take long is left to a
+  !> blocking job (run_compare), which can be cancelled.
+  subroutine pair_update(w)
+    class(window), intent(inout), target :: w
 
-    if (any(cs%pair < 1)) return
-    if (method_isrms(cs%cmp%imethod_used)) then
-       if (any(cs%pairkey /= cs%pair) .or. .not.allocated(cs%moldev)) call pair_molecules(cs)
+    if (any(w%cs%pair < 1)) return
+    if (method_isrms(w%cs%cmp%imethod_used)) then
+       if (any(w%cs%pairkey /= w%cs%pair) .or. .not.allocated(w%cs%moldev)) then
+          if (pair_slow(w%cs)) then
+             ! (nothing matched until the job runs; the request is
+             ! made again in the next frame if it fails)
+             call pair_clear(w%cs)
+             if (w%request_block()) then
+                w%cs%pending_kind = cmpjob_pair
+             else
+                w%cs%pairkey = 0
+             end if
+          else
+             call pair_molecules(w%cs)
+          end if
+       end if
     else
-       if (any(cs%pairkey /= cs%pair) .or. .not.allocated(cs%pc)) call pair_curves(cs)
+       if (any(w%cs%pairkey /= w%cs%pair) .or. .not.allocated(w%cs%pc)) call pair_curves(w%cs)
     end if
 
   end subroutine pair_update
+
+  !> Whether matching the atoms of the pair of molecules chosen in cs
+  !> may take long: graph matching (Ullmann, the only method that
+  !> stops on a cancel) took longer than pair_job_time for this pair in
+  !> the comparison, or its time was not kept.
+  function pair_slow(cs) result(slow)
+    type(compare_state), intent(in) :: cs
+    logical :: slow
+
+    slow = .false.
+    if (cs%cmp%imethod_used /= icompare_ullmann) return
+    slow = .true.
+    if (.not.allocated(cs%cmp%tdiff)) return
+    if (any(cs%pair > size(cs%cmp%tdiff,1))) return
+    slow = (cs%cmp%tdiff(cs%pair(1),cs%pair(2)) > pair_job_time)
+
+  end function pair_slow
+
+  !> Clear the match of the pair of molecules in cs: it is made for
+  !> the pair chosen now, and the atoms are not matched.
+  subroutine pair_clear(cs)
+    type(compare_state), intent(inout) :: cs
+
+    cs%pairkey = cs%pair
+    cs%molok = .false.
+    cs%molcancel = .false.
+    if (allocated(cs%molperm)) deallocate(cs%molperm)
+    if (allocated(cs%molx)) deallocate(cs%molx)
+    if (allocated(cs%moldev)) deallocate(cs%moldev)
+    if (allocated(cs%ghost)) deallocate(cs%ghost)
+    allocate(cs%molperm(0),cs%molx(3,0),cs%moldev(0),cs%ghost(0))
+
+  end subroutine pair_clear
 
   !> Match the atoms of the pair of molecules chosen in cs, for the
   !> rms of the atomic positions, as the last comparison did: the atom
@@ -1696,13 +1784,7 @@ contains
     real*8 :: rms
     integer, allocatable :: perm(:)
 
-    cs%pairkey = cs%pair
-    cs%molok = .false.
-    if (allocated(cs%molperm)) deallocate(cs%molperm)
-    if (allocated(cs%molx)) deallocate(cs%molx)
-    if (allocated(cs%moldev)) deallocate(cs%moldev)
-    if (allocated(cs%ghost)) deallocate(cs%ghost)
-    allocate(cs%molperm(0),cs%molx(3,0),cs%moldev(0),cs%ghost(0))
+    call pair_clear(cs)
     i1 = cs%pair(1)
     i2 = cs%pair(2)
     if (.not.allocated(cs%mol) .or. i1 == i2 .or. min(i1,i2) < 1) return
@@ -2929,6 +3011,8 @@ contains
 
     w%cs%pair = pair_ordered(w%cs,i,j)
     w%cs%pairscroll = .true.
+    ! (a cancelled matching is made again)
+    if (w%cs%molcancel) w%cs%pairkey = 0
     if (isrms .and. i /= j) call view_system(w%cs%sref(w%cs%pair(1)))
 
   end subroutine pair_choose

@@ -6192,6 +6192,7 @@ contains
   module subroutine struct_molreorder(line,lp,s)
     use crystalmod, only: crystal, compare_molecule_ullmann
     use crystalseedmod, only: crystalseed
+    use global, only: abort_requested
     use tools, only: qcksort
     use tools_math, only: rmsd_walker, umeyama_vectors, umeyama_match
     use tools_io, only: getword, string, ferror, faterr, lower, equal, uout, string
@@ -6361,6 +6362,8 @@ contains
           if (all(isperm(:,is) == 0)) isuse(is) = isuse_permutation_not_found
        end do
        deallocate(iaux)
+       ! (cancelled in the GUI: no results)
+       if (abort_requested) return
     end if
 
     ! Get the rmsd from walker. If moveatoms, also save the rotation.
