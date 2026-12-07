@@ -6177,11 +6177,10 @@ contains
 
   !> Put the atoms of one molecule in the same order as another.
   module subroutine struct_molreorder(line,lp,s)
-    use crystalmod, only: crystal
+    use crystalmod, only: crystal, compare_molecule_ullmann
     use crystalseedmod, only: crystalseed
     use tools, only: qcksort
-    use tools_math, only: rmsd_walker, umeyama_graph_matching,&
-       ullmann_graph_matching
+    use tools_math, only: rmsd_walker, umeyama_graph_matching
     use tools_io, only: getword, string, ferror, faterr, lower, equal, uout, string
     use types, only: realloc
     character*(*), intent(in) :: line
@@ -6201,8 +6200,7 @@ contains
     logical, allocatable :: isinv(:)
     real*8, allocatable :: dref(:,:), ddg(:,:), ddh(:,:), mrot(:,:,:)
     logical :: moveatoms, doinv, umeyama
-    integer, allocatable :: iz1(:), iz2(:), ncon1(:), ncon2(:), idcon1(:,:), idcon2(:,:), list(:,:)
-    integer :: mcon, nlist
+    integer, allocatable :: iaux(:)
     character(len=:), allocatable :: errmsg
 
     integer, parameter :: isuse_valid = 0
@@ -6333,66 +6331,20 @@ contains
        end do
        deallocate(dref,ddg,ddh,izref,izx)
     else
-       ! use the ullmann method
-       ! obtain the maximum number of bonds per atom
-       mcon = 0
-       do i = 1, cref%ncel
-          mcon = max(mcon,cref%nstar(i)%ncon)
-       end do
+       ! use the ullmann method: the sequence compatible with the bonds
+       ! with the lowest rms (also inverted, if doinv)
+       allocate(iaux(nat))
        do is = 1, ns
           if (isuse(is) /= isuse_valid) cycle
-          do i = 1, c(is)%ncel
-             mcon = max(mcon,c(is)%nstar(i)%ncon)
-          end do
-       end do
-
-       ! allocate work space and prepare reference arrays
-       allocate(iz1(nat),ncon1(nat),idcon1(mcon,nat),iz2(nat),ncon2(nat),idcon2(mcon,nat))
-       idcon1 = 0
-       do i = 1, nat
-          iz1(i) = cref%spc(cref%atcel(i)%is)%z
-          ncon1(i) = cref%nstar(i)%ncon
-          idcon1(1:ncon1(i),i) = cref%nstar(i)%idcon(1:ncon1(i))
-       end do
-
-       ! run over all target structures
-       do is = 1, ns
-          if (isuse(is) /= isuse_valid) cycle
-
-          ! arrays for the target structure
-          idcon2 = 0
-          do i = 1, nat
-             iz2(i) = c(is)%spc(c(is)%atcel(i)%is)%z
-             ncon2(i) = c(is)%nstar(i)%ncon
-             idcon2(1:ncon2(i),i) = c(is)%nstar(i)%idcon(1:ncon2(i))
-          end do
-
-          ! run ullmann to get the list of candidates
-          call ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list)
-          if (nlist == 0) then
-             isuse(is) = isuse_permutation_not_found
+          if (doinv) then
+             call compare_molecule_ullmann(cref,c(is),isperm(:,is),rmsmin,perminv=iaux,rmsinv=rms1)
+             if (rms1 < rmsmin) isperm(:,is) = iaux
           else
-             ! select the candidate with the lowest rms
-             rmsmin = huge(1d0)
-             do i = 1, nlist
-                call calculate_rms(is,list(:,i),.false.,rms1,q1)
-                if (rms1 < rmsmin) then
-                   isperm(:,is) = list(:,i)
-                   rmsmin = rms1
-                end if
-                if (doinv) then
-                   call calculate_rms(is,list(:,i),.true.,rms1,q1)
-                   if (rms1 < rmsmin) then
-                      isperm(:,is) = list(:,i)
-                      rmsmin = rms1
-                   end if
-                end if
-             end do
+             call compare_molecule_ullmann(cref,c(is),isperm(:,is),rmsmin)
           end if
+          if (all(isperm(:,is) == 0)) isuse(is) = isuse_permutation_not_found
        end do
-
-       ! wrap up
-       deallocate(iz1,ncon1,idcon1,iz2,ncon2,idcon2)
+       deallocate(iaux)
     end if
 
     ! Get the rmsd from walker. If moveatoms, also save the rotation.

@@ -1359,7 +1359,7 @@ contains
   !> matches c1 with method imethod: the same sequence
   !> (icompare_sorted, and any other value), Umeyama's graph matching
   !> (icompare_umeyama) or Ullmann's graph matching (icompare_ullmann,
-  !> in which case the sequence with the lowest rms is chosen). Then,
+  !> in which case a sequence with low rms is chosen). Then,
   !> find the translation and rotation that bring the two molecules
   !> into closest agreement and return the root mean square of the
   !> atomic positions in rms (bohr). If perm is present, return the
@@ -1376,7 +1376,7 @@ contains
   !> xfit2 have no atoms. The same happens if the atoms paired by
   !> Umeyama's method or in the same order are not of the same element.
   module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2)
-    use tools_math, only: rmsd_walker, umeyama_graph_matching, ullmann_graph_matching
+    use tools_math, only: rmsd_walker, umeyama_graph_matching
     use param, only: eye
     type(crystal), intent(in) :: c1, c2
     integer, intent(in) :: imethod
@@ -1385,10 +1385,10 @@ contains
     real*8, intent(out), optional :: mrot(3,3)
     real*8, allocatable, intent(inout), optional :: xfit1(:,:), xfit2(:,:)
 
-    integer :: k, l, n, mcon, nlist
+    integer :: k, n
     real*8 :: rms2, q(3,3), xcm1(3), xcm2(3)
-    integer, allocatable :: isperm(:), ibest(:), list(:,:)
-    integer, allocatable :: iz1(:), ncon1(:), idcon1(:,:), iz2(:), ncon2(:), idcon2(:,:)
+    integer, allocatable :: isperm(:)
+    integer, allocatable :: iz1(:), iz2(:)
     real*8, allocatable :: x1(:,:), x2(:,:), ddg(:,:), ddh(:,:)
 
     ! initialize
@@ -1429,40 +1429,11 @@ contains
        rms = rmsd_walker(x1,x2,mrot)
 
     elseif (imethod == icompare_ullmann) then
-       ! all the sequences compatible with the connectivity
-       mcon = 0
-       do k = 1, n
-          mcon = max(mcon,c1%nstar(k)%ncon,c2%nstar(k)%ncon)
-       end do
-       allocate(ncon1(n),idcon1(mcon,n),ncon2(n),idcon2(mcon,n))
-       idcon1 = 0
-       idcon2 = 0
-       do k = 1, n
-          ncon1(k) = c1%nstar(k)%ncon
-          idcon1(1:ncon1(k),k) = c1%nstar(k)%idcon(1:ncon1(k))
-          ncon2(k) = c2%nstar(k)%ncon
-          idcon2(1:ncon2(k),k) = c2%nstar(k)%idcon(1:ncon2(k))
-       end do
-       call ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list)
-
-       ! the sequence with the lowest rms
-       allocate(ibest(n))
-       ibest = 0
-       do k = 1, nlist
-          isperm = list(:,k)
-          do l = 1, n
-             x2(:,l) = c2%atcel(isperm(l))%r + c2%molx0
-          end do
-          rms2 = rmsd_walker(x1,x2)
-          if (rms2 < rms) then
-             rms = rms2
-             ibest = isperm
-          end if
-       end do
-       isperm = ibest
+       ! the sequence compatible with the bonds with the lowest rms
+       call compare_molecule_ullmann(c1,c2,isperm,rms)
        if (present(mrot) .and. all(isperm > 0)) then
-          do l = 1, n
-             x2(:,l) = c2%atcel(isperm(l))%r + c2%molx0
+          do k = 1, n
+             x2(:,k) = c2%atcel(isperm(k))%r + c2%molx0
           end do
           rms2 = rmsd_walker(x1,x2,mrot)
        end if
@@ -1517,6 +1488,382 @@ contains
     end if
 
   end subroutine compare_molecule_pair
+
+  !> Match the atoms of molecules c1 and c2 with Ullmann's graph
+  !> matching (the bonds must be the same) and return the sequence with
+  !> a low rms of the atomic positions: atom k of c1 corresponds
+  !> to atom perm(k) of c2 (size(perm) = c1%ncel), and rms is the rms
+  !> (bohr) after the best rotation and translation. If perminv and
+  !> rmsinv are given, the same for c2 with its coordinates inverted
+  !> (x -> -x), from the same graph search. If the molecules cannot be
+  !> matched, rms is huge and perm is zero.
+  !> The terminal atoms (one bond, to an atom with more than one) are
+  !> not permuted in the graph search, which would multiply the
+  !> sequences by the permutations of the equal terminal atoms of each
+  !> atom (the hydrogens of a methyl). Only the other atoms (the core)
+  !> are matched, labelled with their element and the elements of
+  !> their terminal atoms. For each match of the core, the molecules
+  !> are fitted on the core, the terminal atoms of each core atom are
+  !> paired with the closest ones of its match, and the fit and the
+  !> pairing are repeated with all the atoms until the pairing does
+  !> not change. This is a local search: for very different
+  !> conformations, the rms can be a little higher than the lowest over
+  !> all the sequences. If the core cannot fix the rotation (fewer than
+  !> three atoms, or on a line in either molecule), all the sequences
+  !> are tried and the rms is the lowest.
+  module subroutine compare_molecule_ullmann(c1,c2,perm,rms,perminv,rmsinv)
+    use tools_math, only: rmsd_walker, ullmann_graph_matching, munkres, eigsym
+    use tools, only: qcksort
+    type(crystal), intent(in) :: c1, c2
+    integer, intent(out) :: perm(:)
+    real*8, intent(out) :: rms
+    integer, intent(out), optional :: perminv(:)
+    real*8, intent(out), optional :: rmsinv
+
+    integer :: i, k, n, nc, mcon, maxl, nlist, ncol
+    real*8 :: cmc1(3), cma1(3)
+    logical :: ok, doinv
+    integer, allocatable :: iz1(:), iz2(:), ncon1(:), ncon2(:), idcon1(:,:), idcon2(:,:)
+    integer, allocatable :: ic1(:), ic2(:), pos1(:), pos2(:), col1(:), col2(:)
+    integer, allocatable :: ncc1(:), ncc2(:), idc1(:,:), idc2(:,:)
+    integer, allocatable :: sig1(:,:), sig2(:,:), tsig(:,:), list(:,:), p(:), pold(:)
+    logical, allocatable :: leaf1(:), leaf2(:)
+    real*8, allocatable :: x1(:,:), x2(:,:), y2(:,:)
+
+    ! the core must be farther than this from a line (bohr^2, second
+    ! largest variance of the positions: about 0.3 bohr)
+    real*8, parameter :: core_lintol = 1d-1
+
+    ! initialize
+    n = c1%ncel
+    doinv = present(perminv) .and. present(rmsinv)
+    perm = 0
+    rms = huge(1d0)
+    if (doinv) then
+       perminv = 0
+       rmsinv = huge(1d0)
+    end if
+    if (c2%ncel /= n .or. n == 0) return
+
+    ! positions, atomic numbers and bonds
+    mcon = 1
+    do k = 1, n
+       mcon = max(mcon,c1%nstar(k)%ncon,c2%nstar(k)%ncon)
+    end do
+    call mol_graph(c1,x1,iz1,ncon1,idcon1)
+    call mol_graph(c2,x2,iz2,ncon2,idcon2)
+
+    ! the terminal atoms and the core
+    call molecule_leaves(c1,leaf1)
+    call molecule_leaves(c2,leaf2)
+    nc = count(.not.leaf1)
+    ok = (nc == count(.not.leaf2) .and. nc >= 3 .and. nc < n)
+    if (ok) then
+       ! (the cores of both molecules are not on a line)
+       ic1 = pack((/(k,k=1,n)/),.not.leaf1)
+       ic2 = pack((/(k,k=1,n)/),.not.leaf2)
+       ok = (line_variance(x1,ic1) >= core_lintol)
+       if (ok) ok = (line_variance(x2,ic2) >= core_lintol)
+    end if
+    if (.not.ok) then
+       ! all the sequences of the atoms compatible with the bonds
+       call ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list)
+       call best_full(perm,rms)
+       if (doinv) then
+          x2 = -x2
+          call best_full(perminv,rmsinv)
+       end if
+       return
+    end if
+
+    ! position of the core atoms in the core
+    cmc1 = sum(x1(:,ic1),2) / real(nc,8)
+    allocate(pos1(n),pos2(n))
+    pos1 = 0
+    pos2 = 0
+    do i = 1, nc
+       pos1(ic1(i)) = i
+       pos2(ic2(i)) = i
+    end do
+
+    ! labels of the core atoms: the element and the elements of the
+    ! terminal atoms (sorted), as a color for the graph matching
+    maxl = 0
+    do i = 1, nc
+       maxl = max(maxl,count(leaf1(idcon1(1:ncon1(ic1(i)),ic1(i)))))
+       maxl = max(maxl,count(leaf2(idcon2(1:ncon2(ic2(i)),ic2(i)))))
+    end do
+    call core_signature(ic1,iz1,ncon1,idcon1,leaf1,sig1)
+    call core_signature(ic2,iz2,ncon2,idcon2,leaf2,sig2)
+    allocate(tsig(0:maxl,2*nc),col1(nc),col2(nc))
+    ncol = 0
+    do i = 1, nc
+       col1(i) = color(sig1(:,i))
+       col2(i) = color(sig2(:,i))
+    end do
+
+    ! the bonds between core atoms
+    allocate(ncc1(nc),ncc2(nc),idc1(mcon,nc),idc2(mcon,nc))
+    call core_bonds(ic1,pos1,ncon1,idcon1,ncc1,idc1)
+    call core_bonds(ic2,pos2,ncon2,idcon2,ncc2,idc2)
+
+    ! all the matches of the core
+    call ullmann_graph_matching(col1,ncc1,idc1,col2,ncc2,idc2,nlist,list)
+
+    ! complete each match with the terminal atoms and keep the best
+    allocate(p(n),pold(n),y2(3,n))
+    cma1 = sum(x1,2) / real(n,8)
+    call best_core(perm,rms)
+    if (doinv) then
+       x2 = -x2
+       call best_core(perminv,rmsinv)
+    end if
+
+  contains
+    !> Positions, atomic numbers and bonds of molecule c.
+    !> Second largest variance of the positions x(:,idx): small if the
+    !> atoms are on a line.
+    function line_variance(x,idx) result(var)
+      real*8, intent(in) :: x(:,:)
+      integer, intent(in) :: idx(:)
+      real*8 :: var
+
+      integer :: i, j, m
+      real*8 :: cm(3), cov(3,3), ev(3)
+
+      m = size(idx,1)
+      cm = sum(x(:,idx),2) / real(m,8)
+      cov = 0d0
+      do i = 1, m
+         do j = 1, 3
+            cov(:,j) = cov(:,j) + (x(:,idx(i)) - cm) * (x(j,idx(i)) - cm(j))
+         end do
+      end do
+      cov = cov / real(m,8)
+      ! (eigenvalues in ascending order)
+      call eigsym(cov,3,ev)
+      var = ev(2)
+
+    end function line_variance
+
+    subroutine mol_graph(c,x,iz,ncon,idcon)
+      type(crystal), intent(in) :: c
+      real*8, allocatable, intent(inout) :: x(:,:)
+      integer, allocatable, intent(inout) :: iz(:), ncon(:), idcon(:,:)
+
+      integer :: k
+
+      allocate(x(3,n),iz(n),ncon(n),idcon(mcon,n))
+      idcon = 0
+      do k = 1, n
+         x(:,k) = c%atcel(k)%r + c%molx0
+         iz(k) = c%spc(c%atcel(k)%is)%z
+         ncon(k) = c%nstar(k)%ncon
+         idcon(1:ncon(k),k) = c%nstar(k)%idcon(1:ncon(k))
+      end do
+
+    end subroutine mol_graph
+
+    !> The sequence in list with the lowest rms, if lower than rbest.
+    subroutine best_full(pbest,rbest)
+      integer, intent(inout) :: pbest(:)
+      real*8, intent(inout) :: rbest
+
+      integer :: l
+      real*8 :: rms2
+
+      do l = 1, nlist
+         rms2 = rmsd_walker(x1,x2(:,list(:,l)))
+         if (rms2 < rbest) then
+            rbest = rms2
+            pbest = list(:,l)
+         end if
+      end do
+
+    end subroutine best_full
+
+    !> Complete each match of the core in list with the terminal atoms
+    !> and keep the sequence with the lowest rms, if lower than rbest.
+    subroutine best_core(pbest,rbest)
+      integer, intent(inout) :: pbest(:)
+      real*8, intent(inout) :: rbest
+
+      integer :: i, k, l, it
+      real*8 :: rms2, q(3,3), cm1(3), cm2(3)
+
+      do l = 1, nlist
+         p = 0
+         do i = 1, nc
+            p(ic1(i)) = ic2(list(i,l))
+         end do
+
+         ! fit on the core; then pair the terminal atoms and fit all the
+         ! atoms until the pairing does not change
+         rms2 = rmsd_walker(x1(:,ic1),x2(:,p(ic1)),q)
+         cm1 = cmc1
+         cm2 = sum(x2(:,p(ic1)),2) / real(nc,8)
+         pold = 0
+         do it = 1, 10
+            ! (the rotation takes the first molecule, about its center,
+            ! onto the second: the second moved onto the first)
+            do k = 1, n
+               y2(:,k) = matmul(transpose(q),x2(:,k) - cm2) + cm1
+            end do
+            call pair_leaves(p)
+            if (all(p == pold)) exit
+            pold = p
+            rms2 = rmsd_walker(x1,x2(:,p),q)
+            cm1 = cma1
+            cm2 = sum(x2(:,p),2) / real(n,8)
+         end do
+         if (rms2 < rbest) then
+            rbest = rms2
+            pbest = pold
+         end if
+      end do
+
+    end subroutine best_core
+
+    !> The label of each core atom: the atomic number, then the atomic
+    !> numbers of its terminal atoms, from lowest to highest, and zero.
+    subroutine core_signature(ic,iz,ncon,idcon,leaf,sig)
+      integer, intent(in) :: ic(:), iz(:), ncon(:), idcon(:,:)
+      logical, intent(in) :: leaf(:)
+      integer, allocatable, intent(inout) :: sig(:,:)
+
+      integer :: i, j, m, k
+
+      allocate(sig(0:maxl,size(ic,1)))
+      sig = 0
+      do i = 1, size(ic,1)
+         k = ic(i)
+         sig(0,i) = iz(k)
+         m = 0
+         do j = 1, ncon(k)
+            if (.not.leaf(idcon(j,k))) cycle
+            m = m + 1
+            sig(m,i) = iz(idcon(j,k))
+         end do
+         if (m > 1) call qcksort(sig(1:m,i))
+      end do
+
+    end subroutine core_signature
+
+    !> The color of a label: its position in the table of labels
+    !> (added if it is not there).
+    function color(s)
+      integer, intent(in) :: s(0:maxl)
+      integer :: color
+
+      do color = 1, ncol
+         if (all(tsig(:,color) == s)) return
+      end do
+      ncol = ncol + 1
+      tsig(:,ncol) = s
+      color = ncol
+
+    end function color
+
+    !> The bonds between core atoms, with core indices.
+    subroutine core_bonds(ic,pos,ncon,idcon,ncc,idc)
+      integer, intent(in) :: ic(:), pos(:), ncon(:), idcon(:,:)
+      integer, intent(out) :: ncc(:), idc(:,:)
+
+      integer :: i, j, k
+
+      ncc = 0
+      idc = 0
+      do i = 1, size(ic,1)
+         k = ic(i)
+         do j = 1, ncon(k)
+            if (pos(idcon(j,k)) == 0) cycle
+            ncc(i) = ncc(i) + 1
+            idc(ncc(i),i) = pos(idcon(j,k))
+         end do
+      end do
+
+    end subroutine core_bonds
+
+    !> Pair the terminal atoms of each core atom of the first molecule
+    !> with those of its match (p) in the second, by the lowest sum of
+    !> squared distances, with the second molecule at y2.
+    subroutine pair_leaves(p)
+      integer, intent(inout) :: p(:)
+
+      integer :: i, j, k1, k2, m, m2
+      integer :: l1(maxl), l2(maxl), as(maxl)
+      real*8 :: cost(maxl,maxl)
+
+      ! (pairs of different elements cost more than any of equal ones)
+      real*8, parameter :: penalty = 1d6
+
+      do i = 1, nc
+         k1 = ic1(i)
+         k2 = p(k1)
+         m = 0
+         do j = 1, ncon1(k1)
+            if (.not.leaf1(idcon1(j,k1))) cycle
+            m = m + 1
+            l1(m) = idcon1(j,k1)
+         end do
+         if (m == 0) cycle
+         m2 = 0
+         do j = 1, ncon2(k2)
+            if (.not.leaf2(idcon2(j,k2))) cycle
+            m2 = m2 + 1
+            l2(m2) = idcon2(j,k2)
+         end do
+         if (m == 1) then
+            p(l1(1)) = l2(1)
+            cycle
+         end if
+         ! (row: terminal atom of the second molecule; column: of the
+         ! first; as(column) = row)
+         do j = 1, m
+            do k = 1, m
+               cost(k,j) = sum((x1(:,l1(j)) - y2(:,l2(k)))**2)
+               if (iz1(l1(j)) /= iz2(l2(k))) cost(k,j) = cost(k,j) + penalty
+            end do
+         end do
+         call munkres(m,cost(1:m,1:m),as(1:m))
+         do j = 1, m
+            p(l1(j)) = l2(as(j))
+         end do
+      end do
+
+    end subroutine pair_leaves
+
+  end subroutine compare_molecule_ullmann
+
+  !> Find the terminal atoms of molecule c (leaf): the atoms with a
+  !> single bond, to an atom with more than one. The atoms with mask
+  !> true and their bonds are ignored (they are never terminal).
+  module subroutine molecule_leaves(c,leaf,mask)
+    type(crystal), intent(in) :: c
+    logical, allocatable, intent(inout) :: leaf(:)
+    logical, intent(in), optional :: mask(:)
+
+    integer :: j, k, jn
+    logical :: gone(c%ncel)
+    integer :: deg(c%ncel)
+
+    if (allocated(leaf)) deallocate(leaf)
+    allocate(leaf(c%ncel))
+    gone = .false.
+    if (present(mask)) gone = mask(1:c%ncel)
+    do k = 1, c%ncel
+       deg(k) = count(.not.gone(c%nstar(k)%idcon(1:c%nstar(k)%ncon)))
+    end do
+    leaf = .false.
+    do k = 1, c%ncel
+       if (gone(k) .or. deg(k) /= 1) cycle
+       do j = 1, c%nstar(k)%ncon
+          jn = c%nstar(k)%idcon(j)
+          if (.not.gone(jn)) leaf(k) = (deg(jn) > 1)
+       end do
+    end do
+
+  end subroutine molecule_leaves
 
   !xx! private procedures
 

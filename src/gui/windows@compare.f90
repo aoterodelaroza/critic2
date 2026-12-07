@@ -2943,6 +2943,7 @@ contains
   !> otherwise. The sizes are those of a sample of the systems.
   subroutine cost_estimate(cs,imethod,ismol,idx,npair,isunique,isvcpair,tmodel,msg,tip)
     use systems, only: sys
+    use crystalmod, only: molecule_leaves
     use tools_io, only: string
     use param, only: pi
     !$ use omp_lib, only: omp_get_max_threads
@@ -2955,7 +2956,9 @@ contains
     real*8, intent(out) :: tmodel
     character(len=:), allocatable, intent(out) :: msg, tip
 
-    integer :: i, j, k, l, n, nsam, nthr, jn, zj, m, natvis
+    integer :: i, j, k, l, n, nsam, nthr, jn, zj, m, natvis, i0
+    logical, allocatable :: gone(:), leaf(:)
+    integer, allocatable :: deg(:)
     real*8 :: dmin, nat, nrefl, lognp, ts, tp, t, pfac
     real*8 :: s_at, s_at3, s_refl, s_reflat, s_refl15, s_refl3, s_rdf, s_ull
 
@@ -2985,23 +2988,46 @@ contains
          nat = real(c%ncel,8)
          if (cs%noh) nat = real(count(c%spc(c%atcel(1:c%ncel)%is)%z /= 1),8)
          if (ismol) then
-            ! the sequences of atoms that the bonds allow: at least
-            ! the orders of the equal atoms that hang from each atom
+            ! the sequences of atoms that the bonds allow. The
+            ! terminal atoms (one bond) are paired by distance, so these
+            ! are the sequences of the other atoms (the core): at least
+            ! the orders of the equal terminal atoms of the core that
+            ! hang from each atom (compare_molecule_ullmann)
             lognp = 0d0
-            do j = 1, c%ncel
-               if (imethod /= icompare_ullmann .or. .not.allocated(c%nstar)) exit
-               do k = 1, c%nstar(j)%ncon
-                  jn = c%nstar(j)%idcon(k)
-                  zj = c%spc(c%atcel(jn)%is)%z
-                  if (c%nstar(jn)%ncon /= 1 .or. (cs%noh .and. zj == 1)) cycle
-                  m = 1
-                  do l = 1, k-1
-                     if (c%nstar(c%nstar(j)%idcon(l))%ncon == 1 .and.&
-                        c%spc(c%atcel(c%nstar(j)%idcon(l))%is)%z == zj) m = m + 1
-                  end do
-                  lognp = lognp + log(real(m,8))
+            if (imethod == icompare_ullmann .and. allocated(c%nstar)) then
+               ! (the bonds, without the hydrogens if they are ignored;
+               ! deg: bonds to core atoms)
+               gone = cs%noh .and. c%spc(c%atcel(1:c%ncel)%is)%z == 1
+               call molecule_leaves(c,leaf,gone)
+               if (allocated(deg)) deallocate(deg)
+               allocate(deg(c%ncel))
+               do j = 1, c%ncel
+                  deg(j) = count(.not.gone(c%nstar(j)%idcon(1:c%nstar(j)%ncon)) .and.&
+                     .not.leaf(c%nstar(j)%idcon(1:c%nstar(j)%ncon)))
                end do
-            end do
+               ! (all the atoms are searched if the core is too small)
+               if (count(.not.gone .and. .not.leaf) < 3 .or. .not.any(leaf)) then
+                  leaf = .false.
+                  do j = 1, c%ncel
+                     deg(j) = count(.not.gone(c%nstar(j)%idcon(1:c%nstar(j)%ncon)))
+                  end do
+               end if
+               do j = 1, c%ncel
+                  if (gone(j) .or. leaf(j)) cycle
+                  do k = 1, c%nstar(j)%ncon
+                     jn = c%nstar(j)%idcon(k)
+                     if (gone(jn) .or. leaf(jn) .or. deg(jn) /= 1) cycle
+                     zj = c%spc(c%atcel(jn)%is)%z
+                     m = 1
+                     do l = 1, k-1
+                        i0 = c%nstar(j)%idcon(l)
+                        if (gone(i0) .or. leaf(i0) .or. deg(i0) /= 1) cycle
+                        if (c%spc(c%atcel(i0)%is)%z == zj) m = m + 1
+                     end do
+                     lognp = lognp + log(real(m,8))
+                  end do
+               end do
+            end if
             s_ull = s_ull + exp(min(lognp,500d0)) * nat**2
             s_rdf = s_rdf + cost_s_rdfmol0 + nat**2
          else

@@ -737,6 +737,8 @@ module crystalmod
   public :: gaussian_compare
   public :: gaussian_compare_available
   public :: compare_molecule_pair
+  public :: compare_molecule_ullmann
+  public :: molecule_leaves
   public :: david_sivia_calculate_background
   public :: struct_detect_write_format
 
@@ -2386,6 +2388,18 @@ module crystalmod
        real*8, intent(out), optional :: mrot(3,3)
        real*8, allocatable, intent(inout), optional :: xfit1(:,:), xfit2(:,:)
      end subroutine compare_molecule_pair
+     module subroutine compare_molecule_ullmann(c1,c2,perm,rms,perminv,rmsinv)
+       type(crystal), intent(in) :: c1, c2
+       integer, intent(out) :: perm(:)
+       real*8, intent(out) :: rms
+       integer, intent(out), optional :: perminv(:)
+       real*8, intent(out), optional :: rmsinv
+     end subroutine compare_molecule_ullmann
+     module subroutine molecule_leaves(c,leaf,mask)
+       type(crystal), intent(in) :: c
+       logical, allocatable, intent(inout) :: leaf(:)
+       logical, intent(in), optional :: mask(:)
+     end subroutine molecule_leaves
      !xx! independent procedures
      module subroutine search_lattice(x2r,rmax,imax,jmax,kmax)
        real*8, intent(in) :: x2r(3,3), rmax

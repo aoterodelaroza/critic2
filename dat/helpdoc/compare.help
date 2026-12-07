@@ -109,11 +109,14 @@ The first three methods rotate and translate one molecule onto the other and rep
 root mean square (RMS) of the atomic positions, in Å. They need molecules with the same
 number of atoms of each element.
 
-- "Graph matching (Ullmann)": the atoms can be in any order. All the sequences of atoms
+- "Graph matching (Ullmann)": the atoms can be in any order. The sequences of atoms
   compatible with the bonds of both molecules are found with Ullmann's algorithm, and the
-  one with the lowest RMS is used. The default. Reliable, but it can be slow for large or
-  very symmetric molecules. If the bonds of the two molecules do not match, the result
-  is "no match".
+  one with the lowest RMS is used. The atoms with a single bond (hydrogens, halogens...)
+  are left out of the search: once the rest are matched, each is paired with the closest
+  one of the same element on the matching atom. For very different conformations, the
+  RMS can then be a little higher than the lowest possible. The default. It can be slow
+  for large molecules with a very symmetric skeleton. If the bonds of the two molecules
+  do not match, the result is "no match".
 - "Graph matching (Umeyama)": the atoms can be in any order. The sequence is found with
   Umeyama's weighted graph matching, which pairs atoms of the same element. It is fast but
   approximate: check that the RMS is reasonable.
