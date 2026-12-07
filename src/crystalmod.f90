@@ -2380,13 +2380,14 @@ module crystalmod
        real*8, allocatable, intent(inout) :: x(:), y(:)
        real*8, allocatable, intent(inout) :: xs(:), ys(:)
      end subroutine compare_curve
-     module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2)
+     module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2,ug,uh)
        type(crystal), intent(in) :: c1, c2
        integer, intent(in) :: imethod
        real*8, intent(out) :: rms
        integer, allocatable, intent(inout), optional :: perm(:)
        real*8, intent(out), optional :: mrot(3,3)
        real*8, allocatable, intent(inout), optional :: xfit1(:,:), xfit2(:,:)
+       real*8, intent(in), optional :: ug(:,:), uh(:,:)
      end subroutine compare_molecule_pair
      module subroutine compare_molecule_ullmann(c1,c2,perm,rms,perminv,rmsinv)
        type(crystal), intent(in) :: c1, c2

@@ -81,6 +81,8 @@ module tools_math
   public :: fdamp_bj
   public :: munkres
   public :: umeyama_graph_matching
+  public :: umeyama_vectors
+  public :: umeyama_match
   public :: ullmann_graph_matching
   public :: invert_permutation
   public :: emd
@@ -454,6 +456,17 @@ module tools_math
        integer, intent(out) :: perm(n)
        integer, intent(in), optional :: izg(n), izh(n)
      end subroutine umeyama_graph_matching
+     module subroutine umeyama_vectors(n,a)
+       integer, intent(in) :: n
+       real*8, intent(inout) :: a(n,n)
+     end subroutine umeyama_vectors
+     module subroutine umeyama_match(n,ug,uh,perm,izg,izh)
+       integer, intent(in) :: n
+       real*8, intent(in) :: ug(n,n)
+       real*8, intent(in) :: uh(n,n)
+       integer, intent(out) :: perm(n)
+       integer, intent(in), optional :: izg(n), izh(n)
+     end subroutine umeyama_match
      module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list)
        integer, intent(in) :: iz1(:)
        integer, intent(in) :: ncon1(:)

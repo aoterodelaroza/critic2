@@ -107,7 +107,8 @@ submodule (windows) compare
   real*8, parameter :: cost_p_profile = 1.5d-4 ! (powder and RDF: about constant)
   real*8, parameter :: cost_p_dot = 2d-6 ! (AMD and same atom order: about constant)
   real*8, parameter :: cost_p_emd = 2.5d-8
-  real*8, parameter :: cost_p_umeyama = 1.4d-8
+  real*8, parameter :: cost_s_umeyama = 7d-9 ! (eigenvectors, once per molecule)
+  real*8, parameter :: cost_p_umeyama = 2.2d-9
   real*8, parameter :: cost_p_ullmann = 2.5d-7
   real*8, parameter :: cost_p_vc = 8d-7
   real*8, parameter :: cost_vc_neval(0:2) = (/5d3,1d4,5d1/) ! cells tried by each search (quick, safe, local)
@@ -3072,6 +3073,7 @@ contains
     elseif (imethod == icompare_amd) then
        ts = cost_s_amd * s_at
     elseif (imethod == icompare_umeyama) then
+       ts = cost_s_umeyama * s_at3 / nthr
        tp = cost_p_umeyama * s_at3 / min(pfac,max(cost_pareff * cost_molblock,1d0))
     elseif (imethod == icompare_ullmann) then
        tp = cost_p_ullmann * s_ull / min(pfac,max(cost_pareff * cost_molblock,1d0))

@@ -2393,36 +2393,63 @@ contains
   ! Node i in graph G matches node perm(i) in H. If izg and izh are
   ! given (the atomic numbers of the nodes of G and H), nodes with
   ! different numbers are paired only if there is no assignment that
-  ! pairs equal numbers only.
+  ! pairs equal numbers only. The two steps are also available
+  ! separately: umeyama_vectors for each graph (the expensive part,
+  ! which can be reused when a graph is matched against many others)
+  ! and umeyama_match for each pair.
   ! From:
   !   Umeyama, S., "An eigendecomposition approach to weighted graph matching problems". IEEE PAMI, 10 (1988) 695-703.
   !   http://dx.doi.org/10.1109/34.6778
   module subroutine umeyama_graph_matching(n,ag,ah,perm,izg,izh)
-    use tools_io, only: ferror, faterr
     integer, intent(in) :: n
     real*8, intent(inout) :: ag(n,n)
     real*8, intent(inout) :: ah(n,n)
     integer, intent(out) :: perm(n)
     integer, intent(in), optional :: izg(n), izh(n)
 
-    integer :: ier, i, j
-    real*8 :: eval(n), cost, penalty
+    call umeyama_vectors(n,ag)
+    call umeyama_vectors(n,ah)
+    call umeyama_match(n,ag,ah,perm,izg,izh)
 
-    ! diagonalize both matrices
-    call eigsym(ag,n,eval,ier)
+  end subroutine umeyama_graph_matching
+
+  ! Replace the symmetric adjacency matrix a of a graph by the
+  ! absolute values of its eigenvectors (by columns), as used in
+  ! Umeyama's graph matching (umeyama_match).
+  module subroutine umeyama_vectors(n,a)
+    use tools_io, only: ferror, faterr
+    integer, intent(in) :: n
+    real*8, intent(inout) :: a(n,n)
+
+    integer :: ier
+    real*8 :: eval(n)
+
+    call eigsym(a,n,eval,ier)
     if (ier /= 0) &
-       call ferror('umeyama_graph_matching','Error in diagonalization',faterr)
-    call eigsym(ah,n,eval,ier)
-    if (ier /= 0) &
-       call ferror('umeyama_graph_matching','Error in diagonalization',faterr)
+       call ferror('umeyama_vectors','Error in diagonalization',faterr)
+    a = abs(a)
 
-    ! calculate the absolute values
-    ag = abs(ag)
-    ah = abs(ah)
+  end subroutine umeyama_vectors
 
-    ! calculate the ah*ag product (we want to maximize later on, so minus)
+  ! Umeyama's graph matching of graphs G and H, given the absolute
+  ! values of the eigenvectors of their adjacency matrices (ug and
+  ! uh, from umeyama_vectors). Node i in graph G matches node perm(i)
+  ! in H. izg and izh: see umeyama_graph_matching.
+  module subroutine umeyama_match(n,ug,uh,perm,izg,izh)
+    integer, intent(in) :: n
+    real*8, intent(in) :: ug(n,n)
+    real*8, intent(in) :: uh(n,n)
+    integer, intent(out) :: perm(n)
+    integer, intent(in), optional :: izg(n), izh(n)
+
+    integer :: i, j
+    real*8 :: cost, penalty
+    real*8, allocatable :: ag(:,:)
+
+    ! calculate the uh*ug product (we want to maximize later on, so minus)
     ! (row i is node i of H, column j is node j of G)
-    ag = -matmul(ah,transpose(ag))
+    allocate(ag(n,n))
+    ag = -matmul(uh,transpose(ug))
 
     ! penalize the pairs of nodes with different atomic numbers. The
     ! entries are between -1 and 0 (the eigenvectors are normalized),
@@ -2440,7 +2467,7 @@ contains
     ! use the Hungarian method to get the best assignment
     call munkres(n,ag,perm,cost)
 
-  end subroutine umeyama_graph_matching
+  end subroutine umeyama_match
 
   ! Ullmann's (sub)graph matching algorithm. Given two adjacency lists
   ! (iz1,ncon1,idcon1) and (iz2,ncon2,idcon2), find all possible

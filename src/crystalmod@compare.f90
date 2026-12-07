@@ -21,6 +21,7 @@ submodule (crystalmod) compare
 
   !xx! private procedures
   ! subroutine compare_addmsg(cmp,str,iswarn)
+  ! subroutine umeyama_molecule_vectors(c,u)
   ! function compare_cancelled(errmsg,n) result(cancelled)
   ! subroutine compare_check_discard(cmp,i,ndis,nleft,errmsg)
   ! subroutine common_value(have,val,x,ok)
@@ -734,6 +735,14 @@ contains
 
     ! pairs of molecules in each parallel block of a row
     integer, parameter :: molblock = 32
+    ! molecules whose Umeyama eigenvectors are calculated between cancel polls
+    integer, parameter :: umvblock = 256
+
+    ! (the Umeyama eigenvectors of one molecule)
+    type umeyama_vec
+       real*8, allocatable :: u(:,:)
+    end type umeyama_vec
+    type(umeyama_vec), allocatable :: uvec(:)
 
     ! initialize
     errmsg = ""
@@ -1055,6 +1064,19 @@ contains
        ! because a pair can take long. All the pairs at once, or one
        ! row at a time with reduce: in row i, irepeat(j) changes only
        ! in pair (i,j).)
+       ! (Umeyama: the eigenvectors of each molecule, once)
+       if (cmp%imethod_used == icompare_umeyama) then
+          allocate(uvec(ns))
+          do k0 = 1, ns, umvblock
+             if (compare_cancelled(errmsg,0)) return
+             !$omp parallel do schedule(dynamic)
+             do k = k0, min(k0 + umvblock - 1,ns)
+                call umeyama_molecule_vectors(c(k),uvec(k)%u)
+             end do
+             !$omp end parallel do
+          end do
+       end if
+
        ! (with reduce, the pairs of one row)
        allocate(plist(2,max(merge(ns,npair,doreduce),1)))
        nb = 0
@@ -1081,7 +1103,12 @@ contains
              do k = k0, k1
                 ia = plist(1,k)
                 j = plist(2,k)
-                call compare_molecule_pair(c(ia),c(j),cmp%imethod_used,cmp%diff(ia,j))
+                if (allocated(uvec)) then
+                   call compare_molecule_pair(c(ia),c(j),cmp%imethod_used,cmp%diff(ia,j),&
+                      ug=uvec(ia)%u,uh=uvec(j)%u)
+                else
+                   call compare_molecule_pair(c(ia),c(j),cmp%imethod_used,cmp%diff(ia,j))
+                end if
                 cmp%diff(j,ia) = cmp%diff(ia,j)
                 if (doreduce .and. cmp%diff(ia,j) < cmp%epsreduce) cmp%irepeat(j) = ia
              end do
@@ -1375,8 +1402,10 @@ contains
   !> rms is huge, perm is zero, mrot is the identity, and xfit1 and
   !> xfit2 have no atoms. The same happens if the atoms paired by
   !> Umeyama's method or in the same order are not of the same element.
-  module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2)
-    use tools_math, only: rmsd_walker, umeyama_graph_matching
+  !> ug and uh: the Umeyama eigenvectors of the two molecules, if they
+  !> were calculated before (umeyama_molecule_vectors).
+  module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2,ug,uh)
+    use tools_math, only: rmsd_walker, umeyama_graph_matching, umeyama_match
     use param, only: eye
     type(crystal), intent(in) :: c1, c2
     integer, intent(in) :: imethod
@@ -1384,6 +1413,7 @@ contains
     integer, allocatable, intent(inout), optional :: perm(:)
     real*8, intent(out), optional :: mrot(3,3)
     real*8, allocatable, intent(inout), optional :: xfit1(:,:), xfit2(:,:)
+    real*8, intent(in), optional :: ug(:,:), uh(:,:)
 
     integer :: k, n
     real*8 :: rms2, q(3,3), xcm1(3), xcm2(3)
@@ -1420,9 +1450,13 @@ contains
 
     if (imethod == icompare_umeyama) then
        ! (pairing atoms of the same element if possible)
-       call c1%distmatrix(ddg,conn=.true.)
-       call c2%distmatrix(ddh,conn=.true.)
-       call umeyama_graph_matching(n,ddg,ddh,isperm,iz1,iz2)
+       if (present(ug) .and. present(uh)) then
+          call umeyama_match(n,ug,uh,isperm,iz1,iz2)
+       else
+          call c1%distmatrix(ddg,conn=.true.)
+          call c2%distmatrix(ddh,conn=.true.)
+          call umeyama_graph_matching(n,ddg,ddh,isperm,iz1,iz2)
+       end if
        do k = 1, n
           x2(:,k) = c2%atcel(isperm(k))%r + c2%molx0
        end do
@@ -1887,6 +1921,18 @@ contains
     if (present(iswarn)) cmp%msgwarn(cmp%nmsg) = iswarn
 
   end subroutine compare_addmsg
+
+  !> The Umeyama eigenvectors of molecule c (absolute values, from
+  !> the distance matrix of the bonded atoms), for umeyama_match.
+  subroutine umeyama_molecule_vectors(c,u)
+    use tools_math, only: umeyama_vectors
+    type(crystal), intent(in) :: c
+    real*8, allocatable, intent(inout) :: u(:,:)
+
+    call c%distmatrix(u,conn=.true.)
+    call umeyama_vectors(c%ncel,u)
+
+  end subroutine umeyama_molecule_vectors
 
   !> Poll for a cancel request (abort_poll). If the calculation was
   !> cancelled, set errmsg and return true; otherwise count n steps

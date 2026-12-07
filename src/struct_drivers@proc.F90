@@ -6187,7 +6187,7 @@ contains
     use crystalmod, only: crystal, compare_molecule_ullmann
     use crystalseedmod, only: crystalseed
     use tools, only: qcksort
-    use tools_math, only: rmsd_walker, umeyama_graph_matching
+    use tools_math, only: rmsd_walker, umeyama_vectors, umeyama_match
     use tools_io, only: getword, string, ferror, faterr, lower, equal, uout, string
     use types, only: realloc
     character*(*), intent(in) :: line
@@ -6205,7 +6205,7 @@ contains
     integer, allocatable :: cidxorig(:,:), izref(:), izx(:)
     real*8, allocatable :: x1(:,:), x2(:,:), rmsd(:)
     logical, allocatable :: isinv(:)
-    real*8, allocatable :: dref(:,:), ddg(:,:), ddh(:,:), mrot(:,:,:)
+    real*8, allocatable :: ddg(:,:), ddh(:,:), mrot(:,:,:)
     logical :: moveatoms, doinv, umeyama
     integer, allocatable :: iaux(:)
     character(len=:), allocatable :: errmsg
@@ -6325,18 +6325,20 @@ contains
     if (umeyama) then
        ! use the umeyama method
        ! (pairing atoms of the same element if possible)
-       allocate(dref(nat,nat),ddg(nat,nat),ddh(nat,nat),izref(nat),izx(nat))
-       call cref%distmatrix(dref,conn=.true.)
+       ! (the eigenvectors of the reference, once)
+       allocate(izref(nat),izx(nat))
+       call cref%distmatrix(ddg,conn=.true.)
+       call umeyama_vectors(nat,ddg)
        izref = cref%spc(cref%atcel(1:nat)%is)%z
        do is = 1, ns
           if (isuse(is) /= isuse_valid) cycle
-          ddg = dref
           call c(is)%distmatrix(ddh,conn=.true.)
+          call umeyama_vectors(nat,ddh)
           izx = c(is)%spc(c(is)%atcel(1:nat)%is)%z
-          call umeyama_graph_matching(nat,ddg,ddh,isperm(:,is),izref,izx)
+          call umeyama_match(nat,ddg,ddh,isperm(:,is),izref,izx)
           if (any(izref /= izx(isperm(1:nat,is)))) isuse(is) = isuse_incompatible_z
        end do
-       deallocate(dref,ddg,ddh,izref,izx)
+       deallocate(ddg,ddh,izref,izx)
     else
        ! use the ullmann method: the sequence compatible with the bonds
        ! with the lowest rms (also inverted, if doinv)
