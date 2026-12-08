@@ -1021,11 +1021,12 @@ contains
           & other (COMPARE)",ttshown)
 
        ! the powder diffraction patterns of the crystals in the tree
-       ! (POWDER): one window, which does not belong to a view
+       ! (POWDER) and those read from files: one window, which does
+       ! not belong to a view
        if (iw_menuitem("Powder Diffraction...")) &
           idum = stack_create_window(wintype_powder,.true.,orraise=-1)
        call iw_tooltip("Plot the powder diffraction patterns of the crystals in the tree&
-          & (POWDER)",ttshown)
+          & (POWDER) and of patterns read from files",ttshown)
 
        ! measure the empty space in the crystal
        ok = .not.sys(isys)%c%ismolecule

@@ -22,19 +22,26 @@ submodule (windows) powder
   implicit none
 
   !xx! private procedures
+  ! subroutine pattern_new(pw)
   ! subroutine pattern_add(pw,isys)
+  ! subroutine pattern_add_file(pw,file,errmsg)
   ! subroutine pattern_remove(pw,i)
   ! function pattern_listed(pw,isys) result(listed)
+  ! function pattern_ok(p) result(ok)
+  ! function pattern_label(p) result(label)
+  ! function pattern_drawn(p) result(drawn)
+  ! function pattern_shaped(p) result(shaped)
   ! subroutine pattern_range(pw,p,lo,hi)
   ! subroutine pattern_calc_range(pw,p,lo,hi)
   ! function pattern_stale(pw,p) result(stale)
   ! function pattern_cost(pw,p) result(t)
   ! subroutine pattern_calc(pw,i)
+  ! subroutine pattern_convert(p,lambda)
   ! subroutine patterns_update(pw)
   ! subroutine pattern_window(pw,p,k0,n)
   ! function dspacing(lambda,th2) result(d)
   ! subroutine make_curves(pw)
-  ! subroutine reflections_table(pw,p,k0,n,ttshown)
+  ! subroutine reflections_table(p,k0,n,ttshown)
   ! subroutine reflection_tooltip(pw,mouse)
   ! subroutine export_plot(w)
 
@@ -73,24 +80,39 @@ submodule (windows) powder
   real*8, parameter :: stack_step = 100d0 ! stacked patterns: the height of each (the highest point is 100)
   real*8, parameter :: th2_minwidth = 0.1d0 ! narrowest 2*theta range (degrees)
 
+  ! the peaks of a list read from a file that are this close are one
+  ! reflection, and the narrowest peak it can have (degrees)
+  real*8, parameter :: samepeak_eps = 1d-6
+  real*8, parameter :: fwhm_min = 1d-6
+
+  ! the wavelengths the window takes (Å)
+  real*8, parameter :: lambda_min = 0.01d0
+  real*8, parameter :: lambda_max = 10d0
+
+  ! the files a pattern can be read from, for the file dialog
+  character(len=*), parameter :: pattern_filter = "Diffraction patterns (xy dat txt peaks){.xy,.dat,.txt,.peaks}"
+
 contains
 
   !> Draw the powder diffraction window: the radiation, the table of
-  !> patterns (one per crystal chosen from the tree), the settings of
-  !> the pattern selected in it, and the plot. The reflections of a
-  !> pattern are calculated again when its system or the radiation
-  !> change.
+  !> patterns (those of crystals chosen from the tree, and those read
+  !> from files), the settings of the pattern selected in it, and the
+  !> plot. The reflections of a pattern are calculated again when its
+  !> system or the radiation change; a pattern from a file is
+  !> converted from the wavelength it was measured with to that of
+  !> the window.
   module subroutine draw_powder(w)
     use interfaces_glfw, only: glfwGetTime
     use systems, only: sys, sysc, sys_init, ok_system
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_checkbox, iw_plot_curves, iw_highlight_selectable, iw_coloredit,&
-       iw_inputint, iw_menuitem
+       iw_inputint, iw_menuitem, file_name_base
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
     logical :: doquit, ldum, ch, ok, clicked, still, dlgopen, hasplot, recurve, stale, hov
+    logical :: haswidth, newmsg
     integer :: i, isys, ncrys, ncryssel, nloading, nstale, idum, iremove, k0, nrefl
     real*8 :: mouse(4)
     integer, allocatable :: idx(:)
@@ -98,13 +120,14 @@ contains
     real(c_float) :: hmin, hmsg
     real*8 :: tcost, now
     type(ImVec2) :: sz0
-    character(len=:), allocatable :: name, sid
+    character(len=:), allocatable :: name, sid, errmsg
     character(len=:,kind=c_char), allocatable, target :: str1
 
     logical, save :: ttshown = .false. ! tooltip flag
 
     doquit = .false.
     recurve = .false. ! the curves of the plot are made again
+    newmsg = .false. ! there is a new message: bring it into view
 
     ! the crystals in the tree that are loaded, and how many of them
     ! are selected in it
@@ -141,10 +164,22 @@ contains
        end if
     end if
 
+    ! the pattern of the file that the file dialog gave
+    if (w%okfile_set .and. w%okfile_read) then
+       w%errmsg = ""
+       w%okmsg = ""
+       call pattern_add_file(w%pw,trim(w%okfile),errmsg)
+       if (len_trim(errmsg) > 0) &
+          w%errmsg = "Could not read a pattern from " // file_name_base(trim(w%okfile)) // ": " // trim(errmsg)
+       w%okfile_set = .false.
+       w%okfile_read = .false.
+       newmsg = (len_trim(w%errmsg) > 0)
+    end if
+
     ! the patterns of the systems that are gone are removed
     i = 1
     do while (i <= w%pw%npat)
-       if (w%pw%pat(i)%sref%ok(sys_init)) then
+       if (pattern_ok(w%pw%pat(i))) then
           i = i + 1
        else
           call pattern_remove(w%pw,i)
@@ -159,18 +194,23 @@ contains
     now = glfwGetTime()
     do i = 1, w%pw%npat
        associate(p => w%pw%pat(i))
-         isys = p%sref%get(sys_init)
-         name = trim(sysc(isys)%seed%name)
-         ok = allocated(p%name)
-         if (ok) ok = (p%name == name)
-         if (.not.ok) then
-            p%name = name
-            recurve = .true.
+         isys = 0
+         if (p%kind == pwkind_calc) then
+            isys = p%sref%get(sys_init)
+            name = trim(sysc(isys)%seed%name)
+            ok = allocated(p%name)
+            if (ok) ok = (p%name == name)
+            if (.not.ok) then
+               p%name = name
+               recurve = .true.
+            end if
          end if
          if (pattern_stale(w%pw,p)) then
             nstale = nstale + 1
             tcost = tcost + pattern_cost(w%pw,p)
-            if (now - sysc(isys)%timelastchange_geometry < job_wait) still = .false.
+            if (isys > 0) then
+               if (now - sysc(isys)%timelastchange_geometry < job_wait) still = .false.
+            end if
          end if
        end associate
     end do
@@ -184,11 +224,15 @@ contains
        end if
     end if
 
-    ! a file dialog for the image of the plot is open
+    ! a file dialog of this window is open, for the image of the
+    ! plot or for the file of a pattern (one at a time: both give
+    ! their file in w%okfile)
     dlgopen = .false.
     do i = 1, nwin
        if (win(i)%isopen .and. win(i)%type == wintype_dialog) then
-          if (win(i)%purpose == wpurp_dialog_savemapfile .and. win(i)%parent() == w%id) dlgopen = .true.
+          if (win(i)%parent() /= w%id) cycle
+          if (win(i)%purpose == wpurp_dialog_savemapfile .or. win(i)%purpose == wpurp_dialog_openonefilemodal) &
+             dlgopen = .true.
        end if
     end do
 
@@ -196,9 +240,9 @@ contains
     call iw_separatortext("Radiation",w%pw%secrad,hasmore=.true.)
     if (w%pw%secrad%open) then
        call iw_text("Wavelength (Å)",alignframe=.true.)
-       ldum = iw_dragfloat_real8("##powderlambda",x1=w%pw%lambda,speed=0.001d0,min=0.01d0,max=10d0,&
+       ldum = iw_dragfloat_real8("##powderlambda",x1=w%pw%lambda,speed=0.001d0,min=lambda_min,max=lambda_max,&
           decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-       if (.not.(w%pw%lambda >= 0.01d0)) w%pw%lambda = 0.01d0
+       if (.not.(w%pw%lambda >= lambda_min)) w%pw%lambda = lambda_min
        call iw_tooltip("Wavelength of the radiation (1.5406 Å is Cu Kα)",ttshown)
        call iw_text("Polarization",alignframe=.true.,gap=.true.)
        ldum = iw_dragfloat_real8("##powderfpol",x1=w%pw%fpol,speed=0.01d0,min=0d0,max=1d0,&
@@ -259,6 +303,15 @@ contains
           call igEndPopup()
        end if
        call iw_tooltip("Add the powder diffraction patterns of crystals in the tree",ttshown)
+       if (iw_button("Add from File...##powderaddfile",sameline=.true.,disabled=dlgopen)) then
+          w%errmsg = ""
+          w%okmsg = ""
+          idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
+             dialog_filter=pattern_filter)
+       end if
+       call iw_tooltip("Add a pattern read from a file: a profile (two columns, the angle 2θ in&
+          & degrees and the intensity) or, if the file has the peaks extension, a list of peaks&
+          & as the XRPD keyword writes it",ttshown,whendisabled=.true.)
        iremove = 0
        if (iw_button("Remove##powderremove",sameline=.true.,disabled=(w%pw%isel == 0))) iremove = w%pw%isel
        call iw_tooltip("Remove the pattern selected in the table",ttshown,whendisabled=.true.)
@@ -280,12 +333,13 @@ contains
        if (igBeginTable(c_loc(str1),4,tflags,sz0,0._c_float)) then
           call iw_table_column("Show",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_column("Id",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-          call iw_table_column("System",id=2_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
+          call iw_table_column("Pattern",id=2_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
           call iw_table_column("Reflections",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_headers_row(freezetop=.true.,ttshown=ttshown,tooltips=&
              "Draw the pattern in the plot, and its color" // c_null_char //&
-             "Number of the system" // c_null_char //&
-             "Name of the system. Click a pattern to change its settings" // c_null_char //&
+             "Number of the system in the tree (none if the pattern is from a file)" // c_null_char //&
+             "Name of the system, or of the file the pattern was read from. Click a pattern to&
+             & change its settings" // c_null_char //&
              "Number of reflections in the 2θ range (those with the same angle count&
              & once)" // c_null_char)
           do i = 1, w%pw%npat
@@ -301,11 +355,18 @@ contains
                end if
                ldum = iw_highlight_selectable("##powderrow" // sid,clicked=clicked,selected=(i == w%pw%isel))
                if (clicked) w%pw%isel = i
-               if (igTableSetColumnIndex(1_c_int)) call iw_text(string(p%sref%id),alignframe=.true.)
-               if (igTableSetColumnIndex(2_c_int)) call iw_text(p%name,alignframe=.true.)
+               if (igTableSetColumnIndex(1_c_int)) then
+                  if (p%kind == pwkind_calc) call iw_text(string(p%sref%id),alignframe=.true.)
+               end if
+               if (igTableSetColumnIndex(2_c_int)) then
+                  call iw_text(p%name,alignframe=.true.)
+                  if (p%kind /= pwkind_calc) call iw_tooltip(p%file,ttshown)
+               end if
                if (igTableSetColumnIndex(3_c_int)) then
                   stale = pattern_stale(w%pw,p)
-                  if (stale) then
+                  if (p%kind == pwkind_xy) then
+                     ! (a profile has no reflections)
+                  elseif (stale) then
                      ! (not calculated yet, or for the system or the
                      ! radiation as they were: the plot has the old one)
                      call iw_text("...",alignframe=.true.,disabled=.true.)
@@ -335,13 +396,38 @@ contains
        else
           associate(p => w%pw%pat(w%pw%isel))
             ch = .false.
-            call iw_text("Peak width (°)",alignframe=.true.)
+            if (p%kind /= pwkind_calc) then
+               call iw_text("Measured wavelength (Å)",alignframe=.true.)
+               ldum = iw_dragfloat_real8("##powderlambda0",x1=p%lambda0,speed=0.001d0,min=lambda_min,&
+                  max=lambda_max,decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+               if (.not.(p%lambda0 >= lambda_min)) p%lambda0 = lambda_min
+               call iw_tooltip("Wavelength of the radiation this pattern was measured with. If it is&
+                  & not that of the window, the angles of the pattern are converted to it: each&
+                  & reflection keeps its distance between planes",ttshown)
+               if (ldum) then
+                  call pattern_convert(p,w%pw%lambda)
+                  ch = .true.
+               end if
+            end if
+            ! (a profile and the peaks that have their own shapes do not use the width)
+            haswidth = (p%kind /= pwkind_xy) .and. .not.pattern_shaped(p)
+            call iw_text("Peak width (°)",alignframe=.true.,disabled=.not.haswidth)
+            if (.not.haswidth) call igBeginDisabled(.true._c_bool)
             ldum = iw_dragfloat_real8("##powdersigma",x1=p%sigma,speed=0.001d0,min=0.001d0,max=5d0,&
                decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+            if (.not.haswidth) call igEndDisabled()
             ch = ch .or. ldum
             if (.not.(p%sigma >= 0.001d0)) p%sigma = 0.001d0
-            call iw_tooltip("Gaussian broadening of the diffraction peaks of this pattern (the&
-               & SIGMA of the POWDER keyword)",ttshown)
+            if (haswidth) then
+               call iw_tooltip("Gaussian broadening of the diffraction peaks of this pattern (the&
+                  & SIGMA of the POWDER keyword)",ttshown)
+            elseif (p%kind == pwkind_xy) then
+               call iw_tooltip("This pattern is a profile read from a file: it is drawn as it&
+                  & is",ttshown,whendisabled=.true.)
+            else
+               call iw_tooltip("The peaks of this pattern have the shapes given in its&
+                  & file",ttshown,whendisabled=.true.)
+            end if
             call iw_text("Color",alignframe=.true.,gap=.true.)
             ldum = iw_coloredit("##powdersetcolor",rgb=p%rgb,sameline=.true.)
             ch = ch .or. ldum
@@ -362,12 +448,19 @@ contains
                & factor: it moves the pattern up or down in the plot",ttshown)
             ldum = iw_checkbox("Profile##powderprofile",p%profile,labelleft=.true.)
             ch = ch .or. ldum
-            call iw_tooltip("Draw the profile of this pattern: a peak of the given width at each&
-               & reflection",ttshown)
+            call iw_tooltip("Draw this pattern as a curve: a peak at each reflection, or the&
+               & profile read from its file",ttshown)
+            if (p%kind == pwkind_xy) call igBeginDisabled(.true._c_bool)
             ldum = iw_checkbox("Sticks##powdersticks",p%sticks,labelleft=.true.,gap=.true.)
+            if (p%kind == pwkind_xy) call igEndDisabled()
             ch = ch .or. ldum
-            call iw_tooltip("Draw a vertical line at each reflection of this pattern, as high as&
-               & the peak of a reflection that overlaps no other",ttshown)
+            if (p%kind == pwkind_xy) then
+               call iw_tooltip("This pattern is a profile read from a file: it has no&
+                  & reflections",ttshown,whendisabled=.true.)
+            else
+               call iw_tooltip("Draw a vertical line at each reflection of this pattern, as high as&
+                  & the peak of a reflection that overlaps no other",ttshown)
+            end if
             if (ch) recurve = .true.
           end associate
        end if
@@ -380,7 +473,7 @@ contains
     nrefl = 0
     if (ok) then
        associate(p => w%pw%pat(w%pw%isel))
-         ok = p%done .and. .not.p%cancelled .and. (len_trim(p%errmsg) == 0)
+         ok = p%done .and. .not.p%cancelled .and. (len_trim(p%errmsg) == 0) .and. (p%kind /= pwkind_xy)
          if (ok) call pattern_window(w%pw,p,k0,nrefl)
        end associate
     end if
@@ -392,6 +485,8 @@ contains
     if (w%pw%secrefl%open) then
        if (w%pw%isel == 0) then
           call iw_text("Click a pattern in the table to list its reflections",disabled=.true.)
+       elseif (w%pw%pat(w%pw%isel)%kind == pwkind_xy) then
+          call iw_text("This pattern is a profile read from a file: it has no reflections",disabled=.true.)
        elseif (.not.ok) then
           call iw_text("The reflections of this pattern have not been calculated",disabled=.true.)
        elseif (nrefl == 0) then
@@ -421,22 +516,25 @@ contains
           if (.not.igIsMouseDown(ImGuiMouseButton_Left)) call reflection_tooltip(w%pw,mouse)
        end if
     elseif (w%pw%npat == 0) then
-       call iw_text("Add a crystal with Add from Systems to plot its powder diffraction pattern",&
-          disabled=.true.,wrap=.true.)
+       call iw_text("Add a crystal with Add from Systems to plot its powder diffraction pattern, or&
+          & a pattern read from a file with Add from File",disabled=.true.,wrap=.true.)
     else
        call iw_text("There is nothing to plot: no pattern is shown with its profile or its sticks,&
-          & or none has reflections in the 2θ range",disabled=.true.,wrap=.true.)
+          & or none has anything in the 2θ range",disabled=.true.,wrap=.true.)
     end if
 
     ! the image of the plot that the file dialog asked for
-    if (w%okfile_set) then
+    if (w%okfile_set .and. .not.w%okfile_read) then
        call export_plot(w)
        w%okfile_set = .false.
+       newmsg = .true.
     end if
 
-    ! the message from writing the image
+    ! the message from reading a pattern or writing the image (in
+    ! view when it is new: the window may be too short for it)
     if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
     if (len_trim(w%okmsg) > 0) call iw_text(w%okmsg,wrap=.true.)
+    if (newmsg) call igSetScrollHereY(1._c_float)
 
     ! the bottom row
     call iw_setpos_bottomright(len("Save Plot...") + len("Close"),2)
@@ -484,7 +582,6 @@ contains
   !> Draw the overlay of the blocking job of the powder diffraction
   !> window: the reflections of the patterns that are slow to calculate.
   module subroutine block_powder(w)
-    use systems, only: sys_init
     use utils, only: iw_wait_overlay
     use tools_io, only: string
     class(window), intent(inout), target :: w
@@ -493,7 +590,7 @@ contains
 
     n = 0
     do i = 1, w%pw%npat
-       if (.not.w%pw%pat(i)%sref%ok(sys_init)) cycle
+       if (.not.pattern_ok(w%pw%pat(i))) cycle
        if (pattern_stale(w%pw,w%pw%pat(i))) n = n + 1
     end do
     call iw_wait_overlay("Calculating the powder patterns...","Patterns: " // string(n),.true.)
@@ -507,7 +604,6 @@ contains
   !> when the user asks.
   module subroutine run_powder(w)
     use gui_main, only: begin_cancellable, end_cancellable
-    use systems, only: sys_init
     use global, only: progress_start
     class(window), intent(inout), target :: w
 
@@ -516,7 +612,7 @@ contains
 
     n = 0
     do i = 1, w%pw%npat
-       if (.not.w%pw%pat(i)%sref%ok(sys_init)) cycle
+       if (.not.pattern_ok(w%pw%pat(i))) cycle
        if (pattern_stale(w%pw,w%pw%pat(i))) n = n + 1
     end do
 
@@ -529,12 +625,11 @@ contains
 
   !xx! private procedures
 
-  !> Add the pattern of the system in slot isys to the patterns of
-  !> the powder diffraction window (pw), and select it in the table.
-  subroutine pattern_add(pw,isys)
-    use systems, only: sysc
+  !> Add a pattern to the patterns of the powder diffraction window
+  !> (pw), the last one, with its id and its color, and select it in
+  !> the table. The caller sets where it comes from.
+  subroutine pattern_new(pw)
     type(powder_state), intent(inout) :: pw
-    integer, intent(in) :: isys
 
     type(powder_pattern), allocatable :: aux(:)
 
@@ -549,8 +644,7 @@ contains
     pw%pat(pw%npat) = powder_pattern()
     associate(p => pw%pat(pw%npat))
       p%id = pw%nextid
-      call p%sref%set(isys)
-      p%name = trim(sysc(isys)%seed%name)
+      p%name = ""
       p%errmsg = ""
       p%rgb = pattern_rgb(:,mod(p%id-1,ncolor)+1)
     end associate
@@ -558,7 +652,99 @@ contains
     if (allocated(pw%pc)) deallocate(pw%pc)
     pw%refit = .true.
 
+  end subroutine pattern_new
+
+  !> Add the pattern of the system in slot isys to the patterns of
+  !> the powder diffraction window (pw), and select it in the table.
+  subroutine pattern_add(pw,isys)
+    use systems, only: sysc
+    type(powder_state), intent(inout) :: pw
+    integer, intent(in) :: isys
+
+    call pattern_new(pw)
+    associate(p => pw%pat(pw%npat))
+      call p%sref%set(isys)
+      p%name = trim(sysc(isys)%seed%name)
+    end associate
+
   end subroutine pattern_add
+
+  !> Add the pattern read from a file to the patterns of the powder
+  !> diffraction window (pw), and select it in the table: a list of
+  !> peaks if the file has the peaks extension (as the XRPD keyword
+  !> writes it), and otherwise a profile, the angle (2*theta, degrees)
+  !> and the intensity in two columns. The pattern was measured with
+  !> the wavelength the file says or, if it says none, that of the
+  !> window. If the file cannot be read or has no pattern, none is
+  !> added and errmsg says why.
+  subroutine pattern_add_file(pw,file,errmsg)
+    use utils, only: file_name_base
+    use tools_io, only: file_read_xy, lower, fopen_read, fclose
+    type(powder_state), intent(inout) :: pw
+    character(len=*), intent(in) :: file
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    logical :: ispeaks
+    integer :: idx, n, lu
+    real*8 :: lambda0
+    real*8, allocatable :: x(:), y(:)
+    type(xrpd_peaklist) :: pk
+
+    ! (the readers stop the program if they cannot open the file)
+    errmsg = ""
+    lu = fopen_read(file,errstop=.false.)
+    if (lu < 0) then
+       errmsg = "the file cannot be opened"
+       return
+    end if
+    call fclose(lu)
+
+    ! read the file
+    lambda0 = pw%lambda
+    idx = index(file,'.',.true.)
+    ispeaks = .false.
+    if (idx > 0) ispeaks = (lower(file(idx+1:)) == "peaks")
+    if (ispeaks) then
+       call pk%from_peaks_file(file,errmsg)
+       if (len_trim(errmsg) == 0 .and. pk%npeak == 0) errmsg = "the file has no peaks"
+       if (len_trim(errmsg) == 0 .and. pk%havepeakshape) then
+          if (any(pk%fwhm(1:pk%npeak) < fwhm_min)) errmsg = "a peak has a width that is not positive"
+       end if
+       if (pk%havelambda) lambda0 = pk%lambda
+    else
+       call file_read_xy(file,n,x,y,errmsg)
+       if (len_trim(errmsg) == 0 .and. n < 2) &
+          errmsg = "the file has fewer than two points (two columns of numbers: angle and intensity)"
+       if (len_trim(errmsg) == 0) then
+          if (any(x < 0d0 .or. x > 180d0)) errmsg = "the angles are not between 0 and 180 degrees"
+       end if
+    end if
+    if (len_trim(errmsg) > 0) then
+       ! (the messages of the readers end with the file, which the caller gives)
+       idx = index(errmsg,": " // trim(file))
+       if (idx > 0) errmsg = errmsg(1:idx-1)
+       return
+    end if
+    lambda0 = min(max(lambda0,lambda_min),lambda_max)
+
+    ! the new pattern
+    call pattern_new(pw)
+    associate(p => pw%pat(pw%npat))
+      p%file = file
+      p%name = file_name_base(file)
+      p%lambda0 = lambda0
+      if (ispeaks) then
+         p%kind = pwkind_peaks
+         p%pk0 = pk
+      else
+         p%kind = pwkind_xy
+         call move_alloc(x,p%x0)
+         call move_alloc(y,p%y0)
+      end if
+      call pattern_convert(p,pw%lambda)
+    end associate
+
+  end subroutine pattern_add_file
 
   !> Remove pattern i from the patterns of the powder diffraction
   !> window (pw). The pattern selected in the table stays selected; if
@@ -593,11 +779,64 @@ contains
 
     listed = .false.
     do i = 1, pw%npat
+       if (pw%pat(i)%kind /= pwkind_calc) cycle
        listed = pw%pat(i)%sref%is(isys,sys_init)
        if (listed) return
     end do
 
   end function pattern_listed
+
+  !> Whether pattern p of the powder diffraction window still has
+  !> where it comes from: it was read from a file, or its system is
+  !> there and initialized.
+  function pattern_ok(p) result(ok)
+    use systems, only: sys_init
+    type(powder_pattern), intent(in) :: p
+    logical :: ok
+
+    ok = (p%kind /= pwkind_calc)
+    if (.not.ok) ok = p%sref%ok(sys_init)
+
+  end function pattern_ok
+
+  !> The name of pattern p of the powder diffraction window in the
+  !> plot: the number and the name of its system, or the name of its
+  !> file.
+  function pattern_label(p) result(label)
+    use tools_io, only: string
+    type(powder_pattern), intent(in) :: p
+    character(len=:), allocatable :: label
+
+    if (p%kind == pwkind_calc) then
+       label = string(p%sref%id) // ": " // p%name
+    else
+       label = p%name
+    end if
+
+  end function pattern_label
+
+  !> Whether pattern p of the powder diffraction window is drawn in
+  !> the plot: it is shown, with its profile or its sticks (a profile
+  !> read from a file has no sticks).
+  function pattern_drawn(p) result(drawn)
+    type(powder_pattern), intent(in) :: p
+    logical :: drawn
+
+    drawn = p%show .and. (p%profile .or. (p%sticks .and. p%kind /= pwkind_xy))
+
+  end function pattern_drawn
+
+  !> Whether the reflections of pattern p of the powder diffraction
+  !> window have their own shapes: a list of peaks read from a file
+  !> that gives them (widths and Gaussian fractions).
+  function pattern_shaped(p) result(shaped)
+    type(powder_pattern), intent(in) :: p
+    logical :: shaped
+
+    shaped = (p%kind == pwkind_peaks)
+    if (shaped) shaped = p%pk0%havepeakshape
+
+  end function pattern_shaped
 
   !> The 2*theta range (lo to hi, degrees) of the reflections that are
   !> in pattern p of the powder diffraction window (pw): the range of
@@ -636,7 +875,9 @@ contains
   !> Whether the reflections of pattern p of the powder diffraction
   !> window (pw) have to be calculated: they have not been, the system
   !> or the radiation have changed since, or they do not cover the
-  !> 2*theta range. The system of the pattern must be initialized.
+  !> 2*theta range; those of a pattern from a file, when they are not
+  !> for the wavelength of the window. The system of the pattern must
+  !> be initialized.
   function pattern_stale(pw,p) result(stale)
     use systems, only: sysc, sys_init
     type(powder_state), intent(in) :: pw
@@ -648,6 +889,10 @@ contains
 
     stale = .not.p%done
     if (stale) return
+    if (p%kind /= pwkind_calc) then
+       stale = (p%lambda /= pw%lambda)
+       return
+    end if
     isys = p%sref%get(sys_init)
     if (isys == 0) return
     call pattern_range(pw,p,lo,hi)
@@ -669,7 +914,9 @@ contains
     integer :: isys
     real*8 :: lo, hi, dmin
 
+    ! (a pattern from a file takes no time)
     t = 0d0
+    if (p%kind /= pwkind_calc) return
     isys = p%sref%get(sys_init)
     if (isys == 0) return
     call pattern_calc_range(pw,p,lo,hi)
@@ -683,7 +930,9 @@ contains
   !> the 2*theta range of pattern_calc_range. If the calculation is
   !> cancelled, or was before it started (in a blocking job), the
   !> pattern has no reflections and is marked as cancelled: it is not
-  !> out of date. The system of the pattern must be initialized.
+  !> out of date. The system of the pattern must be initialized. A
+  !> pattern from a file is converted to the wavelength of the window
+  !> instead (pattern_convert).
   subroutine pattern_calc(pw,i)
     use systems, only: sys, sysc, sys_init
     use global, only: abort_requested
@@ -695,6 +944,10 @@ contains
     real*8 :: lo, hi
 
     associate(p => pw%pat(i))
+      if (p%kind /= pwkind_calc) then
+         call pattern_convert(p,pw%lambda)
+         return
+      end if
       isys = p%sref%get(sys_init)
       if (isys == 0) return
       call pattern_calc_range(pw,p,lo,hi)
@@ -722,23 +975,88 @@ contains
          ! (the kernel gives the angles in radians)
          p%th2p = p%th2p * 180d0 / pi
       end if
+      ! (a peak is as high as the intensity of its reflection)
+      p%hp = p%ip
     end associate
 
   end subroutine pattern_calc
+
+  !> Convert pattern p of the powder diffraction window, read from a
+  !> file, from the wavelength it was measured with to lambda (Å),
+  !> that of the window: each point of a profile and each peak of a
+  !> list goes to the angle that has the same distance between planes
+  !> (a point that lambda cannot show gets a negative angle, and such
+  !> a peak is left out), and the intensities are not changed. The
+  !> peaks of a list are the reflections of the pattern; a peak with
+  !> its own shape is as high as the shape makes it, and one without,
+  !> as its intensity (those at the same angle are added into one
+  !> reflection). A profile has no reflections.
+  subroutine pattern_convert(p,lambda)
+    use crystalmod, only: xrpd_th2_change_lambda
+    use param, only: pi
+    type(powder_pattern), intent(inout) :: p
+    real*8, intent(in) :: lambda
+
+    integer :: k, n, m
+
+    p%done = .true.
+    p%cancelled = .false.
+    p%lambda = lambda
+    p%errmsg = ""
+    if (p%kind == pwkind_xy) then
+       if (allocated(p%xp)) deallocate(p%xp)
+       allocate(p%xp(size(p%x0,1)))
+       call xrpd_th2_change_lambda(p%x0,p%lambda0,lambda,p%xp)
+       return
+    end if
+
+    p%pk = p%pk0
+    call p%pk%change_lambda(p%lambda0,lambda)
+    n = p%pk%npeak
+    if (allocated(p%th2p)) deallocate(p%th2p)
+    if (allocated(p%ip)) deallocate(p%ip)
+    if (allocated(p%hp)) deallocate(p%hp)
+    if (pattern_shaped(p)) then
+       ! (the top of a peak of unit area: Gaussian and Lorentzian parts)
+       p%th2p = p%pk%th2(1:n)
+       p%ip = p%pk%ip(1:n)
+       p%hp = p%ip * (p%pk%cgau(1:n) * 2d0 * sqrt(log(2d0) / pi) + (1d0 - p%pk%cgau(1:n)) * 2d0 / pi) /&
+          p%pk%fwhm(1:n)
+    else
+       ! (the peaks at the same angle are one reflection, as in a
+       ! calculated pattern: the list is in order of angle)
+       allocate(p%th2p(n),p%ip(n))
+       m = 0
+       do k = 1, n
+          if (m > 0) then
+             if (abs(p%pk%th2(k) - p%th2p(m)) < samepeak_eps) then
+                p%ip(m) = p%ip(m) + p%pk%ip(k)
+                cycle
+             end if
+          end if
+          m = m + 1
+          p%th2p(m) = p%pk%th2(k)
+          p%ip(m) = p%pk%ip(k)
+       end do
+       p%th2p = p%th2p(1:m)
+       p%ip = p%ip(1:m)
+       p%hp = p%ip
+    end if
+
+  end subroutine pattern_convert
 
   !> Calculate the reflections of the patterns of the powder
   !> diffraction window (pw) that are out of date (pattern_calc), and
   !> drop the curves of the plot. The axes of the plot are set to show
   !> a pattern that had no curve before.
   subroutine patterns_update(pw)
-    use systems, only: sys_init
     use global, only: progress_step
     type(powder_state), intent(inout) :: pw
 
     integer :: i
 
     do i = 1, pw%npat
-       if (.not.pw%pat(i)%sref%ok(sys_init)) cycle
+       if (.not.pattern_ok(pw%pat(i))) cycle
        if (.not.pattern_stale(pw,pw%pat(i))) cycle
        if (.not.pw%pat(i)%done .or. pw%pat(i)%cancelled) pw%refit = .true.
        call pattern_calc(pw,i)
@@ -784,8 +1102,10 @@ contains
   !> and, if the patterns are stacked, the height of those before it.
   !> A pattern has a profile, sticks at its reflections (as high as
   !> the peak of a reflection alone), or both; with neither, it is
-  !> as if it were not shown. Sets where each pattern is in the plot
-  !> (ybase, yfac).
+  !> as if it were not shown. The peaks of a list read from a file
+  !> that gives their shapes have those instead, and a profile read
+  !> from a file is drawn as it is, its highest point in the range at
+  !> 100. Sets where each pattern is in the plot (ybase, yfac).
   subroutine make_curves(pw)
     use utils, only: iw_plotkind_line, iw_plotkind_sticks
     use tools_math, only: synthetic_powder
@@ -793,11 +1113,12 @@ contains
     type(powder_state), intent(inout) :: pw
 
     integer :: i, nc, nshown, k0, n
-    real*8 :: lo, hi, fnorm, imax
+    real*8 :: lo, hi, fnorm, hmax
     real*8, allocatable :: t(:), ih(:)
     logical, allocatable :: inrange(:)
-    character(len=:), allocatable :: label
+    character(len=:), allocatable :: label, errmsg
     type(iw_plotcurve), allocatable :: pc(:)
+    type(xrpd_peaklist) :: pk
 
     allocate(pc(2*pw%npat))
     nc = 0
@@ -806,18 +1127,58 @@ contains
        associate(p => pw%pat(i))
          p%ybase = 0d0
          p%yfac = 0d0
-         if (.not.p%show .or. .not.(p%profile .or. p%sticks)) cycle
+         if (.not.pattern_drawn(p)) cycle
          nshown = nshown + 1
-         if (.not.p%done .or. .not.allocated(p%th2p)) cycle
-         call pattern_range(pw,p,lo,hi)
-         inrange = (p%th2p >= lo .and. p%th2p <= hi)
-         if (.not.any(inrange)) cycle
-
-         ! the profile, also for the height of the sticks
-         call synthetic_powder(pw%th2(1),pw%th2(2),int(pw%npts),p%sigma,pack(p%th2p,inrange),&
-            pack(p%ip,inrange),t,ih,fnorm)
+         if (.not.p%done) cycle
          p%ybase = p%offset
          if (pw%stack) p%ybase = p%ybase + stack_step * real(nshown-1,8)
+         label = pattern_label(p) // "##powdercurve" // string(p%id)
+
+         if (p%kind == pwkind_xy) then
+            ! a profile read from a file: its points in the range,
+            ! the highest of them at 100
+            inrange = (p%xp >= pw%th2(1) .and. p%xp <= pw%th2(2))
+            if (.not.any(inrange)) cycle
+            hmax = maxval(p%y0,inrange)
+            fnorm = 1d0
+            if (hmax > 100d0 * tiny(1d0)) fnorm = 100d0 / hmax
+            nc = nc + 1
+            pc(nc)%label = label
+            pc(nc)%kind = iw_plotkind_line
+            pc(nc)%rgb = p%rgb
+            pc(nc)%x = pack(p%xp,inrange)
+            pc(nc)%y = pack(p%y0,inrange) * (fnorm * p%scale) + p%ybase
+            cycle
+         end if
+         if (.not.allocated(p%th2p)) cycle
+
+         ! the profile, also for the height of the sticks
+         if (pattern_shaped(p)) then
+            ! (peaks with their own shapes, whose tails are long: all
+            ! of them, or those in the range)
+            if (pw%soft) then
+               if (p%pk%npeak == 0) cycle
+               call p%pk%calculate_profile(int(pw%npts),t,ih,errmsg,pw%th2(1),pw%th2(2))
+            else
+               pk = p%pk
+               call pk%restrict(pw%th2(1),pw%th2(2))
+               if (pk%npeak == 0) cycle
+               call pk%calculate_profile(int(pw%npts),t,ih,errmsg,pw%th2(1),pw%th2(2))
+            end if
+            if (len_trim(errmsg) > 0) cycle
+            hmax = maxval(ih)
+            fnorm = 0d0
+            if (hmax > 100d0 * tiny(1d0)) then
+               fnorm = 100d0 / hmax
+               ih = ih * fnorm
+            end if
+         else
+            call pattern_range(pw,p,lo,hi)
+            inrange = (p%th2p >= lo .and. p%th2p <= hi)
+            if (.not.any(inrange)) cycle
+            call synthetic_powder(pw%th2(1),pw%th2(2),int(pw%npts),p%sigma,pack(p%th2p,inrange),&
+               pack(p%ip,inrange),t,ih,fnorm)
+         end if
 
          ! the height of the reflections: that of the profile, but the
          ! strongest in the range is 100 at most (if the points are
@@ -825,14 +1186,13 @@ contains
          ! misses their tops and its factor is too much)
          call pattern_window(pw,p,k0,n)
          if (n > 0) then
-            imax = maxval(p%ip(k0+1:k0+n))
-            if (imax > 0d0) then
-               p%yfac = 100d0 / imax
+            hmax = maxval(p%hp(k0+1:k0+n))
+            if (hmax > 0d0) then
+               p%yfac = 100d0 / hmax
                if (fnorm > 0d0) p%yfac = min(p%yfac,fnorm)
                p%yfac = p%yfac * p%scale
             end if
          end if
-         label = string(p%sref%id) // ": " // p%name // "##powdercurve" // string(p%id)
          if (p%profile) then
             nc = nc + 1
             pc(nc)%label = label
@@ -850,7 +1210,7 @@ contains
             pc(nc)%kind = iw_plotkind_sticks
             pc(nc)%rgb = p%rgb
             pc(nc)%x = p%th2p(k0+1:k0+n)
-            pc(nc)%y = p%ybase + p%ip(k0+1:k0+n) * p%yfac
+            pc(nc)%y = p%ybase + p%hp(k0+1:k0+n) * p%yfac
             pc(nc)%base = p%ybase
          end if
        end associate
@@ -861,9 +1221,9 @@ contains
 
   !> The table of reflections k0+1 to k0+n of pattern p of the powder
   !> diffraction window, those in the 2*theta range (pattern_window,
-  !> n > 0): indices, angle, interplanar distance and intensity
-  !> relative to the strongest of them (100). ttshown is the tooltip
-  !> flag.
+  !> n > 0): indices (a calculated pattern only), angle, interplanar
+  !> distance and intensity relative to the strongest of them (100).
+  !> ttshown is the tooltip flag.
   subroutine reflections_table(p,k0,n,ttshown)
     use utils, only: iw_text, iw_table_column, iw_table_headers_row, iw_calcheight
     use tools_io, only: string
@@ -872,8 +1232,10 @@ contains
     logical, intent(inout) :: ttshown
 
     integer :: k, kr
-    integer(c_int) :: tflags
+    integer(c_int) :: tflags, ic
+    logical :: hkl
     real*8 :: imax
+    character(len=:), allocatable :: tips
     type(ImVec2) :: sz0
     type(c_ptr), target :: clipper
     type(ImGuiListClipper), pointer :: clipper_f
@@ -890,21 +1252,28 @@ contains
     str1 = "##powderreflections" // c_null_char
     sz0%x = 0._c_float
     sz0%y = iw_calcheight(refl_nrows,1,.false.)
-    if (igBeginTable(c_loc(str1),6,tflags,sz0,0._c_float)) then
-       call iw_table_column("h",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-       call iw_table_column("k",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-       call iw_table_column("l",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-       call iw_table_column("2θ (°)",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-       call iw_table_column("d (Å)",id=4_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-       call iw_table_column("Intensity",id=5_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
-       call iw_table_headers_row(freezetop=.true.,ttshown=ttshown,tooltips=&
-          "Indices of the reflection: one of those at this angle" // c_null_char //&
-          "Indices of the reflection: one of those at this angle" // c_null_char //&
-          "Indices of the reflection: one of those at this angle" // c_null_char //&
-          "Diffraction angle" // c_null_char //&
-          "Distance between the planes of the reflection" // c_null_char //&
-          "Intensity of the reflections at this angle, relative to the strongest in the 2θ&
-          & range (100)" // c_null_char)
+    ! (ic: the columns before the angle)
+    hkl = (p%kind == pwkind_calc)
+    ic = 0_c_int
+    tips = ""
+    if (hkl) then
+       ic = 3_c_int
+       tips = repeat("Indices of the reflection: one of those at this angle" // c_null_char,3)
+    end if
+    tips = tips // "Diffraction angle" // c_null_char //&
+       "Distance between the planes of the reflection" // c_null_char //&
+       "Intensity of the reflections at this angle, relative to the strongest in the 2θ&
+       & range (100)" // c_null_char
+    if (igBeginTable(c_loc(str1),ic+3_c_int,tflags,sz0,0._c_float)) then
+       if (hkl) then
+          call iw_table_column("h",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+          call iw_table_column("k",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+          call iw_table_column("l",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       end if
+       call iw_table_column("2θ (°)",id=ic,flags=ImGuiTableColumnFlags_WidthFixed)
+       call iw_table_column("d (Å)",id=ic+1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       call iw_table_column("Intensity",id=ic+2_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
+       call iw_table_headers_row(freezetop=.true.,ttshown=ttshown,tooltips=tips)
 
        clipper = ImGuiListClipper_ImGuiListClipper()
        call ImGuiListClipper_Begin(clipper,int(n,c_int),-1._c_float)
@@ -913,12 +1282,14 @@ contains
           do kr = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
              k = k0 + kr
              call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
-             if (igTableSetColumnIndex(0_c_int)) call iw_text(string(p%hvecp(1,k)))
-             if (igTableSetColumnIndex(1_c_int)) call iw_text(string(p%hvecp(2,k)))
-             if (igTableSetColumnIndex(2_c_int)) call iw_text(string(p%hvecp(3,k)))
-             if (igTableSetColumnIndex(3_c_int)) call iw_text(string(p%th2p(k),'f',decimal=3))
-             if (igTableSetColumnIndex(4_c_int)) call iw_text(string(dspacing(p%lambda,p%th2p(k)),'f',decimal=4))
-             if (igTableSetColumnIndex(5_c_int)) call iw_text(string(p%ip(k) / imax * 100d0,'f',decimal=2))
+             if (hkl) then
+                if (igTableSetColumnIndex(0_c_int)) call iw_text(string(p%hvecp(1,k)))
+                if (igTableSetColumnIndex(1_c_int)) call iw_text(string(p%hvecp(2,k)))
+                if (igTableSetColumnIndex(2_c_int)) call iw_text(string(p%hvecp(3,k)))
+             end if
+             if (igTableSetColumnIndex(ic)) call iw_text(string(p%th2p(k),'f',decimal=3))
+             if (igTableSetColumnIndex(ic+1_c_int)) call iw_text(string(dspacing(p%lambda,p%th2p(k)),'f',decimal=4))
+             if (igTableSetColumnIndex(ic+2_c_int)) call iw_text(string(p%ip(k) / imax * 100d0,'f',decimal=2))
           end do
        end do
        call ImGuiListClipper_End(clipper)
@@ -956,7 +1327,7 @@ contains
          do k = k0+1, k0+n
             dx = abs(p%th2p(k) - mouse(1)) * mouse(3)
             if (dx > best) cycle
-            top = p%ybase + p%ip(k) * p%yfac
+            top = p%ybase + p%hp(k) * p%yfac
             dy = max(min(p%ybase,top) - mouse(2),mouse(2) - max(p%ybase,top),0d0) * mouse(4)
             d = sqrt(dx * dx + dy * dy)
             if (d < best) then
@@ -974,9 +1345,11 @@ contains
       imax = maxval(p%ip(k0+1:k0+n))
       if (.not.(imax > 0d0)) imax = 1d0
       call igBeginTooltip()
-      call iw_text(string(p%sref%id) // ": " // p%name)
-      call iw_text("hkl: " // string(p%hvecp(1,kbest)) // " " // string(p%hvecp(2,kbest)) // " " //&
-         string(p%hvecp(3,kbest)))
+      call iw_text(pattern_label(p))
+      if (p%kind == pwkind_calc) then
+         call iw_text("hkl: " // string(p%hvecp(1,kbest)) // " " // string(p%hvecp(2,kbest)) // " " //&
+            string(p%hvecp(3,kbest)))
+      end if
       call iw_text("2θ: " // string(p%th2p(kbest),'f',decimal=3) // "°")
       call iw_text("d: " // string(dspacing(p%lambda,p%th2p(kbest)),'f',decimal=4) // " Å")
       call iw_text("Intensity: " // string(p%ip(kbest) / imax * 100d0,'f',decimal=2))

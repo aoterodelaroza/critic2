@@ -19,7 +19,7 @@
 module windows
   use crystalmod, only: nice_cell, vacpos_center, struct_comparison, xrpd_lambda_def, xrpd_fpol_def,&
      xrpd_alpha_def, xrpd_sigma_def, xrpd_th2ini_def, xrpd_th2end_def, crystal,&
-     xrpd_max_elong_def_quick, xrpd_max_ang_def_quick
+     xrpd_max_elong_def_quick, xrpd_max_ang_def_quick, xrpd_peaklist
   use systemmod, only: field_ref, propty_item, propid_NUM
   use iso_c_binding
   use representations, only: representation, planar_shape, rep_shape, text_item, measurement_item,&
@@ -1202,12 +1202,27 @@ module windows
   end type compare_state
   public :: compare_state
 
+  ! the kinds of pattern of the powder diffraction window: calculated
+  ! from a system, a profile read from a file (angle and intensity),
+  ! and a list of peaks read from a file
+  integer, parameter, public :: pwkind_calc = 0
+  integer, parameter, public :: pwkind_xy = 1
+  integer, parameter, public :: pwkind_peaks = 2
+
   !> A pattern of the powder diffraction window: the system it is
-  !> calculated from, how it is drawn, and its reflections.
+  !> calculated from or the data read from its file, how it is drawn,
+  !> and its reflections.
   type powder_pattern
      integer :: id = 0 ! its number in the window (for the names of its widgets and its color)
-     type(sys_ref) :: sref ! the system the pattern is calculated from
-     character(len=:), allocatable :: name ! the name of the system when the curves were made
+     integer :: kind = pwkind_calc ! where it comes from (pwkind_*)
+     type(sys_ref) :: sref ! calculated: the system the pattern is calculated from
+     character(len=:), allocatable :: name ! the name of the system when the curves were made, or of the file
+     ! a pattern from a file: the data as read, at the wavelength it
+     ! was measured with
+     character(len=:), allocatable :: file ! the file
+     real*8 :: lambda0 = xrpd_lambda_def ! the wavelength it was measured with (Å)
+     real*8, allocatable :: x0(:), y0(:) ! profile: angles (degrees) and intensities
+     type(xrpd_peaklist) :: pk0 ! list of peaks
      logical :: show = .true. ! draw it in the plot
      real(c_float) :: rgb(3) = 1._c_float ! color of its curve
      real*8 :: sigma = xrpd_sigma_def ! width of its peaks (degrees)
@@ -1216,7 +1231,10 @@ module windows
      real*8 :: scale = 1d0 ! factor on its intensities (the highest point of the pattern is 100)
      real*8 :: offset = 0d0 ! added to its intensities
      ! the reflections: made again when the system or the radiation
-     ! change, or when they do not cover the 2*theta range
+     ! change, or when they do not cover the 2*theta range. Those of
+     ! a list of peaks are the peaks, at the angles they have with
+     ! the wavelength of the window; a profile has none, and its
+     ! points at that wavelength instead
      logical :: done = .false. ! they have been calculated
      logical :: cancelled = .false. ! the calculation was cancelled: there are none
      real*8 :: tgeom = -1d0 ! the geometry of the system they are for (timelastchange_geometry)
@@ -1225,17 +1243,21 @@ module windows
      real*8 :: th2(2) = 0d0 ! the 2*theta range they cover (degrees)
      real*8, allocatable :: th2p(:) ! their angles (degrees)
      real*8, allocatable :: ip(:) ! their intensities
-     integer, allocatable :: hvecp(:,:) ! their indices (one of those at each angle)
+     real*8, allocatable :: hp(:) ! the height of the peak of each, before the pattern is scaled
+     integer, allocatable :: hvecp(:,:) ! their indices (one of those at each angle; calculated patterns only)
      character(len=:), allocatable :: errmsg ! why they could not be calculated
+     type(xrpd_peaklist) :: pk ! list of peaks: the peaks at the wavelength of the window, with their shapes
+     real*8, allocatable :: xp(:) ! profile: the angles of its points at the wavelength of the window (negative: not seen)
      ! how it is in the curves of the plot (make_curves): a reflection
-     ! of intensity ip goes from ybase to ybase + yfac * ip
+     ! of height hp goes from ybase to ybase + yfac * hp
      real*8 :: ybase = 0d0 ! its baseline
-     real*8 :: yfac = 0d0 ! intensity of a reflection to height in the plot (zero: not in the plot)
+     real*8 :: yfac = 0d0 ! height of a reflection to height in the plot (zero: not in the plot)
   end type powder_pattern
   public :: powder_pattern
 
   !> The powder diffraction window (the POWDER keyword): the radiation,
-  !> the patterns and the plot.
+  !> the patterns (calculated from systems or read from files) and
+  !> the plot.
   type powder_state
      logical :: init = .false. ! the first patterns have been taken from the tree
      real*8 :: th2(2) = (/5d0,90d0/) ! 2*theta range of the patterns (degrees; as the POWDER keyword)
