@@ -132,3 +132,21 @@ each, and their intensity is their area.
 - A long calculation (a large cell, a short wavelength) shows a wait message; press Esc to
   cancel it. A cancelled pattern has a "Calculate" button in the table.
 - "Save Plot..." writes the plot, as shown, to a PNG image file.
+
+# Data files
+
+"Save Data..." writes the pattern selected in the table to a text file, at the wavelength
+and in the 2θ range of the window. The extension of the file says what is written:
+
+- A file with the peaks extension gets the list of peaks of the pattern, the reflections of
+  its table, in the format of the XRPD keyword: one line per peak with its angle and its
+  intensity and, if the peaks have shapes (those fitted to a profile, or read with them),
+  the width and the Gaussian fraction. It can be read again with "Add from File..." and
+  with "Refit from File...".
+- Any other file gets the profile in columns: the angle and the intensity, with the highest
+  point at 100. For a profile read from a file, the intensities are those of the file and
+  are followed by the background, the profile less the background and the fitted profile,
+  those it has. It can be read again with "Add from File...", which takes the first two
+  columns.
+
+The scale factor, the offset and the stacking of the plot are not in the files.

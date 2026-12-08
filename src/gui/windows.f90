@@ -1313,7 +1313,9 @@ module windows
      type(iw_section) :: secbg ! the background of the selected pattern
      type(iw_section) :: secfit ! the fit of the selected pattern
      type(iw_section) :: secrefl = iw_section(open=.false.) ! the reflections of the selected pattern
-     integer :: dlgid = 0 ! the pattern (id) that the file dialog (reference of a background, peaks of a refit) is for
+     integer :: dlgid = 0 ! the pattern (id) that the file dialog (reference of a background, peaks of a refit, data file) is for
+     character(len=:), allocatable :: datafile ! the data file of a pattern: the one the file dialog starts at, then the one it gave
+     logical :: dataset = .false. ! the file dialog gave the data file: write it
      integer :: job = 0 ! what the blocking job does (pwjob_* in the powder submodule; 0: the reflections)
      integer :: jobid = 0 ! the pattern (id) that the job is for
      character(len=:), allocatable :: jobfile ! a fit: the file with the peaks it starts from (empty: the peaks are detected)
@@ -2422,6 +2424,7 @@ module windows
   integer, parameter, public :: wpurp_dialog_savencifiles = 19
   integer, parameter, public :: wpurp_dialog_savekpathfile = 20
   integer, parameter, public :: wpurp_dialog_saverdffile = 21
+  integer, parameter, public :: wpurp_dialog_savepowderfile = 22
   ! largest size of the font atlas glyphs of an image for print (pixels; ipPrintContextCreate)
   real(c_float), parameter :: print_bakemax = 128._c_float
 

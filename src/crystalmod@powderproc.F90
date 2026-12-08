@@ -2067,16 +2067,24 @@ contains
 
   end subroutine xrpd_peaks_restrict
 
-  !> Write the peak list to a file.
-  module subroutine xrpd_write_to_file(p,file)
+  !> Write the peak list to a file. If errmsg is present, return an
+  !> empty string on success and the error if the file cannot be
+  !> opened; if it is not present, stop on error.
+  module subroutine xrpd_write_to_file(p,file,errmsg)
     use tools_io, only: fopen_write, fclose, string
     class(xrpd_peaklist), intent(in) :: p
     character*(*), intent(in) :: file
+    character(len=:), allocatable, intent(out), optional :: errmsg
 
     integer :: lu, ip
     character(len=:), allocatable :: str
 
-    lu = fopen_write(file)
+    if (present(errmsg)) errmsg = ""
+    lu = fopen_write(file,errstop=.not.present(errmsg))
+    if (lu < 0) then
+       if (present(errmsg)) errmsg = "error opening file: " // trim(file)
+       return
+    end if
     write (lu,'("## List of peaks")')
     if (p%havepeakshape) then
        write (lu,'("## 2*theta   Area   FWHM   gau/lor")')

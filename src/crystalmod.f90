@@ -2374,9 +2374,10 @@ module crystalmod
        real*8, intent(in) :: th2ini, th2end
        integer, intent(out), optional :: ndrop
      end subroutine xrpd_peaks_restrict
-     module subroutine xrpd_write_to_file(p,file)
+     module subroutine xrpd_write_to_file(p,file,errmsg)
        class(xrpd_peaklist), intent(in) :: p
        character*(*), intent(in) :: file
+       character(len=:), allocatable, intent(out), optional :: errmsg
      end subroutine xrpd_write_to_file
      module subroutine xrpd_calculate_profile(p,n,x,y,errmsg,th2ini,th2end)
        class(xrpd_peaklist), intent(inout) :: p

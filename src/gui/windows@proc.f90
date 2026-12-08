@@ -350,7 +350,8 @@ contains
              ! the grid file dialog belongs to its cube window
              if (ok.and.type == wintype_dialog.and.present(purpose).and.present(idparent)) then
                 if (purpose == wpurp_dialog_savegridfile .or. purpose == wpurp_dialog_savencifiles .or.&
-                   purpose == wpurp_dialog_savemapfile .or. purpose == wpurp_dialog_saverdffile) &
+                   purpose == wpurp_dialog_savemapfile .or. purpose == wpurp_dialog_saverdffile .or.&
+                   purpose == wpurp_dialog_savepowderfile) &
                    ok = (win(i)%parent() == idparent)
              end if
              if (ok.and.type == wintype_editrep.and.present(isys).and.present(irep).and.present(idparent)) then
@@ -1865,6 +1866,20 @@ contains
              w%name = "Export Radial Distribution##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
              str1 = "Data (*.dat) {.dat},Text (*.txt) {.txt},All files (*.*){*.*}" // c_null_char
              call dialog_initial_file(w%parent(),"rdf.dat",str2,str3)
+             call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
+                1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
+          elseif (w%purpose == wpurp_dialog_savepowderfile) then
+             ! a pattern of the powder diffraction window, as text:
+             ! its profile or, with the peaks extension, its list of
+             ! peaks (the window gives the file to start at)
+             w%name = "Save Pattern Data##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
+             str1 = "Pattern (*.xy) {.xy},List of peaks (*.peaks) {.peaks},All files (*.*){*.*}" // c_null_char
+             idp = w%parent()
+             str4 = "pattern.xy"
+             if (idp > 0) then
+                if (allocated(win(idp)%pw%datafile)) str4 = win(idp)%pw%datafile
+             end if
+             call dialog_initial_file(idp,"pattern.xy",str2,str3,ref=str4)
              call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
                 1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
           elseif (w%purpose == wpurp_dialog_savemapfile) then
