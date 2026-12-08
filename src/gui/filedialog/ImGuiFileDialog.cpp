@@ -2666,6 +2666,16 @@ namespace IGFD
 		std::string filename = GetResultingFileName(vFileDialogInternal);
 		if (!filename.empty())
 		{
+			// critic2: a file name that is an absolute path is the
+			// result, not a file in the current directory
+			bool isabs = (filename[0] == '/');
+#ifdef _IGFD_WIN_
+			isabs = isabs || (filename[0] == '\\') ||
+				(filename.size() >= 2 && filename[1] == ':');
+#endif // _IGFD_WIN_
+			if (isabs)
+				return filename;
+
 #ifdef _IGFD_UNIX_
 			if (puFsRoot != result)
 #endif // _IGFD_UNIX_

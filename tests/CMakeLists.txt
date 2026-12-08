@@ -208,7 +208,7 @@ macro (runtests)
 	CONFIGURATIONS gen
 	)
       set_property(TEST "GEN-CLEAN-:${curdir}/${test}" PROPERTY LABELS "gen ${label_list}")
-      set_property(TEST "GEN-CLEAN-:${curdir}/${test}" PROPERTY DEPENDS "GEN-COPY:${curdir}/${test}")
+      set_property(TEST "GEN-CLEAN-:${curdir}/${test}" PROPERTY DEPENDS "GEN-COPY-:${curdir}/${test}")
       set_property(TEST "GEN-CLEAN-:${curdir}/${test}" PROPERTY ENVIRONMENT CRITIC_HOME=${CMAKE_SOURCE_DIR})
     endif()
 

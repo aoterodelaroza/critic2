@@ -1867,20 +1867,19 @@ contains
 
     !> The color of the profile fitted to a pattern of color rgb: one
     !> that stands out against it. Its channels, rotated; for a gray,
-    !> which that does not change, a lighter or a darker one.
+    !> which that does not change, a red (one that is not a color of
+    !> the patterns or of their fits): another gray would be lost
+    !> either in the dark plot of the window or in the white one of
+    !> the image.
     function fit_rgb(rgb)
       real(c_float), intent(in) :: rgb(3)
       real(c_float) :: fit_rgb(3)
 
       real(c_float), parameter :: gray_eps = 0.2_c_float
+      real(c_float), parameter :: gray_fit(3) = (/0.85_c_float,0.05_c_float,0.05_c_float/)
 
       fit_rgb = cshift(rgb,-1)
-      if (maxval(abs(fit_rgb - rgb)) > gray_eps) return
-      if (sum(rgb) > 1.5_c_float) then
-         fit_rgb = 0.4_c_float * rgb
-      else
-         fit_rgb = rgb + 0.6_c_float * (1._c_float - rgb)
-      end if
+      if (maxval(abs(fit_rgb - rgb)) <= gray_eps) fit_rgb = gray_fit
 
     end function fit_rgb
 
@@ -2089,8 +2088,7 @@ contains
     end if
     ! (it may have changed while the dialog was open)
     if (.not.pattern_ready(w%pw,w%pw%pat(ip))) then
-       w%errmsg = "The pattern is not calculated for the radiation and the 2θ range of the window:&
-          & nothing was written"
+       w%errmsg = "The pattern changed while the dialog was open and it is not ready: nothing was written"
        return
     end if
 

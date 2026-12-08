@@ -312,14 +312,14 @@ contains
 
   contains
     !> The file name typed in the dialog's File Name box, for when the
-    !> selection is empty (no row was clicked in the list). An absolute
-    !> typed name is used as is; a relative one is composed with the
-    !> current path by the dialog. Empty if nothing was typed.
+    !> selection is empty (no row was clicked in the list), with its
+    !> path: the dialog composes a relative name with the current
+    !> path and gives an absolute one as it is. Empty if nothing was
+    !> typed.
     function typed_filename() result(fname)
       character(len=:), allocatable :: fname
 
       type(c_ptr) :: cstr_
-      logical :: isabs
 
       cstr_ = IGFD_GetCurrentFileName(w%dptr)
       call C_F_string_alloc(cstr_,fname)
@@ -327,14 +327,10 @@ contains
       fname = trim(fname)
       if (len(fname) == 0) return
 
-      isabs = (fname(1:1) == "/" .or. fname(1:1) == dirsep)
-      if (.not.isabs .and. len(fname) >= 2) isabs = (fname(2:2) == ":")
-      if (.not.isabs) then
-         cstr_ = IGFD_GetFilePathName(w%dptr)
-         call C_F_string_alloc(cstr_,fname)
-         call c_free(cstr_)
-         fname = trim(fname)
-      end if
+      cstr_ = IGFD_GetFilePathName(w%dptr)
+      call C_F_string_alloc(cstr_,fname)
+      call c_free(cstr_)
+      fname = trim(fname)
 
     end function typed_filename
   end subroutine draw_dialog
