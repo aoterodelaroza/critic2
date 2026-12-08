@@ -4044,9 +4044,14 @@ contains
   !> If lims is present, it returns the limits of
   !> the axes (xmin, xmax, ymin, ymax). With forprint (for an image
   !> in a print context), the plot takes no input and its axes are
-  !> lims.
+  !> lims. If hovered is present, it returns whether the mouse is
+  !> over the area of the plot; if mouse is present, it returns
+  !> where, when it is: its position in the units of the axes (x, y)
+  !> and the pixels that a unit of each axis takes (x, y), for the
+  !> caller to find what is under it. If xfit is present, refit sets
+  !> the horizontal axis to that range instead of that of the curves.
   module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc,lims,forprint,&
-     legendout)
+     legendout,hovered,mouse,xfit)
     use interfaces_cimgui
     character(len=*,kind=c_char), intent(in) :: strid
     type(iw_plotcurve), intent(in), target :: curves(:)
@@ -4058,11 +4063,16 @@ contains
     real*8, intent(inout), optional :: lims(4)
     logical, intent(in), optional :: forprint
     logical, intent(in), optional :: legendout
+    logical, intent(out), optional :: hovered
+    real*8, intent(out), optional :: mouse(4)
+    real*8, intent(in), optional :: xfit(2)
 
     integer :: i, k, n
     integer(c_int) :: loc, flags, lflags
     logical :: sticks, isprint
     real*8 :: xlo, xhi, ylo, yhi, pad
+    real(c_double) :: mx, my
+    real(c_float) :: px(2), py(2)
     type(ImVec2) :: sz
     type(ImVec4) :: col
     character(kind=c_char,len=:), allocatable, target :: str1, str2
@@ -4070,6 +4080,8 @@ contains
 
     real(c_float), parameter :: lineweight = 2._c_float
 
+    if (present(hovered)) hovered = .false.
+    if (present(mouse)) mouse = 0d0
     isprint = .false.
     if (present(forprint)) isprint = forprint .and. present(lims)
     sz%x = width
@@ -4109,7 +4121,11 @@ contains
           xhi = max(xhi,maxval(curves(i)%x(1:n)))
           ylo = min(ylo,minval(curves(i)%y(1:n)))
           yhi = max(yhi,maxval(curves(i)%y(1:n)))
-          sticks = sticks .or. (curves(i)%kind == iw_plotkind_sticks)
+          if (curves(i)%kind == iw_plotkind_sticks) then
+             sticks = .true.
+             ylo = min(ylo,curves(i)%base)
+             yhi = max(yhi,curves(i)%base)
+          end if
        end do
        if (xhi >= xlo) then
           if (.not.(xhi > xlo)) xhi = xlo + 1d0
@@ -4117,7 +4133,10 @@ contains
           pad = 0.05d0 * (yhi - ylo)
           if (ylo < 0d0) ylo = ylo - pad
           yhi = yhi + pad
-          if (sticks) then
+          if (present(xfit)) then
+             xlo = xfit(1)
+             xhi = xfit(2)
+          elseif (sticks) then
              pad = 0.02d0 * (xhi - xlo)
              xlo = xlo - pad
              xhi = xhi + pad
@@ -4139,14 +4158,14 @@ contains
        call ipSetNextLineStyle(col,lineweight)
 
        if (curves(i)%kind == iw_plotkind_sticks) then
-          ! one segment from zero to each point
+          ! one segment from the base to each point
           if (allocated(xseg)) deallocate(xseg)
           if (allocated(yseg)) deallocate(yseg)
           allocate(xseg(2*n),yseg(2*n))
           do k = 1, n
              xseg(2*k-1) = curves(i)%x(k)
              xseg(2*k) = curves(i)%x(k)
-             yseg(2*k-1) = 0._c_double
+             yseg(2*k-1) = curves(i)%base
              yseg(2*k) = curves(i)%y(k)
           end do
           call ipPlotLine(c_loc(str1),c_loc(xseg),c_loc(yseg),int(2*n,c_int),ImPlotLineFlags_Segments,0_c_int)
@@ -4156,6 +4175,19 @@ contains
        end if
     end do
     if (present(lims) .and. .not.isprint) call ipGetPlotCurrentLimits(lims(1),lims(2),lims(3),lims(4))
+
+    ! where the mouse is, for the caller
+    if ((present(hovered) .or. present(mouse)) .and. .not.isprint) then
+       if (ipIsPlotHovered()) then
+          if (present(hovered)) hovered = .true.
+          if (present(mouse)) then
+             call ipGetPlotMousePos(mx,my)
+             call ipPlotToPixels(mx,my,ImAxis_X1,ImAxis_Y1,px(1),py(1))
+             call ipPlotToPixels(mx+1._c_double,my+1._c_double,ImAxis_X1,ImAxis_Y1,px(2),py(2))
+             mouse = (/real(mx,8),real(my,8),real(abs(px(2)-px(1)),8),real(abs(py(2)-py(1)),8)/)
+          end if
+       end if
+    end if
     call ipEndPlot()
 
   contains

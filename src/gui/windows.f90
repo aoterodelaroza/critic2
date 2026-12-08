@@ -1211,6 +1211,8 @@ module windows
      logical :: show = .true. ! draw it in the plot
      real(c_float) :: rgb(3) = 1._c_float ! color of its curve
      real*8 :: sigma = xrpd_sigma_def ! width of its peaks (degrees)
+     logical :: profile = .true. ! draw the profile (a peak at each reflection)
+     logical :: sticks = .false. ! draw a stick at each reflection
      real*8 :: scale = 1d0 ! factor on its intensities (the highest point of the pattern is 100)
      real*8 :: offset = 0d0 ! added to its intensities
      ! the reflections: made again when the system or the radiation
@@ -1223,8 +1225,12 @@ module windows
      real*8 :: th2(2) = 0d0 ! the 2*theta range they cover (degrees)
      real*8, allocatable :: th2p(:) ! their angles (degrees)
      real*8, allocatable :: ip(:) ! their intensities
-     integer, allocatable :: hvecp(:,:) ! their indices
+     integer, allocatable :: hvecp(:,:) ! their indices (one of those at each angle)
      character(len=:), allocatable :: errmsg ! why they could not be calculated
+     ! how it is in the curves of the plot (make_curves): a reflection
+     ! of intensity ip goes from ybase to ybase + yfac * ip
+     real*8 :: ybase = 0d0 ! its baseline
+     real*8 :: yfac = 0d0 ! intensity of a reflection to height in the plot (zero: not in the plot)
   end type powder_pattern
   public :: powder_pattern
 
@@ -1243,6 +1249,7 @@ module windows
      integer :: nextid = 0 ! the last id given to a pattern
      integer :: isel = 0 ! the pattern selected in the table (0 = none)
      type(iw_section) :: secrad, secpat, secset ! the sections of the window
+     type(iw_section) :: secrefl = iw_section(open=.false.) ! the reflections of the selected pattern
      ! the plot
      type(iw_plotcurve), allocatable :: pc(:) ! its curves (a cache: made again if not allocated)
      logical :: refit = .true. ! set its axes to show all the curves

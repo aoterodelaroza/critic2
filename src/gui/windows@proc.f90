@@ -2011,7 +2011,7 @@ contains
        elseif (w%type == wintype_compare) then
           call init_window("Compare Structures",68,34)
        elseif (w%type == wintype_powder) then
-          call init_window("Powder Diffraction",68,36)
+          call init_window("Powder Diffraction",68,38)
        elseif (w%type == wintype_environ) then
           call init_window("Atomic Environments",80,46,grow=.true.)
        elseif (w%type == wintype_cp) then

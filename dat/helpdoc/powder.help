@@ -44,11 +44,23 @@ The settings of the pattern selected in the table.
 - "Scale": the highest point of every pattern in the range of angles is 100, times this
   factor.
 - "Offset": added to the intensities, to move the pattern up or down in the plot.
+- "Profile" draws the pattern as a curve, and "Sticks" draws a vertical line at each
+  reflection, as high as the peak of a reflection that overlaps no other. A pattern can
+  have either or both; with neither, it is not in the plot.
+
+# Reflections
+
+The reflections of the selected pattern in the range of angles: indices, angle, distance
+between planes and intensity. Reflections at the same angle are one row, with the sum of
+their intensities and the indices of one of them. The intensities are relative to the
+strongest reflection in the range, which is 100.
 
 # Plot
 
 - Drag the plot to move it, use the mouse wheel to zoom, and double click to show all of
   the patterns again.
+- Put the mouse on a peak to see its reflection: pattern, indices, angle, distance between
+  planes and intensity.
 - A long calculation (a large cell, a short wavelength) shows a wait message; press Esc to
   cancel it. A cancelled pattern has a "Calculate" button in the table.
 - "Save Plot..." writes the plot, as shown, to a PNG image file.

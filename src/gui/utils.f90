@@ -60,12 +60,13 @@ module utils
   ! a curve of a plot (iw_plot_curves). Two curves with the same label
   ! are one entry in the legend.
   integer, parameter, public :: iw_plotkind_line = 0 ! a line through the points
-  integer, parameter, public :: iw_plotkind_sticks = 1 ! a vertical line from zero to each point
+  integer, parameter, public :: iw_plotkind_sticks = 1 ! a vertical line from the base to each point
   type, public :: iw_plotcurve
      character(len=:), allocatable :: label ! name in the legend (may carry a ## suffix)
      integer :: kind = iw_plotkind_line ! how it is drawn (iw_plotkind_*)
      real(c_float) :: rgb(3) = 1._c_float ! color
      real(c_double), allocatable :: x(:), y(:) ! the points
+     real(c_double) :: base = 0._c_double ! sticks: the value they start from
   end type iw_plotcurve
 
   ! Continuous colormaps offered by the GUI, in the order they are shown. They
@@ -649,7 +650,7 @@ module utils
        logical :: iw_highlight_selectable
      end function iw_highlight_selectable
      module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc,lims,forprint,&
-        legendout)
+        legendout,hovered,mouse,xfit)
        character(len=*,kind=c_char), intent(in) :: strid
        type(iw_plotcurve), intent(in), target :: curves(:)
        character(len=*,kind=c_char), intent(in) :: xlabel
@@ -660,6 +661,9 @@ module utils
        real*8, intent(inout), optional :: lims(4)
        logical, intent(in), optional :: forprint
        logical, intent(in), optional :: legendout
+       logical, intent(out), optional :: hovered
+       real*8, intent(out), optional :: mouse(4)
+       real*8, intent(in), optional :: xfit(2)
      end subroutine iw_plot_curves
      module function igIsItemHovered_delayed(flags,thr,already_shown)
        integer(c_int), value :: flags

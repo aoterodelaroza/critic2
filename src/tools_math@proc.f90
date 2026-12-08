@@ -151,8 +151,13 @@ contains
   !> points. Plant Gaussian peaks with sigma width parameter at the
   !> positions and intensities given by th2p and ip. Return the
   !> pattern in t (2*theta) and ih (intensity). The powder pattern is
-  !> normalized to have 100 as the highest point.
-  pure module subroutine synthetic_powder(th2ini,th2end,npts,sigma,th2p,ip,t,ih)
+  !> normalized to have 100 as the highest point. If fnorm is present,
+  !> return the factor of that normalization: a peak that overlaps no
+  !> other is fnorm times its ip high in the pattern (zero if the
+  !> pattern is flat). The highest point is that of the npts points:
+  !> if they are further apart than the peaks are wide, they miss the
+  !> top of the peaks and fnorm is more than it should be.
+  pure module subroutine synthetic_powder(th2ini,th2end,npts,sigma,th2p,ip,t,ih,fnorm)
     real*8, intent(in) :: th2ini, th2end
     integer, intent(in) :: npts
     real*8, intent(in) :: sigma
@@ -160,9 +165,10 @@ contains
     real*8, intent(in) :: ip(:)
     real*8, allocatable, intent(inout) :: t(:)
     real*8, allocatable, intent(inout) :: ih(:)
+    real*8, intent(out), optional :: fnorm
 
     integer :: i, klo, khi
-    real*8 :: dt
+    real*8 :: dt, hmax
 
     ! allocate
     if (allocated(t)) deallocate(t)
@@ -184,7 +190,13 @@ contains
     end do
 
     ! normalize (zero if there are no peaks in the range)
-    if (maxval(ih) > 0d0) ih = ih / maxval(ih) * 100d0
+    hmax = maxval(ih)
+    if (hmax > 0d0) ih = ih / hmax * 100d0
+    if (present(fnorm)) then
+       ! (a maximum that small has no inverse)
+       fnorm = 0d0
+       if (hmax > 100d0 * tiny(1d0)) fnorm = 100d0 / hmax
+    end if
 
   end subroutine synthetic_powder
 

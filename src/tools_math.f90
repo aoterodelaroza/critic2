@@ -139,7 +139,7 @@ module tools_math
        real*8, intent(in) :: g(:)
        real*8, intent(out) :: tg(:)
      end subroutine triangle_convolve
-     pure module subroutine synthetic_powder(th2ini,th2end,npts,sigma,th2p,ip,t,ih)
+     pure module subroutine synthetic_powder(th2ini,th2end,npts,sigma,th2p,ip,t,ih,fnorm)
        real*8, intent(in) :: th2ini, th2end
        integer, intent(in) :: npts
        real*8, intent(in) :: sigma
@@ -147,6 +147,7 @@ module tools_math
        real*8, intent(in) :: ip(:)
        real*8, allocatable, intent(inout) :: t(:)
        real*8, allocatable, intent(inout) :: ih(:)
+       real*8, intent(out), optional :: fnorm
      end subroutine synthetic_powder
      pure module subroutine gaussian_window(x0,sigma,xini,dx,npts,klo,khi)
        real*8, intent(in) :: x0, sigma, xini, dx
