@@ -148,5 +148,6 @@ and in the 2θ range of the window. The extension of the file says what is writt
   are followed by the background, the profile less the background and the fitted profile,
   those it has. It can be read again with "Add from File...", which takes the first two
   columns.
+- In the file dialog, the type of file chosen sets the extension of the name.
 
 The scale factor, the offset and the stacking of the plot are not in the files.

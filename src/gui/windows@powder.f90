@@ -34,6 +34,8 @@ submodule (windows) powder
   ! subroutine pattern_range(pw,p,lo,hi)
   ! subroutine pattern_calc_range(pw,p,lo,hi)
   ! function pattern_stale(pw,p) result(stale)
+  ! function pattern_ready(pw,p) result(ready)
+  ! function is_peaks_file(file)
   ! function pattern_cost(pw,p) result(t)
   ! subroutine pattern_calc(pw,i)
   ! subroutine pattern_convert(p,lambda)
@@ -826,7 +828,7 @@ contains
     ! the bottom row
     call iw_setpos_bottomright(len("Save Data...") + len("Save Plot...") + len("Close"),3)
     ok = (w%pw%isel >= 1 .and. w%pw%isel <= w%pw%npat)
-    if (ok) ok = w%pw%pat(w%pw%isel)%done
+    if (ok) ok = pattern_ready(w%pw,w%pw%pat(w%pw%isel))
     if (iw_button("Save Data...##powderdata",disabled=(dlgopen .or. .not.ok))) then
        ! (the file the dialog starts at: named after the system or
        ! the file of the pattern, but not as the file itself)
@@ -1019,7 +1021,7 @@ contains
   !> added and errmsg says why.
   subroutine pattern_add_file(pw,file,errmsg)
     use utils, only: file_name_base
-    use tools_io, only: file_read_xy, lower
+    use tools_io, only: file_read_xy
     type(powder_state), intent(inout) :: pw
     character(len=*), intent(in) :: file
     character(len=:), allocatable, intent(out) :: errmsg
@@ -1034,9 +1036,7 @@ contains
 
     ! read the file
     lambda0 = pw%lambda
-    idx = index(file,'.',.true.)
-    ispeaks = .false.
-    if (idx > 0) ispeaks = (lower(file(idx+1:)) == "peaks")
+    ispeaks = is_peaks_file(file)
     if (ispeaks) then
        call pk%from_peaks_file(file,errmsg)
        if (len_trim(errmsg) == 0 .and. pk%npeak == 0) errmsg = "the file has no peaks"
@@ -1243,6 +1243,35 @@ contains
        (p%fpol /= pw%fpol) .or. (lo < p%th2(1)) .or. (hi > p%th2(2))
 
   end function pattern_stale
+
+  !> Whether pattern p of the powder diffraction window (pw) has its
+  !> reflections or its points for the radiation and the 2*theta
+  !> range of the window: they have been calculated, without being
+  !> cancelled and without an error, and they are not out of date.
+  function pattern_ready(pw,p) result(ready)
+    type(powder_state), intent(in) :: pw
+    type(powder_pattern), intent(in) :: p
+    logical :: ready
+
+    ready = p%done .and. .not.p%cancelled
+    if (ready) ready = (len_trim(p%errmsg) == 0)
+    if (ready) ready = .not.pattern_stale(pw,p)
+
+  end function pattern_ready
+
+  !> Whether a file is a list of peaks: it has the peaks extension.
+  !> The same for the files that are read and for those written.
+  function is_peaks_file(file)
+    use tools_io, only: splitext, lower
+    character(len=*), intent(in) :: file
+    logical :: is_peaks_file
+
+    character(len=:), allocatable :: root, ext
+
+    call splitext(trim(file),root,ext)
+    is_peaks_file = (lower(ext) == "peaks")
+
+  end function is_peaks_file
 
   !> The time (seconds) it takes to calculate the reflections of
   !> pattern p of the powder diffraction window (pw), roughly. The
@@ -2036,12 +2065,15 @@ contains
   !> intensity, the highest point of which is 100; for a profile read
   !> from a file, the intensities of the file and, if it has them,
   !> the background, the profile less the background and the fitted
-  !> profile, which the last points of the profile may not have.
+  !> profile (not a number at the last points of the profile, if the
+  !> fit did not use them). The peaks fitted to a profile have the
+  !> areas they have in it at the wavelength of the window.
   subroutine export_data(w)
-    use tools_io, only: fopen_write, fclose, string, lower, uout
+    use tools_io, only: fopen_write, fclose, string, uout
+    use ieee_arithmetic, only: ieee_value, ieee_quiet_nan
     class(window), intent(inout), target :: w
 
-    integer :: ip, lu, k, k0, n, nc, nv, nf
+    integer :: ip, lu, k, k0, n, nc, nf
     real*8 :: fnorm, v(5)
     real*8, allocatable :: t(:), ih(:)
     logical :: ok, hasbg
@@ -2051,18 +2083,19 @@ contains
     w%errmsg = ""
     w%okmsg = ""
     ip = pattern_index(w%pw,w%pw%dlgid)
-    ok = (ip > 0)
-    if (ok) ok = w%pw%pat(ip)%done
-    if (.not.ok) then
+    if (ip == 0) then
        w%errmsg = "The pattern is not in the window any more: nothing was written"
+       return
+    end if
+    ! (it may have changed while the dialog was open)
+    if (.not.pattern_ready(w%pw,w%pw%pat(ip))) then
+       w%errmsg = "The pattern is not calculated for the radiation and the 2θ range of the window:&
+          & nothing was written"
        return
     end if
 
     associate(p => w%pw%pat(ip), file => w%pw%datafile, th2 => w%pw%th2)
-      n = len_trim(file)
-      ok = .false.
-      if (n >= 6) ok = (lower(file(n-5:n)) == ".peaks")
-      if (ok) then
+      if (is_peaks_file(file)) then
          ! the list of peaks
          call pattern_window(w%pw,p,k0,n)
          if (p%kind == pwkind_xy .and. .not.allocated(p%fit%y)) then
@@ -2080,11 +2113,14 @@ contains
             pk%fpol = p%fpol
          else
             pk = p%pk
+            ! (the peaks fitted to a profile, whose intensities are
+            ! drawn as they are at any wavelength: the area of a peak
+            ! changes as its width, so that its height does not)
+            if (p%kind == pwkind_xy) pk%ip(1:pk%npeak) = pk%ip(1:pk%npeak) * pk%fwhm(1:pk%npeak) /&
+               p%pk0%fwhm(1:pk%npeak)
          end if
+         ! (this sets the range as the limits of the list)
          call pk%restrict(th2(1),th2(2))
-         pk%haveth2limits = .true.
-         pk%th2ini = th2(1)
-         pk%th2end = th2(2)
          pk%havelambda = .true.
          pk%lambda = w%pw%lambda
          call pk%write(file,errmsg)
@@ -2126,20 +2162,22 @@ contains
                write (lu,'("# Column 4: intensity minus background")')
                nc = 4
             end if
-            if (nf > 0) write (lu,'("# Column ",A,": profile fitted to column ",A,", ",A," peaks (missing where&
-               & the fit does not reach)")') string(nc+1), string(nc), string(p%pk0%npeak)
+            if (nf > 0) then
+               write (lu,'("# Column ",A,": profile fitted to column ",A,", ",A," peaks (NaN where the fit&
+                  & does not reach)")') string(nc+1), string(nc), string(p%pk0%npeak)
+               nc = nc + 1
+            end if
             do k = 1, size(p%xp,1)
                if (p%xp(k) < th2(1) .or. p%xp(k) > th2(2)) cycle
-               nv = nc
                v(1) = p%xp(k)
                v(2) = p%y0(k)
                if (hasbg) v(3) = p%bg%y(k)
                if (hasbg) v(4) = p%y0(k) - p%bg%y(k)
-               if (k <= nf) then
-                  nv = nc + 1
-                  v(nv) = p%fit%y(k)
+               if (nf > 0) then
+                  v(nc) = ieee_value(1d0,ieee_quiet_nan)
+                  if (k <= nf) v(nc) = p%fit%y(k)
                end if
-               write (lu,'(*(1X,ES18.10))') v(1:nv)
+               write (lu,'(*(1X,ES18.10))') v(1:nc)
             end do
          else
             write (lu,'("# Column 2: intensity (the highest point is 100)")')

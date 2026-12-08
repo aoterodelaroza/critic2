@@ -1871,17 +1871,19 @@ contains
           elseif (w%purpose == wpurp_dialog_savepowderfile) then
              ! a pattern of the powder diffraction window, as text:
              ! its profile or, with the peaks extension, its list of
-             ! peaks (the window gives the file to start at)
+             ! peaks (the window gives the file to start at, and the
+             ! filter chosen sets the extension)
              w%name = "Save Pattern Data##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
              str1 = "Pattern (*.xy) {.xy},List of peaks (*.peaks) {.peaks},All files (*.*){*.*}" // c_null_char
              idp = w%parent()
-             str4 = "pattern.xy"
+             str4 = ""
              if (idp > 0) then
                 if (allocated(win(idp)%pw%datafile)) str4 = win(idp)%pw%datafile
              end if
              call dialog_initial_file(idp,"pattern.xy",str2,str3,ref=str4)
              call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
-                1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
+                1_c_int,c_null_ptr,ior(ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite),&
+                ImGuiFileDialogFlags_SyncFilterExtension))
           elseif (w%purpose == wpurp_dialog_savemapfile) then
              ! a plot (a plane map, the plot of the NCI plot window or
              ! the radial distribution of the atomic environments
