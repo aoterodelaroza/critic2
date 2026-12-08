@@ -1209,6 +1209,24 @@ module windows
   integer, parameter, public :: pwkind_xy = 1
   integer, parameter, public :: pwkind_peaks = 2
 
+  !> The background of a profile of the powder diffraction window
+  !> (the BACKGROUND of the XRPD keyword): how it is calculated and
+  !> drawn and, once it has been calculated, the background.
+  type powder_background
+     integer(c_int) :: nknot = 20 ! number of knots of its spline
+     logical :: counts = .true. ! the intensities are counts, if positive: the deviation of a point is their square root
+     real*8 :: noise = 0d0 ! not counts: the deviation of all the points (0 = estimated from the profile)
+     character(len=:), allocatable :: reffile ! the file with the profile of a reference (amorphous phase); empty: none
+     logical :: fitscale = .true. ! the scale factor of the reference is fitted
+     real*8 :: scale = 1d0 ! the scale factor of the reference: given, or the one fitted
+     logical :: drawbg = .true. ! draw the background
+     logical :: drawsub = .false. ! draw the profile minus the background
+     ! the result
+     real*8, allocatable :: y(:) ! the background at the points of the profile (not allocated: not calculated)
+     real*8 :: sigma = 0d0 ! the deviation used (negative: the square root of the intensities)
+  end type powder_background
+  public :: powder_background
+
   !> A pattern of the powder diffraction window: the system it is
   !> calculated from or the data read from its file, how it is drawn,
   !> and its reflections.
@@ -1222,6 +1240,7 @@ module windows
      character(len=:), allocatable :: file ! the file
      real*8 :: lambda0 = xrpd_lambda_def ! the wavelength it was measured with (Å)
      real*8, allocatable :: x0(:), y0(:) ! profile: angles (degrees) and intensities
+     type(powder_background) :: bg ! profile: its background
      type(xrpd_peaklist) :: pk0 ! list of peaks
      logical :: show = .true. ! draw it in the plot
      real(c_float) :: rgb(3) = 1._c_float ! color of its curve
@@ -1271,7 +1290,11 @@ module windows
      integer :: nextid = 0 ! the last id given to a pattern
      integer :: isel = 0 ! the pattern selected in the table (0 = none)
      type(iw_section) :: secrad, secpat, secset ! the sections of the window
+     type(iw_section) :: secbg ! the background of the selected pattern
      type(iw_section) :: secrefl = iw_section(open=.false.) ! the reflections of the selected pattern
+     integer :: dlgid = 0 ! the pattern (id) that the file dialog for the reference of a background is for
+     integer :: bgjob = 0 ! the pattern (id) whose background the blocking job calculates (0: the job is the reflections)
+     logical :: newmsg = .false. ! the blocking job left a message: bring it into view
      ! the plot
      type(iw_plotcurve), allocatable :: pc(:) ! its curves (a cache: made again if not allocated)
      logical :: refit = .true. ! set its axes to show all the curves

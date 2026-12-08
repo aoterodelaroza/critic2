@@ -37,6 +37,7 @@ submodule (windows) powder
   ! function pattern_cost(pw,p) result(t)
   ! subroutine pattern_calc(pw,i)
   ! subroutine pattern_convert(p,lambda)
+  ! subroutine background_calc(pw,id,errmsg)
   ! subroutine patterns_update(pw)
   ! subroutine pattern_window(pw,p,k0,n)
   ! function dspacing(lambda,th2) result(d)
@@ -89,8 +90,17 @@ submodule (windows) powder
   real*8, parameter :: lambda_min = 0.01d0
   real*8, parameter :: lambda_max = 10d0
 
-  ! the files a pattern can be read from, for the file dialog
+  ! the files a pattern and the reference of a background can be read
+  ! from, for the file dialog, and what the dialog is for (the token
+  ! it gives back)
   character(len=*), parameter :: pattern_filter = "Diffraction patterns (xy dat txt peaks){.xy,.dat,.txt,.peaks}"
+  character(len=*), parameter :: reference_filter = "Diffraction profiles (xy dat txt){.xy,.dat,.txt}"
+  integer, parameter :: itoken_pattern = 1
+  integer, parameter :: itoken_reference = 2
+
+  integer(c_int), parameter :: nknot_max = 200_c_int ! most knots of the spline of a background
+  real(c_float), parameter :: bg_shade = 0.6_c_float ! the color of a background: that of its pattern, this much darker
+  real(c_float), parameter :: sub_tint = 0.5_c_float ! a subtracted profile drawn with its profile: this much lighter
 
 contains
 
@@ -100,25 +110,28 @@ contains
   !> plot. The reflections of a pattern are calculated again when its
   !> system or the radiation change; a pattern from a file is
   !> converted from the wavelength it was measured with to that of
-  !> the window.
+  !> the window. A profile read from a file has a section for its
+  !> background, calculated in a blocking job when the user asks.
   module subroutine draw_powder(w)
     use interfaces_glfw, only: glfwGetTime
     use systems, only: sys, sysc, sys_init, ok_system
+    use crystalmod, only: xrpd_background_available
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_checkbox, iw_plot_curves, iw_highlight_selectable, iw_coloredit,&
-       iw_inputint, iw_menuitem, file_name_base
+       iw_inputint, iw_menuitem, iw_calcwidth, file_name_base
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
     logical :: doquit, ldum, ch, ok, clicked, still, dlgopen, hasplot, recurve, stale, hov
-    logical :: haswidth, newmsg
+    logical :: haswidth, newmsg, hasbg, hasref, noscale
+    character(len=:,kind=c_char), allocatable, target :: str2
     integer :: i, isys, ncrys, ncryssel, nloading, nstale, idum, iremove, k0, nrefl
     real*8 :: mouse(4)
     integer, allocatable :: idx(:)
     integer(c_int) :: tflags
     real(c_float) :: hmin, hmsg
-    real*8 :: tcost, now
+    real*8 :: tcost, now, speed
     type(ImVec2) :: sz0
     character(len=:), allocatable :: name, sid, errmsg
     character(len=:,kind=c_char), allocatable, target :: str1
@@ -164,16 +177,29 @@ contains
        end if
     end if
 
-    ! the pattern of the file that the file dialog gave
+    ! the file that the file dialog gave: a pattern, or the reference
+    ! of the background of a pattern (if it is still there)
     if (w%okfile_set .and. w%okfile_read) then
        w%errmsg = ""
        w%okmsg = ""
-       call pattern_add_file(w%pw,trim(w%okfile),errmsg)
-       if (len_trim(errmsg) > 0) &
-          w%errmsg = "Could not read a pattern from " // file_name_base(trim(w%okfile)) // ": " // trim(errmsg)
+       if (w%itoken == itoken_reference) then
+          do i = 1, w%pw%npat
+             if (w%pw%pat(i)%id == w%pw%dlgid) w%pw%pat(i)%bg%reffile = trim(w%okfile)
+          end do
+       else
+          call pattern_add_file(w%pw,trim(w%okfile),errmsg)
+          if (len_trim(errmsg) > 0) &
+             w%errmsg = "Could not read a pattern from " // file_name_base(trim(w%okfile)) // ": " // trim(errmsg)
+       end if
        w%okfile_set = .false.
        w%okfile_read = .false.
        newmsg = (len_trim(w%errmsg) > 0)
+    end if
+
+    ! the message that the blocking job left
+    if (w%pw%newmsg) then
+       newmsg = .true.
+       w%pw%newmsg = .false.
     end if
 
     ! the patterns of the systems that are gone are removed
@@ -214,7 +240,11 @@ contains
          end if
        end associate
     end do
-    if (nstale > 0) then
+    if (w%pw%bgjob > 0) then
+       ! (the background that the user asked for in the last frame: a
+       ! blocking job, run_powder, asked for until it runs)
+       ldum = w%request_block()
+    elseif (nstale > 0) then
        if (tcost < cost_inline) then
           call patterns_update(w%pw)
        elseif (still .and. .not.(igIsAnyItemActive() .and. w%focused())) then
@@ -307,7 +337,7 @@ contains
           w%errmsg = ""
           w%okmsg = ""
           idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
-             dialog_filter=pattern_filter)
+             itoken=itoken_pattern,dialog_filter=pattern_filter)
        end if
        call iw_tooltip("Add a pattern read from a file: a profile (two columns, the angle 2θ in&
           & degrees and the intensity) or, if the file has the peaks extension, a list of peaks&
@@ -466,6 +496,124 @@ contains
        end if
     end if
 
+    ! the background of the pattern selected in the table, if it is a
+    ! profile read from a file
+    ok = (w%pw%isel > 0)
+    if (ok) ok = (w%pw%pat(w%pw%isel)%kind == pwkind_xy)
+    if (ok) then
+       call iw_separatortext("Background",w%pw%secbg,hasmore=.true.)
+    end if
+    if (ok .and. w%pw%secbg%open) then
+       associate(p => w%pw%pat(w%pw%isel))
+         hasbg = allocated(p%bg%y)
+         call iw_text("Knots",alignframe=.true.)
+         str1 = "##powderbgknots" // c_null_char
+         str2 = "%d" // c_null_char
+         call igSameLine(0._c_float,-1._c_float)
+         call igPushItemWidth(iw_calcwidth(4,1))
+         ldum = igDragInt(c_loc(str1),p%bg%nknot,0.2_c_float,2_c_int,nknot_max,c_loc(str2),&
+            ImGuiSliderFlags_AlwaysClamp)
+         call igPopItemWidth()
+         p%bg%nknot = max(min(p%bg%nknot,nknot_max),2_c_int)
+         call iw_tooltip("Number of knots of the spline that the background is: with more knots it&
+            & follows the profile more closely",ttshown)
+         if (iw_button("Calculate##powderbgcalc",sameline=.true.,disabled=.not.xrpd_background_available())) then
+            w%errmsg = ""
+            w%okmsg = ""
+            w%pw%bgjob = p%id
+         end if
+         if (xrpd_background_available()) then
+            call iw_tooltip("Calculate the background of this profile with these settings (the&
+               & BACKGROUND of the XRPD keyword)",ttshown)
+         else
+            call iw_tooltip("The background needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
+         end if
+         if (iw_button("Clear##powderbgclear",sameline=.true.,disabled=.not.hasbg)) then
+            deallocate(p%bg%y)
+            hasbg = .false.
+            recurve = .true.
+         end if
+         call iw_tooltip("Remove the background of this profile",ttshown,whendisabled=.true.)
+
+         ! what is drawn, besides the profile
+         call igBeginDisabled(logical(.not.hasbg,c_bool))
+         ch = iw_checkbox("Background##powderbgdraw",p%bg%drawbg,labelleft=.true.)
+         call iw_tooltip("Draw the background, in a darker color",ttshown,whendisabled=.true.)
+         ldum = iw_checkbox("Subtracted##powderbgsub",p%bg%drawsub,labelleft=.true.,gap=.true.)
+         call iw_tooltip("Draw the profile minus its background. The highest point in the 2θ&
+            & range of what is drawn of the pattern is at 100",ttshown,whendisabled=.true.)
+         call igEndDisabled()
+         if (ch .or. ldum) recurve = .true.
+
+         if (w%pw%secbg%more) then
+            ! the deviation of the points
+            ldum = iw_checkbox("Counts##powderbgcounts",p%bg%counts,labelleft=.true.)
+            call iw_tooltip("The intensities are counts: the standard deviation of a point is the&
+               & square root of its intensity, if all of them are positive. If this is off, or&
+               & some intensity is not positive, all the points have the same deviation&
+               & (NOCOUNTS)",ttshown)
+            call iw_text("Noise",alignframe=.true.,gap=.true.,disabled=p%bg%counts)
+            speed = 1d-3 * max(maxval(abs(p%y0)),1d-6)
+            call igBeginDisabled(logical(p%bg%counts,c_bool))
+            ldum = iw_dragfloat_real8("##powderbgnoise",x1=p%bg%noise,speed=speed,min=0d0,sig=4,&
+               flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+            call igEndDisabled()
+            if (.not.(p%bg%noise >= 0d0)) p%bg%noise = 0d0
+            call iw_tooltip("The standard deviation of all the points, if the intensities are not&
+               & counts (NOISE). Zero: it is estimated from the profile",ttshown,whendisabled=.true.)
+            if (hasbg) then
+               if (p%bg%sigma < 0d0) then
+                  call iw_text("Used: square root",alignframe=.true.,disabled=.true.,gap=.true.)
+               else
+                  call iw_text("Used: " // string(p%bg%sigma,'e',decimal=3),alignframe=.true.,disabled=.true.,&
+                     gap=.true.)
+               end if
+               call iw_tooltip("The standard deviation of the points that the background was&
+                  & calculated with",ttshown)
+            end if
+
+            ! the reference
+            hasref = (len(p%bg%reffile) > 0)
+            call iw_text("Reference",alignframe=.true.)
+            if (iw_button("Browse...##powderbgref",sameline=.true.,disabled=dlgopen)) then
+               w%pw%dlgid = p%id
+               idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
+                  itoken=itoken_reference,dialog_filter=reference_filter)
+            end if
+            call iw_tooltip("The profile of a reference measured as this one, for instance the&
+               & amorphous phase: the background is then a spline plus the reference times a scale&
+               & factor (AMORPHOUS). A file with two columns, the angle 2θ and the intensity; its&
+               & angles have to cover those of the profile",ttshown,whendisabled=.true.)
+            if (hasref) then
+               ! (the name last: a long one runs off the window, not the button)
+               if (iw_button("Clear##powderbgrefclear",sameline=.true.)) then
+                  p%bg%reffile = ""
+                  hasref = .false.
+               end if
+               call iw_tooltip("Use no reference",ttshown)
+            end if
+            if (hasref) then
+               call iw_text(file_name_base(p%bg%reffile),alignframe=.true.,sameline=.true.)
+               call iw_tooltip(p%bg%reffile,ttshown)
+            end if
+            call igBeginDisabled(logical(.not.hasref,c_bool))
+            ldum = iw_checkbox("Fit scale##powderbgfitscale",p%bg%fitscale,labelleft=.true.)
+            call iw_tooltip("The scale factor of the reference is fitted to the profile; if this is&
+               & off, it is the one given (SCALE)",ttshown,whendisabled=.true.)
+            call igEndDisabled()
+            noscale = .not.hasref .or. p%bg%fitscale
+            call iw_text("Scale",alignframe=.true.,gap=.true.,disabled=noscale)
+            call igBeginDisabled(logical(noscale,c_bool))
+            ldum = iw_dragfloat_real8("##powderbgscale",x1=p%bg%scale,speed=0.01d0,min=0d0,sig=4,&
+               flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+            call igEndDisabled()
+            if (.not.(p%bg%scale >= 0d0)) p%bg%scale = 0d0
+            call iw_tooltip("The scale factor of the reference: the one fitted, once the background&
+               & has been calculated, or the one to use",ttshown,whendisabled=.true.)
+         end if
+       end associate
+    end if
+
     ! the reflections of the pattern selected in the table: those it
     ! has, as the plot, if they are being calculated again
     ok = (w%pw%isel > 0)
@@ -580,13 +728,19 @@ contains
   end subroutine draw_powder
 
   !> Draw the overlay of the blocking job of the powder diffraction
-  !> window: the reflections of the patterns that are slow to calculate.
+  !> window: the background of a profile, or the reflections of the
+  !> patterns that are slow to calculate.
   module subroutine block_powder(w)
     use utils, only: iw_wait_overlay
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
     integer :: i, n
+
+    if (w%pw%bgjob > 0) then
+       call iw_wait_overlay("Calculating the background...","",.true.)
+       return
+    end if
 
     n = 0
     do i = 1, w%pw%npat
@@ -598,10 +752,12 @@ contains
   end subroutine block_powder
 
   !> Run the blocking job of the powder diffraction window: calculate
-  !> the reflections of the patterns that are out of date. If it is
-  !> cancelled, the patterns that were left are marked as such, and
-  !> are calculated when their system or the radiation change, or
-  !> when the user asks.
+  !> the background that the user asked for (pw%bgjob) or, if none,
+  !> the reflections of the patterns that are out of date. If the
+  !> former is cancelled, the pattern keeps the background it had. If
+  !> the latter is, the patterns that were left are marked as such,
+  !> and are calculated when their system or the radiation change,
+  !> or when the user asks.
   module subroutine run_powder(w)
     use gui_main, only: begin_cancellable, end_cancellable
     use global, only: progress_start
@@ -609,6 +765,19 @@ contains
 
     logical :: ldum
     integer :: i, n
+    character(len=:), allocatable :: errmsg
+
+    if (w%pw%bgjob > 0) then
+       call begin_cancellable()
+       call background_calc(w%pw,w%pw%bgjob,errmsg)
+       w%pw%bgjob = 0
+       if (end_cancellable()) errmsg = ""
+       if (len_trim(errmsg) > 0) then
+          w%errmsg = "Could not calculate the background: " // trim(errmsg)
+          w%pw%newmsg = .true.
+       end if
+       return
+    end if
 
     n = 0
     do i = 1, w%pw%npat
@@ -646,6 +815,7 @@ contains
       p%id = pw%nextid
       p%name = ""
       p%errmsg = ""
+      p%bg%reffile = ""
       p%rgb = pattern_rgb(:,mod(p%id-1,ncolor)+1)
     end associate
     pw%isel = pw%npat
@@ -679,25 +849,18 @@ contains
   !> added and errmsg says why.
   subroutine pattern_add_file(pw,file,errmsg)
     use utils, only: file_name_base
-    use tools_io, only: file_read_xy, lower, fopen_read, fclose
+    use tools_io, only: file_read_xy, lower
     type(powder_state), intent(inout) :: pw
     character(len=*), intent(in) :: file
     character(len=:), allocatable, intent(out) :: errmsg
 
     logical :: ispeaks
-    integer :: idx, n, lu
+    integer :: idx, n
     real*8 :: lambda0
     real*8, allocatable :: x(:), y(:)
     type(xrpd_peaklist) :: pk
 
-    ! (the readers stop the program if they cannot open the file)
     errmsg = ""
-    lu = fopen_read(file,errstop=.false.)
-    if (lu < 0) then
-       errmsg = "the file cannot be opened"
-       return
-    end if
-    call fclose(lu)
 
     ! read the file
     lambda0 = pw%lambda
@@ -816,13 +979,20 @@ contains
   end function pattern_label
 
   !> Whether pattern p of the powder diffraction window is drawn in
-  !> the plot: it is shown, with its profile or its sticks (a profile
-  !> read from a file has no sticks).
+  !> the plot: it is shown, with its profile or its sticks. A profile
+  !> read from a file has no sticks, and can have its background or
+  !> what is left without it instead.
   function pattern_drawn(p) result(drawn)
     type(powder_pattern), intent(in) :: p
     logical :: drawn
 
-    drawn = p%show .and. (p%profile .or. (p%sticks .and. p%kind /= pwkind_xy))
+    if (p%kind == pwkind_xy) then
+       drawn = p%profile
+       if (allocated(p%bg%y)) drawn = drawn .or. p%bg%drawbg .or. p%bg%drawsub
+    else
+       drawn = p%profile .or. p%sticks
+    end if
+    drawn = drawn .and. p%show
 
   end function pattern_drawn
 
@@ -1045,6 +1215,57 @@ contains
 
   end subroutine pattern_convert
 
+  !> Calculate the background of the pattern with number id of the
+  !> powder diffraction window (pw), a profile read from a file, with
+  !> the settings of the pattern (the BACKGROUND of the XRPD keyword),
+  !> and drop the curves of the plot. The reference, if the pattern
+  !> has one, is read from its file. If the background cannot be
+  !> calculated, or the calculation is cancelled, the pattern keeps
+  !> the one it had and errmsg says why.
+  subroutine background_calc(pw,id,errmsg)
+    use crystalmod, only: xrpd_calculate_background
+    use tools_io, only: file_read_xy
+    type(powder_state), intent(inout) :: pw
+    integer, intent(in) :: id
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: i, ip, na
+    real*8 :: scale0, scale, sigma, noise
+    real*8, allocatable :: xa(:), ya(:), yb(:)
+
+    errmsg = ""
+    ip = 0
+    do i = 1, pw%npat
+       if (pw%pat(i)%id == id .and. pw%pat(i)%kind == pwkind_xy) ip = i
+    end do
+    if (ip == 0) return
+
+    associate(p => pw%pat(ip))
+      ! the reference (file_read_xy leaves room in the arrays if it
+      ! finds no points)
+      if (len(p%bg%reffile) > 0) then
+         call file_read_xy(p%bg%reffile,na,xa,ya,errmsg)
+         if (len_trim(errmsg) > 0) return
+         xa = xa(1:na)
+         ya = ya(1:na)
+      end if
+
+      ! the background (xa and ya are absent if not allocated)
+      scale0 = -1d0
+      if (.not.p%bg%fitscale) scale0 = p%bg%scale
+      noise = -1d0
+      if (.not.p%bg%counts) noise = p%bg%noise
+      call xrpd_calculate_background(p%x0,p%y0,yb,errmsg,nknot=int(p%bg%nknot),xa=xa,ya=ya,scale0=scale0,&
+         scale=scale,nocounts=.not.p%bg%counts,noise0=noise,sigma=sigma)
+      if (len_trim(errmsg) > 0) return
+      call move_alloc(yb,p%bg%y)
+      p%bg%sigma = sigma
+      if (allocated(xa)) p%bg%scale = scale
+    end associate
+    if (allocated(pw%pc)) deallocate(pw%pc)
+
+  end subroutine background_calc
+
   !> Calculate the reflections of the patterns of the powder
   !> diffraction window (pw) that are out of date (pattern_calc), and
   !> drop the curves of the plot. The axes of the plot are set to show
@@ -1105,7 +1326,8 @@ contains
   !> as if it were not shown. The peaks of a list read from a file
   !> that gives their shapes have those instead, and a profile read
   !> from a file is drawn as it is, its highest point in the range at
-  !> 100. Sets where each pattern is in the plot (ybase, yfac).
+  !> 100; its background and what is left without it are curves of
+  !> their own. Sets where each pattern is in the plot (ybase, yfac).
   subroutine make_curves(pw)
     use utils, only: iw_plotkind_line, iw_plotkind_sticks
     use tools_math, only: synthetic_powder
@@ -1115,12 +1337,16 @@ contains
     integer :: i, nc, nshown, k0, n
     real*8 :: lo, hi, fnorm, hmax
     real*8, allocatable :: t(:), ih(:)
+    logical :: drawbg, drawsub
     logical, allocatable :: inrange(:)
-    character(len=:), allocatable :: label, errmsg
+    character(len=:), allocatable :: label, errmsg, sid, lbg, lsub
+    real(c_float) :: rgbsub(3)
+    real*8, allocatable :: xr(:), yr(:), ybr(:)
     type(iw_plotcurve), allocatable :: pc(:)
     type(xrpd_peaklist) :: pk
 
-    allocate(pc(2*pw%npat))
+    ! (a pattern has three curves at most)
+    allocate(pc(3*pw%npat))
     nc = 0
     nshown = 0
     do i = 1, pw%npat
@@ -1132,22 +1358,40 @@ contains
          if (.not.p%done) cycle
          p%ybase = p%offset
          if (pw%stack) p%ybase = p%ybase + stack_step * real(nshown-1,8)
-         label = pattern_label(p) // "##powdercurve" // string(p%id)
+         sid = string(p%id)
+         label = pattern_label(p) // "##powdercurve" // sid
 
          if (p%kind == pwkind_xy) then
             ! a profile read from a file: its points in the range,
-            ! the highest of them at 100
+            ! its background and what is left without it. The highest
+            ! point of those drawn is at 100
             inrange = (p%xp >= pw%th2(1) .and. p%xp <= pw%th2(2))
             if (.not.any(inrange)) cycle
-            hmax = maxval(p%y0,inrange)
-            fnorm = 1d0
-            if (hmax > 100d0 * tiny(1d0)) fnorm = 100d0 / hmax
-            nc = nc + 1
-            pc(nc)%label = label
-            pc(nc)%kind = iw_plotkind_line
-            pc(nc)%rgb = p%rgb
-            pc(nc)%x = pack(p%xp,inrange)
-            pc(nc)%y = pack(p%y0,inrange) * (fnorm * p%scale) + p%ybase
+            drawbg = allocated(p%bg%y) .and. p%bg%drawbg
+            drawsub = allocated(p%bg%y) .and. p%bg%drawsub
+            xr = pack(p%xp,inrange)
+            yr = pack(p%y0,inrange)
+            if (allocated(p%bg%y)) ybr = pack(p%bg%y,inrange)
+            hmax = -huge(1d0)
+            if (p%profile) hmax = maxval(yr)
+            if (drawbg) hmax = max(hmax,maxval(ybr))
+            if (drawsub) hmax = max(hmax,maxval(yr - ybr))
+            fnorm = p%scale
+            if (hmax > 100d0 * tiny(1d0)) fnorm = fnorm * 100d0 / hmax
+            ! (under the entry of the profile in the legend, if it is
+            ! drawn; with the name of the pattern otherwise)
+            if (p%profile) then
+               call add_line(label,p%rgb,xr,yr * fnorm + p%ybase)
+               lbg = "  background"
+               lsub = "  subtracted"
+               rgbsub = p%rgb + sub_tint * (1._c_float - p%rgb)
+            else
+               lbg = pattern_label(p) // " (background)"
+               lsub = pattern_label(p) // " (subtracted)"
+               rgbsub = p%rgb
+            end if
+            if (drawbg) call add_line(lbg // "##powdercurvebg" // sid,bg_shade * p%rgb,xr,ybr * fnorm + p%ybase)
+            if (drawsub) call add_line(lsub // "##powdercurvesub" // sid,rgbsub,xr,(yr - ybr) * fnorm + p%ybase)
             cycle
          end if
          if (.not.allocated(p%th2p)) cycle
@@ -1193,14 +1437,7 @@ contains
                p%yfac = p%yfac * p%scale
             end if
          end if
-         if (p%profile) then
-            nc = nc + 1
-            pc(nc)%label = label
-            pc(nc)%kind = iw_plotkind_line
-            pc(nc)%rgb = p%rgb
-            pc(nc)%x = t
-            pc(nc)%y = ih * p%scale + p%ybase
-         end if
+         if (p%profile) call add_line(label,p%rgb,t,ih * p%scale + p%ybase)
 
          ! the sticks: the reflections in the range (same entry of
          ! the legend as the profile)
@@ -1216,6 +1453,22 @@ contains
        end associate
     end do
     pw%pc = pc(1:nc)
+
+  contains
+    !> Add a line with the given label, color and points to the curves.
+    subroutine add_line(label,rgb,x,y)
+      character(len=*), intent(in) :: label
+      real(c_float), intent(in) :: rgb(3)
+      real*8, intent(in) :: x(:), y(:)
+
+      nc = nc + 1
+      pc(nc)%label = label
+      pc(nc)%kind = iw_plotkind_line
+      pc(nc)%rgb = rgb
+      pc(nc)%x = x
+      pc(nc)%y = y
+
+    end subroutine add_line
 
   end subroutine make_curves
 

@@ -1849,8 +1849,9 @@ contains
     if (allocated(y)) deallocate(y)
     if (present(errmsg)) errmsg = ""
 
-    ! read the file
-    lu = fopen_read(file)
+    ! read the file (if it cannot be opened: the message, or stop if
+    ! the caller does not take it)
+    lu = fopen_read(file,errstop=.not.present(errmsg))
     if (lu < 0) then
        if (present(errmsg)) then
           errmsg = 'error opening file: ' // trim(file)

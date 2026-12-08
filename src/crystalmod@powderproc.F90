@@ -1022,7 +1022,12 @@ contains
     readat = .false.
     p%havepeakshape = .true.
     allocate(p%th2(mpeak),p%ip(mpeak),p%fwhm(mpeak),p%cgau(mpeak))
-    lu = fopen_read(file)
+    lu = fopen_read(file,errstop=.false.)
+    if (lu < 0) then
+       errmsg = "error opening file: " // trim(file)
+       call p%end()
+       return
+    end if
     do while (getline(lu,line))
        if (line(1:1) == "@") then
           ! interpret special keywords (unknown keywords are ignored)
@@ -3063,11 +3068,14 @@ contains
   !> square root of the intensities is used). The minimizations are
   !> done in reduced units (zero mean and unit spread), in which the
   !> parameters are of the order of one regardless of the units and
-  !> the offset of the patterns.
+  !> the offset of the patterns. The calculation can be cancelled
+  !> (abort_poll in global): it returns with an errmsg. It counts its
+  !> progress (progress_start in global) in minimizations.
   module function david_sivia_calculate_background(n,x,y,errmsg,nknot,yamor,scale0,scale,nocounts,noise0,sigma) result(yb)
     use tools_math, only: splinefit, splineval
 #ifdef HAVE_NLOPT
     use nlopt_f, only: NLOPT_LN_PRAXIS
+    use global, only: abort_poll, abort_requested, progress_start, progress_step
 #endif
     integer, intent(in) :: n
     real*8, intent(in) :: x(n)
@@ -3092,6 +3100,7 @@ contains
     real*8, allocatable :: xk(:), yk(:), c(:,:), sig(:), sigt(:), yfit(:), yref(:), yd(:)
     real*8 :: y0, q, ya0, qa, sc, snoise
     logical :: doamor, fitscale, counts, givennoise
+    integer*8 :: opt ! the minimization that is running
 
     integer, parameter :: nknot0 = 20
     integer, parameter :: nknot_scale = 4 ! number of knots in the fit of the scale factor of the reference
@@ -3155,6 +3164,10 @@ contains
        if (present(scale0)) fitscale = (scale0 < 0d0)
        if (.not.fitscale) sc = scale0
     end if
+
+    ! the progress: one set of minimizations, and one more for the
+    ! scale factor of the reference
+    call progress_start(merge(2,1,fitscale) * (nanneal + 1),"minimizations")
 
     ! The scale factor of the reference is fitted first, together
     ! with a spline with only a few knots. With many knots, the
@@ -3269,12 +3282,12 @@ contains
     !> following the minimum. The initial step of each minimization
     !> is the mean deviation: the default in nlopt is the smallest
     !> non-zero parameter, and parameters close to zero are normal
-    !> here. Sets errmsg on error.
+    !> here. Sets errmsg on error, or if the calculation is
+    !> cancelled (lsfun stops the minimization).
     subroutine run_optimization_steps(np)
       integer, intent(in) :: np
 
       integer :: k, nstep
-      integer*8 :: opt
       integer :: ires
       real*8 :: sbar, ym, sig0, fac, ssq
 
@@ -3295,8 +3308,14 @@ contains
          call nlo_set_min_objective(ires, opt, lsfun, 0)
          call nlo_optimize(ires, opt, yk, ssq)
          call nlo_destroy(opt)
+         if (abort_requested) then
+            errmsg = "the calculation of the background was cancelled"
+            return
+         end if
          call nlopt_errmsg(ires,errmsg)
          if (len_trim(errmsg) > 0) return
+         ! (a single minimization counts as all of them)
+         call progress_step(merge(nanneal + 1,1,nstep == 0))
       end do
 
     end subroutine run_optimization_steps
@@ -3306,8 +3325,15 @@ contains
       integer :: nin, need_gradient
       real :: f_data
 
-      integer :: i
+      integer :: i, ires
       real*8 :: t, s, ybi
+
+      ! cancelled: stop the minimization
+      if (abort_poll()) then
+         val = 0d0
+         call nlo_set_force_stop(ires, opt, -1)
+         return
+      end if
 
       ! the scale factor of the reference, if fitted, is the last parameter
       c = splinefit(nk,xk,yin(1:nk))
@@ -3324,6 +3350,105 @@ contains
     end subroutine lsfun
 #endif
   end function david_sivia_calculate_background
+
+  !> Calculate the background of a diffraction pattern, given by the
+  !> 2*theta (x, in increasing order) and the intensities (y) of its
+  !> points, with david_sivia_calculate_background, and return it in
+  !> yb, at the same points. If xa and ya are present, they are the
+  !> pattern of a reference (for instance, the amorphous phase): its
+  !> 2*theta, in strictly increasing order and covering the range of
+  !> the pattern, and its intensities. The reference is interpolated
+  !> to the points of the pattern, and the background is then the
+  !> spline plus the reference times a scale factor. nknot, scale0,
+  !> scale, nocounts, noise0 and sigma are as in
+  !> david_sivia_calculate_background. If there is an error, or the
+  !> calculation is cancelled, return the reason in errmsg (empty if
+  !> there is none); yb is then not allocated.
+  module subroutine xrpd_calculate_background(x,y,yb,errmsg,nknot,xa,ya,scale0,scale,nocounts,noise0,sigma)
+    use tools_math, only: interp1
+    real*8, intent(in) :: x(:)
+    real*8, intent(in) :: y(:)
+    real*8, allocatable, intent(out) :: yb(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    integer, intent(in), optional :: nknot
+    real*8, intent(in), optional :: xa(:)
+    real*8, intent(in), optional :: ya(:)
+    real*8, intent(in), optional :: scale0
+    real*8, intent(out), optional :: scale
+    logical, intent(in), optional :: nocounts
+    real*8, intent(in), optional :: noise0
+    real*8, intent(out), optional :: sigma
+
+    integer :: i, n, na
+    real*8 :: xeps
+    real*8, allocatable :: yamor(:)
+    character(len=:), allocatable :: emsg
+
+    ! initialize
+    errmsg = ""
+    if (present(scale)) scale = 0d0
+    if (present(sigma)) sigma = 0d0
+
+    ! the pattern
+    n = size(x,1)
+    if (n < 3 .or. size(y,1) /= n) then
+       errmsg = "not enough points in the pattern"
+       return
+    end if
+    if (any(x(2:n) < x(1:n-1))) then
+       errmsg = "the 2*theta in the pattern must be in increasing order"
+       return
+    end if
+
+    ! the reference, at the points of the pattern
+    if (present(xa) .neqv. present(ya)) then
+       errmsg = "the reference needs its 2*theta and its intensities"
+       return
+    end if
+    if (present(xa)) then
+       na = size(xa,1)
+       if (na < 2 .or. size(ya,1) /= na) then
+          errmsg = "not enough points in the amorphous reference"
+          return
+       end if
+       if (any(xa(2:na) <= xa(1:na-1))) then
+          errmsg = "the 2*theta in the amorphous reference must be in increasing order"
+          return
+       end if
+       xeps = 1d-6 * (x(n) - x(1))
+       if (xa(1) > x(1) + xeps .or. xa(na) < x(n) - xeps) then
+          errmsg = "the amorphous reference does not cover the 2*theta range of the pattern"
+          return
+       end if
+       allocate(yamor(n))
+       do i = 1, n
+          yamor(i) = interp1(na,xa,ya,x(i))
+       end do
+    end if
+
+    ! the background; with a reference, scaled reference plus spline
+    ! (yamor is absent if not allocated; the message goes through a
+    ! local variable: gfortran loses that of an array function if it
+    ! is given a dummy argument)
+    yb = david_sivia_calculate_background(n,x,y,emsg,nknot=nknot,yamor=yamor,scale0=scale0,scale=scale,&
+       nocounts=nocounts,noise0=noise0,sigma=sigma)
+    errmsg = emsg
+    if (len_trim(errmsg) > 0) deallocate(yb)
+
+  end subroutine xrpd_calculate_background
+
+  !> Whether xrpd_calculate_background can be used: critic2 was
+  !> compiled with the NLOPT library.
+  module function xrpd_background_available() result(ok)
+    logical :: ok
+
+#ifdef HAVE_NLOPT
+    ok = .true.
+#else
+    ok = .false.
+#endif
+
+  end function xrpd_background_available
 
   !xx! private procedures
 

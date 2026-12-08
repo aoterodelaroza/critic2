@@ -6953,19 +6953,18 @@ contains
   !> patterns.
   module subroutine struct_xrpd(line0)
     use citations, only: cite_print, cite_gpwdf_2024, cite_xrpd_bg_2001
-    use crystalmod, only: david_sivia_calculate_background, xrpd_peaklist, xrpd_th2_max
+    use crystalmod, only: xrpd_calculate_background, xrpd_peaklist, xrpd_th2_max
     use global, only: fileroot
     use tools_io, only: uout, getword, lgetword, equal, ferror, faterr, isinteger, string,&
        file_read_xy, fopen_write, fclose, isreal
-    use tools_math, only: interp1
     use types, only: realloc
     character*(*), intent(in) :: line0
 
     character(len=:), allocatable :: word, lword, xyfile, file, amorfile, errmsg
     integer :: lp, nknot, n, lu, i, nadj, na, nbroad
     logical :: ok
-    real*8, allocatable :: x(:), y(:), yout(:), yfit(:), xa(:), ya(:), yamor(:)
-    real*8 :: ymax_peakdetect, rms, lambda, fpol, fwhmmax, fbroad, scale0, scale, xeps, sigma, noise
+    real*8, allocatable :: x(:), y(:), yout(:), yfit(:), xa(:), ya(:)
+    real*8 :: ymax_peakdetect, rms, lambda, fpol, fwhmmax, fbroad, scale0, scale, sigma, noise
     logical :: lambdaset, fpolset, dropbroad, nocounts
     type(xrpd_peaklist) :: p, pin
 
@@ -7024,39 +7023,27 @@ contains
           return
        end if
 
-       ! read the pattern
+       ! read the pattern (file_read_xy leaves room in the arrays if
+       ! it finds no points)
        call file_read_xy(xyfile,n,x,y,errmsg)
        if (len_trim(errmsg) > 0) &
           call ferror('struct_xrpd',errmsg,faterr)
-       if (n < 3) &
-          call ferror('struct_xrpd','not enough points in the pattern: ' // trim(xyfile),faterr)
-       if (any(x(2:n) < x(1:n-1))) &
-          call ferror('struct_xrpd','the 2*theta in the pattern must be in increasing order: ' // trim(xyfile),faterr)
+       x = x(1:n)
+       y = y(1:n)
 
        if (len_trim(amorfile) > 0) then
-          ! read the pattern of the amorphous reference and interpolate
-          ! it to the angles of the pattern
+          ! read the pattern of the amorphous reference
           write (uout,'("  Reading the amorphous reference from file: ",A)') trim(amorfile)
           call file_read_xy(amorfile,na,xa,ya,errmsg)
           if (len_trim(errmsg) > 0) &
              call ferror('struct_xrpd',errmsg,faterr)
-          xeps = 1d-6 * (x(n) - x(1))
-          if (na < 2) &
-             call ferror('struct_xrpd','not enough points in the amorphous reference: ' // trim(amorfile),faterr)
-          if (any(xa(2:na) <= xa(1:na-1))) &
-             call ferror('struct_xrpd','the 2*theta in the amorphous reference must be in increasing order: ' //&
-                trim(amorfile),faterr)
-          if (xa(1) > x(1) + xeps .or. xa(na) < x(n) - xeps) &
-             call ferror('struct_xrpd','the amorphous reference does not cover the 2*theta range of the pattern',faterr)
-          allocate(yamor(n))
-          do i = 1, n
-             yamor(i) = interp1(na,xa,ya,x(i))
-          end do
+          xa = xa(1:na)
+          ya = ya(1:na)
        end if
 
        ! calculate the background; with a reference, scaled reference
-       ! plus spline (yamor is absent if not allocated)
-       yout = david_sivia_calculate_background(n,x,y,errmsg,nknot=nknot,yamor=yamor,scale0=scale0,scale=scale,&
+       ! plus spline (xa and ya are absent if not allocated)
+       call xrpd_calculate_background(x,y,yout,errmsg,nknot=nknot,xa=xa,ya=ya,scale0=scale0,scale=scale,&
           nocounts=nocounts,noise0=noise,sigma=sigma)
        if (len_trim(errmsg) > 0) &
           call ferror('struct_xrpd',errmsg,faterr)
@@ -7066,12 +7053,12 @@ contains
           write (uout,'("  Standard deviation of the intensities: given, ",A)') string(sigma,'e',decimal=4)
        else
           write (uout,'("  Standard deviation of the intensities: estimated from the pattern",A,", ",A)') &
-             trim(merge(" minus the scaled reference","                           ",allocated(yamor))),&
+             trim(merge(" minus the scaled reference","                           ",allocated(xa))),&
              string(sigma,'e',decimal=4)
           if (.not.nocounts) &
              write (uout,'("  (NOCOUNTS applied: the pattern has zero or negative intensities)")')
        end if
-       if (allocated(yamor)) &
+       if (allocated(xa)) &
           write (uout,'("  Scale factor of the amorphous reference (",A,"): ",A)') &
              trim(merge("given ","fitted",scale0 >= 0d0)), string(scale,'e',decimal=6)
 

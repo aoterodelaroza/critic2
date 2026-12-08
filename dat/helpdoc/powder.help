@@ -1,6 +1,7 @@
 title: Powder Diffraction
-keyword: POWDER
+keyword: POWDER, XRPD
 manual: structure/#c2-powder
+cite: xrpd_bg_2001
 
 Plots the X-ray powder diffraction patterns of one or more crystals, as the POWDER keyword
 calculates them, and patterns read from files, such as measured ones. Use it to see the
@@ -58,7 +59,32 @@ The settings of the pattern selected in the table.
 - "Offset": added to the intensities, to move the pattern up or down in the plot.
 - "Profile" draws the pattern as a curve, and "Sticks" draws a vertical line at each
   reflection, as high as the peak of a reflection that overlaps no other. A pattern can
-  have either or both; with neither, it is not in the plot.
+  have either or both; with neither, it is not in the plot (a profile read from a file is
+  still in it if its background or its subtracted profile are drawn).
+
+# Background
+
+For a profile read from a file: its background, as the BACKGROUND option of the XRPD keyword
+calculates it (the robust Bayesian method of David and Sivia).
+
+- "Knots": the background is a spline with this number of knots. With more knots it follows
+  the profile more closely.
+- "Calculate" calculates the background with the settings of the section, and "Clear"
+  removes it. Change a setting and calculate again to see its effect. With many points and
+  many knots the calculation takes long: Esc cancels it, and the profile keeps the
+  background it had.
+- "Background" draws the background, in a darker color, and "Subtracted" draws the profile
+  minus the background. Together with "Profile", in the section above, they choose what is
+  drawn of the pattern; the highest point of that in the range of angles is at 100.
+- "More" has the rest of the settings. "Counts": the intensities are counts, and the
+  standard deviation of a point is the square root of its intensity; this needs all the
+  intensities to be positive. If it is off, all the points have the same deviation: the
+  "Noise" given or, if it is zero, an estimate from the profile. "Used" is the deviation
+  the background was calculated with.
+- "Reference": the profile of a reference measured in the same conditions, for instance
+  the amorphous phase, in a file with two columns whose angles cover those of the profile.
+  The background is then a spline plus the reference times a scale factor, which is fitted
+  ("Fit scale") or given in "Scale". After the calculation, "Scale" has the factor used.
 
 # Reflections
 

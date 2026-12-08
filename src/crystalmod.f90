@@ -743,6 +743,8 @@ module crystalmod
   public :: compare_molecule_ullmann
   public :: molecule_leaves
   public :: david_sivia_calculate_background
+  public :: xrpd_calculate_background
+  public :: xrpd_background_available
   public :: struct_detect_write_format
 
   ! module procedure interfaces
@@ -2497,6 +2499,23 @@ module crystalmod
        real*8, intent(out), optional :: sigma
        real*8 :: yb(n)
      end function david_sivia_calculate_background
+     module subroutine xrpd_calculate_background(x,y,yb,errmsg,nknot,xa,ya,scale0,scale,nocounts,noise0,sigma)
+       real*8, intent(in) :: x(:)
+       real*8, intent(in) :: y(:)
+       real*8, allocatable, intent(out) :: yb(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       integer, intent(in), optional :: nknot
+       real*8, intent(in), optional :: xa(:)
+       real*8, intent(in), optional :: ya(:)
+       real*8, intent(in), optional :: scale0
+       real*8, intent(out), optional :: scale
+       logical, intent(in), optional :: nocounts
+       real*8, intent(in), optional :: noise0
+       real*8, intent(out), optional :: sigma
+     end subroutine xrpd_calculate_background
+     module function xrpd_background_available() result(ok)
+       logical :: ok
+     end function xrpd_background_available
      module subroutine struct_detect_write_format(file,isformat)
        character*(*), intent(in) :: file
        integer, intent(out) :: isformat
