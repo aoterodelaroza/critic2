@@ -381,14 +381,14 @@ contains
     logical :: iw_dragfloat_real8
 
     real*8 :: scale_
-    real(c_float) :: speed_, min_, max_, x1_, x2_(2), x3_(3), x4_(4)
+    real(c_float) :: speed_, min_, max_, xw(4), xold(4)
     character(len=:,kind=c_char), allocatable, target :: str_, sformat_
     integer(c_int) :: flags_
     logical :: notlive_
-    integer :: n, decimal_, ncv, icv
+    integer :: n, decimal_, i
     real(c_float) :: width
     logical :: sameline_
-    real*8 :: vcap(4)
+    real*8 :: xv(4)
     character(len=:), allocatable :: scap
 
     ! process options
@@ -406,29 +406,32 @@ contains
     decimal_ = 3
     if (present(decimal)) decimal_ = decimal
 
+    ! the numbers of the field
+    n = 0
+    xv = 0d0
+    if (present(x1)) then
+       n = 1
+       xv(1) = x1
+    elseif (present(x2)) then
+       n = 2
+       xv(1:2) = x2
+    elseif (present(x3)) then
+       n = 3
+       xv(1:3) = x3
+    elseif (present(x4)) then
+       n = 4
+       xv = x4
+    end if
+
     ! the values, when writing the table they are in
     if (iw_capturing) then
-       ncv = 0
-       if (present(x1)) then
-          ncv = 1
-          vcap(1) = x1
-       elseif (present(x2)) then
-          ncv = 2
-          vcap(1:2) = x2
-       elseif (present(x3)) then
-          ncv = 3
-          vcap(1:3) = x3
-       elseif (present(x4)) then
-          ncv = 4
-          vcap(1:4) = x4
-       end if
        scap = ""
-       do icv = 1, ncv
-          if (icv > 1) scap = scap // " "
+       do i = 1, n
+          if (i > 1) scap = scap // " "
           if (present(sig)) then
-             scap = scap // string(vcap(icv)*scale_,'e',decimal=sig-1)
+             scap = scap // string(xv(i)*scale_,'e',decimal=sig-1)
           else
-             scap = scap // string(vcap(icv)*scale_,'f',decimal=decimal_)
+             scap = scap // string(xv(i)*scale_,'f',decimal=decimal_)
           end if
        end do
        call capture_cell(scap)
@@ -450,39 +453,41 @@ contains
        call igSameLine(0._c_float,-1._c_float)
 
     ! calculate width
-    if (present(x1)) then
-       n = 1
-    elseif (present(x2)) then
-       n = 2
-    elseif (present(x3)) then
-       n = 3
-    elseif (present(x4)) then
-       n = 4
-    end if
     width = dragfloat_width(n,decimal_,min_,max_,present(min),present(max),sig)
 
-    ! draw the float
+    ! draw the float. The widget works in single precision: only the
+    ! numbers it changes are taken from it, and as the decimal numbers
+    ! they are (flt2dbl), so the rest keep their double precision
     call igPushItemWidth(width)
-    if (present(x1)) then
-       x1_ = real(fltcap(x1 * scale_),c_float)
-       iw_dragfloat_real8 = igDragFloat(c_loc(str_),x1_,speed_,min_,max_,c_loc(sformat_),flags_)
-       if (iw_dragfloat_real8) x1 = x1_ / scale_
-    elseif (present(x2)) then
-       x2_ = real(fltcap(x2 * scale_),c_float)
-       iw_dragfloat_real8 = igDragFloat2(c_loc(str_),x2_,speed_,min_,max_,c_loc(sformat_),flags_)
-       if (iw_dragfloat_real8) x2 = x2_ / scale_
-    elseif (present(x3)) then
-       x3_ = real(fltcap(x3 * scale_),c_float)
-       iw_dragfloat_real8 = igDragFloat3(c_loc(str_),x3_,speed_,min_,max_,c_loc(sformat_),flags_)
-       if (iw_dragfloat_real8) x3 = x3_ / scale_
-    elseif (present(x4)) then
-       x4_ = real(fltcap(x4 * scale_),c_float)
-       iw_dragfloat_real8 = igDragFloat4(c_loc(str_),x4_,speed_,min_,max_,c_loc(sformat_),flags_)
-       if (iw_dragfloat_real8) x4 = x4_ / scale_
-    else
+    xw = real(fltcap(xv * scale_),c_float)
+    xold = xw
+    select case (n)
+    case (1)
+       iw_dragfloat_real8 = igDragFloat(c_loc(str_),xw(1),speed_,min_,max_,c_loc(sformat_),flags_)
+    case (2)
+       iw_dragfloat_real8 = igDragFloat2(c_loc(str_),xw,speed_,min_,max_,c_loc(sformat_),flags_)
+    case (3)
+       iw_dragfloat_real8 = igDragFloat3(c_loc(str_),xw,speed_,min_,max_,c_loc(sformat_),flags_)
+    case (4)
+       iw_dragfloat_real8 = igDragFloat4(c_loc(str_),xw,speed_,min_,max_,c_loc(sformat_),flags_)
+    case default
        iw_dragfloat_real8 = .false.
-    end if
+    end select
     call igPopItemWidth()
+    if (iw_dragfloat_real8) then
+       do i = 1, n
+          if (xw(i) /= xold(i)) xv(i) = flt2dbl(xw(i),decimal_,sig) / scale_
+       end do
+       if (present(x1)) then
+          x1 = xv(1)
+       elseif (present(x2)) then
+          x2 = xv(1:2)
+       elseif (present(x3)) then
+          x3 = xv(1:3)
+       elseif (present(x4)) then
+          x4 = xv
+       end if
+    end if
 
     if (present(committed)) committed = .false.
     if (notlive_) then
@@ -3801,6 +3806,54 @@ contains
     y = max(min(x,fmax),-fmax)
 
   end function fltcap
+
+  !> The double precision value of the single precision number x
+  !> that a widget returns: the number the widget shows (with
+  !> decimal decimals or, if given, sig significant digits) if that
+  !> is x in single precision; otherwise, the shortest decimal number
+  !> that is. So a field where the user writes 0.7093 gives 0.7093d0
+  !> and not 0.70929998...
+  function flt2dbl(x,decimal,sig) result(d)
+    use tools_io, only: string
+    real(c_float), intent(in) :: x
+    integer, intent(in) :: decimal
+    integer, intent(in), optional :: sig
+    real*8 :: d
+
+    integer :: i
+
+    if (present(sig)) then
+       if (isdecimal('(ES32.' // string(max(sig-1,0)) // ')')) return
+    else
+       if (isdecimal('(F32.' // string(max(decimal,0)) // ')')) return
+    end if
+    do i = 0, 8
+       if (isdecimal('(ES32.' // string(i) // ')')) return
+    end do
+    d = real(x,8)
+
+  contains
+    !> Write x with the format fmt and read it as d. True if d is x
+    !> in single precision.
+    function isdecimal(fmt)
+      character(len=*), intent(in) :: fmt
+      logical :: isdecimal
+
+      integer :: ios
+      character(len=32) :: buf
+
+      isdecimal = .false.
+      write (buf,fmt,iostat=ios) x
+      if (ios /= 0) return
+      read (buf,*,iostat=ios) d
+      if (ios /= 0) return
+      ! (the range first: the conversion of a number rounded up past
+      ! the largest single precision real overflows)
+      if (.not.(abs(d) <= real(huge(x),8))) return
+      isdecimal = (real(d,c_float) == x)
+
+    end function isdecimal
+  end function flt2dbl
 
   !> Width of a drag-float widget holding n numbers with decimal decimals.
   !> Reserve room for the integer part of the field's range (taken from the

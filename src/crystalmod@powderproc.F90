@@ -3218,6 +3218,7 @@ contains
     logical :: doamor, fitscale, counts, givennoise
     integer*8 :: opt ! the minimization that is running
 
+    integer, parameter :: praxis_seed = 20261208 ! seed of the random numbers of the minimizer
     integer, parameter :: nknot0 = 20
     integer, parameter :: nknot_scale = 4 ! number of knots in the fit of the scale factor of the reference
     real*8, parameter :: ftol_eps = 1d-8
@@ -3280,6 +3281,12 @@ contains
        if (present(scale0)) fitscale = (scale0 < 0d0)
        if (.not.fitscale) sc = scale0
     end if
+
+    ! The minimizer (praxis) uses random numbers, which nlopt seeds
+    ! with the time: seed them, so that the background of a pattern
+    ! is always the same. (The seed is that of nlopt in this thread
+    ! from now on: no other minimization in critic2 uses it.)
+    call nlosr(praxis_seed)
 
     ! the progress: one set of minimizations, and one more for the
     ! scale factor of the reference
