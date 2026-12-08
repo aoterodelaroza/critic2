@@ -49,8 +49,11 @@ submodule (windows) powder
   ! function dspacing(lambda,th2) result(d)
   ! subroutine pattern_profile(pw,p,t,ih,fnorm,ok)
   ! subroutine make_curves(pw)
-  ! subroutine reflections_table(p,k0,n,ttshown)
-  ! subroutine reflection_tooltip(pw,mouse)
+  ! subroutine reflections_table(p,k0,n,height,ksel,kmark,scroll,khov,kclick,ttshown)
+  ! function reflection_index(pw,p,r) result(k)
+  ! subroutine reflection_at(pw,mouse,r)
+  ! subroutine reflection_tooltip(pw,r)
+  ! subroutine reflection_marks(pw,marks,nm)
   ! subroutine export_plot(w)
   ! subroutine export_data(w)
 
@@ -84,7 +87,7 @@ submodule (windows) powder
 
   integer, parameter :: table_nrows = 5 ! rows of the table of patterns in view
   integer, parameter :: refl_nrows = 6 ! rows of the table of reflections in view
-  integer, parameter :: plot_minlines = 10 ! least height of the plot (lines)
+  integer, parameter :: plot_minlines = 9 ! least height of the plot (lines)
   real*8, parameter :: hover_tol = 6d0 ! the reflection under the mouse in the plot is this near (pixels)
   real*8, parameter :: stack_step = 100d0 ! stacked patterns: the height of each (the highest point is 100)
   real*8, parameter :: th2_minwidth = 0.1d0 ! narrowest 2*theta range (degrees)
@@ -133,18 +136,27 @@ contains
   !> blocking job when the user asks.
   module subroutine draw_powder(w)
     use interfaces_glfw, only: glfwGetTime
+    use gui_main, only: g
     use systems, only: sys, sysc, sys_init, ok_system
     use crystalmod, only: xrpd_processing_available
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_checkbox, iw_plot_curves, iw_highlight_selectable, iw_coloredit,&
-       iw_inputint, iw_menuitem, iw_calcwidth, iw_intstepper, file_name_base, file_name_root
+       iw_inputint, iw_menuitem, iw_calcwidth, iw_intstepper, file_name_base, file_name_root,&
+       iw_separatortext_height, iw_plotcurve
     use tools_io, only: string
     use tools, only: qcksort
     class(window), intent(inout), target :: w
 
     logical :: doquit, ldum, ch, ok, clicked, still, dlgopen, hasplot, recurve, stale, hov
     logical :: haswidth, newmsg, hasbg, hasref, noscale, canproc, nosticks
+    logical :: hastable, plotdrawn, fromplot
+    integer :: k, ksel, khov, kclick
+    real(c_float) :: hbelow, htable
+    integer :: nmark
+    type(powder_reflection) :: rplot, rnew
+    type(iw_plotcurve) :: marks(2)
+    character(len=:), allocatable :: str
     real*8, allocatable :: yin(:)
     character(len=:,kind=c_char), allocatable, target :: str2
     integer :: i, isys, ncrys, ncryssel, nloading, nstale, idum, iremove, k0, nrefl
@@ -212,9 +224,22 @@ contains
           w%pw%jobid = w%pw%dlgid
           w%pw%jobfile = trim(w%okfile)
        else
-          call pattern_add_file(w%pw,trim(w%okfile),errmsg)
-          if (len_trim(errmsg) > 0) &
-             w%errmsg = "Could not read a pattern from " // file_name_base(trim(w%okfile)) // ": " // trim(errmsg)
+          ! (one pattern from each of the files, which come separated
+          ! by null characters; a message for each that cannot be read)
+          str = trim(w%okfile)
+          do while (len(str) > 0)
+             k = index(str,c_null_char)
+             if (k == 0) k = len(str) + 1
+             if (k > 1) then
+                call pattern_add_file(w%pw,str(1:k-1),errmsg)
+                if (len_trim(errmsg) > 0) then
+                   if (len_trim(w%errmsg) > 0) w%errmsg = w%errmsg // new_line('a')
+                   w%errmsg = w%errmsg // "Could not read a pattern from " // file_name_base(str(1:k-1)) //&
+                      ": " // trim(errmsg)
+                end if
+             end if
+             str = str(k+1:)
+          end do
        end if
        w%okfile_set = .false.
        w%okfile_read = .false.
@@ -365,10 +390,11 @@ contains
           w%okmsg = ""
           idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
              itoken=itoken_pattern,dialog_filter=pattern_filter)
+          if (idum > 0) win(idum)%dialog_multi = .true.
        end if
-       call iw_tooltip("Add a pattern read from a file: a profile (two columns, the angle 2θ in&
-          & degrees and the intensity) or, if the file has the peaks extension, a list of peaks&
-          & as the XRPD keyword writes it",ttshown,whendisabled=.true.)
+       call iw_tooltip("Add the patterns read from one or more files, each of them a profile (two&
+          & columns, the angle 2θ in degrees and the intensity) or, if the file has the peaks&
+          & extension, a list of peaks as the XRPD keyword writes it",ttshown,whendisabled=.true.)
        iremove = 0
        if (iw_button("Remove##powderremove",sameline=.true.,disabled=(w%pw%isel == 0))) iremove = w%pw%isel
        call iw_tooltip("Remove the pattern selected in the table",ttshown,whendisabled=.true.)
@@ -760,6 +786,81 @@ contains
          if (ok) call pattern_window(w%pw,p,k0,nrefl)
        end associate
     end if
+    hastable = w%pw%secrefl%open .and. ok .and. (nrefl > 0)
+
+    ! the chosen reflection is one of that pattern, for as long as
+    ! the pattern has it
+    ksel = 0
+    if (ok) ksel = reflection_index(w%pw,w%pw%pat(w%pw%isel),w%pw%rsel)
+    if (ksel == 0) w%pw%rsel = powder_reflection()
+
+    ! the plot: it takes the height that the reflections, under it,
+    ! and the messages leave
+    call iw_separatortext("Plot",w%pw%secplot)
+    hmsg = msg_height(w%errmsg) + msg_height(w%okmsg)
+    htable = iw_calcheight(refl_nrows,1,.false.)
+    if (recurve .and. allocated(w%pw%pc)) deallocate(w%pw%pc)
+    if (.not.allocated(w%pw%pc)) call make_curves(w%pw)
+    hasplot = (size(w%pw%pc,1) > 0)
+    plotdrawn = w%pw%secplot%open .and. hasplot
+    hov = .false.
+    rplot = powder_reflection()
+    if (w%pw%secplot%open) then
+       if (hasplot) then
+          hbelow = hmsg + iw_separatortext_height()
+          if (hastable) then
+             hbelow = hbelow + htable + g%Style%ItemSpacing%y
+          elseif (w%pw%secrefl%open) then
+             hbelow = hbelow + igGetTextLineHeightWithSpacing()
+          end if
+          call igGetContentRegionAvail(sz0)
+          hmin = iw_calcheight(plot_minlines,0,.false.)
+          sz0%y = max(sz0%y - hbelow,hmin)
+          w%heightslack = w%heightslack + sz0%y - hmin
+          ! (its size and its axes, for the image)
+          w%smap%szmap = (/sz0%x,sz0%y/)
+          call reflection_marks(w%pw,marks,nmark)
+          call iw_plot_curves("##powderplot",w%pw%pc,"2θ (°)","Intensity",-1._c_float,sz0%y,w%pw%refit,&
+             legendloc=ImPlotLocation_NorthEast,lims=w%pw%plotlims,legendout=.true.,hovered=hov,mouse=mouse,&
+             xfit=w%pw%th2,marks=marks(1:nmark))
+          if (hov) call reflection_at(w%pw,mouse,rplot)
+       elseif (w%pw%npat == 0) then
+          call iw_text("Add a crystal with Add from Systems to plot its powder diffraction pattern, or&
+             & a pattern read from a file with Add from File",disabled=.true.,wrap=.true.)
+       else
+          call iw_text("There is nothing to plot: no pattern is shown with its profile or its sticks,&
+             & or none has anything in the 2θ range",disabled=.true.,wrap=.true.)
+       end if
+    end if
+
+    ! a click on a reflection of the plot chooses it: not the end of
+    ! a drag, which moves the plot, or the second click of a double
+    ! click, which shows all of the plot (the first click has chosen
+    ! the reflection by then)
+    rnew = powder_reflection()
+    if (hov .and. igIsMouseClicked(ImGuiMouseButton_Left,.false._c_bool)) then
+       w%pw%rpress = rplot
+       if (igIsMouseDoubleClicked(ImGuiMouseButton_Left)) w%pw%rpress = powder_reflection()
+    end if
+    if (w%pw%rpress%id /= 0) then
+       if (igIsMouseDragging(ImGuiMouseButton_Left,-1._c_float)) then
+          w%pw%rpress = powder_reflection()
+       elseif (igIsMouseReleased(ImGuiMouseButton_Left)) then
+          if (rplot%id == w%pw%rpress%id .and. rplot%k == w%pw%rpress%k) rnew = rplot
+          w%pw%rpress = powder_reflection()
+       end if
+    end if
+    fromplot = (rnew%id /= 0)
+
+    ! the reflection under the mouse has a tooltip, and is marked in
+    ! the plot in the next frame and in the table, unless the plot
+    ! is being dragged
+    if (igIsMouseDown(ImGuiMouseButton_Left)) rplot = powder_reflection()
+    call reflection_tooltip(w%pw,rplot)
+    w%pw%rhov = rplot
+
+    ! the reflections: the table has the chosen one marked, and the
+    ! one under the mouse in the plot
     if (ok) then
        call iw_separatortext("Reflections (" // string(nrefl) // ")",w%pw%secrefl)
     else
@@ -775,35 +876,43 @@ contains
        elseif (nrefl == 0) then
           call iw_text("This pattern has no reflections in the 2θ range",disabled=.true.)
        else
-          call reflections_table(w%pw%pat(w%pw%isel),k0,nrefl,ttshown)
+          associate(p => w%pw%pat(w%pw%isel))
+            ! (without the plot, the table takes the height that is left)
+            if (.not.plotdrawn) then
+               call igGetContentRegionAvail(sz0)
+               sz0%y = max(sz0%y - hmsg,htable)
+               w%heightslack = w%heightslack + sz0%y - htable
+               htable = sz0%y
+            end if
+            call reflections_table(p,k0,nrefl,htable,ksel,reflection_index(w%pw,p,rplot),(w%pw%rscroll > 0),&
+               khov,kclick,ttshown)
+            ! (the table too, if the window is too short for it)
+            if (w%pw%rscroll > 0) call igSetScrollHereY(1._c_float)
+            if (khov > 0) w%pw%rhov = powder_reflection(p%id,khov,p%th2p(khov))
+            if (kclick > 0) rnew = powder_reflection(p%id,kclick,p%th2p(kclick))
+          end associate
        end if
     end if
+    w%pw%rscroll = max(w%pw%rscroll - 1,0)
 
-    ! the plot fills the rest of the window, less the messages
-    hmsg = msg_height(w%errmsg) + msg_height(w%okmsg)
-    if (recurve .and. allocated(w%pw%pc)) deallocate(w%pw%pc)
-    if (.not.allocated(w%pw%pc)) call make_curves(w%pw)
-    hasplot = (size(w%pw%pc,1) > 0)
-    if (hasplot) then
-       call igGetContentRegionAvail(sz0)
-       hmin = iw_calcheight(plot_minlines,0,.false.)
-       sz0%y = max(sz0%y - hmsg,hmin)
-       w%heightslack = w%heightslack + sz0%y - hmin
-       ! (its size and its axes, for the image)
-       w%smap%szmap = (/sz0%x,sz0%y/)
-       call iw_plot_curves("##powderplot",w%pw%pc,"2θ (°)","Intensity",-1._c_float,sz0%y,w%pw%refit,&
-          legendloc=ImPlotLocation_NorthEast,lims=w%pw%plotlims,legendout=.true.,hovered=hov,mouse=mouse,&
-          xfit=w%pw%th2)
-       ! (the reflection under the mouse, unless the plot is being dragged)
-       if (hov) then
-          if (.not.igIsMouseDown(ImGuiMouseButton_Left)) call reflection_tooltip(w%pw,mouse)
+    ! the reflection that was clicked is the chosen one, and its
+    ! pattern the one selected in the table (a click on one from the
+    ! plot brings its row into view); a click on the chosen one
+    ! leaves none
+    if (rnew%id /= 0) then
+       if (rnew%id == w%pw%rsel%id .and. rnew%k == w%pw%rsel%k) then
+          w%pw%rsel = powder_reflection()
+       else
+          i = pattern_index(w%pw,rnew%id)
+          if (i > 0) then
+             w%pw%isel = i
+             w%pw%rsel = rnew
+             if (fromplot) then
+                w%pw%rscroll = 2
+                w%pw%secrefl%open = .true.
+             end if
+          end if
        end if
-    elseif (w%pw%npat == 0) then
-       call iw_text("Add a crystal with Add from Systems to plot its powder diffraction pattern, or&
-          & a pattern read from a file with Add from File",disabled=.true.,wrap=.true.)
-    else
-       call iw_text("There is nothing to plot: no pattern is shown with its profile or its sticks,&
-          & or none has anything in the 2θ range",disabled=.true.,wrap=.true.)
     end if
 
     ! the image of the plot and the data file of a pattern that the
@@ -849,13 +958,14 @@ contains
        & reflections of the table; any other, its profile in columns: for a profile read from a&
        & file, with its background, what is left without it and the fitted profile",ttshown,&
        whendisabled=.true.)
-    if (iw_button("Save Plot...##powderpng",sameline=.true.,disabled=(dlgopen .or. .not.hasplot))) then
+    ! (the image is the plot as it is in the window: its size and its axes)
+    if (iw_button("Save Plot...##powderpng",sameline=.true.,disabled=(dlgopen .or. .not.plotdrawn))) then
        w%errmsg = ""
        w%okmsg = ""
        w%okfile = okfile_default(0,"powder_pattern","png")
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
     end if
-    call iw_tooltip("Save the plot to a PNG image file",ttshown,whendisabled=.true.)
+    call iw_tooltip("Save the plot, as it is in the window, to a PNG image file",ttshown,whendisabled=.true.)
 
     ! close button
     if (iw_button("Close",sameline=.true.)) doquit = .true.
@@ -872,7 +982,6 @@ contains
     !> after it: it is wrapped, and can have several lines. Zero if it
     !> is empty.
     function msg_height(str) result(h)
-      use gui_main, only: g
       character(len=*), intent(in) :: str
       real(c_float) :: h
 
@@ -1887,19 +1996,28 @@ contains
 
   !> The table of reflections k0+1 to k0+n of pattern p of the powder
   !> diffraction window, those in the 2*theta range (pattern_window,
-  !> n > 0): indices (a calculated pattern only), angle, interplanar
-  !> distance and intensity relative to the strongest of them (100).
-  !> ttshown is the tooltip flag.
-  subroutine reflections_table(p,k0,n,ttshown)
-    use utils, only: iw_text, iw_table_column, iw_table_headers_row, iw_calcheight
+  !> n > 0), height high: indices (a calculated pattern only), angle,
+  !> interplanar distance and intensity relative to the strongest of
+  !> them (100). The row of reflection ksel is drawn as selected and
+  !> that of kmark as if the mouse were on it (zero: none); if
+  !> scroll, the former is brought into view. Returns the reflection
+  !> of the row under the mouse (khov) and that of the row that was
+  !> clicked (kclick), zero if none. ttshown is the tooltip flag.
+  subroutine reflections_table(p,k0,n,height,ksel,kmark,scroll,khov,kclick,ttshown)
+    use gui_main, only: ColorTableHighlightRow
+    use utils, only: iw_text, iw_table_column, iw_table_headers_row, iw_highlight_selectable
     use tools_io, only: string
     type(powder_pattern), intent(in) :: p
     integer, intent(in) :: k0, n
+    real(c_float), intent(in) :: height
+    integer, intent(in) :: ksel, kmark
+    logical, intent(in) :: scroll
+    integer, intent(out) :: khov, kclick
     logical, intent(inout) :: ttshown
 
     integer :: k, kr
     integer(c_int) :: tflags, ic
-    logical :: hkl
+    logical :: hkl, clicked
     real*8 :: imax
     character(len=:), allocatable :: tips
     type(ImVec2) :: sz0
@@ -1907,6 +2025,8 @@ contains
     type(ImGuiListClipper), pointer :: clipper_f
     character(len=:,kind=c_char), allocatable, target :: str1
 
+    khov = 0
+    kclick = 0
     imax = maxval(p%ip(k0+1:k0+n))
     if (.not.(imax > 0d0)) imax = 1d0
 
@@ -1917,7 +2037,7 @@ contains
     tflags = ior(tflags,ImGuiTableFlags_ScrollY)
     str1 = "##powderreflections" // c_null_char
     sz0%x = 0._c_float
-    sz0%y = iw_calcheight(refl_nrows,1,.false.)
+    sz0%y = height
     ! (ic: the columns before the angle)
     hkl = (p%kind == pwkind_calc)
     ic = 0_c_int
@@ -1926,7 +2046,7 @@ contains
        ic = 3_c_int
        tips = repeat("Indices of the reflection: one of those at this angle" // c_null_char,3)
     end if
-    tips = tips // "Diffraction angle" // c_null_char //&
+    tips = tips // "Diffraction angle. Click a reflection to mark it in the plot" // c_null_char //&
        "Distance between the planes of the reflection" // c_null_char //&
        "Intensity of the reflections at this angle, relative to the strongest in the 2θ&
        & range (100)" // c_null_char
@@ -1943,17 +2063,28 @@ contains
 
        clipper = ImGuiListClipper_ImGuiListClipper()
        call ImGuiListClipper_Begin(clipper,int(n,c_int),-1._c_float)
+       ! (the row that is brought into view has to be drawn)
+       if (scroll .and. ksel > 0) &
+          call ImGuiListClipper_ForceDisplayRangeByIndices(clipper,int(ksel-k0-1,c_int),int(ksel-k0,c_int))
        do while (ImGuiListClipper_Step(clipper))
           call c_f_pointer(clipper,clipper_f)
           do kr = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
              k = k0 + kr
              call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+             if (k == kmark) call igTableSetBgColor(ImGuiTableBgTarget_RowBg1,igGetColorU32_Vec4(ImVec4(&
+                ColorTableHighlightRow(1),ColorTableHighlightRow(2),ColorTableHighlightRow(3),&
+                ColorTableHighlightRow(4))),-1_c_int)
              if (hkl) then
                 if (igTableSetColumnIndex(0_c_int)) call iw_text(string(p%hvecp(1,k)))
                 if (igTableSetColumnIndex(1_c_int)) call iw_text(string(p%hvecp(2,k)))
                 if (igTableSetColumnIndex(2_c_int)) call iw_text(string(p%hvecp(3,k)))
              end if
              if (igTableSetColumnIndex(ic)) call iw_text(string(p%th2p(k),'f',decimal=3))
+             ! (the row: a selectable over all its cells)
+             if (iw_highlight_selectable("##powderreflrow" // string(k),clicked=clicked,selected=(k == ksel),&
+                nonav=.true.)) khov = k
+             if (clicked) kclick = k
+             if (scroll .and. k == ksel) call igSetScrollHereY(0.5_c_float)
              if (igTableSetColumnIndex(ic+1_c_int)) call iw_text(string(dspacing(p%lambda,p%th2p(k)),'f',decimal=4))
              if (igTableSetColumnIndex(ic+2_c_int)) call iw_text(string(p%ip(k) / imax * 100d0,'f',decimal=2))
           end do
@@ -1965,25 +2096,41 @@ contains
 
   end subroutine reflections_table
 
-  !> The tooltip of the reflection under the mouse in the plot of the
-  !> powder diffraction window (pw), if there is one within hover_tol
-  !> pixels of it: its pattern, indices, angle, interplanar distance
-  !> and intensity relative to the strongest reflection of the pattern
-  !> in the 2*theta range (100). A reflection is the line from the
-  !> baseline of its pattern to the top of its peak, whether or not
-  !> the sticks are drawn. mouse is the report of iw_plot_curves:
-  !> position in the units of the axes and pixels per unit.
-  subroutine reflection_tooltip(pw,mouse)
-    use utils, only: iw_text
-    use tools_io, only: string
+  !> The place of reflection r in the reflections of pattern p of the
+  !> powder diffraction window (pw), or zero if it is none of them:
+  !> it is of another pattern, the pattern has other reflections now,
+  !> or it is outside the 2*theta range of the window.
+  function reflection_index(pw,p,r) result(k)
+    type(powder_state), intent(in) :: pw
+    type(powder_pattern), intent(in) :: p
+    type(powder_reflection), intent(in) :: r
+    integer :: k
+
+    k = 0
+    if (r%id == 0 .or. r%id /= p%id) return
+    if (.not.allocated(p%th2p)) return
+    if (r%k < 1 .or. r%k > size(p%th2p,1)) return
+    if (p%th2p(r%k) /= r%th2) return
+    if (r%th2 < pw%th2(1) .or. r%th2 > pw%th2(2)) return
+    k = r%k
+
+  end function reflection_index
+
+  !> The reflection under the mouse in the plot of the powder
+  !> diffraction window (pw), r, if there is one within hover_tol
+  !> pixels of it (none: its id is zero). A reflection is the line
+  !> from the baseline of its pattern to the top of its peak, whether
+  !> or not the sticks are drawn. mouse is the report of
+  !> iw_plot_curves: position in the units of the axes and pixels
+  !> per unit.
+  subroutine reflection_at(pw,mouse,r)
     type(powder_state), intent(in) :: pw
     real*8, intent(in) :: mouse(4)
+    type(powder_reflection), intent(out) :: r
 
-    integer :: i, k, k0, n, ibest, kbest
-    real*8 :: best, dx, dy, d, top, imax
+    integer :: i, k, k0, n
+    real*8 :: best, dx, dy, d, top
 
-    ibest = 0
-    kbest = 0
     best = hover_tol
     do i = 1, pw%npat
        associate(p => pw%pat(i))
@@ -1998,31 +2145,102 @@ contains
             d = sqrt(dx * dx + dy * dy)
             if (d < best) then
                best = d
-               ibest = i
-               kbest = k
+               r = powder_reflection(p%id,k,p%th2p(k))
             end if
          end do
        end associate
     end do
-    if (ibest == 0) return
 
-    associate(p => pw%pat(ibest))
+  end subroutine reflection_at
+
+  !> The tooltip of reflection r of the powder diffraction window
+  !> (pw), the one under the mouse in the plot (reflection_at), if
+  !> it is one of a pattern: the pattern, indices, angle,
+  !> interplanar distance and intensity relative to the strongest
+  !> reflection of the pattern in the 2*theta range (100).
+  subroutine reflection_tooltip(pw,r)
+    use utils, only: iw_text
+    use tools_io, only: string
+    type(powder_state), intent(in) :: pw
+    type(powder_reflection), intent(in) :: r
+
+    integer :: i, k, k0, n
+    real*8 :: imax
+
+    i = pattern_index(pw,r%id)
+    if (i == 0) return
+    associate(p => pw%pat(i))
+      k = reflection_index(pw,p,r)
+      if (k == 0) return
       call pattern_window(pw,p,k0,n)
       imax = maxval(p%ip(k0+1:k0+n))
       if (.not.(imax > 0d0)) imax = 1d0
       call igBeginTooltip()
       call iw_text(pattern_label(p))
       if (p%kind == pwkind_calc) then
-         call iw_text("hkl: " // string(p%hvecp(1,kbest)) // " " // string(p%hvecp(2,kbest)) // " " //&
-            string(p%hvecp(3,kbest)))
+         call iw_text("hkl: " // string(p%hvecp(1,k)) // " " // string(p%hvecp(2,k)) // " " //&
+            string(p%hvecp(3,k)))
       end if
-      call iw_text("2θ: " // string(p%th2p(kbest),'f',decimal=3) // "°")
-      call iw_text("d: " // string(dspacing(p%lambda,p%th2p(kbest)),'f',decimal=4) // " Å")
-      call iw_text("Intensity: " // string(p%ip(kbest) / imax * 100d0,'f',decimal=2))
+      call iw_text("2θ: " // string(p%th2p(k),'f',decimal=3) // "°")
+      call iw_text("d: " // string(dspacing(p%lambda,p%th2p(k)),'f',decimal=4) // " Å")
+      call iw_text("Intensity: " // string(p%ip(k) / imax * 100d0,'f',decimal=2))
       call igEndTooltip()
     end associate
 
   end subroutine reflection_tooltip
+
+  !> The marks of the plot of the powder diffraction window (pw),
+  !> the first nm of marks: the reflection under the mouse in the
+  !> last frame, in the plot or in the table (rhov), and the chosen
+  !> one (rsel), each of them a line from the baseline of its pattern
+  !> to the top of its peak, if the pattern is in the plot. The
+  !> chosen one has the color of the text and the other, one between
+  !> that and the color of its pattern.
+  subroutine reflection_marks(pw,marks,nm)
+    use gui_main, only: g
+    use utils, only: iw_plotcurve, iw_plotkind_sticks
+    use tools_io, only: string
+    type(powder_state), intent(in) :: pw
+    type(iw_plotcurve), intent(inout) :: marks(2)
+    integer, intent(out) :: nm
+
+    real(c_float) :: rgbtext(3)
+
+    nm = 0
+    rgbtext(1) = g%Style%Colors(ImGuiCol_Text+1)%x
+    rgbtext(2) = g%Style%Colors(ImGuiCol_Text+1)%y
+    rgbtext(3) = g%Style%Colors(ImGuiCol_Text+1)%z
+    if (pw%rhov%id /= pw%rsel%id .or. pw%rhov%k /= pw%rsel%k) call add_mark(pw%rhov,0.5_c_float)
+    call add_mark(pw%rsel,1._c_float)
+
+  contains
+    !> Add the mark of reflection r, if it is in the plot: ftext of
+    !> its color is that of the text, and the rest that of its
+    !> pattern.
+    subroutine add_mark(r,ftext)
+      type(powder_reflection), intent(in) :: r
+      real(c_float), intent(in) :: ftext
+
+      integer :: i, k
+
+      i = pattern_index(pw,r%id)
+      if (i == 0) return
+      associate(p => pw%pat(i))
+        if (.not.(p%yfac > 0d0)) return
+        k = reflection_index(pw,p,r)
+        if (k == 0) return
+        nm = nm + 1
+        marks(nm)%label = "##powdermark" // string(nm)
+        marks(nm)%kind = iw_plotkind_sticks
+        marks(nm)%rgb = ftext * rgbtext + (1._c_float - ftext) * p%rgb
+        marks(nm)%x = (/p%th2p(k)/)
+        marks(nm)%y = (/p%ybase + p%hp(k) * p%yfac/)
+        marks(nm)%base = p%ybase
+      end associate
+
+    end subroutine add_mark
+
+  end subroutine reflection_marks
 
   !> Write the plot of the powder diffraction window (w), as shown in
   !> it, to the PNG file the file dialog gave (w%okfile).

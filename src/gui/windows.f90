@@ -1294,6 +1294,15 @@ module windows
   end type powder_pattern
   public :: powder_pattern
 
+  !> A reflection of a pattern of the powder diffraction window, for
+  !> the link between the table of reflections and the plot.
+  type powder_reflection
+     integer :: id = 0 ! its pattern (id; 0: no reflection)
+     integer :: k = 0 ! its place in the reflections of the pattern
+     real*8 :: th2 = 0d0 ! its angle (degrees): if the pattern has another there, it is gone
+  end type powder_reflection
+  public :: powder_reflection
+
   !> The powder diffraction window (the POWDER keyword): the radiation,
   !> the patterns (calculated from systems or read from files) and
   !> the plot.
@@ -1312,7 +1321,13 @@ module windows
      type(iw_section) :: secrad, secpat, secset ! the sections of the window
      type(iw_section) :: secbg ! the background of the selected pattern
      type(iw_section) :: secfit ! the fit of the selected pattern
+     type(iw_section) :: secplot ! the plot
      type(iw_section) :: secrefl = iw_section(open=.false.) ! the reflections of the selected pattern
+     ! the link between the table of reflections and the plot
+     type(powder_reflection) :: rsel ! the reflection chosen with a click, in the plot or in the table
+     type(powder_reflection) :: rhov ! the reflection under the mouse in the last frame, in the plot or in the table
+     type(powder_reflection) :: rpress ! the reflection the mouse button went down on in the plot
+     integer :: rscroll = 0 ! bring the chosen reflection into view in the table, for this many frames (two: a table does not scroll in the frame it appears)
      integer :: dlgid = 0 ! the pattern (id) that the file dialog (reference of a background, peaks of a refit, data file) is for
      character(len=:), allocatable :: datafile ! the data file of a pattern: the one the file dialog starts at, then the one it gave
      logical :: dataset = .false. ! the file dialog gave the data file: write it
@@ -1922,6 +1937,7 @@ module windows
      ! dialog parameters
      type(dialog_userdata), pointer :: dialog_data => null() ! for the side pane callback
      character(len=:,kind=c_char), allocatable :: dialog_filter ! file filter for one-file dialogs
+     logical :: dialog_multi = .false. ! the one-file dialog takes several files (set by the caller once the window is created; they come separated by null characters)
      ! input console parameters
      ! output console parameters
      ! new structure from library & save image

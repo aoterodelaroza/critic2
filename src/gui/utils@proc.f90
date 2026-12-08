@@ -4103,8 +4103,12 @@ contains
   !> and the pixels that a unit of each axis takes (x, y), for the
   !> caller to find what is under it. If xfit is present, refit sets
   !> the horizontal axis to that range instead of that of the curves.
+  !> The curves in marks, if present, are drawn over the others with
+  !> a thicker line, to mark something in them: a refit does not
+  !> count them (and a label that is only a ## suffix keeps them out
+  !> of the legend).
   module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc,lims,forprint,&
-     legendout,hovered,mouse,xfit)
+     legendout,hovered,mouse,xfit,marks)
     use interfaces_cimgui
     character(len=*,kind=c_char), intent(in) :: strid
     type(iw_plotcurve), intent(in), target :: curves(:)
@@ -4119,19 +4123,19 @@ contains
     logical, intent(out), optional :: hovered
     real*8, intent(out), optional :: mouse(4)
     real*8, intent(in), optional :: xfit(2)
+    type(iw_plotcurve), intent(in), target, optional :: marks(:)
 
-    integer :: i, k, n
+    integer :: i, n
     integer(c_int) :: loc, flags, lflags
     logical :: sticks, isprint
     real*8 :: xlo, xhi, ylo, yhi, pad
     real(c_double) :: mx, my
     real(c_float) :: px(2), py(2)
     type(ImVec2) :: sz
-    type(ImVec4) :: col
     character(kind=c_char,len=:), allocatable, target :: str1, str2
-    real(c_double), allocatable, target :: xseg(:), yseg(:)
 
     real(c_float), parameter :: lineweight = 2._c_float
+    real(c_float), parameter :: markweight = 4._c_float
 
     if (present(hovered)) hovered = .false.
     if (present(mouse)) mouse = 0d0
@@ -4200,33 +4204,15 @@ contains
        refit = .false.
     end if
 
-    ! the curves
+    ! the curves, and the marks over them
     do i = 1, size(curves,1)
-       n = npoints(curves(i))
-       if (n == 0) cycle
-       str1 = ""
-       if (allocated(curves(i)%label)) str1 = curves(i)%label
-       str1 = str1 // c_null_char
-       col = ImVec4(curves(i)%rgb(1),curves(i)%rgb(2),curves(i)%rgb(3),1._c_float)
-       call ipSetNextLineStyle(col,lineweight)
-
-       if (curves(i)%kind == iw_plotkind_sticks) then
-          ! one segment from the base to each point
-          if (allocated(xseg)) deallocate(xseg)
-          if (allocated(yseg)) deallocate(yseg)
-          allocate(xseg(2*n),yseg(2*n))
-          do k = 1, n
-             xseg(2*k-1) = curves(i)%x(k)
-             xseg(2*k) = curves(i)%x(k)
-             yseg(2*k-1) = curves(i)%base
-             yseg(2*k) = curves(i)%y(k)
-          end do
-          call ipPlotLine(c_loc(str1),c_loc(xseg),c_loc(yseg),int(2*n,c_int),ImPlotLineFlags_Segments,0_c_int)
-       else
-          call ipPlotLine(c_loc(str1),c_loc(curves(i)%x),c_loc(curves(i)%y),int(n,c_int),&
-             ImPlotLineFlags_SkipNaN,0_c_int)
-       end if
+       call draw_curve(curves(i),lineweight)
     end do
+    if (present(marks)) then
+       do i = 1, size(marks,1)
+          call draw_curve(marks(i),markweight)
+       end do
+    end if
     if (present(lims) .and. .not.isprint) call ipGetPlotCurrentLimits(lims(1),lims(2),lims(3),lims(4))
 
     ! where the mouse is, for the caller
@@ -4253,6 +4239,38 @@ contains
       if (allocated(c%x) .and. allocated(c%y)) n = min(size(c%x,1),size(c%y,1))
 
     end function npoints
+
+    !> Draw curve c with a line of the given weight.
+    subroutine draw_curve(c,weight)
+      type(iw_plotcurve), intent(in), target :: c
+      real(c_float), intent(in) :: weight
+
+      integer :: k, n
+      character(kind=c_char,len=:), allocatable, target :: label
+      real(c_double), allocatable, target :: xseg(:), yseg(:)
+
+      n = npoints(c)
+      if (n == 0) return
+      label = ""
+      if (allocated(c%label)) label = c%label
+      label = label // c_null_char
+      call ipSetNextLineStyle(ImVec4(c%rgb(1),c%rgb(2),c%rgb(3),1._c_float),weight)
+
+      if (c%kind == iw_plotkind_sticks) then
+         ! one segment from the base to each point
+         allocate(xseg(2*n),yseg(2*n))
+         do k = 1, n
+            xseg(2*k-1) = c%x(k)
+            xseg(2*k) = c%x(k)
+            yseg(2*k-1) = c%base
+            yseg(2*k) = c%y(k)
+         end do
+         call ipPlotLine(c_loc(label),c_loc(xseg),c_loc(yseg),int(2*n,c_int),ImPlotLineFlags_Segments,0_c_int)
+      else
+         call ipPlotLine(c_loc(label),c_loc(c%x),c_loc(c%y),int(n,c_int),ImPlotLineFlags_SkipNaN,0_c_int)
+      end if
+
+    end subroutine draw_curve
 
   end subroutine iw_plot_curves
 

@@ -28,7 +28,8 @@ A pattern from a file is converted to this wavelength from the one it was measur
   crystal that already has a pattern is ticked in the list. When the window opens, it has
   the patterns of the crystals selected in the tree if they are several, and otherwise the
   pattern of the system in the main view.
-- "Add from File..." adds a pattern read from a file. A file with the peaks extension is a
+- "Add from File..." adds the patterns read from one or more files: select several in the
+  dialog with the Control or the Shift key. A file with the peaks extension is a
   list of peaks, as the XRPD keyword writes it: the angle and the intensity of each peak
   and, optionally, its width and its Gaussian fraction. Any other file is a profile: two
   columns of numbers, the angle 2θ in degrees and the intensity. A profile is drawn as it
@@ -114,6 +115,20 @@ calculate the background first.
   features of the profile that are not peaks, and "Drop broad peaks" leaves them out of the
   reflections.
 
+# Plot
+
+- Drag the plot to move it, use the mouse wheel to zoom, and double click to show all of
+  the patterns again.
+- Put the mouse on a peak to see its reflection: pattern, indices, angle, distance between
+  planes and intensity.
+- Click a peak to choose its reflection: its pattern is selected in the table of patterns,
+  and its row in the table of reflections, which opens. The chosen reflection has a thick
+  line in the plot. Click it again to have none.
+- A long calculation (a large cell, a short wavelength) shows a wait message; press Esc to
+  cancel it. A cancelled pattern has a "Calculate" button in the table.
+- "Save Plot..." writes the plot, as shown, to a PNG image file: it needs this section
+  open. The marks of the reflections are not in the image.
+
 # Reflections
 
 The reflections of the selected pattern in the range of angles: indices, angle, distance
@@ -123,15 +138,11 @@ strongest reflection in the range, which is 100. The peaks of a list read from a
 those fitted to a profile have no indices; those that have their own shapes are one row
 each, and their intensity is their area.
 
-# Plot
-
-- Drag the plot to move it, use the mouse wheel to zoom, and double click to show all of
-  the patterns again.
-- Put the mouse on a peak to see its reflection: pattern, indices, angle, distance between
-  planes and intensity.
-- A long calculation (a large cell, a short wavelength) shows a wait message; press Esc to
-  cancel it. A cancelled pattern has a "Calculate" button in the table.
-- "Save Plot..." writes the plot, as shown, to a PNG image file.
+- Put the mouse on a row to see where its reflection is in the plot, marked with a thick
+  line, if the pattern is drawn in it.
+- Click a row to choose its reflection, which keeps its mark in the plot. Click it again
+  to have none.
+- With the plot closed, the table takes its place.
 
 # Data files
 

@@ -823,6 +823,7 @@ contains
     ! honors dialog_filter; other purposes use their own filter lists
     if (allocated(w%dialog_filter)) deallocate(w%dialog_filter)
     if (present(dialog_filter)) w%dialog_filter = dialog_filter
+    w%dialog_multi = .false.
     w%okfile_lastcheck = ""
     w%okfile_set = .false. ! whether the library file has been set by the user
     w%okfile_read = .false. ! whether the structure list should be re-read from the lib
@@ -1685,7 +1686,7 @@ contains
     real(c_float) :: wneed
     character(kind=c_char,len=:), allocatable, target :: str1, str2, str3
     character(len=:), allocatable :: str4
-    integer(c_int) :: dflags
+    integer(c_int) :: dflags, nfilemax
     real(c_float) :: panewidth, hneed
     type(ImVec2) :: inisize, pos, pivot, szmin, szmax, szgrow, szwant, monpos, monsiz
     logical :: ownmon
@@ -1782,11 +1783,18 @@ contains
              call IGFD_OpenPaneDialog2(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(dialogstr_openvibfile),&
                 c_loc(str2),c_funloc(dialog_user_callback),panewidth,0_c_int,c_loc(w%dialog_data),dflags)
           elseif (w%purpose == wpurp_dialog_openonefilemodal) then
-             w%name = "Open File##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose)  // c_null_char
+             ! (one file, or any number of them if the caller asked)
+             str4 = "Open File"
+             nfilemax = 1_c_int
+             if (w%dialog_multi) then
+                str4 = "Open File(s)"
+                nfilemax = 0_c_int
+             end if
+             w%name = str4 // "##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose)  // c_null_char
              if (allocated(w%dialog_filter)) &
                 str1 = w%dialog_filter // ",All files (*.*){*.*}" // c_null_char
              call IGFD_OpenPaneDialog2(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str2),&
-                c_funloc(dialog_user_callback),panewidth,1_c_int,c_loc(w%dialog_data),dflags)
+                c_funloc(dialog_user_callback),panewidth,nfilemax,c_loc(w%dialog_data),dflags)
           elseif (w%purpose == wpurp_dialog_saveimagefile) then
              w%name = "Save Image File##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
              str1 = "PNG (*.png) {.png},BMP (*.bmp) {.bmp},TGA (*.tga) {.tga},JPEG (*.jpg) {.jpg}"// c_null_char
