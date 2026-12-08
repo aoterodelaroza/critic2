@@ -319,7 +319,7 @@ contains
   !> of creating a new one; if orraise < 0, raise the first window
   !> from the stack with the same type as type.
   module function stack_create_window(type,isopen,purpose,isys,irep,idparent,itoken,permanent,orraise,&
-     dialog_filter)
+     dialog_filter,dialog_title)
     use tools_io, only: ferror, faterr
     use windows, only: window, nwin, win
     integer, intent(in) :: type
@@ -332,6 +332,7 @@ contains
     logical, intent(in), optional :: permanent
     integer, intent(in), optional :: orraise
     character(len=*,kind=c_char), intent(in), optional :: dialog_filter
+    character(len=*,kind=c_char), intent(in), optional :: dialog_title
 
     integer :: stack_create_window
 
@@ -347,11 +348,10 @@ contains
              ok = win(i)%type == type .and. win(i)%isopen
              ! specific tests according to type
              if (ok.and.type == wintype_dialog.and.present(purpose)) ok = (win(i)%purpose == purpose)
-             ! the grid file dialog belongs to its cube window
+             ! these save dialogs belong to the window that opened them
              if (ok.and.type == wintype_dialog.and.present(purpose).and.present(idparent)) then
                 if (purpose == wpurp_dialog_savegridfile .or. purpose == wpurp_dialog_savencifiles .or.&
-                   purpose == wpurp_dialog_savemapfile .or. purpose == wpurp_dialog_saverdffile .or.&
-                   purpose == wpurp_dialog_savepowderfile) &
+                   purpose == wpurp_dialog_savemapfile .or. purpose == wpurp_dialog_savetextfile) &
                    ok = (win(i)%parent() == idparent)
              end if
              if (ok.and.type == wintype_editrep.and.present(isys).and.present(irep).and.present(idparent)) then
@@ -429,7 +429,7 @@ contains
        call ferror('stack_create_window','too many windows',faterr)
 
     ! initialize the new window
-    call win(id)%init(type,isopen,id,purpose,isys,irep,idparent,itoken,dialog_filter)
+    call win(id)%init(type,isopen,id,purpose,isys,irep,idparent,itoken,dialog_filter,dialog_title)
     if (present(permanent)) then
        win(id)%permanent = permanent
     else
@@ -777,7 +777,8 @@ contains
 
   !> Initialize a window of the given type. If isiopen, initialize it
   !> as open.
-  module subroutine window_init(w,type,isopen,id,purpose,isys,irep,idparent,itoken,dialog_filter)
+  module subroutine window_init(w,type,isopen,id,purpose,isys,irep,idparent,itoken,dialog_filter,&
+     dialog_title)
     use interfaces_opengl3
     use gui_main, only: ColorDialogDir, ColorDialogFile
     use representations, only: reptype_slice, reptype_kpath
@@ -794,6 +795,7 @@ contains
     integer, intent(in), optional :: idparent
     integer, intent(in), optional :: itoken
     character(len=*,kind=c_char), intent(in), optional :: dialog_filter
+    character(len=*,kind=c_char), intent(in), optional :: dialog_title
 
     character(kind=c_char,len=:), allocatable, target :: str1
 
@@ -820,10 +822,16 @@ contains
     w%sortdir = 1
     w%okfile = ""
     ! only the one-file modal dialog (wpurp_dialog_openonefilemodal)
-    ! honors dialog_filter; other purposes use their own filter lists
+    ! and the save text file dialog honor dialog_filter; other purposes
+    ! use their own filter lists; the title is for the save text file
+    ! dialog only
     if (allocated(w%dialog_filter)) deallocate(w%dialog_filter)
     if (present(dialog_filter)) w%dialog_filter = dialog_filter
     w%dialog_multi = .false.
+    if (allocated(w%dialog_title)) deallocate(w%dialog_title)
+    if (present(dialog_title)) w%dialog_title = dialog_title
+    if (allocated(w%oktext)) deallocate(w%oktext)
+    w%oktext_set = .false.
     w%okfile_lastcheck = ""
     w%okfile_set = .false. ! whether the library file has been set by the user
     w%okfile_read = .false. ! whether the structure list should be re-read from the lib
@@ -1386,6 +1394,8 @@ contains
     if (allocated(w%iord)) deallocate(w%iord)
     if (allocated(w%tabselected)) deallocate(w%tabselected)
     if (allocated(w%dialog_filter)) deallocate(w%dialog_filter)
+    if (allocated(w%dialog_title)) deallocate(w%dialog_title)
+    if (allocated(w%oktext)) deallocate(w%oktext)
     if (allocated(w%okfile)) deallocate(w%okfile)
     if (allocated(w%okfilter)) deallocate(w%okfilter)
     if (allocated(w%okfile_lastcheck)) deallocate(w%okfile_lastcheck)
@@ -1854,41 +1864,23 @@ contains
              call IGFD_OpenPaneDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
                 c_funloc(dialog_user_callback),panewidth,1_c_int,c_loc(w%dialog_data),&
                 ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
-          elseif (w%purpose == wpurp_dialog_savegpathsfile) then
-             ! the traced gradient paths, as text
-             w%name = "Export Gradient Paths##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
-             str1 = "Text (*.txt) {.txt},All files (*.*){*.*}" // c_null_char
-             call dialog_initial_file(w%parent(),"paths.txt",str2,str3)
-             call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
-                1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
-          elseif (w%purpose == wpurp_dialog_savekpathfile) then
-             ! the k-path, as text in its export format
-             w%name = "Export K-Path##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
-             str1 = "Text (*.txt) {.txt},All files (*.*){*.*}" // c_null_char
-             call dialog_initial_file(w%parent(),"kpath.txt",str2,str3)
-             call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
-                1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
-          elseif (w%purpose == wpurp_dialog_saverdffile) then
-             ! the curves of the radial distribution of the atomic
-             ! environments window, as text
-             w%name = "Export Radial Distribution##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
-             str1 = "Data (*.dat) {.dat},Text (*.txt) {.txt},All files (*.*){*.*}" // c_null_char
-             call dialog_initial_file(w%parent(),"rdf.dat",str2,str3)
-             call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
-                1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
-          elseif (w%purpose == wpurp_dialog_savepowderfile) then
-             ! a pattern of the powder diffraction window, as text:
-             ! its profile or, with the peaks extension, its list of
-             ! peaks (the window gives the file to start at, and the
-             ! filter chosen sets the extension)
-             w%name = "Save Pattern Data##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
-             str1 = "Pattern (*.xy) {.xy},List of peaks (*.peaks) {.peaks},All files (*.*){*.*}" // c_null_char
+          elseif (w%purpose == wpurp_dialog_savetextfile) then
+             ! a text file that the parent window writes (gradient
+             ! paths, k-path, radial distribution, powder pattern): the
+             ! caller gives the title and the filters, and sets the
+             ! parent's oktext to the file the dialog starts at; the
+             ! filter chosen sets the extension
+             str4 = "Save Text File"
+             if (allocated(w%dialog_title)) str4 = w%dialog_title
+             w%name = str4 // "##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
+             if (allocated(w%dialog_filter)) &
+                str1 = w%dialog_filter // ",All files (*.*){*.*}" // c_null_char
              idp = w%parent()
              str4 = ""
              if (idp > 0) then
-                if (allocated(win(idp)%pw%datafile)) str4 = win(idp)%pw%datafile
+                if (allocated(win(idp)%oktext)) str4 = win(idp)%oktext
              end if
-             call dialog_initial_file(idp,"pattern.xy",str2,str3,ref=str4)
+             call dialog_initial_file(idp,"file.txt",str2,str3,ref=str4)
              call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
                 1_c_int,c_null_ptr,ior(ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite),&
                 ImGuiFileDialogFlags_SyncFilterExtension))
@@ -1903,10 +1895,8 @@ contains
              if (idp > 0) then
                 w%dialog_data%imgscale = win(idp)%smap%imgscale
                 w%dialog_data%szmap = win(idp)%smap%szmap
-                ! (the plots of the NCI plot and atomic environments
-                ! windows have their own file)
+                ! (the plot of the NCI plot window has its own file)
                 if (win(idp)%type == wintype_nci .and. allocated(win(idp)%nc%pngfile)) str4 = win(idp)%nc%pngfile
-                if (win(idp)%type == wintype_environ .and. allocated(win(idp)%env%pngfile)) str4 = win(idp)%env%pngfile
              end if
              if (allocated(str4)) then
                 call dialog_initial_file(idp,"plot.png",str2,str3,ref=str4)

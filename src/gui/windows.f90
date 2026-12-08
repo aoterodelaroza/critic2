@@ -1329,8 +1329,6 @@ module windows
      type(powder_reflection) :: rpress ! the reflection the mouse button went down on in the plot
      integer :: rscroll = 0 ! bring the chosen reflection into view in the table, for this many frames (two: a table does not scroll in the frame it appears)
      integer :: dlgid = 0 ! the pattern (id) that the file dialog (reference of a background, peaks of a refit, data file) is for
-     character(len=:), allocatable :: datafile ! the data file of a pattern: the one the file dialog starts at, then the one it gave
-     logical :: dataset = .false. ! the file dialog gave the data file: write it
      integer :: job = 0 ! what the blocking job does (pwjob_* in the powder submodule; 0: the reflections)
      integer :: jobid = 0 ! the pattern (id) that the job is for
      character(len=:), allocatable :: jobfile ! a fit: the file with the peaks it starts from (empty: the peaks are detected)
@@ -1457,8 +1455,6 @@ module windows
      integer :: rdfmode = 0 ! the radial distribution is around: 0 = the centre, 1 = all atoms (mean)
      logical :: rdfcn = .false. ! plot the running coordination numbers
      logical, allocatable :: rdfshow(:) ! the curves plotted (0 = the total; none yet if unallocated)
-     logical :: pngset = .false. ! the file dialog gave the image file of the plot: write it
-     character(kind=c_char,len=:), allocatable :: pngfile ! the image file of the plot
      type(iw_section) :: secneigh ! the neighbors section
      real(c_float) :: widthreq = 0._c_float ! window width already asked for, so it is asked once
      ! pending pick in the view
@@ -1938,6 +1934,7 @@ module windows
      type(dialog_userdata), pointer :: dialog_data => null() ! for the side pane callback
      character(len=:,kind=c_char), allocatable :: dialog_filter ! file filter for one-file dialogs
      logical :: dialog_multi = .false. ! the one-file dialog takes several files (set by the caller once the window is created; they come separated by null characters)
+     character(len=:,kind=c_char), allocatable :: dialog_title ! title of the save text file dialog
      ! input console parameters
      ! output console parameters
      ! new structure from library & save image
@@ -1948,6 +1945,8 @@ module windows
      logical :: okfile_set = .false. ! whether the library file has been set by the user
      logical :: okfile_read = .false. ! whether the structure list should be re-read from the lib
      integer(c_int) :: okfile_format = 0 ! the file format
+     character(kind=c_char,len=:), allocatable :: oktext ! text file: the one the save text file dialog starts at (set by the caller), then the one it gave
+     logical :: oktext_set = .false. ! the save text file dialog gave oktext: write it
      type(table_write_state) :: tw ! writing its tables as text
      ! load field parameters
      type(loadfield_state) :: lf ! the form of the load-field window
@@ -2434,13 +2433,10 @@ module windows
   integer, parameter, public :: wpurp_dialog_savetablefile = 13
   integer, parameter, public :: wpurp_dialog_savescenefile = 14
   integer, parameter, public :: wpurp_dialog_saveobjfile = 15
-  integer, parameter, public :: wpurp_dialog_savegpathsfile = 16
+  integer, parameter, public :: wpurp_dialog_savetextfile = 16
   integer, parameter, public :: wpurp_dialog_savemapfile = 17
   integer, parameter, public :: wpurp_dialog_savegridfile = 18
   integer, parameter, public :: wpurp_dialog_savencifiles = 19
-  integer, parameter, public :: wpurp_dialog_savekpathfile = 20
-  integer, parameter, public :: wpurp_dialog_saverdffile = 21
-  integer, parameter, public :: wpurp_dialog_savepowderfile = 22
   ! largest size of the font atlas glyphs of an image for print (pixels; ipPrintContextCreate)
   real(c_float), parameter :: print_bakemax = 128._c_float
 
@@ -2606,7 +2602,7 @@ module windows
      module subroutine stack_realloc_maybe()
      end subroutine stack_realloc_maybe
      module function stack_create_window(type,isopen,purpose,isys,irep,idparent,itoken,permanent,orraise,&
-        dialog_filter)
+        dialog_filter,dialog_title)
        integer, intent(in) :: type
        logical, intent(in) :: isopen
        integer, intent(in), optional :: purpose
@@ -2617,6 +2613,7 @@ module windows
        logical, intent(in), optional :: permanent
        integer, intent(in), optional :: orraise
        character(len=*,kind=c_char), intent(in), optional :: dialog_filter
+       character(len=*,kind=c_char), intent(in), optional :: dialog_title
        integer :: stack_create_window
      end function stack_create_window
      module subroutine okfile_warn_overwrite(w)
@@ -2666,7 +2663,8 @@ module windows
        integer, intent(in), optional :: level
        logical :: ok
      end function demo_owns_system
-     module subroutine window_init(w,type,isopen,id,purpose,isys,irep,idparent,itoken,dialog_filter)
+     module subroutine window_init(w,type,isopen,id,purpose,isys,irep,idparent,itoken,dialog_filter,&
+        dialog_title)
        class(window), intent(inout), target :: w
        integer, intent(in) :: type
        logical, intent(in) :: isopen
@@ -2677,6 +2675,7 @@ module windows
        integer, intent(in), optional :: idparent
        integer, intent(in), optional :: itoken
        character(len=*,kind=c_char), intent(in), optional :: dialog_filter
+       character(len=*,kind=c_char), intent(in), optional :: dialog_title
      end subroutine window_init
      module subroutine window_end(w)
        class(window), intent(inout), target :: w

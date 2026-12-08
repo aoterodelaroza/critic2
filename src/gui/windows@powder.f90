@@ -307,14 +307,14 @@ contains
 
     ! a file dialog of this window is open: for the image of the
     ! plot, for the file of a pattern or for the data file of one
-    ! (one at a time: the first two give their file in w%okfile, and
-    ! the last two are for the pattern in dlgid)
+    ! (one at a time: the first two give their file in w%okfile, the
+    ! last in w%oktext; the last two are for the pattern in dlgid)
     dlgopen = .false.
     do i = 1, nwin
        if (win(i)%isopen .and. win(i)%type == wintype_dialog) then
           if (win(i)%parent() /= w%id) cycle
           if (win(i)%purpose == wpurp_dialog_savemapfile .or. win(i)%purpose == wpurp_dialog_openonefilemodal .or.&
-             win(i)%purpose == wpurp_dialog_savepowderfile) dlgopen = .true.
+             win(i)%purpose == wpurp_dialog_savetextfile) dlgopen = .true.
        end if
     end do
 
@@ -922,9 +922,9 @@ contains
        w%okfile_set = .false.
        newmsg = .true.
     end if
-    if (w%pw%dataset) then
+    if (w%oktext_set) then
        call export_data(w)
-       w%pw%dataset = .false.
+       w%oktext_set = .false.
        newmsg = .true.
     end if
 
@@ -946,12 +946,13 @@ contains
        associate(p => w%pw%pat(w%pw%isel))
          w%pw%dlgid = p%id
          if (p%kind == pwkind_calc) then
-            w%pw%datafile = okfile_default(p%sref%get(sys_init),"pattern","xy")
+            w%oktext = okfile_default(p%sref%get(sys_init),"pattern","xy")
          else
-            w%pw%datafile = okfile_default(0,file_name_root(p%name) // "_data","xy")
+            w%oktext = okfile_default(0,file_name_root(p%name) // "_data","xy")
          end if
        end associate
-       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savepowderfile,idparent=w%id,orraise=-1)
+       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savetextfile,idparent=w%id,orraise=-1,&
+          dialog_title="Save Pattern Data",dialog_filter="Pattern (*.xy) {.xy},List of peaks (*.peaks) {.peaks}")
     end if
     call iw_tooltip("Write the pattern selected in the table to a text file, at the wavelength and in&
        & the 2θ range of the window. A file with the peaks extension gets its list of peaks, the&
@@ -2273,7 +2274,7 @@ contains
 
   !> Write the pattern of the powder diffraction window (w) that the
   !> file dialog was for (w%pw%dlgid) to the file it gave
-  !> (w%pw%datafile), as the window has it: at its wavelength and in
+  !> (w%oktext), as the window has it: at its wavelength and in
   !> its 2*theta range. A file with the peaks extension gets the list
   !> of peaks of the pattern, in the format of the XRPD keyword: its
   !> reflections in the range, those of the Reflections table (the
@@ -2310,7 +2311,7 @@ contains
        return
     end if
 
-    associate(p => w%pw%pat(ip), file => w%pw%datafile, th2 => w%pw%th2)
+    associate(p => w%pw%pat(ip), file => w%oktext, th2 => w%pw%th2)
       if (is_peaks_file(file)) then
          ! the list of peaks
          call pattern_window(w%pw,p,k0,n)

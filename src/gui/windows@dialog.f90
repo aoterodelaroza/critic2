@@ -65,10 +65,9 @@ contains
        w%purpose == wpurp_dialog_openfieldfile.or.w%purpose == wpurp_dialog_openonefilemodal.or.&
        w%purpose == wpurp_dialog_savefile.or.w%purpose == wpurp_dialog_selectdir.or.&
        w%purpose == wpurp_dialog_savecpfile.or.w%purpose == wpurp_dialog_savetablefile.or.&
-       w%purpose == wpurp_dialog_saveobjfile.or.w%purpose == wpurp_dialog_savegpathsfile.or.&
+       w%purpose == wpurp_dialog_saveobjfile.or.w%purpose == wpurp_dialog_savetextfile.or.&
        w%purpose == wpurp_dialog_savemapfile.or.w%purpose == wpurp_dialog_savegridfile.or.&
-       w%purpose == wpurp_dialog_savencifiles.or.w%purpose == wpurp_dialog_savekpathfile.or.&
-       w%purpose == wpurp_dialog_saverdffile.or.w%purpose == wpurp_dialog_savepowderfile) then
+       w%purpose == wpurp_dialog_savencifiles) then
        ! file dialogs => quit if the caller window is gone
        doquit = (idp == 0)
     end if
@@ -210,12 +209,9 @@ contains
 
           elseif (w%purpose == wpurp_dialog_saveimagefile.or.w%purpose == wpurp_dialog_savefile.or.&
              w%purpose == wpurp_dialog_savecpfile.or.w%purpose == wpurp_dialog_savetablefile.or.&
-             w%purpose == wpurp_dialog_savegpathsfile.or.w%purpose == wpurp_dialog_savemapfile.or.&
-             w%purpose == wpurp_dialog_savegridfile.or.w%purpose == wpurp_dialog_savencifiles.or.&
-             w%purpose == wpurp_dialog_savekpathfile.or.w%purpose == wpurp_dialog_saverdffile.or.&
-             w%purpose == wpurp_dialog_savepowderfile) then
-             !! save dialogs: image, structure, CPs, gradient paths, plane map image, grid, NCI files, table, k-path,
-             !! radial distribution, powder pattern !!
+             w%purpose == wpurp_dialog_savetextfile.or.w%purpose == wpurp_dialog_savemapfile.or.&
+             w%purpose == wpurp_dialog_savegridfile.or.w%purpose == wpurp_dialog_savencifiles) then
+             !! save dialogs: image, structure, CPs, text file, plane map image, grid, NCI files, table !!
              cstr = IGFD_GetFilePathName(w%dptr)
              call C_F_string_alloc(cstr,name)
              call c_free(cstr)
@@ -233,16 +229,11 @@ contains
                 ! (its okfile is the root of the files it writes)
                 win(idp)%nc%pngset = .true.
                 win(idp)%nc%pngfile = trim(name)
-             elseif (w%purpose == wpurp_dialog_savemapfile .and. win(idp)%type == wintype_environ) then
-                ! the image of the radial distribution of the atomic
-                ! environments window (its okfile is the data file)
-                win(idp)%env%pngset = .true.
-                win(idp)%env%pngfile = trim(name)
-             elseif (w%purpose == wpurp_dialog_savepowderfile) then
-                ! the data of a pattern of the powder diffraction
-                ! window (its okfile is the image of the plot)
-                win(idp)%pw%dataset = .true.
-                win(idp)%pw%datafile = trim(name)
+             elseif (w%purpose == wpurp_dialog_savetextfile) then
+                ! a text file that the parent writes (its okfile can be
+                ! in use, for instance for the image of a plot)
+                win(idp)%oktext_set = .true.
+                win(idp)%oktext = trim(name)
              else
                 win(idp)%okfile_set = .true.
                 win(idp)%okfile = trim(name)

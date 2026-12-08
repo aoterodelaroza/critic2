@@ -229,12 +229,15 @@ contains
        end if
 
        ! export the gradient paths, bond and traced, to a text file
-       ! (written by draw_editrep_gpaths when the dialog sets okfile)
+       ! (written by draw_editrep_gpaths when the dialog sets oktext)
        if (w%rep%type == reptype_gpaths) then
           ok = (w%rep%gpaths%ntrace > 0) .or. field_has_cps(isys,w%rep%gpaths%fref%id,withpaths=.true.)
-          if (iw_button(exportlbl,sameline=.true.,disabled=.not.ok)) &
-             idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savegpathsfile,&
-             idparent=w%id,orraise=-1)
+          if (iw_button(exportlbl,sameline=.true.,disabled=.not.ok)) then
+             if (.not.allocated(w%oktext)) w%oktext = "paths.txt"
+             idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savetextfile,&
+                idparent=w%id,orraise=-1,dialog_title="Export Gradient Paths",&
+                dialog_filter="Text (*.txt) {.txt}")
+          end if
           call iw_tooltip("Write the points of the gradient paths to a text file",ttshown)
        end if
 
@@ -1949,23 +1952,26 @@ contains
             ldum = read_output_uout(.true.,"[K-path export]")
          end if
          call iw_tooltip("Write the path in the chosen format to the Output console",ttshown)
-         if (iw_button("Write to File...",sameline=.true.,disabled=.not.okwrite)) &
-            idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savekpathfile,idparent=w%id,orraise=-1)
+         if (iw_button("Write to File...",sameline=.true.,disabled=.not.okwrite)) then
+            if (.not.allocated(w%oktext)) w%oktext = "kpath.txt"
+            idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savetextfile,idparent=w%id,orraise=-1,&
+               dialog_title="Export K-Path",dialog_filter="Text (*.txt) {.txt}")
+         end if
          call iw_tooltip("Write the path in the chosen format to a file",ttshown)
        end associate
     end if
 
     ! the file chosen with Write to File: write the path
-    if (w%okfile_set) then
-       w%okfile_set = .false.
+    if (w%oktext_set) then
+       w%oktext_set = .false.
        w%errmsg = ""
-       lu = fopen_write(w%okfile,errstop=.false.)
+       lu = fopen_write(w%oktext,errstop=.false.)
        if (lu < 0) then
-          w%errmsg = "Could not open file: " // trim(w%okfile)
+          w%errmsg = "Could not open file: " // trim(w%oktext)
        else
           call kpath_write(w%rep%kpath,w%isys,lu)
           call fclose(lu)
-          call okfile_save_dir(w%okfile)
+          call okfile_save_dir(w%oktext)
        end if
     end if
     if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
@@ -6982,10 +6988,10 @@ contains
     end if
 
     ! the file chosen with Export to Text File: write the paths
-    if (w%okfile_set) then
-       w%okfile_set = .false.
-       call write_paths(isys,w%rep,trim(w%okfile),w%errmsg)
-       if (len(w%errmsg) == 0) call okfile_save_dir(w%okfile)
+    if (w%oktext_set) then
+       w%oktext_set = .false.
+       call write_paths(isys,w%rep,trim(w%oktext),w%errmsg)
+       if (len(w%errmsg) == 0) call okfile_save_dir(w%oktext)
     end if
     if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
 

@@ -168,10 +168,10 @@ contains
           ! the files of the radial distribution are named after the
           ! system; a file that a dialog gave for the previous one
           ! (while the window was hidden) is not written
-          if (allocated(w%env%pngfile)) deallocate(w%env%pngfile)
           if (allocated(w%okfile)) deallocate(w%okfile)
+          if (allocated(w%oktext)) deallocate(w%oktext)
+          w%oktext_set = .false.
           w%okfile_set = .false.
-          w%env%pngset = .false.
           w%env%ls = environ_list()
        end if
     end if
@@ -292,8 +292,8 @@ contains
        call draw_markers()
 
        ! the files of the radial distribution that the dialogs asked for
-       if (w%okfile_set) call export_rdf_data()
-       if (w%env%pngset) call export_rdf_plot()
+       if (w%oktext_set) call export_rdf_data()
+       if (w%okfile_set) call export_rdf_plot()
 
        ! the message from writing the tables and the files; the
        ! values wait for the end of a dynamics run
@@ -310,20 +310,21 @@ contains
 
     ! the answers of the dialogs are taken, also if there was nothing
     ! to write
+    w%oktext_set = .false.
     w%okfile_set = .false.
-    w%env%pngset = .false.
 
     ! bottom row: the files of the radial distribution, close
     call iw_setpos_bottomright(len("Export Data...") + len("Save Plot...") + len("Close"),3)
     if (iw_button("Export Data...##environrdfdata",disabled=.not.okrdf)) then
-       if (.not.allocated(w%okfile)) w%okfile = rdf_default_file("dat")
-       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_saverdffile,idparent=w%id,orraise=-1)
+       if (.not.allocated(w%oktext)) w%oktext = rdf_default_file("dat")
+       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savetextfile,idparent=w%id,orraise=-1,&
+          dialog_title="Export Radial Distribution",dialog_filter="Data (*.dat) {.dat},Text (*.txt) {.txt}")
     end if
     call iw_tooltip("Write the curves shown in the radial distribution plot to a text file: the&
        & distance and, for each curve, the neighbors per Å and the coordination number",ttshown,&
        whendisabled=.true.)
     if (iw_button("Save Plot...##environrdfplotpng",sameline=.true.,disabled=.not.okrdf)) then
-       if (.not.allocated(w%env%pngfile)) w%env%pngfile = rdf_default_file("png")
+       if (.not.allocated(w%okfile)) w%okfile = rdf_default_file("png")
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
     end if
     call iw_tooltip("Save the radial distribution plot, with its axes as shown, to a PNG image&
@@ -1248,7 +1249,7 @@ contains
     end function rdf_default_file
 
     !> Write the curves shown in the plot of the radial distributions
-    !> to the text file w%okfile, which the file dialog gave: a
+    !> to the text file w%oktext, which the file dialog gave: a
     !> commented header that says what they are, then a line for each
     !> distance (Å) with the neighbours per Å and the running
     !> coordination number of each curve.
@@ -1277,9 +1278,9 @@ contains
          return
       end if
 
-      lu = fopen_write(w%okfile,errstop=.false.)
+      lu = fopen_write(w%oktext,errstop=.false.)
       if (lu < 0) then
-         w%errmsg = "Could not open file: " // trim(w%okfile)
+         w%errmsg = "Could not open file: " // trim(w%oktext)
          return
       end if
       associate(ls => w%env%ls)
@@ -1304,14 +1305,14 @@ contains
         end do
       end associate
       call fclose(lu)
-      write (uout,'("* Radial distribution (",A," curves) written to: ",A/)') string(n), trim(w%okfile)
-      w%okmsg = "Radial distribution data written to: " // trim(w%okfile)
-      call okfile_save_dir(w%okfile)
+      write (uout,'("* Radial distribution (",A," curves) written to: ",A/)') string(n), trim(w%oktext)
+      w%okmsg = "Radial distribution data written to: " // trim(w%oktext)
+      call okfile_save_dir(w%oktext)
 
     end subroutine export_rdf_data
 
     !> Save the plot of the radial distributions to the PNG file
-    !> w%env%pngfile, which the file dialog gave, for a publication:
+    !> w%okfile, which the file dialog gave, for a publication:
     !> drawn again in a separate ImGui context, black on white, at
     !> its size and with its axes in the window, and rendered into a
     !> framebuffer w%smap%imgscale times larger (print_image_start).
@@ -1330,7 +1331,7 @@ contains
       do while (print_image_next(pj))
          call draw_rdf_plot(.true.)
       end do
-      call print_image_finish(pj,w%env%pngfile,"Radial distribution",w%errmsg,w%okmsg)
+      call print_image_finish(pj,w%okfile,"Radial distribution",w%errmsg,w%okmsg)
 
     end subroutine export_rdf_plot
 
