@@ -42,11 +42,11 @@ submodule (windows) help
      "cp        ","gpaths    "/)
 
   ! the group of each topic: a header in the list, as in the Tools menu
-  integer, parameter :: nhelpgroup = 7
-  character(len=18), parameter :: help_group(nhelpgroup) = (/&
-     "Overview          ","Critic2 interface ","Structure         ","Dynamics          ",&
-     "Structure analysis","Field plots       ","QTAIM             "/)
-  integer, parameter :: help_igroup(nhelp) = (/1, 2,2,2,2, 3,3,3, 4,4,4, 5,5,5,5,5,5, 6,6,6,6,6,6,6, 7,7/)
+  integer, parameter :: nhelpgroup = 8
+  character(len=21), parameter :: help_group(nhelpgroup) = (/&
+     "Overview             ","Critic2 interface    ","Structure            ","Dynamics             ",&
+     "Structure analysis   ","Simulated experiments","Field plots          ","QTAIM                "/)
+  integer, parameter :: help_igroup(nhelp) = (/1, 2,2,2,2, 3,3,3, 4,4,4, 5,5,5,5,5, 6, 7,7,7,7,7,7,7, 8,8/)
 
   ! width of the topic list (characters)
   integer, parameter :: help_list_width = 27

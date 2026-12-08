@@ -1020,14 +1020,6 @@ contains
        call iw_tooltip("Compare the crystals or molecules selected in the tree with each&
           & other (COMPARE)",ttshown)
 
-       ! the powder diffraction patterns of the crystals in the tree
-       ! (POWDER) and those read from files: one window, which does
-       ! not belong to a view
-       if (iw_menuitem("Powder Diffraction...")) &
-          idum = stack_create_window(wintype_powder,.true.,orraise=-1)
-       call iw_tooltip("Plot the powder diffraction patterns of the crystals in the tree&
-          & (POWDER) and of patterns read from files",ttshown)
-
        ! measure the empty space in the crystal
        ok = .not.sys(isys)%c%ismolecule
        if (iw_menuitem("Crystal Voids...",enabled=ok)) &
@@ -1048,6 +1040,19 @@ contains
        call iw_tooltip("Choose the path through k-points for a band structure calculation,&
           & starting from the path suggested for this crystal, and write it in the format of&
           & an electronic structure code. The view switches to reciprocal space",ttshown)
+       call igEndMenu()
+    end if
+
+    ! Tools -> Simulated Experiments: what an instrument would record,
+    ! to compare with measurements
+    if (iw_beginmenu("Simulated Experiments",enabled=enabled)) then
+       ! the powder diffraction patterns of the crystals in the tree
+       ! (POWDER) and those read from files: one window, which does
+       ! not belong to a view
+       if (iw_menuitem("Powder Diffraction...")) &
+          idum = stack_create_window(wintype_powder,.true.,orraise=-1)
+       call iw_tooltip("Plot the powder diffraction patterns of the crystals in the tree&
+          & (POWDER) and of patterns read from files",ttshown)
        call igEndMenu()
     end if
 
