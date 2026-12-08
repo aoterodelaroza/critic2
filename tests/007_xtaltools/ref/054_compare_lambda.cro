@@ -11,7 +11,7 @@
   ... finished calculating patterns
   ... comparing pattern 1 of 2.
   ... finished comparing patterns
-+ DIFF = 8.226824E-01
++ DIFF = 8.199712E-01
 
 * COMPARE: compare structures
   Crystal 1 : <current>
@@ -28,7 +28,7 @@
   ... finished calculating patterns
   ... comparing pattern 1 of 2.
   ... finished comparing patterns
-+ DIFF = 8.180801E-01
++ DIFF = 8.152431E-01
 
 * COMPARE: compare structures
   Crystal 1 : <current>
@@ -41,7 +41,7 @@
   ... finished calculating patterns
   ... comparing pattern 1 of 2.
   ... finished comparing patterns
-+ DIFF = 3.895888E-01
++ DIFF = 3.890270E-01
 
 * COMPARE: compare structures
   Crystal 1 : <current>
@@ -56,7 +56,7 @@
   ... finished calculating patterns
   ... comparing pattern 1 of 2.
   ... finished comparing patterns
-+ DIFF = 3.892371E-01
++ DIFF = 3.887818E-01
 
 * COMPARE: compare structures
   Crystal 1 : <current>
@@ -73,5 +73,5 @@
   ... finished calculating patterns
   ... comparing pattern 1 of 2.
   ... finished comparing patterns
-+ DIFF = 9.351921E-01
++ DIFF = 9.326982E-01
 

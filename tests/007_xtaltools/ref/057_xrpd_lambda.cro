@@ -1,9 +1,9 @@
-+ DIFF = 0.0000261114
-+ DIFF = 0.0000261113
-+ DIFF = 0.0251086477
-  Scale factor of the amorphous reference (fitted): 2.884660E-08
-+ DIFF = 0.0000261117
++ DIFF = 0.0000256334
++ DIFF = 0.0000256334
++ DIFF = 0.0273248305
+  Scale factor of the amorphous reference (fitted): 2.825977E-08
++ DIFF = 0.0000256343
   Scale factor of the amorphous reference (given): 1.000000E-02
-+ DIFF = 0.0000261119
-+ DIFF = 0.0001120638
++ DIFF = 0.0000256344
++ DIFF = 0.0001207706
   Scale factor of the amorphous reference (fitted): 1.000000E+00

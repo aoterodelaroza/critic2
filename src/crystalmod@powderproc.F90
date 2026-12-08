@@ -58,7 +58,7 @@ contains
      th2p,ip,hvecp,discardp,& ! global output
      t,ih,& ! mode 0 output
      errmsg)
-    use param, only: pi, bohrtoa, cscatt, c2scatt
+    use param, only: pi, bohrtoa
     use global, only: abort_poll
     use tools_io, only: ferror, faterr
     use tools, only: qcksort
@@ -80,10 +80,11 @@ contains
     real*8, allocatable, intent(inout), optional :: ih(:)
     character(len=:), allocatable, intent(out), optional :: errmsg
 
-    integer :: i, j, np, hcell, h, k, l, iz, idx
+    integer :: i, j, np, hcell, h, k, l, is, idx
     real*8 :: th2ini, th2end, lambda, hvec(3), kvec(3), th, sth, th2, cth, cth2
-    real*8 :: sigma2, smax, dh2, dh, dh3, sthlam, cterm, sterm
-    real*8 :: ffac, as(4), bs(4), cs, c2s(4), int, mcorr, afac
+    real*8 :: sigma2, smax, dh, sthlam, cterm, sterm, kx
+    real*8 :: int, mcorr, afac
+    real*8, allocatable :: ffac(:)
     real*8 :: ipmax, ihmax, tshift, dt, x
     integer :: hmax, klo, khi
     logical :: again
@@ -154,6 +155,7 @@ contains
     if (present(sigma)) sigma2 = sigma * sigma
 
     ! calculate the intensities
+    allocate(ffac(c%nspc))
     np = 0
     hcell = 0
     again = .true.
@@ -174,9 +176,7 @@ contains
 
                 ! reciprocal lattice vector length
                 hvec = real((/h,k,l/),8)
-                dh2 = dot_product(hvec,matmul(c%grtensor,hvec))
-                dh = sqrt(dh2)
-                dh3 = dh2 * dh
+                dh = sqrt(dot_product(hvec,matmul(c%grtensor,hvec)))
 
                 ! the theta is not outside the spectrum range
                 sth = 0.5d0 * lambda * dh
@@ -185,37 +185,26 @@ contains
                 th2 = 2d0 * th
                 if (th2 < th2ini-tshift .or. th2 > th2end+tshift) cycle
 
-                ! more stuff we need
+                ! form factors of the species (sin(theta)/lambda in 1/angstrom)
                 sthlam = dh / bohrtoa / 2d0
-                kvec = 2 * pi * hvec
-
-                ! calculate the raw intensity for this (hkl)
-                cterm = 0d0
-                sterm = 0d0
-                do i = 1, c%ncel
-                   iz = c%spc(c%atcel(i)%is)%z
-                   if (iz < 1 .or. iz > size(cscatt,2)) then
+                do is = 1, c%nspc
+                   if (.not.form_factor(c%spc(is)%z,sthlam,ffac(is))) then
                       if (present(errmsg)) then
                          errmsg = 'invalid Z -> no atomic scattering factors'
                          return
                       end if
                       call ferror('struct_powder','invalid Z -> no atomic scattering factors',faterr)
                    end if
-                   as = (/cscatt(1,iz),cscatt(3,iz),cscatt(5,iz),cscatt(7,iz)/)
-                   bs = (/cscatt(2,iz),cscatt(4,iz),cscatt(6,iz),cscatt(8,iz)/)
-                   cs = cscatt(9,iz)
-                   if (dh < 2d0) then
-                      ffac = as(1)*exp(-bs(1)*dh2)+as(2)*exp(-bs(2)*dh2)+&
-                         as(3)*exp(-bs(3)*dh2)+as(4)*exp(-bs(4)*dh2)+cs
-                   elseif (iz == 1) then
-                      ffac = 0d0
-                   else
-                      c2s = c2scatt(:,iz)
-                      ffac = exp(c2s(1)+c2s(2)*dh+c2s(3)*dh2/10d0+c2s(4)*dh3/100d0)
-                   end if
-                   ffac = ffac * exp(-sthlam**2)
-                   cterm = cterm + ffac * cos(dot_product(kvec,c%atcel(i)%x))
-                   sterm = sterm + ffac * sin(dot_product(kvec,c%atcel(i)%x))
+                end do
+
+                ! calculate the raw intensity for this (hkl)
+                kvec = 2 * pi * hvec
+                cterm = 0d0
+                sterm = 0d0
+                do i = 1, c%ncel
+                   kx = dot_product(kvec,c%atcel(i)%x)
+                   cterm = cterm + ffac(c%atcel(i)%is) * cos(kx)
+                   sterm = sterm + ffac(c%atcel(i)%is) * sin(kx)
                 end do
                 int = cterm**2 + sterm**2
 
@@ -841,24 +830,21 @@ contains
     end subroutine store_peak
 
     subroutine run_function_body()
-      use param, only: cscatt, c2scatt
-      real*8 :: xfac, ffacg(6), esthlam, afac, mcorr, mcorrg(6)
-      real*8 :: cterm, sterm, ctermg(6), stermg(6), ffac
-      real*8 :: as(4), bs(4), cs, c2s(4)
-      real*8 :: dhv(3), dhm(6), sthlam, ebs(4)
-      real*8 :: th, dh, dh2, dh3, sth, cth, cth2
-      integer :: iz, is
+      real*8 :: ffacg(6), afac, mcorr, mcorrg(6)
+      real*8 :: cterm, sterm, ctermg(6), stermg(6), ffac, dffac
+      real*8 :: dhv(3), dhm(6), sthlam, sthlamg(6)
+      real*8 :: th, dh, sth, cth, cth2
+      integer :: is
 
       ! initialize
       int = 0d0
       intg = 0d0
       th = 0d0
       th2 = 0d0
+      th2g = 0d0
 
       ! plane distance and derivatives
-      dh2 = dot_product(hvec,matmul(grtensor,hvec))
-      dh = sqrt(dh2)
-      dh3 = dh2 * dh
+      dh = sqrt(dot_product(hvec,matmul(grtensor,hvec)))
       if (calcderivs) then
          dhv = matmul(grtensor,hvec)
          dhm(1) = dhv(1) * dhv(1)
@@ -881,8 +867,10 @@ contains
       if (calcderivs) &
          th2g = 2d0 * sth / (cth * dh) * dhm
 
-      ! more stuff we need
+      ! sin(theta)/lambda in 1/angstrom (the variable of the form
+      ! factors) and its derivatives
       sthlam = dh / bohrtoa / 2d0
+      if (calcderivs) sthlamg = dhm / (2d0 * bohrtoa)
 
       ! geometric structure factors: the sum of exp(i*k*x) over the
       ! atoms of each species
@@ -896,38 +884,13 @@ contains
          ctermg = 0d0
          stermg = 0d0
       end if
-      esthlam = exp(-sthlam**2)
       do is = 1, c%nspc
          if (nspcat(is) == 0) cycle
-         iz = c%spc(is)%z
-         if (iz < 1 .or. iz > size(cscatt,2)) then
+         if (.not.form_factor(c%spc(is)%z,sthlam,ffac,dffac)) then
             errmsg = 'invalid Z -> no atomic scattering factors'
             return
          end if
-         as = (/cscatt(1,iz),cscatt(3,iz),cscatt(5,iz),cscatt(7,iz)/)
-         bs = (/cscatt(2,iz),cscatt(4,iz),cscatt(6,iz),cscatt(8,iz)/)
-         cs = cscatt(9,iz)
-         if (dh < 2d0) then
-            ebs = exp(-bs * dh2)
-            ffac = as(1) * ebs(1) + as(2) * ebs(2) + as(3) * ebs(3) + as(4) * ebs(4) + cs
-            if (calcderivs) then
-               xfac = as(1)*bs(1)*ebs(1) + as(2)*bs(2)*ebs(2) + as(3)*bs(3)*ebs(3) + as(4)*bs(4)*ebs(4)
-               ffacg = -2d0 * dh * xfac * dhm
-            end if
-         elseif (iz == 1) then
-            ffac = 0d0
-            if (calcderivs) ffacg = 0d0
-         else
-            c2s = c2scatt(:,iz)
-            ffac = exp(c2s(1)+c2s(2)*dh+c2s(3)*dh2/10d0+c2s(4)*dh3/100d0)
-            if (calcderivs) then
-               xfac = c2s(2) + 2d0 * c2s(3) * dh / 10d0 + 3d0 * c2s(4) * dh2 / 100d0
-               ffacg = ffac * xfac * dhm
-            end if
-         end if
-         if (calcderivs) &
-            ffacg = (ffacg - sthlam / bohrtoa * ffac * dhm) * esthlam
-         ffac = ffac * esthlam
+         if (calcderivs) ffacg = dffac * sthlamg
 
          cterm = cterm + ffac * gcos(is)
          sterm = sterm + ffac * gsin(is)
@@ -3578,6 +3541,47 @@ contains
   end function xrpd_processing_available
 
   !xx! private procedures
+
+
+  !> X-ray atomic form factor of atomic number iz at s =
+  !> sin(theta)/lambda (1/angstrom), times the Debye-Waller factor
+  !> exp(-s^2) (B = 1 angstrom^2 for all atoms). Analytical fits from
+  !> ITC vol. C, 3rd ed. (2004): table 6.1.1.4 for s < 2 and table
+  !> 6.1.1.5 for s >= 2 (zero for H). Returns the form factor in f
+  !> and its derivative with respect to s in dfds. The result is
+  !> .false. if there are no scattering factors for iz.
+  function form_factor(iz,s,f,dfds) result(ok)
+    use param, only: cscatt, c2scatt
+    integer, intent(in) :: iz
+    real*8, intent(in) :: s
+    real*8, intent(out) :: f
+    real*8, intent(out), optional :: dfds
+    logical :: ok
+
+    real*8 :: ebs(4), f0, df0, edw
+
+    f = 0d0
+    if (present(dfds)) dfds = 0d0
+    ok = (iz >= 1 .and. iz <= size(cscatt,2))
+    if (.not.ok) return
+
+    if (s < 2d0) then
+       ebs = exp(-cscatt(2:8:2,iz) * s * s)
+       f0 = sum(cscatt(1:7:2,iz) * ebs) + cscatt(9,iz)
+       df0 = -2d0 * s * sum(cscatt(1:7:2,iz) * cscatt(2:8:2,iz) * ebs)
+    elseif (iz == 1) then
+       return
+    else
+       f0 = exp(c2scatt(1,iz) + c2scatt(2,iz) * s + c2scatt(3,iz) * s * s / 10d0 +&
+          c2scatt(4,iz) * s * s * s / 100d0)
+       df0 = f0 * (c2scatt(2,iz) + 2d0 * c2scatt(3,iz) * s / 10d0 +&
+          3d0 * c2scatt(4,iz) * s * s / 100d0)
+    end if
+    edw = exp(-s * s)
+    f = f0 * edw
+    if (present(dfds)) dfds = (df0 - 2d0 * s * f0) * edw
+
+  end function form_factor
 
   !> Estimate of the standard deviation of the noise in a pattern
   !> with n points and intensities y, from the second differences of
