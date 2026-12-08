@@ -6954,7 +6954,7 @@ contains
   module subroutine struct_xrpd(line0)
     use citations, only: cite_print, cite_gpwdf_2024, cite_xrpd_bg_2001
     use crystalmod, only: xrpd_calculate_background, xrpd_peaklist, xrpd_th2_max
-    use global, only: fileroot
+    use global, only: fileroot, abort_requested
     use tools_io, only: uout, getword, lgetword, equal, ferror, faterr, isinteger, string,&
        file_read_xy, fopen_write, fclose, isreal
     use types, only: realloc
@@ -7045,8 +7045,11 @@ contains
        ! plus spline (xa and ya are absent if not allocated)
        call xrpd_calculate_background(x,y,yout,errmsg,nknot=nknot,xa=xa,ya=ya,scale0=scale0,scale=scale,&
           nocounts=nocounts,noise0=noise,sigma=sigma)
-       if (len_trim(errmsg) > 0) &
-          call ferror('struct_xrpd',errmsg,faterr)
+       if (len_trim(errmsg) > 0) then
+          ! (a calculation cancelled from the GUI is not an error)
+          if (.not.abort_requested) call ferror('struct_xrpd',errmsg,faterr)
+          return
+       end if
        if (sigma < 0d0) then
           write (uout,'("  Standard deviation of the intensities: their square root (counts; see NOCOUNTS otherwise)")')
        elseif (noise > 0d0) then
@@ -7097,8 +7100,11 @@ contains
        write (uout,'("  Reading the pattern from file: ",A)') trim(file)
        call p%from_profile_file(file,rms,errmsg,.true.,ymax_peakdetect,nadj,xorig=x,yorig=y,ycalc=yfit,&
           lambda0=lambda,fwhmmax0=fwhmmax,dropbroad0=dropbroad,nbroad=nbroad,fbroad=fbroad)
-       if (len_trim(errmsg) > 0) &
-          call ferror('struct_xrpd',errmsg,faterr)
+       if (len_trim(errmsg) > 0) then
+          ! (a fit cancelled from the GUI is not an error)
+          if (.not.abort_requested) call ferror('struct_xrpd',errmsg,faterr)
+          return
+       end if
        call set_radiation()
        call print_broad()
 
@@ -7144,8 +7150,11 @@ contains
        ! fit the pattern
        call p%from_profile_file(xyfile,rms,errmsg,pkinput=pin,xorig=x,&
           yorig=y,ycalc=yfit,lambda0=lambda,fwhmmax0=fwhmmax,dropbroad0=dropbroad,nbroad=nbroad,fbroad=fbroad)
-       if (len_trim(errmsg) > 0) &
-          call ferror('struct_xrpd',errmsg,faterr)
+       if (len_trim(errmsg) > 0) then
+          ! (a fit cancelled from the GUI is not an error)
+          if (.not.abort_requested) call ferror('struct_xrpd',errmsg,faterr)
+          return
+       end if
        p%havelambda = pin%havelambda
        p%lambda = pin%lambda
        p%havefpol = pin%havefpol

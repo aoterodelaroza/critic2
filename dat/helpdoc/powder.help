@@ -1,7 +1,7 @@
 title: Powder Diffraction
 keyword: POWDER, XRPD
 manual: structure/#c2-powder
-cite: xrpd_bg_2001
+cite: xrpd_bg_2001 gpwdf_2024
 
 Plots the X-ray powder diffraction patterns of one or more crystals, as the POWDER keyword
 calculates them, and patterns read from files, such as measured ones. Use it to see the
@@ -32,7 +32,7 @@ A pattern from a file is converted to this wavelength from the one it was measur
   list of peaks, as the XRPD keyword writes it: the angle and the intensity of each peak
   and, optionally, its width and its Gaussian fraction. Any other file is a profile: two
   columns of numbers, the angle 2θ in degrees and the intensity. A profile is drawn as it
-  is and has no reflections.
+  is, and has no reflections until its peaks are fitted (see Fit).
 - The table has one row per pattern: the box that shows or hides it in the plot, its color,
   the system or the file, and its number of reflections in the range of angles. Click a row
   to select it. "Remove" removes the selected pattern.
@@ -60,7 +60,8 @@ The settings of the pattern selected in the table.
 - "Profile" draws the pattern as a curve, and "Sticks" draws a vertical line at each
   reflection, as high as the peak of a reflection that overlaps no other. A pattern can
   have either or both; with neither, it is not in the plot (a profile read from a file is
-  still in it if its background or its subtracted profile are drawn).
+  still in it if its background, its subtracted profile or its fit are drawn). A profile
+  read from a file has sticks once its peaks are fitted.
 
 # Background
 
@@ -72,6 +73,7 @@ calculates it (the robust Bayesian method of David and Sivia).
 - "Calculate" calculates the background with the settings of the section, and "Clear"
   removes it. Change a setting and calculate again to see its effect. With many points and
   many knots the calculation takes long: Esc cancels it, and the profile keeps the
+  background it had. Both buttons remove the fit of the profile, which was made with the
   background it had.
 - "Background" draws the background, in a darker color, and "Subtracted" draws the profile
   minus the background. Together with "Profile", in the section above, they choose what is
@@ -86,13 +88,40 @@ calculates it (the robust Bayesian method of David and Sivia).
   The background is then a spline plus the reference times a scale factor, which is fitted
   ("Fit scale") or given in "Scale". After the calculation, "Scale" has the factor used.
 
+# Fit
+
+For a profile read from a file: its peaks, fitted as the FIT and REFIT options of the XRPD
+keyword do. Each peak is a pseudo-Voigt function, with a position, a width, a Gaussian
+fraction and an area. What is fitted is the profile minus its background, if it has one:
+calculate the background first.
+
+- "Fit" puts a peak at each maximum of the profile above the threshold, fits them one at a
+  time and then all together. Esc cancels the fit, and the profile keeps the one it had.
+- "Refit from File..." fits the profile starting from the peaks of a list read from a
+  file, for instance one written by an earlier fit to which peaks have been added or
+  removed by hand. The positions move little from the ones in the file. If the file gives
+  a wavelength, its peaks are converted to the one the profile was measured with.
+- "Clear" removes the fit.
+- "Fitted profile" draws the profile that the fitted peaks make. Next to it, the number of
+  peaks and the root mean square of the difference between the profile and the fit. The
+  fitted peaks are the reflections of the pattern: "Sticks", in the section of the pattern,
+  draws them, the plot shows each under the mouse, and Reflections lists them.
+- "More" has the settings of the fit. "Automatic threshold": a maximum is a peak if it is
+  above the median of the intensities; if it is off, above the "Threshold" given, in the
+  units of the file and less the background. "Adjacent points": a maximum is higher than this many points on either
+  side of it. "Maximum width (°)": the largest full width at half maximum of a peak, in
+  degrees at the wavelength of Cu Kα1; the fit uses peaks with this width for the broad
+  features of the profile that are not peaks, and "Drop broad peaks" leaves them out of the
+  reflections.
+
 # Reflections
 
 The reflections of the selected pattern in the range of angles: indices, angle, distance
 between planes and intensity. Reflections at the same angle are one row, with the sum of
 their intensities and the indices of one of them. The intensities are relative to the
-strongest reflection in the range, which is 100. The peaks of a list read from a file have
-no indices, and those of a list that gives their shapes are one row each.
+strongest reflection in the range, which is 100. The peaks of a list read from a file and
+those fitted to a profile have no indices; those that have their own shapes are one row
+each, and their intensity is their area.
 
 # Plot
 

@@ -38,6 +38,10 @@ submodule (windows) powder
   ! subroutine pattern_calc(pw,i)
   ! subroutine pattern_convert(p,lambda)
   ! subroutine background_calc(pw,id,errmsg)
+  ! subroutine fit_calc(pw,id,file,errmsg)
+  ! subroutine fit_clear(p,lambda)
+  ! function fit_input(p) result(y)
+  ! function pattern_index(pw,id) result(ip)
   ! subroutine patterns_update(pw)
   ! subroutine pattern_window(pw,p,k0,n)
   ! function dspacing(lambda,th2) result(d)
@@ -95,12 +99,22 @@ submodule (windows) powder
   ! it gives back)
   character(len=*), parameter :: pattern_filter = "Diffraction patterns (xy dat txt peaks){.xy,.dat,.txt,.peaks}"
   character(len=*), parameter :: reference_filter = "Diffraction profiles (xy dat txt){.xy,.dat,.txt}"
+  character(len=*), parameter :: peaks_filter = "Lists of peaks (peaks){.peaks}"
   integer, parameter :: itoken_pattern = 1
   integer, parameter :: itoken_reference = 2
+  integer, parameter :: itoken_refit = 3
+
+  ! the blocking jobs of the window (pw%job), besides the reflections
+  ! of the patterns: the background and the fit of a profile
+  integer, parameter :: pwjob_none = 0
+  integer, parameter :: pwjob_bg = 1
+  integer, parameter :: pwjob_fit = 2
 
   integer(c_int), parameter :: nknot_max = 200_c_int ! most knots of the spline of a background
   real(c_float), parameter :: bg_shade = 0.6_c_float ! the color of a background: that of its pattern, this much darker
   real(c_float), parameter :: sub_tint = 0.5_c_float ! a subtracted profile drawn with its profile: this much lighter
+  real*8, parameter :: fwhmmax_min = 0.01d0 ! the maximum width of the peaks of a fit, at least and at most (degrees)
+  real*8, parameter :: fwhmmax_max = 10d0
 
 contains
 
@@ -111,20 +125,23 @@ contains
   !> system or the radiation change; a pattern from a file is
   !> converted from the wavelength it was measured with to that of
   !> the window. A profile read from a file has a section for its
-  !> background, calculated in a blocking job when the user asks.
+  !> background and another for the fit of its peaks, both done in a
+  !> blocking job when the user asks.
   module subroutine draw_powder(w)
     use interfaces_glfw, only: glfwGetTime
     use systems, only: sys, sysc, sys_init, ok_system
-    use crystalmod, only: xrpd_background_available
+    use crystalmod, only: xrpd_processing_available
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_checkbox, iw_plot_curves, iw_highlight_selectable, iw_coloredit,&
-       iw_inputint, iw_menuitem, iw_calcwidth, file_name_base
+       iw_inputint, iw_menuitem, iw_calcwidth, iw_intstepper, file_name_base
     use tools_io, only: string
+    use tools, only: qcksort
     class(window), intent(inout), target :: w
 
     logical :: doquit, ldum, ch, ok, clicked, still, dlgopen, hasplot, recurve, stale, hov
-    logical :: haswidth, newmsg, hasbg, hasref, noscale
+    logical :: haswidth, newmsg, hasbg, hasref, noscale, canproc, nosticks
+    real*8, allocatable :: yin(:)
     character(len=:,kind=c_char), allocatable, target :: str2
     integer :: i, isys, ncrys, ncryssel, nloading, nstale, idum, iremove, k0, nrefl
     real*8 :: mouse(4)
@@ -177,15 +194,19 @@ contains
        end if
     end if
 
-    ! the file that the file dialog gave: a pattern, or the reference
-    ! of the background of a pattern (if it is still there)
+    ! the file that the file dialog gave: a pattern, the reference of
+    ! the background of a pattern (if it is still there), or the
+    ! peaks that the fit of a pattern starts from
     if (w%okfile_set .and. w%okfile_read) then
        w%errmsg = ""
        w%okmsg = ""
        if (w%itoken == itoken_reference) then
-          do i = 1, w%pw%npat
-             if (w%pw%pat(i)%id == w%pw%dlgid) w%pw%pat(i)%bg%reffile = trim(w%okfile)
-          end do
+          i = pattern_index(w%pw,w%pw%dlgid)
+          if (i > 0) w%pw%pat(i)%bg%reffile = trim(w%okfile)
+       elseif (w%itoken == itoken_refit) then
+          w%pw%job = pwjob_fit
+          w%pw%jobid = w%pw%dlgid
+          w%pw%jobfile = trim(w%okfile)
        else
           call pattern_add_file(w%pw,trim(w%okfile),errmsg)
           if (len_trim(errmsg) > 0) &
@@ -240,9 +261,10 @@ contains
          end if
        end associate
     end do
-    if (w%pw%bgjob > 0) then
-       ! (the background that the user asked for in the last frame: a
-       ! blocking job, run_powder, asked for until it runs)
+    if (w%pw%job /= pwjob_none) then
+       ! (the background or the fit that the user asked for in the
+       ! last frame: a blocking job, run_powder, asked for until it
+       ! runs)
        ldum = w%request_block()
     elseif (nstale > 0) then
        if (tcost < cost_inline) then
@@ -394,8 +416,8 @@ contains
                end if
                if (igTableSetColumnIndex(3_c_int)) then
                   stale = pattern_stale(w%pw,p)
-                  if (p%kind == pwkind_xy) then
-                     ! (a profile has no reflections)
+                  if (p%kind == pwkind_xy .and. .not.allocated(p%fit%y)) then
+                     ! (a profile has no reflections until it is fitted)
                   elseif (stale) then
                      ! (not calculated yet, or for the system or the
                      ! radiation as they were: the plot has the old one)
@@ -480,13 +502,14 @@ contains
             ch = ch .or. ldum
             call iw_tooltip("Draw this pattern as a curve: a peak at each reflection, or the&
                & profile read from its file",ttshown)
-            if (p%kind == pwkind_xy) call igBeginDisabled(.true._c_bool)
+            nosticks = (p%kind == pwkind_xy .and. .not.allocated(p%fit%y))
+            call igBeginDisabled(logical(nosticks,c_bool))
             ldum = iw_checkbox("Sticks##powdersticks",p%sticks,labelleft=.true.,gap=.true.)
-            if (p%kind == pwkind_xy) call igEndDisabled()
+            call igEndDisabled()
             ch = ch .or. ldum
-            if (p%kind == pwkind_xy) then
+            if (nosticks) then
                call iw_tooltip("This pattern is a profile read from a file: it has no&
-                  & reflections",ttshown,whendisabled=.true.)
+                  & reflections until its peaks are fitted",ttshown,whendisabled=.true.)
             else
                call iw_tooltip("Draw a vertical line at each reflection of this pattern, as high as&
                   & the peak of a reflection that overlaps no other",ttshown)
@@ -500,6 +523,7 @@ contains
     ! profile read from a file
     ok = (w%pw%isel > 0)
     if (ok) ok = (w%pw%pat(w%pw%isel)%kind == pwkind_xy)
+    canproc = xrpd_processing_available()
     if (ok) then
        call iw_separatortext("Background",w%pw%secbg,hasmore=.true.)
     end if
@@ -517,23 +541,27 @@ contains
          p%bg%nknot = max(min(p%bg%nknot,nknot_max),2_c_int)
          call iw_tooltip("Number of knots of the spline that the background is: with more knots it&
             & follows the profile more closely",ttshown)
-         if (iw_button("Calculate##powderbgcalc",sameline=.true.,disabled=.not.xrpd_background_available())) then
+         if (iw_button("Calculate##powderbgcalc",sameline=.true.,disabled=.not.canproc)) then
             w%errmsg = ""
             w%okmsg = ""
-            w%pw%bgjob = p%id
+            w%pw%job = pwjob_bg
+            w%pw%jobid = p%id
          end if
-         if (xrpd_background_available()) then
+         if (canproc) then
             call iw_tooltip("Calculate the background of this profile with these settings (the&
-               & BACKGROUND of the XRPD keyword)",ttshown)
+               & BACKGROUND of the XRPD keyword). The fit of the profile, if it has one, is&
+               & removed: it was made without this background",ttshown)
          else
             call iw_tooltip("The background needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
          end if
          if (iw_button("Clear##powderbgclear",sameline=.true.,disabled=.not.hasbg)) then
             deallocate(p%bg%y)
+            call fit_clear(p,w%pw%lambda)
             hasbg = .false.
             recurve = .true.
          end if
-         call iw_tooltip("Remove the background of this profile",ttshown,whendisabled=.true.)
+         call iw_tooltip("Remove the background of this profile, and its fit, which was made&
+            & with it",ttshown,whendisabled=.true.)
 
          ! what is drawn, besides the profile
          call igBeginDisabled(logical(.not.hasbg,c_bool))
@@ -614,6 +642,107 @@ contains
        end associate
     end if
 
+    ! the fit of the pattern selected in the table, if it is a
+    ! profile read from a file
+    if (ok) then
+       call iw_separatortext("Fit",w%pw%secfit,hasmore=.true.)
+    end if
+    if (ok .and. w%pw%secfit%open) then
+       associate(p => w%pw%pat(w%pw%isel))
+         if (iw_button("Fit##powderfitrun",disabled=.not.canproc)) then
+            w%errmsg = ""
+            w%okmsg = ""
+            w%pw%job = pwjob_fit
+            w%pw%jobid = p%id
+            w%pw%jobfile = ""
+         end if
+         if (canproc) then
+            call iw_tooltip("Fit the peaks of this profile, less its background if it has one: a&
+               & peak is put at each maximum above the threshold, and the positions, widths, shapes&
+               & and areas of all of them are fitted to the profile (the FIT of the XRPD&
+               & keyword)",ttshown)
+         else
+            call iw_tooltip("The fit needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
+         end if
+         if (iw_button("Refit from File...##powderfitrefit",sameline=.true.,disabled=(dlgopen .or. .not.canproc))) then
+            w%pw%dlgid = p%id
+            idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
+               itoken=itoken_refit,dialog_filter=peaks_filter)
+         end if
+         if (canproc) then
+            call iw_tooltip("Fit this profile, less its background if it has one, starting from the&
+               & peaks of a list read from a file (the REFIT of the XRPD keyword): for instance, a&
+               & list written by an earlier fit and edited by hand",ttshown,whendisabled=.true.)
+         else
+            call iw_tooltip("The fit needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
+         end if
+         if (iw_button("Clear##powderfitclear",sameline=.true.,disabled=.not.allocated(p%fit%y))) then
+            call fit_clear(p,w%pw%lambda)
+            recurve = .true.
+         end if
+         call iw_tooltip("Remove the fit of this profile",ttshown,whendisabled=.true.)
+
+         ! what is drawn, and the result
+         call igBeginDisabled(logical(.not.allocated(p%fit%y),c_bool))
+         ch = iw_checkbox("Fitted profile##powderfitdraw",p%fit%draw,labelleft=.true.)
+         call iw_tooltip("Draw the profile that the fitted peaks make. Their sticks are drawn&
+            & with Sticks, in the section of the pattern, and they are listed in&
+            & Reflections",ttshown,whendisabled=.true.)
+         call igEndDisabled()
+         if (ch) recurve = .true.
+         if (allocated(p%fit%y)) then
+            call iw_text("Peaks: " // string(p%pk0%npeak) // ", RMS: " // string(p%fit%rms,'e',decimal=3),&
+               alignframe=.true.,disabled=.true.,gap=.true.)
+            if (p%fit%nbroad > 0) then
+               call iw_tooltip("Number of fitted peaks and root mean square of the difference between&
+                  & the profile and the fit. Peaks with the maximum width: " // string(p%fit%nbroad) //&
+                  " (" // string(100d0 * p%fit%fbroad,'f',decimal=1) // "% of the area)",ttshown)
+            else
+               call iw_tooltip("Number of fitted peaks and root mean square of the difference between&
+                  & the profile and the fit",ttshown)
+            end if
+         end if
+
+         if (w%pw%secfit%more) then
+            ! the detection of the peaks
+            ch = iw_checkbox("Automatic threshold##powderfitauto",p%fit%autothr,labelleft=.true.)
+            call iw_tooltip("A maximum of the profile is a peak if it is above the median of the&
+               & intensities; if this is off, above the threshold given",ttshown)
+            if (ch .and. .not.p%fit%autothr .and. p%fit%thr == 0d0) then
+               ! (the threshold starts at the automatic one: with none,
+               ! every maximum of the noise is a peak)
+               yin = fit_input(p)
+               call qcksort(yin)
+               p%fit%thr = yin((size(yin,1) + 1) / 2)
+            end if
+            call iw_text("Threshold",alignframe=.true.,gap=.true.,disabled=p%fit%autothr)
+            speed = 1d-3 * max(maxval(abs(p%y0)),1d-6)
+            call igBeginDisabled(logical(p%fit%autothr,c_bool))
+            ldum = iw_dragfloat_real8("##powderfitthr",x1=p%fit%thr,speed=speed,sig=4,sameline=.true.)
+            call igEndDisabled()
+            if (.not.(abs(p%fit%thr) <= huge(1d0))) p%fit%thr = 0d0
+            call iw_tooltip("A maximum of the profile is a peak if its intensity, in the units of&
+               & the file and less the background, is above this. A fit is slower and less stable&
+               & with many small peaks",ttshown,whendisabled=.true.)
+            call iw_text("Adjacent points",alignframe=.true.)
+            ldum = iw_intstepper("##powderfitnadj",p%fit%nadj,minval=1_c_int,maxval=2_c_int,sameline=.true.,&
+               tooltip="A maximum is a point that is higher than this many points on either side of it:&
+               & one or two")
+            p%fit%nadj = max(min(p%fit%nadj,2_c_int),1_c_int)
+            call iw_text("Maximum width (°)",alignframe=.true.,gap=.true.)
+            ldum = iw_dragfloat_real8("##powderfitfwhmmax",x1=p%fit%fwhmmax,speed=0.01d0,min=fwhmmax_min,&
+               max=fwhmmax_max,decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+            if (.not.(p%fit%fwhmmax >= fwhmmax_min)) p%fit%fwhmmax = fwhmmax_min
+            call iw_tooltip("The largest full width at half maximum that a peak can have (FWHMMAX),&
+               & in degrees at the wavelength of Cu Kα1. The fit puts peaks with this width where&
+               & the profile has broad features that are not peaks",ttshown)
+            ldum = iw_checkbox("Drop broad peaks##powderfitdropbroad",p%fit%dropbroad,labelleft=.true.)
+            call iw_tooltip("Leave the peaks that have the maximum width out of the list of peaks:&
+               & they are in the fitted profile, but they are not reflections (DROPBROAD)",ttshown)
+         end if
+       end associate
+    end if
+
     ! the reflections of the pattern selected in the table: those it
     ! has, as the plot, if they are being calculated again
     ok = (w%pw%isel > 0)
@@ -621,7 +750,8 @@ contains
     nrefl = 0
     if (ok) then
        associate(p => w%pw%pat(w%pw%isel))
-         ok = p%done .and. .not.p%cancelled .and. (len_trim(p%errmsg) == 0) .and. (p%kind /= pwkind_xy)
+         ok = p%done .and. .not.p%cancelled .and. (len_trim(p%errmsg) == 0) .and.&
+            (p%kind /= pwkind_xy .or. allocated(p%fit%y))
          if (ok) call pattern_window(w%pw,p,k0,nrefl)
        end associate
     end if
@@ -633,8 +763,8 @@ contains
     if (w%pw%secrefl%open) then
        if (w%pw%isel == 0) then
           call iw_text("Click a pattern in the table to list its reflections",disabled=.true.)
-       elseif (w%pw%pat(w%pw%isel)%kind == pwkind_xy) then
-          call iw_text("This pattern is a profile read from a file: it has no reflections",disabled=.true.)
+       elseif (w%pw%pat(w%pw%isel)%kind == pwkind_xy .and. .not.allocated(w%pw%pat(w%pw%isel)%fit%y)) then
+          call iw_text("This pattern is a profile read from a file: fit it to have its peaks",disabled=.true.)
        elseif (.not.ok) then
           call iw_text("The reflections of this pattern have not been calculated",disabled=.true.)
        elseif (nrefl == 0) then
@@ -728,8 +858,8 @@ contains
   end subroutine draw_powder
 
   !> Draw the overlay of the blocking job of the powder diffraction
-  !> window: the background of a profile, or the reflections of the
-  !> patterns that are slow to calculate.
+  !> window: the background or the fit of a profile, or the
+  !> reflections of the patterns that are slow to calculate.
   module subroutine block_powder(w)
     use utils, only: iw_wait_overlay
     use tools_io, only: string
@@ -737,8 +867,11 @@ contains
 
     integer :: i, n
 
-    if (w%pw%bgjob > 0) then
+    if (w%pw%job == pwjob_bg) then
        call iw_wait_overlay("Calculating the background...","",.true.)
+       return
+    elseif (w%pw%job == pwjob_fit) then
+       call iw_wait_overlay("Fitting the profile...","",.true.)
        return
     end if
 
@@ -751,13 +884,13 @@ contains
 
   end subroutine block_powder
 
-  !> Run the blocking job of the powder diffraction window: calculate
-  !> the background that the user asked for (pw%bgjob) or, if none,
-  !> the reflections of the patterns that are out of date. If the
-  !> former is cancelled, the pattern keeps the background it had. If
-  !> the latter is, the patterns that were left are marked as such,
-  !> and are calculated when their system or the radiation change,
-  !> or when the user asks.
+  !> Run the blocking job of the powder diffraction window: the
+  !> background or the fit that the user asked for (pw%job) or, if
+  !> none, the reflections of the patterns that are out of date. If
+  !> the former are cancelled, the pattern keeps what it had. If the
+  !> latter is, the patterns that were left are marked as such, and
+  !> are calculated when their system or the radiation change, or
+  !> when the user asks.
   module subroutine run_powder(w)
     use gui_main, only: begin_cancellable, end_cancellable
     use global, only: progress_start
@@ -765,15 +898,21 @@ contains
 
     logical :: ldum
     integer :: i, n
-    character(len=:), allocatable :: errmsg
+    character(len=:), allocatable :: errmsg, what
 
-    if (w%pw%bgjob > 0) then
+    if (w%pw%job /= pwjob_none) then
        call begin_cancellable()
-       call background_calc(w%pw,w%pw%bgjob,errmsg)
-       w%pw%bgjob = 0
+       if (w%pw%job == pwjob_bg) then
+          what = "calculate the background"
+          call background_calc(w%pw,w%pw%jobid,errmsg)
+       else
+          what = "fit the profile"
+          call fit_calc(w%pw,w%pw%jobid,w%pw%jobfile,errmsg)
+       end if
+       w%pw%job = pwjob_none
        if (end_cancellable()) errmsg = ""
        if (len_trim(errmsg) > 0) then
-          w%errmsg = "Could not calculate the background: " // trim(errmsg)
+          w%errmsg = "Could not " // what // ": " // trim(errmsg)
           w%pw%newmsg = .true.
        end if
        return
@@ -980,8 +1119,9 @@ contains
 
   !> Whether pattern p of the powder diffraction window is drawn in
   !> the plot: it is shown, with its profile or its sticks. A profile
-  !> read from a file has no sticks, and can have its background or
-  !> what is left without it instead.
+  !> read from a file can have its background or what is left without
+  !> it instead and, once it is fitted, the fitted profile and the
+  !> sticks of its peaks.
   function pattern_drawn(p) result(drawn)
     type(powder_pattern), intent(in) :: p
     logical :: drawn
@@ -989,6 +1129,7 @@ contains
     if (p%kind == pwkind_xy) then
        drawn = p%profile
        if (allocated(p%bg%y)) drawn = drawn .or. p%bg%drawbg .or. p%bg%drawsub
+       if (allocated(p%fit%y)) drawn = drawn .or. p%fit%draw .or. p%sticks
     else
        drawn = p%profile .or. p%sticks
     end if
@@ -998,12 +1139,13 @@ contains
 
   !> Whether the reflections of pattern p of the powder diffraction
   !> window have their own shapes: a list of peaks read from a file
-  !> that gives them (widths and Gaussian fractions).
+  !> that gives them (widths and Gaussian fractions), or the peaks
+  !> fitted to a profile.
   function pattern_shaped(p) result(shaped)
     type(powder_pattern), intent(in) :: p
     logical :: shaped
 
-    shaped = (p%kind == pwkind_peaks)
+    shaped = (p%kind == pwkind_peaks) .or. (p%kind == pwkind_xy .and. allocated(p%fit%y))
     if (shaped) shaped = p%pk0%havepeakshape
 
   end function pattern_shaped
@@ -1160,7 +1302,9 @@ contains
   !> peaks of a list are the reflections of the pattern; a peak with
   !> its own shape is as high as the shape makes it, and one without,
   !> as its intensity (those at the same angle are added into one
-  !> reflection). A profile has no reflections.
+  !> reflection). A profile has no reflections until it is fitted:
+  !> its are then the fitted peaks, as high as they are in the
+  !> intensities of the profile.
   subroutine pattern_convert(p,lambda)
     use crystalmod, only: xrpd_th2_change_lambda
     use param, only: pi
@@ -1173,25 +1317,29 @@ contains
     p%cancelled = .false.
     p%lambda = lambda
     p%errmsg = ""
+    if (allocated(p%th2p)) deallocate(p%th2p)
+    if (allocated(p%ip)) deallocate(p%ip)
+    if (allocated(p%hp)) deallocate(p%hp)
     if (p%kind == pwkind_xy) then
        if (allocated(p%xp)) deallocate(p%xp)
        allocate(p%xp(size(p%x0,1)))
        call xrpd_th2_change_lambda(p%x0,p%lambda0,lambda,p%xp)
-       return
+       if (.not.allocated(p%fit%y)) return
     end if
 
     p%pk = p%pk0
     call p%pk%change_lambda(p%lambda0,lambda)
     n = p%pk%npeak
-    if (allocated(p%th2p)) deallocate(p%th2p)
-    if (allocated(p%ip)) deallocate(p%ip)
-    if (allocated(p%hp)) deallocate(p%hp)
     if (pattern_shaped(p)) then
        ! (the top of a peak of unit area: Gaussian and Lorentzian parts)
        p%th2p = p%pk%th2(1:n)
        p%ip = p%pk%ip(1:n)
        p%hp = p%ip * (p%pk%cgau(1:n) * 2d0 * sqrt(log(2d0) / pi) + (1d0 - p%pk%cgau(1:n)) * 2d0 / pi) /&
           p%pk%fwhm(1:n)
+       ! (a profile is drawn with the intensities of its file, in
+       ! which a fitted peak has the width of the fit: the list is
+       ! in order of angle, so those left are its first ones)
+       if (p%kind == pwkind_xy) p%hp = p%hp * p%pk%fwhm(1:n) / p%pk0%fwhm(1:n)
     else
        ! (the peaks at the same angle are one reflection, as in a
        ! calculated pattern: the list is in order of angle)
@@ -1218,8 +1366,9 @@ contains
   !> Calculate the background of the pattern with number id of the
   !> powder diffraction window (pw), a profile read from a file, with
   !> the settings of the pattern (the BACKGROUND of the XRPD keyword),
-  !> and drop the curves of the plot. The reference, if the pattern
-  !> has one, is read from its file. If the background cannot be
+  !> and drop the curves of the plot and the fit of the pattern, made
+  !> with the background it had. The reference, if the pattern has
+  !> one, is read from its file. If the background cannot be
   !> calculated, or the calculation is cancelled, the pattern keeps
   !> the one it had and errmsg says why.
   subroutine background_calc(pw,id,errmsg)
@@ -1229,16 +1378,14 @@ contains
     integer, intent(in) :: id
     character(len=:), allocatable, intent(out) :: errmsg
 
-    integer :: i, ip, na
+    integer :: ip, na
     real*8 :: scale0, scale, sigma, noise
     real*8, allocatable :: xa(:), ya(:), yb(:)
 
     errmsg = ""
-    ip = 0
-    do i = 1, pw%npat
-       if (pw%pat(i)%id == id .and. pw%pat(i)%kind == pwkind_xy) ip = i
-    end do
+    ip = pattern_index(pw,id)
     if (ip == 0) return
+    if (pw%pat(ip)%kind /= pwkind_xy) return
 
     associate(p => pw%pat(ip))
       ! the reference (file_read_xy leaves room in the arrays if it
@@ -1261,10 +1408,124 @@ contains
       call move_alloc(yb,p%bg%y)
       p%bg%sigma = sigma
       if (allocated(xa)) p%bg%scale = scale
+      call fit_clear(p,pw%lambda)
     end associate
     if (allocated(pw%pc)) deallocate(pw%pc)
 
   end subroutine background_calc
+
+  !> Fit the peaks of the pattern with number id of the powder
+  !> diffraction window (pw), a profile read from a file, less its
+  !> background if it has one, with the settings of the pattern (the
+  !> FIT of the XRPD keyword), and drop the curves of the plot. If
+  !> file is not empty, the fit starts from the peaks in that file
+  !> (REFIT), at the wavelength the file gives or, if it gives none,
+  !> at the one the pattern was measured with. The fitted peaks are
+  !> the reflections of the pattern. If the profile cannot be fitted,
+  !> or the fit is cancelled, the pattern keeps the fit it had and
+  !> errmsg says why.
+  subroutine fit_calc(pw,id,file,errmsg)
+    use crystalmod, only: xrpd_peaklist
+    type(powder_state), intent(inout) :: pw
+    integer, intent(in) :: id
+    character(len=*), intent(in) :: file
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: ip, nbroad
+    real*8 :: ymax, yshift, rms, fbroad, lambdain
+    real*8, allocatable :: yin(:), yc(:)
+    type(xrpd_peaklist) :: pk
+    type(xrpd_peaklist), allocatable :: pin
+
+    errmsg = ""
+    ip = pattern_index(pw,id)
+    if (ip == 0) return
+    if (pw%pat(ip)%kind /= pwkind_xy) return
+
+    associate(p => pw%pat(ip))
+      ! the peaks it starts from, at the wavelength of the pattern
+      if (len_trim(file) > 0) then
+         allocate(pin)
+         call pin%from_peaks_file(file,errmsg)
+         if (len_trim(errmsg) > 0) return
+         if (pin%havelambda) then
+            lambdain = pin%lambda
+            call pin%change_lambda(lambdain,p%lambda0)
+         end if
+         if (pin%npeak == 0) then
+            errmsg = "the file has no peaks that the wavelength of the pattern shows"
+            return
+         end if
+      end if
+
+      ! the fit (pin is absent if not allocated; the automatic
+      ! threshold is the lowest number). The kernel fits the
+      ! intensities moved up until none of them is negative, so the
+      ! threshold is moved as much
+      yin = fit_input(p)
+      yshift = min(minval(yin),0d0)
+      ymax = -huge(1d0)
+      if (.not.p%fit%autothr) ymax = p%fit%thr - yshift
+      call pk%from_profile(p%x0,yin,rms,errmsg,ymax_detect0=ymax,nadj0=int(p%fit%nadj),pkinput=pin,ycalc=yc,&
+         lambda0=p%lambda0,fwhmmax0=p%fit%fwhmmax,dropbroad0=p%fit%dropbroad,nbroad=nbroad,fbroad=fbroad)
+      if (len_trim(errmsg) > 0) return
+
+      ! the fitted peaks come in order of height, and the reflections
+      ! of a pattern are in order of angle; the fitted profile, back
+      ! to the intensities of the profile
+      call pk%sort()
+      p%pk0 = pk
+      p%fit%y = yc + yshift
+      p%fit%rms = rms
+      p%fit%nbroad = nbroad
+      p%fit%fbroad = fbroad
+      call pattern_convert(p,pw%lambda)
+    end associate
+    if (allocated(pw%pc)) deallocate(pw%pc)
+
+  end subroutine fit_calc
+
+  !> Remove the fit of pattern p of the powder diffraction window, a
+  !> profile read from a file, if it has one, and with it its
+  !> reflections. lambda is the wavelength of the window (Å).
+  subroutine fit_clear(p,lambda)
+    type(powder_pattern), intent(inout) :: p
+    real*8, intent(in) :: lambda
+
+    if (.not.allocated(p%fit%y)) return
+    deallocate(p%fit%y)
+    call p%pk0%end()
+    call pattern_convert(p,lambda)
+
+  end subroutine fit_clear
+
+  !> The intensities of pattern p of the powder diffraction window, a
+  !> profile read from a file, that its fit is made to: those of the
+  !> file, less the background if it has one.
+  function fit_input(p) result(y)
+    type(powder_pattern), intent(in) :: p
+    real*8, allocatable :: y(:)
+
+    y = p%y0
+    if (allocated(p%bg%y)) y = y - p%bg%y
+
+  end function fit_input
+
+  !> The pattern of the powder diffraction window (pw) that has
+  !> number id, or zero if it is not there.
+  function pattern_index(pw,id) result(ip)
+    type(powder_state), intent(in) :: pw
+    integer, intent(in) :: id
+    integer :: ip
+
+    integer :: i
+
+    ip = 0
+    do i = 1, pw%npat
+       if (pw%pat(i)%id == id) ip = i
+    end do
+
+  end function pattern_index
 
   !> Calculate the reflections of the patterns of the powder
   !> diffraction window (pw) that are out of date (pattern_calc), and
@@ -1326,27 +1587,28 @@ contains
   !> as if it were not shown. The peaks of a list read from a file
   !> that gives their shapes have those instead, and a profile read
   !> from a file is drawn as it is, its highest point in the range at
-  !> 100; its background and what is left without it are curves of
-  !> their own. Sets where each pattern is in the plot (ybase, yfac).
+  !> 100; its background, what is left without it and the profile
+  !> fitted to it are curves of their own, and its fitted peaks have
+  !> sticks. Sets where each pattern is in the plot (ybase, yfac).
   subroutine make_curves(pw)
     use utils, only: iw_plotkind_line, iw_plotkind_sticks
     use tools_math, only: synthetic_powder
     use tools_io, only: string
     type(powder_state), intent(inout) :: pw
 
-    integer :: i, nc, nshown, k0, n
+    integer :: i, nc, nshown, k0, n, nf
     real*8 :: lo, hi, fnorm, hmax
     real*8, allocatable :: t(:), ih(:)
-    logical :: drawbg, drawsub
+    logical :: drawbg, drawsub, drawfit, first
     logical, allocatable :: inrange(:)
-    character(len=:), allocatable :: label, errmsg, sid, lbg, lsub
+    character(len=:), allocatable :: label, errmsg, sid, lpeaks
     real(c_float) :: rgbsub(3)
     real*8, allocatable :: xr(:), yr(:), ybr(:)
     type(iw_plotcurve), allocatable :: pc(:)
     type(xrpd_peaklist) :: pk
 
-    ! (a pattern has three curves at most)
-    allocate(pc(3*pw%npat))
+    ! (a pattern has five curves at most)
+    allocate(pc(5*pw%npat))
     nc = 0
     nshown = 0
     do i = 1, pw%npat
@@ -1363,8 +1625,10 @@ contains
 
          if (p%kind == pwkind_xy) then
             ! a profile read from a file: its points in the range,
-            ! its background and what is left without it. The highest
-            ! point of those drawn is at 100
+            ! its background, what is left without it, the fitted
+            ! profile (at the first points of the profile) and the
+            ! sticks of the fitted peaks. The highest point of those
+            ! drawn is at 100
             inrange = (p%xp >= pw%th2(1) .and. p%xp <= pw%th2(2))
             if (.not.any(inrange)) cycle
             drawbg = allocated(p%bg%y) .and. p%bg%drawbg
@@ -1372,26 +1636,47 @@ contains
             xr = pack(p%xp,inrange)
             yr = pack(p%y0,inrange)
             if (allocated(p%bg%y)) ybr = pack(p%bg%y,inrange)
+            drawfit = .false.
+            n = 0
+            if (allocated(p%fit%y)) then
+               nf = size(p%fit%y,1)
+               drawfit = p%fit%draw .and. any(inrange(1:nf))
+               call pattern_window(pw,p,k0,n)
+            end if
             hmax = -huge(1d0)
             if (p%profile) hmax = maxval(yr)
             if (drawbg) hmax = max(hmax,maxval(ybr))
             if (drawsub) hmax = max(hmax,maxval(yr - ybr))
+            if (drawfit) hmax = max(hmax,maxval(p%fit%y,inrange(1:nf)))
+            if (hmax == -huge(1d0) .and. n > 0) hmax = maxval(p%hp(k0+1:k0+n))
             fnorm = p%scale
             if (hmax > 100d0 * tiny(1d0)) fnorm = fnorm * 100d0 / hmax
-            ! (under the entry of the profile in the legend, if it is
-            ! drawn; with the name of the pattern otherwise)
+            ! (in the legend, the first of them has the name of the
+            ! pattern and the others are under it)
+            first = .true.
+            rgbsub = p%rgb
             if (p%profile) then
                call add_line(label,p%rgb,xr,yr * fnorm + p%ybase)
-               lbg = "  background"
-               lsub = "  subtracted"
+               first = .false.
                rgbsub = p%rgb + sub_tint * (1._c_float - p%rgb)
-            else
-               lbg = pattern_label(p) // " (background)"
-               lsub = pattern_label(p) // " (subtracted)"
-               rgbsub = p%rgb
             end if
-            if (drawbg) call add_line(lbg // "##powdercurvebg" // sid,bg_shade * p%rgb,xr,ybr * fnorm + p%ybase)
-            if (drawsub) call add_line(lsub // "##powdercurvesub" // sid,rgbsub,xr,(yr - ybr) * fnorm + p%ybase)
+            if (drawbg) call add_line(sublabel("background") // "##powdercurvebg" // sid,bg_shade * p%rgb,xr,&
+               ybr * fnorm + p%ybase)
+            if (drawsub) call add_line(sublabel("subtracted") // "##powdercurvesub" // sid,rgbsub,xr,&
+               (yr - ybr) * fnorm + p%ybase)
+            if (drawfit) call add_line(sublabel("fit") // "##powdercurvefit" // sid,fit_rgb(p%rgb),&
+               pack(p%xp(1:nf),inrange(1:nf)),pack(p%fit%y,inrange(1:nf)) * fnorm + p%ybase)
+
+            ! the fitted peaks: as high as each is on its own, in the
+            ! intensities of the profile (the same entry of the legend
+            ! as the profile, if it is drawn)
+            if (n > 0) then
+               p%yfac = fnorm
+               lpeaks = label
+               if (.not.p%profile) lpeaks = sublabel("peaks") // "##powdercurvepeaks" // sid
+               if (p%sticks) call add_sticks(lpeaks,p%rgb,p%th2p(k0+1:k0+n),p%ybase + p%hp(k0+1:k0+n) * p%yfac,&
+                  p%ybase)
+            end if
             cycle
          end if
          if (.not.allocated(p%th2p)) cycle
@@ -1441,15 +1726,8 @@ contains
 
          ! the sticks: the reflections in the range (same entry of
          ! the legend as the profile)
-         if (p%sticks .and. n > 0) then
-            nc = nc + 1
-            pc(nc)%label = label
-            pc(nc)%kind = iw_plotkind_sticks
-            pc(nc)%rgb = p%rgb
-            pc(nc)%x = p%th2p(k0+1:k0+n)
-            pc(nc)%y = p%ybase + p%hp(k0+1:k0+n) * p%yfac
-            pc(nc)%base = p%ybase
-         end if
+         if (p%sticks .and. n > 0) &
+            call add_sticks(label,p%rgb,p%th2p(k0+1:k0+n),p%ybase + p%hp(k0+1:k0+n) * p%yfac,p%ybase)
        end associate
     end do
     pw%pc = pc(1:nc)
@@ -1469,6 +1747,60 @@ contains
       pc(nc)%y = y
 
     end subroutine add_line
+
+    !> Add sticks with the given label and color to the curves, from
+    !> base to y at each x.
+    subroutine add_sticks(label,rgb,x,y,base)
+      character(len=*), intent(in) :: label
+      real(c_float), intent(in) :: rgb(3)
+      real*8, intent(in) :: x(:), y(:)
+      real*8, intent(in) :: base
+
+      nc = nc + 1
+      pc(nc)%label = label
+      pc(nc)%kind = iw_plotkind_sticks
+      pc(nc)%rgb = rgb
+      pc(nc)%x = x
+      pc(nc)%y = y
+      pc(nc)%base = base
+
+    end subroutine add_sticks
+
+    !> The entry of the legend for a curve of pattern i other than
+    !> its profile (what: its background, its fit...): with the name
+    !> of the pattern if it is the first of its curves (first, which
+    !> is then turned off), and under that entry otherwise.
+    function sublabel(what) result(str)
+      character(len=*), intent(in) :: what
+      character(len=:), allocatable :: str
+
+      if (first) then
+         str = pattern_label(pw%pat(i)) // " (" // what // ")"
+      else
+         str = "  " // what
+      end if
+      first = .false.
+
+    end function sublabel
+
+    !> The color of the profile fitted to a pattern of color rgb: one
+    !> that stands out against it. Its channels, rotated; for a gray,
+    !> which that does not change, a lighter or a darker one.
+    function fit_rgb(rgb)
+      real(c_float), intent(in) :: rgb(3)
+      real(c_float) :: fit_rgb(3)
+
+      real(c_float), parameter :: gray_eps = 0.2_c_float
+
+      fit_rgb = cshift(rgb,-1)
+      if (maxval(abs(fit_rgb - rgb)) > gray_eps) return
+      if (sum(rgb) > 1.5_c_float) then
+         fit_rgb = 0.4_c_float * rgb
+      else
+         fit_rgb = rgb + 0.6_c_float * (1._c_float - rgb)
+      end if
+
+    end function fit_rgb
 
   end subroutine make_curves
 

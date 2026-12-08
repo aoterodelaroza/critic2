@@ -1227,6 +1227,25 @@ module windows
   end type powder_background
   public :: powder_background
 
+  !> The fit of a profile of the powder diffraction window (the FIT
+  !> and REFIT of the XRPD keyword): how it is made and drawn and,
+  !> once it has been made, the fitted profile. Its peaks are the
+  !> list of peaks of the pattern (pk0).
+  type powder_fit
+     logical :: autothr = .true. ! the threshold for the detection of the peaks is the median of the intensities
+     real*8 :: thr = 0d0 ! not automatic: a maximum above this intensity is a peak
+     integer(c_int) :: nadj = 2 ! points on either side of a maximum that have to be lower than it
+     real*8 :: fwhmmax = 0.6d0 ! maximum width of a peak (degrees at the reference wavelength)
+     logical :: dropbroad = .false. ! the peaks with the maximum width are left out of the list
+     logical :: draw = .true. ! draw the fitted profile
+     ! the result
+     real*8, allocatable :: y(:) ! the fitted profile at the first points of the profile, those used in the fit (not allocated: no fit)
+     real*8 :: rms = 0d0 ! the root mean square of the fit
+     integer :: nbroad = 0 ! number of peaks with the maximum width
+     real*8 :: fbroad = 0d0 ! fraction of the area in them
+  end type powder_fit
+  public :: powder_fit
+
   !> A pattern of the powder diffraction window: the system it is
   !> calculated from or the data read from its file, how it is drawn,
   !> and its reflections.
@@ -1241,7 +1260,8 @@ module windows
      real*8 :: lambda0 = xrpd_lambda_def ! the wavelength it was measured with (Å)
      real*8, allocatable :: x0(:), y0(:) ! profile: angles (degrees) and intensities
      type(powder_background) :: bg ! profile: its background
-     type(xrpd_peaklist) :: pk0 ! list of peaks
+     type(powder_fit) :: fit ! profile: its fit
+     type(xrpd_peaklist) :: pk0 ! list of peaks, or the peaks fitted to a profile
      logical :: show = .true. ! draw it in the plot
      real(c_float) :: rgb(3) = 1._c_float ! color of its curve
      real*8 :: sigma = xrpd_sigma_def ! width of its peaks (degrees)
@@ -1252,8 +1272,8 @@ module windows
      ! the reflections: made again when the system or the radiation
      ! change, or when they do not cover the 2*theta range. Those of
      ! a list of peaks are the peaks, at the angles they have with
-     ! the wavelength of the window; a profile has none, and its
-     ! points at that wavelength instead
+     ! the wavelength of the window; a profile has its points at
+     ! that wavelength and, once it has been fitted, its peaks
      logical :: done = .false. ! they have been calculated
      logical :: cancelled = .false. ! the calculation was cancelled: there are none
      real*8 :: tgeom = -1d0 ! the geometry of the system they are for (timelastchange_geometry)
@@ -1291,9 +1311,12 @@ module windows
      integer :: isel = 0 ! the pattern selected in the table (0 = none)
      type(iw_section) :: secrad, secpat, secset ! the sections of the window
      type(iw_section) :: secbg ! the background of the selected pattern
+     type(iw_section) :: secfit ! the fit of the selected pattern
      type(iw_section) :: secrefl = iw_section(open=.false.) ! the reflections of the selected pattern
-     integer :: dlgid = 0 ! the pattern (id) that the file dialog for the reference of a background is for
-     integer :: bgjob = 0 ! the pattern (id) whose background the blocking job calculates (0: the job is the reflections)
+     integer :: dlgid = 0 ! the pattern (id) that the file dialog (reference of a background, peaks of a refit) is for
+     integer :: job = 0 ! what the blocking job does (pwjob_* in the powder submodule; 0: the reflections)
+     integer :: jobid = 0 ! the pattern (id) that the job is for
+     character(len=:), allocatable :: jobfile ! a fit: the file with the peaks it starts from (empty: the peaks are detected)
      logical :: newmsg = .false. ! the blocking job left a message: bring it into view
      ! the plot
      type(iw_plotcurve), allocatable :: pc(:) ! its curves (a cache: made again if not allocated)

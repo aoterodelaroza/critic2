@@ -998,21 +998,19 @@ contains
   !> Read the XRPD peaks from a peaks file. The peaks are sorted by th2
   !> on output. If error, return non-zero-length errmsg.
   module subroutine xrpd_peaks_from_peaks_file(p,file,errmsg)
-    use tools, only: qcksort
     use tools_io, only: fopen_read, getline, isreal, fclose, getword, lower, isreal
     use types, only: realloc
     class(xrpd_peaklist), intent(inout) :: p
     character*(*), intent(in) :: file
     character(len=:), allocatable, intent(out) :: errmsg
 
-    integer :: i, lu, lp
+    integer :: lu, lp
     character(len=:), allocatable :: line, word
     real*8 :: r1, r2
     logical :: ok
     logical :: readat(4)
 
     integer, parameter :: mpeak = 1000
-    integer, allocatable :: io(:)
 
     ! initialize output
     errmsg = ""
@@ -1125,16 +1123,7 @@ contains
     end if
 
     ! sort the peaks
-    allocate(io(p%npeak))
-    do i = 1, p%npeak
-       io(i) = i
-    end do
-    call qcksort(p%th2,io,1,p%npeak)
-    p%th2 = p%th2(io)
-    p%ip = p%ip(io)
-    if (allocated(p%fwhm)) p%fwhm = p%fwhm(io)
-    if (allocated(p%cgau)) p%cgau = p%cgau(io)
-    deallocate(io)
+    call p%sort()
 
     ! check the angles
     if (p%npeak > 0) then
@@ -1147,9 +1136,59 @@ contains
   end subroutine xrpd_peaks_from_peaks_file
 
   !> Fit XRPD profile data from an xy file (xyfile) and return the
-  !> peak list in p and the RMS of the fit in rms. The profile model
-  !> uses a sum of pseudo-Voigt functions. If an error occurs, return
-  !> the a non-zero errmsg with the error description. Optinal arguments:
+  !> peak list in p and the RMS of the fit in rms: read the file and
+  !> fit the profile with xrpd_peaks_from_profile, which has the
+  !> description of the optional arguments. If an error occurs,
+  !> return a non-zero errmsg with the error description.
+  module subroutine xrpd_peaks_from_profile_file(p,xyfile,rms,errmsg,verbose0,&
+     ymax_detect0,nadj0,pkinput,xorig,yorig,ycalc,lambda0,fwhmmax0,dropbroad0,nbroad,fbroad)
+    use tools_io, only: uout, file_read_xy
+    class(xrpd_peaklist), intent(inout) :: p
+    character*(*), intent(in) :: xyfile
+    real*8, intent(out) :: rms
+    character(len=:), allocatable, intent(out) :: errmsg
+    logical, intent(in), optional :: verbose0
+    real*8, intent(in), optional :: ymax_detect0
+    integer, intent(in), optional :: nadj0
+    type(xrpd_peaklist), intent(in), optional :: pkinput
+    real*8, intent(inout), allocatable, optional :: xorig(:)
+    real*8, intent(inout), allocatable, optional :: yorig(:)
+    real*8, intent(inout), allocatable, optional :: ycalc(:)
+    real*8, intent(in), optional :: lambda0
+    real*8, intent(in), optional :: fwhmmax0
+    logical, intent(in), optional :: dropbroad0
+    integer, intent(out), optional :: nbroad
+    real*8, intent(out), optional :: fbroad
+
+    integer :: n
+    real*8, allocatable :: x(:), y(:)
+
+    rms = huge(1d0)
+    if (present(nbroad)) nbroad = 0
+    if (present(fbroad)) fbroad = 0d0
+
+    ! read the pattern
+    if (present(verbose0)) then
+       if (verbose0) &
+          write (uout,'("+ Reading the pattern from xy file: ",A)') trim(xyfile)
+    end if
+    call file_read_xy(xyfile,n,x,y,errmsg)
+    if (len_trim(errmsg) > 0) return
+
+    ! fit it (file_read_xy leaves room in the arrays)
+    call p%from_profile(x(1:n),y(1:n),rms,errmsg,verbose0,ymax_detect0,nadj0,pkinput,xorig,yorig,ycalc,&
+       lambda0,fwhmmax0,dropbroad0,nbroad,fbroad)
+
+  end subroutine xrpd_peaks_from_profile_file
+
+  !> Fit the XRPD profile given by the 2*theta (x0, degrees, in
+  !> increasing order) and the intensities (y0) of its points, and
+  !> return the peak list in p and the RMS of the fit in rms. The
+  !> profile model uses a sum of pseudo-Voigt functions. If an error
+  !> occurs, return the a non-zero errmsg with the error description.
+  !> The fit can be cancelled (abort_poll in global): it returns with
+  !> an errmsg. It counts its progress (progress_start in global) in
+  !> minimizations. Optional arguments:
   !> - verbose0: if present and true, write progress messages to stdout.
   !> - ymax_detect0: a candidate peak is added to the initial model if
   !>   the maximum is higher than ymax_detect0. If -huge(1d0), use the
@@ -1159,7 +1198,8 @@ contains
   !>   use the default value (2).
   !> - pkinput: use a peak list as the initial model (nadj0 and ymax_detect0
   !>   are not used if pkinput is given).
-  !> - xorig/yorig: return the pattern profile read from the file.
+  !> - xorig/yorig: return the points of the pattern used in the fit
+  !>   (the intensities are shifted to make them all non-negative).
   !> - ycalc: return the fitted pattern.
   !> - lambda0: wavelength of the pattern (angstrom). If present,
   !>   positive, and different from the reference (xrpd_lambda_def),
@@ -1178,17 +1218,19 @@ contains
   !>   ycalc).
   !> - nbroad, fbroad: number of components whose FWHM is at the
   !>   maximum and fraction of the total area they carry.
-  module subroutine xrpd_peaks_from_profile_file(p,xyfile,rms,errmsg,verbose0,&
+  module subroutine xrpd_peaks_from_profile(p,x0,y0,rms,errmsg,verbose0,&
      ymax_detect0,nadj0,pkinput,xorig,yorig,ycalc,lambda0,fwhmmax0,dropbroad0,nbroad,fbroad)
 #ifdef HAVE_NLOPT
+    use global, only: abort_poll, abort_requested, progress_start, progress_step
     use param, only: pi
     use tools, only: qcksort
-    use tools_io, only: uout, file_read_xy, string
+    use tools_io, only: uout, string
     use types, only: realloc
     use nlopt_f, only: NLOPT_LD_CCSAQ, NLOPT_LD_MMA
 #endif
     class(xrpd_peaklist), intent(inout) :: p
-    character*(*), intent(in) :: xyfile
+    real*8, intent(in) :: x0(:)
+    real*8, intent(in) :: y0(:)
     real*8, intent(out) :: rms
     character(len=:), allocatable, intent(out) :: errmsg
     logical, intent(in), optional :: verbose0
@@ -1206,7 +1248,7 @@ contains
 
     ! bail out if NLOPT is not available
 #ifndef HAVE_NLOPT
-    errmsg = "xrpd_peaks_from_profile_file can only be used if nlopt is available"
+    errmsg = "xrpd_peaks_from_profile can only be used if nlopt is available"
     rms = huge(1d0)
     if (present(nbroad)) nbroad = 0
     if (present(fbroad)) fbroad = 0d0
@@ -1241,9 +1283,11 @@ contains
     real*8, parameter :: gamma_default = 0.1d0
     real*8, parameter :: eta_default = 0.0d0
     integer, parameter :: prefit_percentile = 4
+    character(len=*), parameter :: cancelmsg = "the fit was cancelled"
 
     ! process input
     errmsg = ""
+    rms = huge(1d0)
     verbose = .false.
     if (present(verbose0)) verbose = verbose0
     ymax_detect = -huge(1d0)
@@ -1269,19 +1313,18 @@ contains
        return
     end if
 
-    ! read the pattern
-    if (verbose) &
-       write (uout,'("+ Reading the pattern from xy file: ",A)') trim(xyfile)
-    call file_read_xy(xyfile,n,x,y,errmsg)
-    if (len_trim(errmsg) > 0) return
-    if (n < 5) then
-       errmsg = "not enough points in the pattern: " // trim(xyfile)
+    ! the pattern
+    n = size(x0,1)
+    if (n < 5 .or. size(y0,1) /= n) then
+       errmsg = "not enough points in the pattern"
        return
     end if
-    if (any(x(2:n) < x(1:n-1))) then
-       errmsg = "the 2*theta in the pattern must be in increasing order: " // trim(xyfile)
+    if (any(x0(2:n) < x0(1:n-1))) then
+       errmsg = "the 2*theta in the pattern must be in increasing order"
        return
     end if
+    x = x0
+    y = y0
 
     ! make sure there are no negative points in the profile
     y = y - min(minval(y),0d0)
@@ -1443,9 +1486,11 @@ contains
           ub(nprm) = (maxx-minx) * maxy
        end do
 
-       ! pre-fit the peaks
+       ! pre-fit the peaks (the progress: each of them, and the fit
+       ! of the whole pattern)
        if (verbose)&
           write (uout,'(/"+++ Pre-fitting peaks (this make take some time...)")')
+       call progress_start(npeaks + 1,"minimizations")
        allocate(yfit(n),ysum(n))
        ysum = 0d0
        do ip = 1, npeaks
@@ -1461,24 +1506,13 @@ contains
           if (y(pid(ip)) > 0d0) prm(4*ip) = y(pid(ip)) / fac
           prm(4*ip) = min(prm(4*ip),ub(4*ip))
 
-          ! run the minimization (main algorithm)
-          call nlo_create(opt, main_algorithm, nprml)
-          call nlo_set_xtol_abs(ires, opt, xtol_eps_abs)
-          call nlo_set_lower_bounds(ires, opt, lb(4*(ip-1)+1:4*ip))
-          call nlo_set_upper_bounds(ires, opt, ub(4*(ip-1)+1:4*ip))
-          call nlo_set_min_objective(ires, opt, ffit, 0)
-          call nlo_optimize(ires, opt, prm(4*(ip-1)+1:4*ip), ssq)
-          call nlo_destroy(opt)
-          if (ires < 0) then
-             ! run the minimization (fallback algorithm)
-             call nlo_create(opt, fallback_algorithm, nprml)
-             call nlo_set_xtol_abs(ires, opt, xtol_eps_abs)
-             call nlo_set_lower_bounds(ires, opt, lb(4*(ip-1)+1:4*ip))
-             call nlo_set_upper_bounds(ires, opt, ub(4*(ip-1)+1:4*ip))
-             call nlo_set_min_objective(ires, opt, ffit, 0)
-             call nlo_optimize(ires, opt, prm(4*(ip-1)+1:4*ip), ssq)
-             call nlo_destroy(opt)
+          ! run the minimization
+          call minimize(nprml,prm(4*(ip-1)+1:4*ip),lb(4*(ip-1)+1:4*ip),ub(4*(ip-1)+1:4*ip),.true.,ssq,ires)
+          if (abort_requested) then
+             errmsg = cancelmsg
+             return
           end if
+          call progress_step()
 
           ! output message
           if (ires < 0) then
@@ -1515,8 +1549,10 @@ contains
           errmsg = "FAILURE in the prefitting stage"
           return
        end if
-       write (uout,'("+ Finished pre-fitting peaks.")')
-       write (uout,'("+ RMS of the fit (after prefit) = ",A)') string(rms,'f',decimal=4)
+       if (verbose) then
+          write (uout,'("+ Finished pre-fitting peaks.")')
+          write (uout,'("+ RMS of the fit (after prefit) = ",A)') string(rms,'f',decimal=4)
+       end if
 
        ! prune the peaks
        maxa = maxval(prm(4:nprm:4))
@@ -1546,7 +1582,9 @@ contains
           prm(4*(i-1)+2) = min(max(prm(4*(i-1)+2),lb(4*(i-1)+2)),ub(4*(i-1)+2))
        end do
     else
-       ! the input peaks, at the angles of the fit
+       ! the input peaks, at the angles of the fit (the progress: the
+       ! fit of the whole pattern)
+       call progress_start(1,"minimizations")
        pkin = pkinput
        if (convert) call pkin%change_lambda(lambda,xrpd_lambda_def)
        if (pkin%npeak == 0) then
@@ -1611,23 +1649,12 @@ contains
     ! fitting the whole pattern
     if (verbose) &
        write (uout,'("+++ Fitting the whole pattern")')
-    ! run the minimization (main algorithm)
-    call nlo_create(opt, main_algorithm, nprm)
-    call nlo_set_ftol_rel(ires, opt, ftol_eps)
-    call nlo_set_lower_bounds(ires, opt, lb)
-    call nlo_set_upper_bounds(ires, opt, ub)
-    call nlo_set_min_objective(ires, opt, ffit, 0)
-    call nlo_optimize(ires, opt, prm, ssq)
-    call nlo_destroy(opt)
-    if (ires < 0) then
-       call nlo_create(opt, fallback_algorithm, nprm)
-       call nlo_set_ftol_rel(ires, opt, ftol_eps)
-       call nlo_set_lower_bounds(ires, opt, lb)
-       call nlo_set_upper_bounds(ires, opt, ub)
-       call nlo_set_min_objective(ires, opt, ffit, 0)
-       call nlo_optimize(ires, opt, prm, ssq)
-       call nlo_destroy(opt)
+    call minimize(nprm,prm,lb,ub,.false.,ssq,ires)
+    if (abort_requested) then
+       errmsg = cancelmsg
+       return
     end if
+    call progress_step()
 
     ! output message
     if (ires < 0) then
@@ -1725,12 +1752,69 @@ contains
     if (present(ycalc)) ycalc = yfit * jac
 
   contains
-    !> Routine for NLOPT optimization. Returns sum of the squares of
-    !> the difference in val for a model with nprm parameters in the
-    !> vector prm. If need_gradient is non-zero, return the gradient
-    !> of the parameters in grad. f_data is ignored. Side-effect:
-    !> Writes the pattern corresponding to prm in the yfit vector
-    !> from the parent routine.
+    !> Minimize ffit over the nx parameters in xv, between the bounds
+    !> xlb and xub: with the main algorithm and, if it fails, with
+    !> the fallback one, from where the main one left the parameters.
+    !> The minimization of one peak (prefit) stops on the change of
+    !> the parameters, and that of the whole pattern, on the change
+    !> of the function. Returns the function in val and the result
+    !> of NLOPT in ierr (negative: failure). If the fit is cancelled,
+    !> ffit_nlopt stops the minimization (opt, in the host).
+    subroutine minimize(nx,xv,xlb,xub,prefit,val,ierr)
+      integer, intent(in) :: nx
+      real*8, intent(inout) :: xv(nx)
+      real*8, intent(in) :: xlb(nx), xub(nx)
+      logical, intent(in) :: prefit
+      real*8, intent(out) :: val
+      integer, intent(out) :: ierr
+
+      integer :: k, algo
+
+      do k = 1, 2
+         algo = main_algorithm
+         if (k == 2) algo = fallback_algorithm
+         call nlo_create(opt, algo, nx)
+         if (prefit) then
+            call nlo_set_xtol_abs(ierr, opt, xtol_eps_abs)
+         else
+            call nlo_set_ftol_rel(ierr, opt, ftol_eps)
+         end if
+         call nlo_set_lower_bounds(ierr, opt, xlb)
+         call nlo_set_upper_bounds(ierr, opt, xub)
+         call nlo_set_min_objective(ierr, opt, ffit_nlopt, 0)
+         call nlo_optimize(ierr, opt, xv, val)
+         call nlo_destroy(opt)
+         if (ierr >= 0 .or. abort_requested) exit
+      end do
+
+    end subroutine minimize
+
+    !> The objective function of the NLOPT minimizations: ffit, and
+    !> the minimization that is running (opt) is stopped if the fit
+    !> has been cancelled.
+    subroutine ffit_nlopt(val, nprm, prm, grad, need_gradient, f_data)
+      real*8 :: val, prm(nprm), grad(nprm)
+      integer :: nprm, need_gradient
+      real :: f_data
+
+      integer :: ires
+
+      if (abort_poll()) then
+         val = 0d0
+         if (need_gradient /= 0) grad = 0d0
+         call nlo_set_force_stop(ires, opt, -1)
+         return
+      end if
+      call ffit(val,nprm,prm,grad,need_gradient,f_data)
+
+    end subroutine ffit_nlopt
+
+    !> Returns sum of the squares of the difference in val for a
+    !> model with nprm parameters in the vector prm. If need_gradient
+    !> is non-zero, return the gradient of the parameters in grad.
+    !> f_data is ignored. Side-effect: Writes the pattern
+    !> corresponding to prm in the yfit vector from the parent
+    !> routine.
     subroutine ffit(val, nprm, prm, grad, need_gradient, f_data)
       use tools_math, only: gaussian, lorentzian
       use param, only: pi
@@ -1779,7 +1863,31 @@ contains
 
     end subroutine ffit
 #endif
-  end subroutine xrpd_peaks_from_profile_file
+  end subroutine xrpd_peaks_from_profile
+
+  !> Sort the peaks of the list p in order of 2*theta.
+  module subroutine xrpd_peaks_sort(p)
+    use tools, only: qcksort
+    class(xrpd_peaklist), intent(inout) :: p
+
+    integer :: i, n
+    integer, allocatable :: io(:)
+
+    n = p%npeak
+    allocate(io(n))
+    do i = 1, n
+       io(i) = i
+    end do
+    call qcksort(p%th2,io,1,n)
+    p%th2(1:n) = p%th2(io)
+    p%ip(1:n) = p%ip(io)
+    if (allocated(p%fwhm)) p%fwhm(1:n) = p%fwhm(io)
+    if (allocated(p%cgau)) p%cgau(1:n) = p%cgau(io)
+    if (allocated(p%hvec)) p%hvec(:,1:n) = p%hvec(:,io)
+    if (allocated(p%th2g)) p%th2g(:,1:n) = p%th2g(:,io)
+    if (allocated(p%ipg)) p%ipg(:,1:n) = p%ipg(:,io)
+
+  end subroutine xrpd_peaks_sort
 
   !> Change the reflection angles in the peak list p from those
   !> observed with wavelength lambda0 to those of the same reflections
@@ -3437,9 +3545,11 @@ contains
 
   end subroutine xrpd_calculate_background
 
-  !> Whether xrpd_calculate_background can be used: critic2 was
-  !> compiled with the NLOPT library.
-  module function xrpd_background_available() result(ok)
+  !> Whether the processing of XRPD patterns (the background,
+  !> xrpd_calculate_background, and the fit of the peaks,
+  !> xrpd_peaks_from_profile) can be used: critic2 was compiled with
+  !> the NLOPT library.
+  module function xrpd_processing_available() result(ok)
     logical :: ok
 
 #ifdef HAVE_NLOPT
@@ -3448,7 +3558,7 @@ contains
     ok = .false.
 #endif
 
-  end function xrpd_background_available
+  end function xrpd_processing_available
 
   !xx! private procedures
 

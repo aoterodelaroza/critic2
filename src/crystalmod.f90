@@ -613,6 +613,8 @@ module crystalmod
      procedure :: from_crystal => xrpd_peaks_from_crystal_powder
      procedure :: from_peaks_file => xrpd_peaks_from_peaks_file
      procedure :: from_profile_file => xrpd_peaks_from_profile_file
+     procedure :: from_profile => xrpd_peaks_from_profile
+     procedure :: sort => xrpd_peaks_sort
      procedure :: change_lambda => xrpd_peaks_change_lambda
      procedure :: get_range => xrpd_peaks_get_range
      procedure :: get_radiation => xrpd_peaks_get_radiation
@@ -744,7 +746,7 @@ module crystalmod
   public :: molecule_leaves
   public :: david_sivia_calculate_background
   public :: xrpd_calculate_background
-  public :: xrpd_background_available
+  public :: xrpd_processing_available
   public :: struct_detect_write_format
 
   ! module procedure interfaces
@@ -2330,6 +2332,29 @@ module crystalmod
        integer, intent(out), optional :: nbroad
        real*8, intent(out), optional :: fbroad
      end subroutine xrpd_peaks_from_profile_file
+     module subroutine xrpd_peaks_from_profile(p,x0,y0,rms,errmsg,verbose0,&
+        ymax_detect0,nadj0,pkinput,xorig,yorig,ycalc,lambda0,fwhmmax0,dropbroad0,nbroad,fbroad)
+       class(xrpd_peaklist), intent(inout) :: p
+       real*8, intent(in) :: x0(:)
+       real*8, intent(in) :: y0(:)
+       real*8, intent(out) :: rms
+       character(len=:), allocatable, intent(out) :: errmsg
+       logical, intent(in), optional :: verbose0
+       real*8, intent(in), optional :: ymax_detect0
+       integer, intent(in), optional :: nadj0
+       type(xrpd_peaklist), intent(in), optional :: pkinput
+       real*8, intent(inout), allocatable, optional :: xorig(:)
+       real*8, intent(inout), allocatable, optional :: yorig(:)
+       real*8, intent(inout), allocatable, optional :: ycalc(:)
+       real*8, intent(in), optional :: lambda0
+       real*8, intent(in), optional :: fwhmmax0
+       logical, intent(in), optional :: dropbroad0
+       integer, intent(out), optional :: nbroad
+       real*8, intent(out), optional :: fbroad
+     end subroutine xrpd_peaks_from_profile
+     module subroutine xrpd_peaks_sort(p)
+       class(xrpd_peaklist), intent(inout) :: p
+     end subroutine xrpd_peaks_sort
      module subroutine xrpd_peaks_change_lambda(p,lambda0,lambda1,ndiscard)
        class(xrpd_peaklist), intent(inout) :: p
        real*8, intent(in) :: lambda0, lambda1
@@ -2513,9 +2538,9 @@ module crystalmod
        real*8, intent(in), optional :: noise0
        real*8, intent(out), optional :: sigma
      end subroutine xrpd_calculate_background
-     module function xrpd_background_available() result(ok)
+     module function xrpd_processing_available() result(ok)
        logical :: ok
-     end function xrpd_background_available
+     end function xrpd_processing_available
      module subroutine struct_detect_write_format(file,isformat)
        character*(*), intent(in) :: file
        integer, intent(out) :: isformat
