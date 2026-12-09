@@ -34,9 +34,10 @@ A pattern from a file is converted to this wavelength from the one it was measur
   and, optionally, its width and its Gaussian fraction. Any other file is a profile: two
   columns of numbers, the angle 2θ in degrees and the intensity. A profile is drawn as it
   is, and has no reflections until its peaks are fitted (see Fit).
-- The table has one row per pattern: the box that shows or hides it in the plot, its color,
-  the system or the file, and its number of reflections in the range of angles. Click a row
-  to select it. "Remove" removes the selected pattern.
+- The table has one row per pattern: the red X that removes it, the box that shows or hides
+  it in the plot, its color, the system or the file, and its number of reflections in the
+  range of angles. Click a row to select it. Under the table, "All", "None" and "Toggle"
+  (after "Show") show all the patterns, hide them all, or swap the shown and the hidden ones.
 - A pattern follows its system: it is calculated again when the structure changes (the
   geometry is edited, the cell is changed, an edit is undone). In a large cell this takes
   some time, and it is done once the structure has stopped changing. The pattern of a

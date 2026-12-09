@@ -143,14 +143,14 @@ contains
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_checkbox, iw_plot_curves, iw_highlight_selectable, iw_coloredit,&
        iw_inputint, iw_menuitem, iw_calcwidth, iw_intstepper, file_name_base, file_name_root,&
-       iw_separatortext_height, iw_plotcurve
+       iw_separatortext_height, iw_plotcurve, iw_close_button
     use tools_io, only: string
     use tools, only: qcksort
     class(window), intent(inout), target :: w
 
     logical :: doquit, ldum, ch, ok, clicked, still, dlgopen, hasplot, recurve, stale, hov
     logical :: haswidth, newmsg, hasbg, hasref, noscale, canproc, nosticks
-    logical :: hastable, plotdrawn, fromplot
+    logical :: hastable, plotdrawn, fromplot, nopat
     integer :: k, ksel, khov, kclick
     real(c_float) :: hbelow, htable
     integer :: nmark
@@ -395,9 +395,6 @@ contains
        call iw_tooltip("Add the patterns read from one or more files, each of them a profile (two&
           & columns, the angle 2θ in degrees and the intensity) or, if the file has the peaks&
           & extension, a list of peaks as the XRPD keyword writes it",ttshown,whendisabled=.true.)
-       iremove = 0
-       if (iw_button("Remove##powderremove",sameline=.true.,disabled=(w%pw%isel == 0))) iremove = w%pw%isel
-       call iw_tooltip("Remove the pattern selected in the table",ttshown,whendisabled=.true.)
        if (iw_checkbox("Stack##powderstack",w%pw%stack,labelleft=.true.,gap=.true.)) then
           recurve = .true.
           w%pw%refit = .true.
@@ -413,12 +410,16 @@ contains
        str1 = "##powderpatterns" // c_null_char
        sz0%x = 0._c_float
        sz0%y = iw_calcheight(table_nrows,1,.false.)
-       if (igBeginTable(c_loc(str1),4,tflags,sz0,0._c_float)) then
-          call iw_table_column("Show",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-          call iw_table_column("Id",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-          call iw_table_column("Pattern",id=2_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
-          call iw_table_column("Reflections",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+       iremove = 0
+       if (igBeginTable(c_loc(str1),5,tflags,sz0,0._c_float)) then
+          call iw_table_column("##powderremovecol",id=0_c_int,&
+             flags=ior(ImGuiTableColumnFlags_WidthFixed,ImGuiTableColumnFlags_NoHeaderLabel))
+          call iw_table_column("Show",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+          call iw_table_column("Id",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+          call iw_table_column("Pattern",id=3_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
+          call iw_table_column("Reflections",id=4_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_headers_row(freezetop=.true.,ttshown=ttshown,tooltips=&
+             "" // c_null_char //&
              "Draw the pattern in the plot, and its color" // c_null_char //&
              "Number of the system in the tree (none if the pattern is from a file)" // c_null_char //&
              "Name of the system, or of the file the pattern was read from. Click a pattern to&
@@ -429,7 +430,14 @@ contains
              associate(p => w%pw%pat(i))
                sid = string(p%id)
                call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+               ! (the close icon is one line of text high: centered on
+               ! the row frames)
                if (igTableSetColumnIndex(0_c_int)) then
+                  call igSetCursorPosY(igGetCursorPosY() + g%Style%FramePadding%y)
+                  if (iw_close_button("##powderremove" // sid)) iremove = i
+                  call iw_tooltip("Remove this pattern",ttshown)
+               end if
+               if (igTableSetColumnIndex(1_c_int)) then
                   ! (the row is selected by a click anywhere else in it)
                   ch = iw_checkbox("##powdershow" // sid,p%show)
                   if (ch) w%pw%refit = .true.
@@ -438,14 +446,14 @@ contains
                end if
                ldum = iw_highlight_selectable("##powderrow" // sid,clicked=clicked,selected=(i == w%pw%isel))
                if (clicked) w%pw%isel = i
-               if (igTableSetColumnIndex(1_c_int)) then
+               if (igTableSetColumnIndex(2_c_int)) then
                   if (p%kind == pwkind_calc) call iw_text(string(p%sref%id),alignframe=.true.)
                end if
-               if (igTableSetColumnIndex(2_c_int)) then
+               if (igTableSetColumnIndex(3_c_int)) then
                   call iw_text(p%name,alignframe=.true.)
                   if (p%kind /= pwkind_calc) call iw_tooltip(p%file,ttshown)
                end if
-               if (igTableSetColumnIndex(3_c_int)) then
+               if (igTableSetColumnIndex(4_c_int)) then
                   stale = pattern_stale(w%pw,p)
                   if (p%kind == pwkind_xy .and. .not.allocated(p%fit%y)) then
                      ! (a profile has no reflections until it is fitted)
@@ -469,6 +477,32 @@ contains
           call igEndTable()
        end if
        if (iremove > 0) call pattern_remove(w%pw,iremove)
+
+       ! which patterns are shown (only a change redraws the curves)
+       ch = .false.
+       nopat = (w%pw%npat == 0)
+       associate(show => w%pw%pat(1:w%pw%npat)%show)
+         call iw_text("Show",alignframe=.true.)
+         if (iw_button("All##powdershowall",sameline=.true.,disabled=nopat)) then
+            ch = .not.all(show)
+            show = .true.
+         end if
+         call iw_tooltip("Show all the patterns in the plot",ttshown,whendisabled=.true.)
+         if (iw_button("None##powdershownone",sameline=.true.,disabled=nopat)) then
+            ch = any(show)
+            show = .false.
+         end if
+         call iw_tooltip("Hide all the patterns in the plot",ttshown,whendisabled=.true.)
+         if (iw_button("Toggle##powdershowtoggle",sameline=.true.,disabled=nopat)) then
+            show = .not.show
+            ch = .true.
+         end if
+         call iw_tooltip("Show the hidden patterns and hide the shown ones",ttshown,whendisabled=.true.)
+       end associate
+       if (ch) then
+          recurve = .true.
+          w%pw%refit = .true.
+       end if
     end if
 
     ! the settings of the pattern selected in the table
@@ -1203,8 +1237,12 @@ contains
        pw%pat(j) = pw%pat(j+1)
     end do
     pw%npat = pw%npat - 1
-    if (pw%isel > i) pw%isel = pw%isel - 1
-    pw%isel = min(pw%isel,pw%npat)
+    if (pw%isel == i) then
+       ! (the selection does not move to another pattern)
+       pw%isel = 0
+    elseif (pw%isel > i) then
+       pw%isel = pw%isel - 1
+    end if
     if (allocated(pw%pc)) deallocate(pw%pc)
     pw%refit = .true.
 
