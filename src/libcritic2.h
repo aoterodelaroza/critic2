@@ -111,8 +111,8 @@ xrpd_peaklist *c2_peaks_from_file(const char *file);
 // - def_ymax_detect: use the default ymax_detect (the median of the
 // profile intensities). If this is true, ymax_detect is ignored.
 // - nadj: a candidate peak is added if the maximum is surrounded by
-//   nadj points on either side with smaller intensity. If negative,
-//   use the default value (2).
+//   nadj points on either side with smaller intensity (1 or 2). If
+//   not positive, use the default value (2).
 // - pkinput: if non-NULL use a peak list as the initial model (nadj0
 //   and ymax_detect0 are not used if pkinput is given).
 xrpd_peaklist *c2_peaks_from_profile(const char *xyfile,double *rms,bool verbose,
@@ -123,6 +123,7 @@ xrpd_peaklist *c2_peaks_from_profile(const char *xyfile,double *rms,bool verbose
 void c2_write_peaks(xrpd_peaklist *pk, const char *file);
 
 // Calculate the diffraction profile from peak list pk with n points
+// (at least 2)
 // between 2*theta values th2ini and th2end (if th2ini and th2end are
 // negative, use the th2ini and th2end in the peak list
 // structure). Return the 2*theta in x[] and the profile intensity in

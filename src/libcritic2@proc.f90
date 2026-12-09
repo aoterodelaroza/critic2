@@ -376,8 +376,8 @@ contains
   ! - def_ymax_detect: use the default ymax_detect (the median of the
   ! profile intensities). If this is true, ymax_detect is ignored.
   ! - nadj: a candidate peak is added if the maximum is surrounded by
-  !   nadj points on either side with smaller intensity. If negative,
-  !   use the default value (2).
+  !   nadj points on either side with smaller intensity (1 or 2). If
+  !   not positive, use the default value (2).
   ! - pkinput: if non-NULL use the peak list as the initial model
   !   (nadj0 and ymax_detect0 are not used if pkinput is given).
   module function c2_peaks_from_profile(xyfile,rms,verbose,def_ymax_detect,ymax_detect,&
@@ -442,7 +442,7 @@ contains
 
   end subroutine c2_write_peaks
 
-  ! Calculate the diffraction profile from peak list pk with n points
+  ! Calculate the diffraction profile from peak list pk with n points (at least 2)
   ! between 2*theta values th2ini and th2end (if th2ini and th2end are
   ! negative, use the th2ini and th2end in the peak list
   ! structure). Return the 2*theta in x[] and the profile intensity in
@@ -470,7 +470,7 @@ contains
     if (.not.c_associated(pk)) return
     call c_f_pointer(pk,pkf)
     if (.not.associated(pkf)) return
-    if (n <= 0) return
+    if (n < 2) return
 
     ! process th2ini and th2end
     xini = th2ini

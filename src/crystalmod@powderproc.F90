@@ -87,7 +87,7 @@ contains
     real*8, allocatable :: ffac(:)
     real*8 :: ipmax, ihmax, tshift, dt, x
     integer :: hmax, klo, khi
-    logical :: again
+    logical :: again, ok
     integer, allocatable :: io(:)
 
     integer, parameter :: mp = 20
@@ -106,6 +106,16 @@ contains
        call ferror('struct_powder','mode=1 incompatible with t and ih',faterr)
     if (mode == 1 .and..not.(present(th2p).and.present(ip))) &
        call ferror('struct_powder','mode=1 requires th2p and ip as output',faterr)
+    ok = (lambda0 > 0d0 .and. th2ini0 >= 0d0 .and. th2ini0 < th2end0)
+    if (ok .and. mode == 0) ok = (npts >= 2 .and. sigma > 0d0)
+    if (.not.ok) then
+       if (present(errmsg)) then
+          errmsg = 'the wavelength and sigma must be positive, npts at least 2, and 0 <= th2ini < th2end'
+          return
+       end if
+       call ferror('struct_powder','the wavelength and sigma must be positive, npts at least 2, &
+          &and 0 <= th2ini < th2end',faterr)
+    end if
 
     ! calculate tshift
     tshift = 0d0
@@ -149,7 +159,7 @@ contains
 
     ! cell limits, convert lambda to bohr
     lambda = lambda0 / bohrtoa
-    smax = sin((th2end+tshift)/2d0)
+    smax = sin(min(th2end+tshift,pi)/2d0)
     hmax = 2*ceiling(2*smax/lambda/minval(c%ar))
     ! broadening -> gaussian
     if (present(sigma)) sigma2 = sigma * sigma
@@ -638,6 +648,10 @@ contains
 
     ! consistency checks
     errmsg = ""
+    if (.not.(lambda0 > 0d0 .and. th2ini0 >= 0d0 .and. th2ini0 < th2end0)) then
+       errmsg = 'the wavelength must be positive and 0 <= th2ini < th2end'
+       return
+    end if
     if (usehvecp) then
        if (.not.p%havehvec.or..not.allocated(p%hvec).or.p%npeak<=0) then
           errmsg = 'requested usehvecp without hvec information'
@@ -697,7 +711,7 @@ contains
 
     ! metric tensor, cell limits, convert lambda to bohr
     lambda = lambda0 / bohrtoa
-    smax = sin(th2end/2d0)
+    smax = sin(min(th2end,pi)/2d0)
     hmax = 2*ceiling(2*smax/lambda/minval(ar))
 
     ! calculate the intensities
@@ -799,10 +813,13 @@ contains
     p%th2 = p%th2 * 180d0 / pi
     if (calcderivs) p%th2g = p%th2g * 180d0 / pi
 
-    ! normalize the intensities (highest peak is 100)
-    imax = maxval(p%ip)
-    p%ip = p%ip / imax * 100d0
-    if (calcderivs) p%ipg = p%ipg / imax * 100d0
+    ! normalize the intensities (highest peak is 100); if they are all
+    ! zero, leave them
+    imax = maxval(p%ip(1:p%npeak))
+    if (imax > 0d0) then
+       p%ip = p%ip / imax * 100d0
+       if (calcderivs) p%ipg = p%ipg / imax * 100d0
+    end if
 
   contains
     !> Add the current reflection (hvec, th2, int, and gradients) to
@@ -1040,6 +1057,9 @@ contains
        if (p%havepeakshape) then
           ok = isreal(r1,line,lp)
           ok = ok .and. isreal(r2,line,lp)
+          ! (no peak shape if the columns are missing, or they are not a
+          ! FWHM and a Gaussian fraction)
+          if (ok) ok = (r1 > 0d0 .and. r2 >= 0d0 .and. r2 <= 1d0)
           if (.not.ok) then
              p%havepeakshape = .false.
              if (allocated(p%fwhm)) deallocate(p%fwhm)
@@ -1157,8 +1177,8 @@ contains
   !>   the maximum is higher than ymax_detect0. If -huge(1d0), use the
   !>   default value (median of the profile intensities).
   !> - nadj0: a candidate peak is added if the maximum is surrounded by
-  !>   nadj0 points on either side with smaller intensity. If negative,
-  !>   use the default value (2).
+  !>   nadj0 points on either side with smaller intensity (1 or 2). If
+  !>   not positive, use the default value (2).
   !> - pkinput: use a peak list as the initial model (nadj0 and ymax_detect0
   !>   are not used if pkinput is given).
   !> - xorig/yorig: return the points of the pattern used in the fit
@@ -1238,8 +1258,8 @@ contains
     integer, parameter :: fallback_algorithm = NLOPT_LD_MMA
     real*8, parameter :: ftol_eps = 1d-8
     real*8, parameter :: xtol_eps_abs(4) = (/1d-4,1d-8,1d-8,1d-4/) ! 2th, fwhm, eta, Int
-    real*8, parameter :: fwhm_max_def = 0.6 ! maximum peak FWHM (default)
-    real*8, parameter :: fwhm_max_prefit_def = 0.1 ! maximum peak FWHM in prefit
+    real*8, parameter :: fwhm_max_def = 0.6d0 ! maximum peak FWHM (default)
+    real*8, parameter :: fwhm_max_prefit_def = 0.1d0 ! maximum peak FWHM in prefit
     real*8, parameter :: fwhm_broad = 0.99d0 ! a component is broad if its FWHM is above this fraction of the maximum
     real*8, parameter :: fwhm_min = 1d-5 ! minimum peak FWHM
     real*8, parameter :: area_peak_filter = 1d-4
@@ -1256,7 +1276,9 @@ contains
     ymax_detect = -huge(1d0)
     if (present(ymax_detect0)) ymax_detect = ymax_detect0
     nadj = 2
-    if (present(nadj0)) nadj = nadj0
+    if (present(nadj0)) then
+       if (nadj0 > 0) nadj = nadj0
+    end if
     fwhm_max = fwhm_max_def
     if (present(fwhmmax0)) then
        if (fwhmmax0 > 0d0) fwhm_max = fwhmmax0
@@ -1273,6 +1295,10 @@ contains
     if (present(fbroad)) fbroad = 0d0
     if (fwhm_max <= fwhm_min) then
        errmsg = "the maximum FWHM is too small"
+       return
+    end if
+    if (.not.present(pkinput) .and. nadj /= 1 .and. nadj /= 2) then
+       errmsg = "the number of adjacent points (nadj) must be 1 or 2"
        return
     end if
 
@@ -1599,6 +1625,7 @@ contains
           end if
           lb(nprm) = 0d0
           ub(nprm) = 1d0
+          prm(nprm) = min(max(prm(nprm),lb(nprm)),ub(nprm))
 
           ! peak area
           nprm = nprm + 1
@@ -2096,13 +2123,13 @@ contains
 
     ! consistency checks
     errmsg = ""
-    if (n <= 0) then
-       errmsg = "must have positive number of points for the grid"
+    if (n < 2) then
+       errmsg = "the grid must have at least two points"
        return
     end if
 
     ! initialize grid limits
-    if (.not.present(th2ini).and..not.present(th2end)) then
+    if (.not.(present(th2ini).and.present(th2end))) then
        if (.not.p%haveth2limits) then
           errmsg = "must have th2ini and th2end from the procedure arguments"
           return
@@ -2585,6 +2612,12 @@ contains
              cd2(:,3) = c2_%x2c(real(lvec(:,irange(i3,3)),8))
              aa2(3) = norm2(cd2(:,3))
 
+             ! (-v1,-v2,-v3) gives the same cell as (v1,v2,v3), and both
+             ! are in the list: skip the one with negative determinant
+             xd2 = matmul(c2_%m_c2x,cd2)
+             dd = det3(xd2)
+             if (dd < -1d-5) cycle
+
              ! check collinear
              cc2(1) = dot_product(cd2(:,2),cd2(:,3)) / aa2(2) / aa2(3)
              cc2(2) = dot_product(cd2(:,1),cd2(:,3)) / aa2(1) / aa2(3)
@@ -2613,11 +2646,8 @@ contains
                 end if
                 cycle
              end if
-             xd2 = matmul(c2_%m_c2x,cd2)
-
              ! check determinant
-             dd = det3(xd2)
-             if (abs(dd) < 1d-5) then
+             if (dd < 1d-5) then
                 if (verbose_) then
                    write (uout,'(99(A," "))') string(irange(i1,1),2,ioj_right), string(irange(i2,2),2,ioj_right),&
                       string(irange(i3,3),2,ioj_right),&
@@ -2627,10 +2657,9 @@ contains
                 end if
                 cycle
              end if
-             if (dd < 0d0) xd2 = -xd2
 
              ! check number of atoms
-             if (abs(abs(dd) - real(c1_%ncel,8)/real(c2_%ncel,8)) > 1d-5) then
+             if (abs(dd - real(c1_%ncel,8)/real(c2_%ncel,8)) > 1d-5) then
                 if (verbose_) then
                    write (uout,'(99(A," "))') string(irange(i1,1),2,ioj_right), string(irange(i2,2),2,ioj_right),&
                       string(irange(i3,3),2,ioj_right),&
@@ -2640,11 +2669,8 @@ contains
                 cycle
              end if
 
-             ! make the new crystal and check the volume
-             c2del = c2_
-             call c2del%newcell(xd2,noenv=.true.,errmsg=errmsg)
-             if (len_trim(errmsg) > 0) return
-             if (abs(c2del%omega-vtarget) / vtarget > max_vol_) then
+             ! check the volume
+             if (abs(dd*c2_%omega-vtarget) / vtarget > max_vol_) then
                 if (verbose_) then
                    write (uout,'(99(A," "))') string(irange(i1,1),2,ioj_right), string(irange(i2,2),2,ioj_right),&
                       string(irange(i3,3),2,ioj_right),&
@@ -2654,7 +2680,10 @@ contains
                 cycle
              end if
 
-             ! transform the cell
+             ! make the new crystal and transform the cell
+             c2del = c2_
+             call c2del%newcell(xd2,noenv=.true.,errmsg=errmsg)
+             if (len_trim(errmsg) > 0) return
              c2del%aa = targetaa
              c2del%bb = targetbb
              c2del%m_x2c = m_x2c_from_cellpar(c2del%aa,c2del%bb)
@@ -2793,9 +2822,9 @@ contains
 
     ! global block
     integer :: neval
-    real*8 :: lastval
     real*8 :: bestval
     integer :: nbesteval
+    real*8 :: xmin(6), vmin ! the lowest point evaluated
     real*8, parameter :: ftol_eps = 1d-5
 
     ! consistency checks
@@ -2833,18 +2862,20 @@ contains
 
     ! initialize
     neval = 0
-    lastval = -1d0
     bestval = 1.1d0
     nbesteval = 0
+    vmin = huge(1d0)
 
     ! The 2*theta range of the comparison: the limits of the pattern
     ! or, if it has none, its first and last peaks plus a margin. The
     ! reflections that are not observable at the reference wavelength
     ! are not compared. The peaks of the pattern outside the range are
-    ! removed, and they are not calculated for the crystal.
-    call p2%get_range(lambda,th2ini,th2end)
-    th2end = min(th2end,xrpd_th2_max(lambda))
+    ! removed, and they are not calculated for the crystal. The
+    ! comparison needs the peaks sorted by angle.
     p2r = p2
+    call p2r%sort()
+    call p2r%get_range(lambda,th2ini,th2end)
+    th2end = min(th2end,xrpd_th2_max(lambda))
     call p2r%restrict(th2ini,th2end,ndiscard)
     if (p2r%npeak == 0) then
        errmsg = 'No peaks in the 2*theta range of the pattern (' // string(th2ini,'f',decimal=4) //&
@@ -2874,8 +2905,11 @@ contains
        errmsg = 'The crystal has no reflections in the 2*theta range of the pattern (is the wavelength correct?)'
        return
     end if
-    call crosscorr_gaussian(p2r,p2r,alpha,sigma,dfg22,errmsg,.false.)
-    if (len_trim(errmsg) > 0) return
+    call autocorr_gaussian(p2r,alpha,sigma,dfg22,.false.,grad)
+    if (.not.(dfg22 > 0d0)) then
+       errmsg = 'The peaks of the pattern have zero intensity'
+       return
+    end if
 
     x(1:3) = c1%aa
     x(4:6) = c1%bb
@@ -2941,7 +2975,7 @@ contains
           elseif (ires == -3) then
              write (uout,'("+ FAILURE: out of memory")')
           elseif (ires == -4) then
-             write (uout,'("+ FAILURE: roundoff errors limited progress")')
+             write (uout,'("+ STOPPED: roundoff errors limited progress (the result is the lowest point found)")')
           elseif (ires == -5) then
              if (iresok) then
                 write (uout,'("+ SUCCESS? maximum number of evaluations reached")')
@@ -2955,9 +2989,22 @@ contains
        if (imode == xrpd_vcmode_global) &
           call nlo_destroy(lopt)
        call nlo_destroy(opt)
-       if (.not.iresok .and. ires < 0) then
-          if (len_trim(errmsg) == 0) errmsg = "Error during the minimization process"
-          return
+
+       ! Roundoff errors stop SLSQP when it cannot make progress, often
+       ! close to the minimum (and they also stop the global search,
+       ! which ends when one local search fails). On that and on the
+       ! forced stop, the result is the lowest point evaluated
+       ! (nlopt's global search does not return it then).
+       if (ires < 0) then
+          if (ires == -4 .and. len_trim(errmsg) == 0) iresok = .true.
+          if (.not.iresok) then
+             if (len_trim(errmsg) == 0) errmsg = "Error during the minimization process"
+             return
+          end if
+          if (vmin < huge(1d0)) then
+             x = xmin
+             diff = vmin
+          end if
        end if
 
        ! write message to output
@@ -3006,7 +3053,12 @@ contains
       real*8 :: dd, ddg(6)
       real*8 :: dfg11, dfgg11(6), dfg12, dfgg12(6)
       integer :: i, ires
+      logical :: calcg
       character(len=:), allocatable :: str
+
+      ! the derivatives only if requested (not in the line searches
+      ! and the samples of the global search)
+      calcg = (need_gradient /= 0)
 
       neval = neval + 1
       a = x(1)
@@ -3028,32 +3080,38 @@ contains
       gg(3,2) = gg(2,3)
       gg(3,3) = c * c
 
-      if (det3sym(gg) < 0d0) then
-         val = huge(1d0)
-         if (need_gradient /= 0) grad = 0d0
+      ! not a valid metric: as different as it can be
+      if (.not.(det3sym(gg) > 0d0)) then
+         val = 1d0
+         if (calcg) grad = 0d0
          return
       end if
 
       ! only recompute peak pattern for crystal 1
-      call p1%from_crystal(c1,th2ini,th2end,lambda,fpol,.false.,.true.,errmsg,gg,sfc)
+      call p1%from_crystal(c1,th2ini,th2end,lambda,fpol,.false.,calcg,errmsg,gg,sfc)
       if (len_trim(errmsg) > 0) goto 999
       if (p1%npeak == 0) then
          ! no reflections in the range for this cell: no overlap
          val = 1d0
-         if (need_gradient /= 0) grad = 0d0
+         if (calcg) grad = 0d0
          return
       end if
       call p1%change_lambda(lambda,xrpd_lambda_def)
-      call crosscorr_gaussian(p1,p1,alpha,sigma,dfg11,errmsg,.true.,dfgg11)
-      if (len_trim(errmsg) > 0) goto 999
-      call crosscorr_gaussian(p1,p2r,alpha,sigma,dfg12,errmsg,.true.,dfgg12)
+      call autocorr_gaussian(p1,alpha,sigma,dfg11,calcg,dfgg11)
+      if (.not.(dfg11 > 0d0)) then
+         ! the reflections of the crystal have zero intensity
+         val = 1d0
+         if (calcg) grad = 0d0
+         return
+      end if
+      call crosscorr_gaussian(p1,p2r,alpha,sigma,dfg12,errmsg,calcg,dfgg12)
       if (len_trim(errmsg) > 0) goto 999
 
       dd = dfg12 / sqrt(dfg11 * dfg22)
 
       ! write output
       val = 1d0 - dd
-      if (need_gradient /= 0) then
+      if (calcg) then
          ! derivatives wrt Gij (the 0.5 in the second term is missing
          ! because there are two dfgg11, one from each "1"
          ddg = -dd * (dfgg12 / max(dfg12,VSMALL) - dfgg11 / max(dfg11,VSMALL))
@@ -3069,8 +3127,14 @@ contains
          grad = 2 * grad
       end if
 
+      ! keep the lowest point (bestval is the lowest point that improved
+      ! by besteps, for the stop of the global search)
+      if (val < vmin) then
+         vmin = val
+         xmin = x
+      end if
+
       ! message
-      lastval = val
       str = ""
       if (val < bestval * (1d0 - besteps)) then
          bestval = val
@@ -3582,6 +3646,50 @@ contains
     if (present(dfds)) dfds = (df0 - 2d0 * s * f0) * edw
 
   end function form_factor
+
+  !> Gaussian self-correlation of the peak pattern p (sorted by
+  !> angle): the same as crosscorr_gaussian(p,p,...), with each pair of
+  !> peaks visited once. If calcg, return in d11g the derivatives with
+  !> respect to the metric tensor of one of the two copies of p, as
+  !> crosscorr_gaussian does (requires p%havegradients; d11g is not
+  !> used if not calcg).
+  subroutine autocorr_gaussian(p,alpha,sigma,d11,calcg,d11g)
+    use param, only: pi
+    type(xrpd_peaklist), intent(in) :: p
+    real*8, intent(in) :: alpha, sigma
+    real*8, intent(out) :: d11
+    logical, intent(in) :: calcg
+    real*8, intent(inout) :: d11g(6)
+
+    real*8 :: zp, z2p, thdeps, expt, thdif, sumoff
+    integer :: i, j
+
+    real*8, parameter :: eps_discard = 1d-10
+
+    zp = pi / (alpha**2 + 4d0 * pi * sigma**2)
+    z2p = 2d0 * zp
+    thdeps = sqrt(abs(-log(eps_discard) / zp))
+
+    ! the diagonal, and twice the pairs i < j
+    d11 = 0d0
+    sumoff = 0d0
+    if (calcg) d11g = 0d0
+    do i = 1, p%npeak
+       d11 = d11 + p%ip(i) * p%ip(i)
+       if (calcg) d11g = d11g + p%ip(i) * p%ipg(:,i)
+       do j = i+1, p%npeak
+          thdif = p%th2(i) - p%th2(j)
+          if (-thdif > thdeps) exit
+          expt = exp(-zp * thdif * thdif)
+          sumoff = sumoff + p%ip(i) * p%ip(j) * expt
+          if (calcg) d11g = d11g + expt * (p%ip(j) * p%ipg(:,i) + p%ip(i) * p%ipg(:,j) -&
+             z2p * p%ip(i) * p%ip(j) * thdif * (p%th2g(:,i) - p%th2g(:,j)))
+       end do
+    end do
+    d11 = (d11 + 2d0 * sumoff) * sqrt(zp / pi)
+    if (calcg) d11g = d11g * sqrt(zp / pi)
+
+  end subroutine autocorr_gaussian
 
   !> Estimate of the standard deviation of the noise in a pattern
   !> with n points and intensities y, from the second differences of

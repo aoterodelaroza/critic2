@@ -994,7 +994,12 @@ contains
                    !$omp end critical (errmsg_)
                 end if
              end if
-             cmp%diff(i,j) = max(1d0 - xnorm2 / xnorm(i) / xnorm(j),0d0)
+             if (xnorm(i) > 0d0 .and. xnorm(j) > 0d0) then
+                cmp%diff(i,j) = max(1d0 - xnorm2 / xnorm(i) / xnorm(j),0d0)
+             else
+                ! no reflections in the range
+                cmp%diff(i,j) = 1d0
+             end if
              cmp%diff(j,i) = cmp%diff(i,j)
              if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
           end do

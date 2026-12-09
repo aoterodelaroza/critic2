@@ -1238,6 +1238,28 @@ contains
        end if
     end do
 
+    ! check the values
+    if (.not.(th2ini >= 0d0 .and. th2ini < th2end .and. th2end <= 180d0)) then
+       call ferror('struct_powder','TH2INI and TH2END must satisfy 0 <= TH2INI < TH2END <= 180',faterr,line,syntax=.true.)
+       return
+    end if
+    if (.not.(lambda > 0d0)) then
+       call ferror('struct_powder','LAMBDA must be positive',faterr,line,syntax=.true.)
+       return
+    end if
+    if (.not.(fpol >= 0d0 .and. fpol <= 1d0)) then
+       call ferror('struct_powder','FPOL must be between 0 and 1',faterr,line,syntax=.true.)
+       return
+    end if
+    if (npts < 2) then
+       call ferror('struct_powder','NPTS must be at least 2',faterr,line,syntax=.true.)
+       return
+    end if
+    if (.not.(sigma > 0d0)) then
+       call ferror('struct_powder','SIGMA must be positive',faterr,line,syntax=.true.)
+       return
+    end if
+
     call s%c%powder(0,th2ini,th2end,lambda,fpol,npts=npts,sigma=sigma,ishard=ishard,&
        t=t,ih=ih,th2p=th2p,ip=ip,hvecp=hvecp)
     np = size(th2p)
