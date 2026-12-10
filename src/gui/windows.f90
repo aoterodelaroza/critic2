@@ -1257,7 +1257,6 @@ module windows
      ! a pattern from a file: the data as read, at the wavelength it
      ! was measured with
      character(len=:), allocatable :: file ! the file
-     real*8 :: lambda0 = xrpd_lambda_def ! the wavelength it was measured with (Å)
      real*8, allocatable :: x0(:), y0(:) ! profile: angles (degrees) and intensities
      type(powder_background) :: bg ! profile: its background
      type(powder_fit) :: fit ! profile: its fit
@@ -1269,15 +1268,19 @@ module windows
      logical :: sticks = .false. ! draw a stick at each reflection
      real*8 :: scale = 1d0 ! factor on its intensities (the highest point of the pattern is 100)
      real*8 :: offset = 0d0 ! added to its intensities
+     ! its radiation and its 2*theta range (a new pattern starts from
+     ! the global options of the window)
+     real*8 :: lambda0 = xrpd_lambda_def ! the wavelength (Å; that it was measured with, for a pattern from a file)
+     real*8 :: fpol0 = xrpd_fpol_def ! the polarization (calculated patterns only)
+     real*8 :: th20(2) = (/5d0,90d0/) ! the 2*theta range (degrees)
      ! the reflections: made again when the system or the radiation
      ! change, or when they do not cover the 2*theta range. Those of
-     ! a list of peaks are the peaks, at the angles they have with
-     ! the wavelength of the window; a profile has its points at
-     ! that wavelength and, once it has been fitted, its peaks
+     ! a list of peaks are the peaks; a profile has, once it has
+     ! been fitted, its peaks
      logical :: done = .false. ! they have been calculated
      logical :: cancelled = .false. ! the calculation was cancelled: there are none
      real*8 :: tgeom = -1d0 ! the geometry of the system they are for (timelastchange_geometry)
-     real*8 :: lambda = 0d0 ! the wavelength they are for (Å)
+     real*8 :: lambda = 0d0 ! the wavelength they are for (Å; for a pattern from a file, its lambda0)
      real*8 :: fpol = 0d0 ! the polarization they are for
      real*8 :: th2(2) = 0d0 ! the 2*theta range they cover (degrees)
      real*8, allocatable :: th2p(:) ! their angles (degrees)
@@ -1285,8 +1288,6 @@ module windows
      real*8, allocatable :: hp(:) ! the height of the peak of each, before the pattern is scaled
      integer, allocatable :: hvecp(:,:) ! their indices (one of those at each angle; calculated patterns only)
      character(len=:), allocatable :: errmsg ! why they could not be calculated
-     type(xrpd_peaklist) :: pk ! list of peaks: the peaks at the wavelength of the window, with their shapes
-     real*8, allocatable :: xp(:) ! profile: the angles of its points at the wavelength of the window (negative: not seen)
      ! how it is in the curves of the plot (make_curves): a reflection
      ! of height hp goes from ybase to ybase + yfac * hp
      real*8 :: ybase = 0d0 ! its baseline
@@ -1303,22 +1304,29 @@ module windows
   end type powder_reflection
   public :: powder_reflection
 
-  !> The powder diffraction window (the POWDER keyword): the radiation,
-  !> the patterns (calculated from systems or read from files) and
-  !> the plot.
+  !> The powder diffraction window (the POWDER keyword): the patterns
+  !> (calculated from systems or read from files), each with its
+  !> radiation, and the plot.
   type powder_state
      logical :: init = .false. ! the first patterns have been taken from the tree
-     real*8 :: th2(2) = (/5d0,90d0/) ! 2*theta range of the patterns (degrees; as the POWDER keyword)
-     real*8 :: lambda = xrpd_lambda_def ! wavelength of the radiation (Å)
-     real*8 :: fpol = xrpd_fpol_def ! polarization of the radiation
+     ! the global options: a change applies to all the patterns, and
+     ! a new pattern starts from them
+     real*8 :: th2(2) = (/5d0,90d0/) ! 2*theta range (degrees; as the POWDER keyword)
+     real*8 :: lambda = xrpd_lambda_def ! wavelength (Å)
+     real*8 :: fpol = xrpd_fpol_def ! polarization
+     real*8 :: sigma = xrpd_sigma_def ! width of the peaks (degrees)
+     real*8 :: scale = 1d0 ! factor on the intensities
+     real*8 :: offset = 0d0 ! added to the intensities
+     logical :: profile = .true. ! draw the profiles
+     logical :: sticks = .false. ! draw sticks at the reflections
      integer(c_int) :: npts = 10001 ! number of points of each pattern
      logical :: soft = .true. ! the patterns have the tails of the peaks outside the range
-     logical :: stack = .false. ! each pattern is drawn above the one before
+     logical :: stack = .true. ! each pattern is drawn above the one before
      integer :: npat = 0 ! number of patterns
      type(powder_pattern), allocatable :: pat(:) ! the patterns, in the order of the table
      integer :: nextid = 0 ! the last id given to a pattern
      integer :: isel = 0 ! the pattern selected in the table (0 = none)
-     type(iw_section) :: secrad, secpat, secset ! the sections of the window
+     type(iw_section) :: secpat ! the patterns
      type(iw_section) :: secbg ! the background of the selected pattern
      type(iw_section) :: secfit ! the fit of the selected pattern
      type(iw_section) :: secplot ! the plot

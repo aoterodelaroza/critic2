@@ -9,18 +9,6 @@ pattern of a structure, or to put the patterns of several structures and a measu
 in one plot. The window does not belong to a view: it works on the crystals of the tree. To
 measure how different two patterns are, use Compare Structures.
 
-# Radiation
-
-All the patterns are calculated with the same radiation and in the same range of angles.
-A pattern from a file is converted to this wavelength from the one it was measured with.
-
-- "Wavelength (Å)": the wavelength of the radiation. The default, 1.5406 Å, is Cu Kα.
-- "Polarization": 0 for unpolarized radiation (the default), 0.95 for synchrotron radiation.
-- "2θ range (°)": the initial and final angles of the patterns.
-- "More" shows the number of points of each pattern and "Peaks outside the range": if it is
-  on, a peak right outside the range still shows its tail inside it (SOFT in the keyword);
-  if it is off, only the peaks in the range are in the patterns (HARD).
-
 # Patterns
 
 - "Add from Systems" lists the crystals of the tree: click one to add its pattern. "Selected
@@ -35,27 +23,41 @@ A pattern from a file is converted to this wavelength from the one it was measur
   columns of numbers, the angle 2θ in degrees and the intensity. A profile is drawn as it
   is, and has no reflections until its peaks are fitted (see Fit).
 - The table has one row per pattern: the red X that removes it, the box that shows or hides
-  it in the plot, its color, the system or the file, and its number of reflections in the
-  range of angles. Click a row to select it. Under the table, "All", "None" and "Toggle"
-  (after "Show") show all the patterns, hide them all, or swap the shown and the hidden ones.
+  it in the plot, its color (click it to change it), the system or the file, its number of
+  reflections in its range of angles ("Refl."), its wavelength ("λ/Å"), polarization
+  ("Pol."), initial and final angles ("2θ ini", "2θ end"), peak width, scale factor and
+  offset, and
+  whether it is drawn as a profile and with sticks. Drag one of these numbers, or double
+  click it to type, to change it for that pattern. Click a row to select it.
+  Under the table, "All", "None" and "Toggle" (after "Show") show all the patterns, hide
+  them all, or swap the shown and the hidden ones.
 - A pattern follows its system: it is calculated again when the structure changes (the
   geometry is edited, the cell is changed, an edit is undone). In a large cell this takes
   some time, and it is done once the structure has stopped changing. The pattern of a
   system that is closed is removed.
-- "Stack" draws each pattern above the one before, instead of all on the same baseline.
+- "Stack" (on by default) draws each pattern above the one before, instead of all on the
+  same baseline.
 
-# Selected pattern
+# Global options
 
-The settings of the pattern selected in the table.
+Under the table, the options of all the patterns: a change in one of them applies to all
+the patterns in the table, and a new pattern starts from them. Each pattern keeps its own
+values, which the table shows and changes one pattern at a time. The global wavelength
+applies to the calculated patterns only: a pattern from a file keeps the wavelength it was
+measured with.
 
-- "Measured wavelength (Å)", in a pattern from a file: the wavelength of the radiation it
-  was measured with. It is the one in the file if a list of peaks gives it, and otherwise
-  that of the window when the file was read. If it is not the wavelength of the window, the
-  angles of the pattern are converted: each reflection keeps its distance between planes,
-  and the intensities are not changed.
+- "Wavelength (Å)": the wavelength of the radiation of the calculated patterns. The
+  default, 1.5406 Å, is Cu Kα. A pattern from a file has, in the table, the wavelength it
+  was measured with: the one in the file if a list of peaks gives it, and otherwise the
+  global one when the file was read. The pattern is drawn at its own angles, and its
+  wavelength gives the distances between planes of its reflections: two patterns with
+  different wavelengths do not line up in the plot.
+- "Polarization": 0 for unpolarized radiation (the default), 0.95 for synchrotron
+  radiation. Only for calculated patterns: a pattern from a file has the intensities that
+  were measured.
+- "2θ range (°)": the initial and final angles of the patterns.
 - "Peak width (°)": each reflection is a Gaussian peak with this standard deviation (the
   SIGMA of the keyword). The peaks of a list that gives their shapes have those instead.
-- "Color": the color of the pattern in the plot.
 - "Scale": the highest point of every pattern in the range of angles is 100, times this
   factor.
 - "Offset": added to the intensities, to move the pattern up or down in the plot.
@@ -78,7 +80,7 @@ calculates it (the robust Bayesian method of David and Sivia).
   background it had. Both buttons remove the fit of the profile, which was made with the
   background it had.
 - "Background" draws the background, in a darker color, and "Subtracted" draws the profile
-  minus the background. Together with "Profile", in the section above, they choose what is
+  minus the background. Together with "Profile", in the table of patterns, they choose what is
   drawn of the pattern; the highest point of that in the range of angles is at 100.
 - "More" has the rest of the settings. "Counts": the intensities are counts, and the
   standard deviation of a point is the square root of its intensity; this needs all the
@@ -106,7 +108,7 @@ calculate the background first.
 - "Clear" removes the fit.
 - "Fitted profile" draws the profile that the fitted peaks make. Next to it, the number of
   peaks and the root mean square of the difference between the profile and the fit. The
-  fitted peaks are the reflections of the pattern: "Sticks", in the section of the pattern,
+  fitted peaks are the reflections of the pattern: "Sticks", in the table of patterns,
   draws them, the plot shows each under the mouse, and Reflections lists them.
 - "More" has the settings of the fit. "Automatic threshold": a maximum is a peak if it is
   above the median of the intensities; if it is off, above the "Threshold" given, in the
@@ -119,7 +121,10 @@ calculate the background first.
 # Plot
 
 - Drag the plot to move it, use the mouse wheel to zoom, and double click to show all of
-  the patterns again.
+  the patterns again: the plot covers the ranges of angles of all those drawn.
+- "More" shows the number of points of each pattern and "Peaks outside the range": if it is
+  on, a peak right outside the range of a pattern still shows its tail inside it (SOFT in
+  the keyword); if it is off, only the peaks in the range are in the pattern (HARD).
 - Put the mouse on a peak to see its reflection: pattern, indices, angle, distance between
   planes and intensity.
 - Click a peak to choose its reflection: its pattern is selected in the table of patterns,
@@ -132,7 +137,7 @@ calculate the background first.
 
 # Reflections
 
-The reflections of the selected pattern in the range of angles: indices, angle, distance
+The reflections of the selected pattern in its range of angles: indices, angle, distance
 between planes and intensity. Reflections at the same angle are one row, with the sum of
 their intensities and the indices of one of them. The intensities are relative to the
 strongest reflection in the range, which is 100. The peaks of a list read from a file and
@@ -147,8 +152,8 @@ each, and their intensity is their area.
 
 # Data files
 
-"Save Data..." writes the pattern selected in the table to a text file, at the wavelength
-and in the 2θ range of the window. The extension of the file says what is written:
+"Save Data..." writes the pattern selected in the table to a text file, in its 2θ range.
+The extension of the file says what is written:
 
 - A file with the peaks extension gets the list of peaks of the pattern, the reflections of
   its table, in the format of the XRPD keyword: one line per peak with its angle and its

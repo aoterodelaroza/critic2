@@ -361,10 +361,11 @@ contains
   !> the fixed format of the label; sig = significant digits of a
   !> general format instead (%g: exponent for very small or large
   !> values; takes precedence over decimal). flags = combination of
-  !> ImGuiSliderFlags_* flags. Version
+  !> ImGuiSliderFlags_* flags. nchar = width of each number, in
+  !> characters (default: from the bounds and the decimals). Version
   !> for real*8 type.
   module function iw_dragfloat_real8(str,x1,x2,x3,x4,speed,min,max,scale,decimal,&
-     sameline,notlive,committed,flags,sig)
+     sameline,notlive,committed,flags,sig,nchar)
     use interfaces_cimgui
     use tools_io, only: string
     character(len=*,kind=c_char), intent(in) :: str
@@ -373,7 +374,7 @@ contains
     real*8, intent(inout), optional :: x3(3)
     real*8, intent(inout), optional :: x4(4)
     real*8, intent(in), optional :: speed, min, max, scale
-    integer, intent(in), optional :: decimal, sig
+    integer, intent(in), optional :: decimal, sig, nchar
     logical, intent(in), optional :: sameline
     logical, intent(in), optional :: notlive
     logical, intent(out), optional :: committed
@@ -453,7 +454,7 @@ contains
        call igSameLine(0._c_float,-1._c_float)
 
     ! calculate width
-    width = dragfloat_width(n,decimal_,min_,max_,present(min),present(max),sig)
+    width = dragfloat_width(n,decimal_,min_,max_,present(min),present(max),sig,nchar)
 
     ! draw the float. The widget works in single precision: only the
     ! numbers it changes are taken from it, and as the decimal numbers
@@ -3860,15 +3861,17 @@ contains
   !> bounds vmin/vmax, active only if havemin/havemax) plus the decimals, so a
   !> large maximum (e.g. a temperature up to 10000) is not clipped; small-valued
   !> fields keep the previous default of (4+decimal) characters. With sig
-  !> (general format with sig significant digits) the width is fixed.
-  function dragfloat_width(n,decimal,vmin,vmax,havemin,havemax,sig) result(width)
+  !> (general format with sig significant digits) the width is fixed,
+  !> and with nchar0 it is that many characters per number (a compact
+  !> field, in a table, whose values are usually short).
+  function dragfloat_width(n,decimal,vmin,vmax,havemin,havemax,sig,nchar0) result(width)
     use interfaces_cimgui
     use gui_main, only: g
     integer, intent(in) :: n
     integer, intent(in) :: decimal
     real(c_float), intent(in) :: vmin, vmax
     logical, intent(in) :: havemin, havemax
-    integer, intent(in), optional :: sig
+    integer, intent(in), optional :: sig, nchar0
     real(c_float) :: width
 
     integer :: nintdig, nchar
@@ -3877,7 +3880,9 @@ contains
     ! width of a single digit
     wdig = iw_textwidth("0")
 
-    if (present(sig)) then
+    if (present(nchar0)) then
+       nchar = nchar0
+    elseif (present(sig)) then
        ! general format: sign, the digits, the point, and the exponent (e-06)
        nchar = sig + 6
     else
