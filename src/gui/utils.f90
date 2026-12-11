@@ -44,7 +44,7 @@ module utils
 
   ! the space between label-widget pairs in a line (gap option of
   ! iw_text and iw_checkbox), in characters
-  integer, parameter :: pair_gap = 3
+  integer, parameter, public :: pair_gap = 3
 
   ! the space between the framed icon buttons of a row
   ! (iw_icon_togglebutton with framed and sameline), in pixels

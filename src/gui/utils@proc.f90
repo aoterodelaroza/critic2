@@ -3863,7 +3863,7 @@ contains
   !> fields keep the previous default of (4+decimal) characters. With sig
   !> (general format with sig significant digits) the width is fixed,
   !> and with nchar0 it is that many characters per number (a compact
-  !> field, in a table, whose values are usually short).
+  !> field, in a table or in a grid of fields of one width).
   function dragfloat_width(n,decimal,vmin,vmax,havemin,havemax,sig,nchar0) result(width)
     use interfaces_cimgui
     use gui_main, only: g

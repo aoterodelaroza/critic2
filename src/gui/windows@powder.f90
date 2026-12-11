@@ -42,7 +42,7 @@ submodule (windows) powder
   ! subroutine background_calc(pw,id,errmsg)
   ! subroutine fit_calc(pw,id,file,errmsg)
   ! subroutine fit_clear(p)
-  ! subroutine settings_fix(lambda,fpol,th2,sigma,scale,offset)
+  ! subroutine settings_fix(lambda,fpol,th2,sigma,scale)
   ! subroutine pattern_settings_set(pw,i,lam,pol,th2,draw,recurve)
   ! function fit_input(p) result(y)
   ! function pattern_index(pw,id) result(ip)
@@ -88,6 +88,7 @@ submodule (windows) powder
   real*8, parameter :: job_wait = 0.5d0
 
   integer, parameter :: table_nrows = 5 ! rows of the table of patterns in view
+  integer, parameter :: global_nchar = 7 ! characters in each number of the global options
   integer, parameter :: refl_nrows = 6 ! rows of the table of reflections in view
   integer, parameter :: plot_minlines = 9 ! least height of the plot (lines)
   real*8, parameter :: hover_tol = 6d0 ! the reflection under the mouse in the plot is this near (pixels)
@@ -146,7 +147,7 @@ contains
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_checkbox, iw_plot_curves, iw_highlight_selectable, iw_coloredit,&
        iw_inputint, iw_menuitem, iw_calcwidth, iw_intstepper, file_name_base, file_name_root,&
-       iw_separatortext_height, iw_plotcurve, iw_close_button
+       iw_separatortext_height, iw_plotcurve, iw_close_button, iw_textwidth, pair_gap
     use tools_io, only: string
     use tools, only: qcksort
     class(window), intent(inout), target :: w
@@ -154,7 +155,9 @@ contains
     logical :: doquit, ldum, ch, ok, clicked, still, dlgopen, hasplot, recurve, stale, hov
     logical :: newmsg, hasbg, hasref, noscale, canproc, nosticks, nowidth
     logical :: hastable, plotdrawn, fromplot, nopat
-    logical :: chlam, chpol, chth2, chdraw, chsig, chsca, choff, chprof, chstick
+    logical :: chlam, chpol, chth2, chdraw, chsig, chsca, chprof, chstick, failed
+    integer(c_int) :: colfix, colhide
+    real(c_float) :: xl1, xl2, xl3, xw1, xw2
     integer :: k, ksel, khov, kclick
     real(c_float) :: hbelow, htable
     integer :: nmark
@@ -369,26 +372,32 @@ contains
        tflags = ior(tflags,ImGuiTableFlags_RowBg)
        tflags = ior(tflags,ImGuiTableFlags_Borders)
        tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+       tflags = ior(tflags,ImGuiTableFlags_Hideable)
        str1 = "##powderpatterns" // c_null_char
        sz0%x = 0._c_float
        sz0%y = iw_calcheight(table_nrows,1,.false.)
        iremove = 0
        if (igBeginTable(c_loc(str1),14,tflags,sz0,0._c_float)) then
-          call iw_table_column("##powderremovecol",id=0_c_int,&
-             flags=ior(ImGuiTableColumnFlags_WidthFixed,ImGuiTableColumnFlags_NoHeaderLabel))
-          call iw_table_column("Show",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+          ! (a right click on the headers chooses the columns shown,
+          ! except the three that a pattern cannot do without)
+          colfix = ior(ImGuiTableColumnFlags_WidthFixed,ImGuiTableColumnFlags_NoHide)
+          colhide = ior(ImGuiTableColumnFlags_WidthFixed,ImGuiTableColumnFlags_DefaultHide)
+          call iw_table_column("(remove button)##powderremovecol",id=0_c_int,&
+             flags=ior(colfix,ImGuiTableColumnFlags_NoHeaderLabel))
+          call iw_table_column("Show",id=1_c_int,flags=colfix)
           call iw_table_column("Id",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-          call iw_table_column("Pattern",id=3_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
-          call iw_table_column("Refl.",id=4_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+          call iw_table_column("Pattern",id=3_c_int,&
+             flags=ior(ImGuiTableColumnFlags_WidthStretch,ImGuiTableColumnFlags_NoHide))
+          call iw_table_column("Refl.",id=4_c_int,flags=colhide)
           call iw_table_column("λ/Å",id=5_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-          call iw_table_column("Pol.",id=6_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+          call iw_table_column("Pol.",id=6_c_int,flags=colhide)
           call iw_table_column("2θ ini",id=7_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_column("2θ end",id=8_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_column("Width",id=9_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_column("Scale",id=10_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_column("Offset",id=11_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-          call iw_table_column("Profile",id=12_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-          call iw_table_column("Sticks",id=13_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+          call iw_table_column("Profile",id=12_c_int,flags=colhide)
+          call iw_table_column("Sticks",id=13_c_int,flags=colhide)
           call iw_table_headers_row(freezetop=.true.,ttshown=ttshown,tooltips=&
              "" // c_null_char //&
              "Draw the pattern in the plot, and its color" // c_null_char //&
@@ -436,25 +445,33 @@ contains
                if (igTableSetColumnIndex(2_c_int)) then
                   if (p%kind == pwkind_calc) call iw_text(string(p%sref%id),alignframe=.true.)
                end if
+               ! the name, with what went wrong in the calculation of
+               ! the pattern, if something did (in this column, which
+               ! is always shown)
+               stale = pattern_stale(w%pw,p)
+               failed = .not.stale .and. (len_trim(p%errmsg) > 0)
                if (igTableSetColumnIndex(3_c_int)) then
-                  call iw_text(p%name,alignframe=.true.)
-                  if (p%kind /= pwkind_calc) call iw_tooltip(p%file,ttshown)
+                  if (p%cancelled .and. .not.stale) then
+                     if (iw_button("Calculate##powderretry" // sid)) p%done = .false.
+                     call iw_tooltip("The calculation of this pattern was cancelled. Calculate it now",ttshown)
+                     call iw_text(p%name,sameline=.true.)
+                  else
+                     call iw_text(p%name,alignframe=.true.,danger=failed)
+                  end if
+                  if (failed) then
+                     call iw_tooltip("Error: " // trim(p%errmsg),ttshown)
+                  elseif (p%kind /= pwkind_calc) then
+                     call iw_tooltip(p%file,ttshown)
+                  end if
                end if
                if (igTableSetColumnIndex(4_c_int)) then
-                  stale = pattern_stale(w%pw,p)
                   if (p%kind == pwkind_xy .and. .not.allocated(p%fit%y)) then
                      ! (a profile has no reflections until it is fitted)
                   elseif (stale) then
                      ! (not calculated yet, or for the system or the
                      ! radiation as they were: the plot has the old one)
                      call iw_text("...",alignframe=.true.,disabled=.true.)
-                  elseif (p%cancelled) then
-                     if (iw_button("Calculate##powderretry" // sid)) p%done = .false.
-                     call iw_tooltip("The calculation of this pattern was cancelled. Calculate it now",ttshown)
-                  elseif (len_trim(p%errmsg) > 0) then
-                     call iw_text("Error",alignframe=.true.,danger=.true.)
-                     call iw_tooltip(p%errmsg,ttshown)
-                  else
+                  elseif (.not.(p%cancelled .or. failed)) then
                      call pattern_window(p,k0,nrefl)
                      call iw_text(string(nrefl),alignframe=.true.)
                   end if
@@ -547,37 +564,49 @@ contains
        ! the table (the wavelength, to the calculated ones only), and
        ! a new pattern starts from them
        call iw_text("Global options",highlight=.true.)
+       ! (two rows of three label and widget pairs, the pairs of a
+       ! column at the same place: the radiation and the range of
+       ! angles, then how the patterns are drawn)
+       xl1 = igGetCursorPosX()
+       xw1 = xl1 + max(iw_textwidth("Wavelength (Å)"),iw_textwidth("Peak width (°)")) + g%Style%ItemSpacing%x
        call iw_text("Wavelength (Å)",alignframe=.true.)
+       call igSameLine(xw1,-1._c_float)
        chlam = iw_dragfloat_real8("##powderlambda",x1=w%pw%lambda,speed=0.001d0,min=lambda_min,&
-          max=lambda_max,decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+          max=lambda_max,decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,nchar=global_nchar)
        call iw_tooltip("Wavelength of the radiation of all the calculated patterns (1.5406 Å is&
           & Cu Kα). A pattern read from a file keeps the wavelength it was measured with, which&
           & can be changed in the table",ttshown)
-       call iw_text("Polarization",alignframe=.true.,gap=.true.)
+       call igSameLine(0._c_float,iw_calcwidth(pair_gap,0))
+       xl2 = igGetCursorPosX()
+       xw2 = xl2 + max(iw_textwidth("Polarization"),iw_textwidth("Scale")) + g%Style%ItemSpacing%x
+       call iw_text("Polarization",alignframe=.true.)
+       call igSameLine(xw2,-1._c_float)
        chpol = iw_dragfloat_real8("##powderfpol",x1=w%pw%fpol,speed=0.01d0,min=0d0,max=1d0,&
-          decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+          decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,nchar=global_nchar)
        call iw_tooltip("Polarization of the radiation of all the calculated patterns: 0 for&
           & unpolarized radiation, 0.95 for synchrotron radiation",ttshown)
-       call iw_text("2θ range (°)",alignframe=.true.,gap=.true.)
+       call igSameLine(0._c_float,iw_calcwidth(pair_gap,0))
+       xl3 = igGetCursorPosX()
+       call iw_text("2θ range (°)",alignframe=.true.)
        chth2 = iw_dragfloat_real8("##powderth2",x2=w%pw%th2,speed=0.1d0,min=0.01d0,max=180d0,&
-          decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+          decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.,nchar=global_nchar)
        call iw_tooltip("Initial and final angles of all the patterns",ttshown)
+
        call iw_text("Peak width (°)",alignframe=.true.)
+       call igSameLine(xw1,-1._c_float)
        chsig = iw_dragfloat_real8("##powdersigma",x1=w%pw%sigma,speed=0.001d0,min=0.001d0,max=5d0,&
-          decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+          decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,nchar=global_nchar)
        call iw_tooltip("Gaussian broadening of the diffraction peaks of all the patterns (the SIGMA&
           & of the POWDER keyword). A profile read from a file is drawn as it is, and the peaks&
           & of a list that gives their shapes have those",ttshown)
-       call iw_text("Scale",alignframe=.true.,gap=.true.)
+       call igSameLine(xl2,-1._c_float)
+       call iw_text("Scale",alignframe=.true.)
+       call igSameLine(xw2,-1._c_float)
        chsca = iw_dragfloat_real8("##powderscale",x1=w%pw%scale,speed=0.01d0,min=0d0,max=1000d0,&
-          decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+          decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,nchar=global_nchar)
        call iw_tooltip("The intensities of all the patterns are multiplied by this factor. With a&
           & factor of one, the highest point of a pattern in its 2θ range is 100",ttshown)
-       call iw_text("Offset",alignframe=.true.,gap=.true.)
-       choff = iw_dragfloat_real8("##powderoffset",x1=w%pw%offset,speed=1d0,min=-1d5,max=1d5,&
-          decimal=1,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-       call iw_tooltip("This is added to the intensities of all the patterns, after the scale&
-          & factor: it moves them up or down in the plot",ttshown)
+       call igSameLine(xl3,-1._c_float)
        chprof = iw_checkbox("Profile##powderprofile",w%pw%profile,labelleft=.true.)
        call iw_tooltip("Draw all the patterns as curves: a peak at each reflection, or the&
           & profile read from the file",ttshown)
@@ -585,9 +614,9 @@ contains
        call iw_tooltip("Draw a vertical line at each reflection of all the patterns, as high as&
           & the peak of a reflection that overlaps no other (a profile read from a file has&
           & them once its peaks are fitted)",ttshown)
-       chdraw = chsig .or. chsca .or. choff .or. chprof .or. chstick
+       chdraw = chsig .or. chsca .or. chprof .or. chstick
        if (chlam .or. chpol .or. chth2 .or. chdraw) then
-          call settings_fix(w%pw%lambda,w%pw%fpol,w%pw%th2,w%pw%sigma,w%pw%scale,w%pw%offset)
+          call settings_fix(w%pw%lambda,w%pw%fpol,w%pw%th2,w%pw%sigma,w%pw%scale)
           do i = 1, w%pw%npat
              associate(p => w%pw%pat(i))
                ! (a pattern from a file keeps the wavelength it was measured with)
@@ -596,7 +625,6 @@ contains
                if (chth2) p%th20 = w%pw%th2
                if (chsig) p%sigma = w%pw%sigma
                if (chsca) p%scale = w%pw%scale
-               if (choff) p%offset = w%pw%offset
                if (chprof) p%profile = w%pw%profile
                if (chstick) p%sticks = w%pw%sticks
              end associate
@@ -1178,7 +1206,6 @@ contains
       p%th20 = pw%th2
       p%sigma = pw%sigma
       p%scale = pw%scale
-      p%offset = pw%offset
       p%profile = pw%profile
       p%sticks = pw%sticks
     end associate
@@ -1736,10 +1763,10 @@ contains
   !> or the global options of the window, valid: a value typed in may
   !> not be a number, and the 2*theta range has some width. lambda:
   !> wavelength (Å), fpol: polarization, th2: 2*theta range
-  !> (degrees), sigma: peak width (degrees), scale and offset: of the
+  !> (degrees), sigma: peak width (degrees), scale: factor on the
   !> intensities.
-  subroutine settings_fix(lambda,fpol,th2,sigma,scale,offset)
-    real*8, intent(inout) :: lambda, fpol, th2(2), sigma, scale, offset
+  subroutine settings_fix(lambda,fpol,th2,sigma,scale)
+    real*8, intent(inout) :: lambda, fpol, th2(2), sigma, scale
 
     if (.not.(lambda >= lambda_min)) lambda = lambda_min
     if (.not.(fpol >= 0d0)) fpol = 0d0
@@ -1751,7 +1778,6 @@ contains
     end if
     if (.not.(sigma >= 0.001d0)) sigma = 0.001d0
     if (.not.(scale >= 0d0)) scale = 1d0
-    if (.not.(abs(offset) <= 1d5)) offset = 0d0
 
   end subroutine settings_fix
 
@@ -1772,7 +1798,9 @@ contains
 
     if (.not.(lam .or. pol .or. th2 .or. draw)) return
     associate(p => pw%pat(i))
-      call settings_fix(p%lambda0,p%fpol0,p%th20,p%sigma,p%scale,p%offset)
+      call settings_fix(p%lambda0,p%fpol0,p%th20,p%sigma,p%scale)
+      ! (the offset is of the pattern only: there is no global one)
+      if (.not.(abs(p%offset) <= 1d5)) p%offset = 0d0
       if (lam .and. p%kind /= pwkind_calc) p%lambda = p%lambda0
       if (th2) then
          pw%refit = .true.

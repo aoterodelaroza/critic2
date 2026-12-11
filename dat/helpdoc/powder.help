@@ -25,13 +25,20 @@ measure how different two patterns are, use Compare Structures.
 - The table has one row per pattern: the red X that removes it, the box that shows or hides
   it in the plot, its color (click it to change it), the system or the file, its number of
   reflections in its range of angles ("Refl."), its wavelength ("λ/Å"), polarization
-  ("Pol."), initial and final angles ("2θ ini", "2θ end"), peak width, scale factor and
-  offset, and whether it is drawn as a profile and with sticks. Drag one of these numbers,
-  or double click it to type, to change it for that pattern. The polarization is empty for
-  a pattern from a file, and the width cannot be changed for a profile or for a list of
-  peaks that gives their shapes: they do not use them. Click a row to select it. Under the
-  table, "All", "None" and "Toggle" (after "Show") show all the patterns, hide them all, or
-  swap the shown and the hidden ones.
+  ("Pol."), initial and final angles ("2θ ini", "2θ end"), peak width, scale factor,
+  offset (added to the intensities, to move the pattern up or down in the plot), and
+  whether it is drawn as a profile and with sticks. Drag one of these numbers, or double
+  click it to type, to change it for that pattern. The polarization is empty for a pattern
+  from a file, and the width cannot be changed for a profile or for a list of peaks that
+  gives their shapes: they do not use them. Click a row to select it. Under the table,
+  "All", "None" and "Toggle" (after "Show") show all the patterns, hide them all, or swap
+  the shown and the hidden ones.
+- Right click the headers of the table to choose its columns. The number of reflections,
+  the polarization, "Profile" and "Sticks" are hidden at first; with all the columns
+  shown, the window has to be made wider for the names to fit.
+- The name of a pattern whose calculation failed is in red, and the mouse over it says
+  why. If the calculation was cancelled, a "Calculate" button before the name runs it
+  again.
 - A pattern follows its system: it is calculated again when the structure changes (the
   geometry is edited, the cell is changed, an edit is undone). In a large cell this takes
   some time, and it is done once the structure has stopped changing. The pattern of a
@@ -45,7 +52,7 @@ Under the table, the options of all the patterns: a change in one of them applie
 the patterns in the table, and a new pattern starts from them. Each pattern keeps its own
 values, which the table shows and changes one pattern at a time. The global wavelength
 applies to the calculated patterns only: a pattern from a file keeps the wavelength it was
-measured with.
+measured with. The offset has no global option: it is set for each pattern in the table.
 
 - "Wavelength (Å)": the wavelength of the radiation of the calculated patterns. The
   default, 1.5406 Å, is Cu Kα. A pattern from a file has, in the table, the wavelength it
@@ -61,7 +68,6 @@ measured with.
   SIGMA of the keyword). The peaks of a list that gives their shapes have those instead.
 - "Scale": the highest point of every pattern in the range of angles is 100, times this
   factor.
-- "Offset": added to the intensities, to move the pattern up or down in the plot.
 - "Profile" draws the pattern as a curve, and "Sticks" draws a vertical line at each
   reflection, as high as the peak of a reflection that overlaps no other. A pattern can
   have either or both; with neither, it is not in the plot (a profile read from a file is

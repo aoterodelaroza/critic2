@@ -1317,7 +1317,6 @@ module windows
      real*8 :: fpol = xrpd_fpol_def ! polarization
      real*8 :: sigma = xrpd_sigma_def ! width of the peaks (degrees)
      real*8 :: scale = 1d0 ! factor on the intensities
-     real*8 :: offset = 0d0 ! added to the intensities
      logical :: profile = .true. ! draw the profiles
      logical :: sticks = .false. ! draw sticks at the reflections
      integer(c_int) :: npts = 10001 ! number of points of each pattern
