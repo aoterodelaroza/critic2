@@ -1309,8 +1309,9 @@ module windows
   !> radiation, and the plot.
   type powder_state
      logical :: init = .false. ! the first patterns have been taken from the tree
-     ! the global options: a change applies to all the patterns, and
-     ! a new pattern starts from them
+     ! the global options: a change applies to all the patterns (the
+     ! wavelength, to the calculated ones only), and a new pattern
+     ! starts from them
      real*8 :: th2(2) = (/5d0,90d0/) ! 2*theta range (degrees; as the POWDER keyword)
      real*8 :: lambda = xrpd_lambda_def ! wavelength (Å)
      real*8 :: fpol = xrpd_fpol_def ! polarization
@@ -2152,7 +2153,7 @@ module windows
      ! compare structures window
      type(compare_state) :: cs ! the form and results of the compare structures window
      ! powder diffraction window
-     type(powder_state) :: pw ! the radiation, the patterns and the plot
+     type(powder_state) :: pw ! the global options, the patterns and the plot
      ! atomic environments window
      type(environ_state) :: env ! the centre, form, pick, and neighbour list
      ! critical points window

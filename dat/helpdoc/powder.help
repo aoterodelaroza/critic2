@@ -26,11 +26,12 @@ measure how different two patterns are, use Compare Structures.
   it in the plot, its color (click it to change it), the system or the file, its number of
   reflections in its range of angles ("Refl."), its wavelength ("λ/Å"), polarization
   ("Pol."), initial and final angles ("2θ ini", "2θ end"), peak width, scale factor and
-  offset, and
-  whether it is drawn as a profile and with sticks. Drag one of these numbers, or double
-  click it to type, to change it for that pattern. Click a row to select it.
-  Under the table, "All", "None" and "Toggle" (after "Show") show all the patterns, hide
-  them all, or swap the shown and the hidden ones.
+  offset, and whether it is drawn as a profile and with sticks. Drag one of these numbers,
+  or double click it to type, to change it for that pattern. The polarization is empty for
+  a pattern from a file, and the width cannot be changed for a profile or for a list of
+  peaks that gives their shapes: they do not use them. Click a row to select it. Under the
+  table, "All", "None" and "Toggle" (after "Show") show all the patterns, hide them all, or
+  swap the shown and the hidden ones.
 - A pattern follows its system: it is calculated again when the structure changes (the
   geometry is edited, the cell is changed, an edit is undone). In a large cell this takes
   some time, and it is done once the structure has stopped changing. The pattern of a
@@ -112,11 +113,11 @@ calculate the background first.
   draws them, the plot shows each under the mouse, and Reflections lists them.
 - "More" has the settings of the fit. "Automatic threshold": a maximum is a peak if it is
   above the median of the intensities; if it is off, above the "Threshold" given, in the
-  units of the file and less the background. "Adjacent points": a maximum is higher than this many points on either
-  side of it. "Maximum width (°)": the largest full width at half maximum of a peak, in
-  degrees at the wavelength of Cu Kα1; the fit uses peaks with this width for the broad
-  features of the profile that are not peaks, and "Drop broad peaks" leaves them out of the
-  reflections.
+  units of the file and less the background. "Adjacent points": a maximum is higher than
+  this many points on either side of it. "Maximum width (°)": the largest full width at
+  half maximum of a peak, in degrees at the wavelength of Cu Kα1; the fit uses peaks with
+  this width for the broad features of the profile that are not peaks, and "Drop broad
+  peaks" leaves them out of the reflections.
 
 # Plot
 

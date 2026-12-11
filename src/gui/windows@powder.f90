@@ -128,13 +128,15 @@ submodule (windows) powder
 contains
 
   !> Draw the powder diffraction window: the table of patterns (those
-  !> of crystals chosen from the tree, and those read from files), the
-  !> settings of the pattern selected in it under it (each pattern has
-  !> its own radiation and 2*theta range), and the plot. The
+  !> of crystals chosen from the tree, and those read from files),
+  !> whose cells have the settings of each pattern (its radiation, its
+  !> 2*theta range and how it is drawn), the global options under it,
+  !> which set those of all the patterns, and the plot. The
   !> reflections of a pattern are calculated again when its system or
-  !> its radiation change. A profile read from a file has a section for its
-  !> background and another for the fit of its peaks, both done in a
-  !> blocking job when the user asks.
+  !> its radiation change. The profile read from a file that is
+  !> selected in the table has a section for its background and
+  !> another for the fit of its peaks, both done in a blocking job
+  !> when the user asks.
   module subroutine draw_powder(w)
     use interfaces_glfw, only: glfwGetTime
     use gui_main, only: g
@@ -392,11 +394,12 @@ contains
              "Draw the pattern in the plot, and its color" // c_null_char //&
              "Number of the system in the tree (none if the pattern is from a file)" // c_null_char //&
              "Name of the system, or of the file the pattern was read from. Click a pattern to&
-             & change its settings" // c_null_char //&
+             & select it: its reflections, its background and its fit are below, and Save Data&
+             & writes it" // c_null_char //&
              "Number of reflections in the 2θ range (those with the same angle count&
              & once)" // c_null_char //&
              "Wavelength of the radiation (Å): that the pattern was measured with, if it is from&
-             & a file" // c_null_char //&
+             & a file (a file that gives none starts from the global one)" // c_null_char //&
              "Polarization of the radiation (calculated patterns only)" // c_null_char //&
              "Initial angle 2θ of the pattern (°)" // c_null_char //&
              "Final angle 2θ of the pattern (°)" // c_null_char //&
@@ -541,7 +544,8 @@ contains
        end if
 
        ! global options: a change applies to all the patterns in
-       ! the table, and a new pattern starts from them
+       ! the table (the wavelength, to the calculated ones only), and
+       ! a new pattern starts from them
        call iw_text("Global options",highlight=.true.)
        call iw_text("Wavelength (Å)",alignframe=.true.)
        chlam = iw_dragfloat_real8("##powderlambda",x1=w%pw%lambda,speed=0.001d0,min=lambda_min,&
