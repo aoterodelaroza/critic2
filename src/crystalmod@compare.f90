@@ -39,14 +39,16 @@ contains
   !> Set up the comparison of the structures in c. If peaksfile is
   !> present, the structures for which peaksfile is not blank are
   !> lists of diffraction peaks read from that file, and the
-  !> corresponding element of c is not used. Decide the comparison
-  !> method if it is not given or not valid, remove the hydrogens from
-  !> the structures in c if cmp%noh and, in the methods that use
-  !> powder diffraction patterns, read the lists of peaks and find the
-  !> radiation and the 2*theta range. The options in cmp are not
-  !> modified: the values used in the comparison are returned in the
-  !> corresponding _used fields. Returns non-empty errmsg on error.
-  module subroutine compare_setup(cmp,c,errmsg,peaksfile)
+  !> corresponding element of c is not used. If peaks is also present,
+  !> the lists in it that have peaks are used instead of reading the
+  !> file, whose name is then only the label of the list. Decide the
+  !> comparison method if it is not given or not valid, remove the
+  !> hydrogens from the structures in c if cmp%noh and, in the methods
+  !> that use powder diffraction patterns, read the lists of peaks and
+  !> find the radiation and the 2*theta range. The options in cmp are
+  !> not modified: the values used in the comparison are returned in
+  !> the corresponding _used fields. Returns non-empty errmsg on error.
+  module subroutine compare_setup(cmp,c,errmsg,peaksfile,peaks)
     use crystalseedmod, only: crystalseed
     use tools_io, only: string
     use param, only: maxzat0
@@ -54,6 +56,7 @@ contains
     type(crystal), intent(inout) :: c(:)
     character(len=:), allocatable, intent(out) :: errmsg
     character*(*), intent(in), optional :: peaksfile(:)
+    type(xrpd_peaklist), intent(in), optional :: peaks(:)
 
     integer :: i, is, iz, ns, ndis, ndrop, nl
     logical :: lzc, ok, havefiles, th2iniset, xendset
@@ -79,6 +82,7 @@ contains
     cmp%xinir = -1d0
     cmp%xendr = -1d0
     if (allocated(cmp%ispeaks)) deallocate(cmp%ispeaks)
+    if (allocated(cmp%pklambda)) deallocate(cmp%pklambda)
     if (allocated(cmp%label)) deallocate(cmp%label)
     if (allocated(cmp%pk)) deallocate(cmp%pk)
     if (allocated(cmp%t)) deallocate(cmp%t)
@@ -95,6 +99,12 @@ contains
        if (size(peaksfile,1) < ns) then
           errmsg = 'inconsistent number of structures and peaks files'
           return
+       end if
+       if (present(peaks)) then
+          if (size(peaks,1) < ns) then
+             errmsg = 'inconsistent number of structures and lists of peaks'
+             return
+          end if
        end if
        do i = 1, ns
           cmp%ispeaks(i) = (len_trim(peaksfile(i)) > 0)
@@ -203,14 +213,13 @@ contains
        end if
     end do
 
-    ! the search for the cell: only for crystals given as structures
+    ! the search for the cell (of a crystal given as a structure: a
+    ! list of peaks is the reference of its pairs)
     if (cmp%imethod_used == icompare_gpwdf .and. cmp%vcmode /= xrpd_vcmode_sp) then
        if (cmp%vcmode /= xrpd_vcmode_local .and. cmp%vcmode /= xrpd_vcmode_global) then
           errmsg = 'invalid search for the cell in the variable-cell comparison'
        elseif (.not.gaussian_compare_available()) then
           errmsg = 'the variable-cell comparison needs critic2 compiled with the nlopt library'
-       elseif (any(cmp%ispeaks)) then
-          errmsg = 'the variable-cell comparison cannot be used with peaks files'
        end if
        if (len_trim(errmsg) > 0) return
     end if
@@ -253,7 +262,15 @@ contains
     do i = 1, ns
        if (.not.cmp%ispeaks(i)) cycle
        havefiles = .true.
-       call cmp%pk(i)%from_peaks_file(peaksfile(i),errmsg)
+       ok = present(peaks)
+       if (ok) ok = (peaks(i)%npeak > 0)
+       if (ok) then
+          ! (a list given by the caller; the comparison needs it sorted)
+          cmp%pk(i) = peaks(i)
+          call cmp%pk(i)%sort()
+       else
+          call cmp%pk(i)%from_peaks_file(peaksfile(i),errmsg)
+       end if
        if (len_trim(errmsg) > 0) then
           errmsg = "error reading pattern " // string(i) // " from file " //&
              trim(peaksfile(i)) // ": " // errmsg
@@ -296,6 +313,7 @@ contains
        where (cmp%pk%havelambda .and. cmp%ispeaks) lami = cmp%pk%lambda
     end if
     cmp%isreflambda = (abs(lambda - xrpd_lambda_def) < xrpd_lambda_eps)
+    cmp%pklambda = lami
 
     ! The patterns are compared using the angles of the reflections
     ! at the reference wavelength, so the peak widths have the same
@@ -778,7 +796,7 @@ contains
     integer*8 :: tk0, tk1, tkrate
     logical, allocatable :: ina(:), inb(:)
     integer, allocatable :: ipair(:,:), plist(:,:)
-    real*8 :: xnorm2, h, d
+    real*8 :: xnorm2, h, d, d11, d22
     real*8, allocatable :: xnorm(:), tg(:), ip(:)
     character(len=:), allocatable :: lerrs
     type(vstring) :: lerrmsg
@@ -845,15 +863,24 @@ contains
        ! of its second crystal that makes its pattern match the
        ! pattern of the first best. The first crystal of a pair is
        ! the one in setb or, with no sets or if both orientations
-       ! qualify, the one that comes first in the list.
+       ! qualify, the one that comes first in the list. A list of
+       ! peaks is always the first of its pairs, and the crystal is
+       ! compared with it at the wavelength of the list (pklambda);
+       ! two lists are compared as they are.
        ! (the patterns of the crystals in their own cells, at the
-       ! wavelength of the comparison)
+       ! wavelength of the comparison; the lists of peaks, back at
+       ! their own wavelength, for the search)
        allocate(pl(ns))
        ierr = 0
        lerrmsg%s = ""
        !$omp parallel do private(lerrs) schedule(dynamic)
        do i = 1, ns
           if (abort_poll()) cycle
+          if (cmp%ispeaks(i)) then
+             pl(i) = cmp%pk(i)
+             call pl(i)%change_lambda(xrpd_lambda_def,cmp%pklambda(i))
+             cycle
+          end if
           call pl(i)%from_crystal(c(i),cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,&
              .false.,.false.,lerrs)
           if (len_trim(lerrs) > 0) then
@@ -890,7 +917,7 @@ contains
                 do j = ib+1, ns
                    if (cmp%irepeat(j) > 0) cycle
                    np = np + 1
-                   ipair(:,np) = (/ib,j/)
+                   ipair(:,np) = vcpair(ib,j)
                 end do
              end if
              call progress_step(ns-ib-np)
@@ -899,11 +926,7 @@ contains
                 do j = i+1, ns
                    if (.not.dopair(i,j)) cycle
                    np = np + 1
-                   if (ina(j) .and. inb(i)) then
-                      ipair(:,np) = (/i,j/)
-                   else
-                      ipair(:,np) = (/j,i/)
-                   end if
+                   ipair(:,np) = vcpair(i,j)
                 end do
              end do
           end if
@@ -911,7 +934,7 @@ contains
           ierr = 0
           ndone = 0
           lerrmsg%s = ""
-          !$omp parallel private(i,j,d,lerrs,nd)
+          !$omp parallel private(i,j,d,lerrs,nd,d11,d22)
           !$omp do schedule(dynamic)
           do k = 1, np
              ! (no more searches after a cancel or an error)
@@ -920,10 +943,22 @@ contains
              if (.not.abort_poll() .and. nd == 0) then
                 i = ipair(1,k)
                 j = ipair(2,k)
-                call gaussian_compare(c(j),pl(i),cmp%vcmode,d,lerrs,verbose0=.false.,alpha0=cmp%alpha,&
-                   lambda0=cmp%lambda_used,fpol0=cmp%fpol_used,maxfeval0=cmp%vc_maxfeval,&
-                   besteps0=cmp%vc_besteps,max_elong_def0=cmp%vc_max_elong,max_ang_def0=cmp%vc_max_ang,&
-                   sigma0=cmp%sigma,noprogress0=.true.)
+                if (cmp%ispeaks(j)) then
+                   ! two lists of peaks: no cell to search for
+                   call crosscorr_gaussian(cmp%pk(i),cmp%pk(i),cmp%alpha,cmp%sigma,d11,lerrs,.false.)
+                   call crosscorr_gaussian(cmp%pk(j),cmp%pk(j),cmp%alpha,cmp%sigma,d22,lerrs,.false.)
+                   call crosscorr_gaussian(cmp%pk(i),cmp%pk(j),cmp%alpha,cmp%sigma,d,lerrs,.false.)
+                   if (d11 > 0d0 .and. d22 > 0d0) then
+                      d = 1d0 - d / sqrt(d11 * d22)
+                   else
+                      d = 1d0
+                   end if
+                else
+                   call gaussian_compare(c(j),pl(i),cmp%vcmode,d,lerrs,verbose0=.false.,alpha0=cmp%alpha,&
+                      lambda0=merge(cmp%pklambda(i),cmp%lambda_used,cmp%ispeaks(i)),fpol0=cmp%fpol_used,&
+                      maxfeval0=cmp%vc_maxfeval,besteps0=cmp%vc_besteps,max_elong_def0=cmp%vc_max_elong,&
+                      max_ang_def0=cmp%vc_max_ang,sigma0=cmp%sigma,noprogress0=.true.)
+                end if
                 call progress_step()
                 if (len_trim(lerrs) > 0) then
                    ! report the first pair that fails
@@ -937,7 +972,8 @@ contains
                 else
                    cmp%diff(i,j) = max(d,0d0)
                    cmp%diff(j,i) = cmp%diff(i,j)
-                   if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(j) = i
+                   ! (the one that comes later in the list is the repeated one)
+                   if (doreduce .and. cmp%diff(i,j) < cmp%epsreduce) cmp%irepeat(max(i,j)) = min(i,j)
                 end if
              end if
              !$omp atomic update
@@ -1269,6 +1305,26 @@ contains
       dopair = (ina(i0) .and. inb(j0)) .or. (ina(j0) .and. inb(i0))
 
     end function dopair
+
+    !> Variable cell: the pair of structures i0 and j0 with the
+    !> reference first and the crystal whose cell is searched for
+    !> second. A list of peaks is the reference; of two crystals, the
+    !> one in setb or, if both orientations qualify, i0.
+    function vcpair(i0,j0) result(pair)
+      integer, intent(in) :: i0, j0
+      integer :: pair(2)
+
+      if (cmp%ispeaks(i0)) then
+         pair = (/i0,j0/)
+      elseif (cmp%ispeaks(j0)) then
+         pair = (/j0,i0/)
+      elseif (ina(j0) .and. inb(i0)) then
+         pair = (/i0,j0/)
+      else
+         pair = (/j0,i0/)
+      end if
+
+    end function vcpair
 
     !> Number of pairs of structure i0 with the structures after it
     !> that are compared.

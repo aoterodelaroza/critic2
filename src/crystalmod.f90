@@ -698,7 +698,8 @@ module crystalmod
      real*8 :: fpol_used = xrpd_fpol_def ! polarization correction factor of the calculated patterns
      ! the structures (setup)
      integer :: ns = 0 ! number of structures
-     logical, allocatable :: ispeaks(:) ! whether the structure is a list of peaks read from a file
+     logical, allocatable :: ispeaks(:) ! whether the structure is a list of peaks (read from a file, or given)
+     real*8, allocatable :: pklambda(:) ! the wavelength of each list of peaks (angstrom), before it is set to the reference
      type(vstring), allocatable :: label(:) ! label for the structure in the output
      logical :: isreflambda = .true. ! whether lambda is the reference wavelength (xrpd_lambda_def)
      real*8 :: xinir = -1d0, xendr = -1d0 ! powder: 2*theta range at the reference wavelength
@@ -2388,11 +2389,12 @@ module crystalmod
        real*8, intent(in), optional :: th2ini, th2end
      end subroutine xrpd_calculate_profile
      !xx! compare submodule !xx!
-     module subroutine compare_setup(cmp,c,errmsg,peaksfile)
+     module subroutine compare_setup(cmp,c,errmsg,peaksfile,peaks)
        class(struct_comparison), intent(inout) :: cmp
        type(crystal), intent(inout) :: c(:)
        character(len=:), allocatable, intent(out) :: errmsg
        character*(*), intent(in), optional :: peaksfile(:)
+       type(xrpd_peaklist), intent(in), optional :: peaks(:)
      end subroutine compare_setup
      module subroutine compare_descriptors(cmp,c,errmsg,verbose)
        class(struct_comparison), intent(inout) :: cmp
