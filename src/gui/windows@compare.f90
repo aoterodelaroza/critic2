@@ -56,13 +56,14 @@ submodule (windows) compare
   ! subroutine groups_table(w,sz,isrms,doscroll,ttshown)
   ! subroutine ref_update(cs)
   ! subroutine ref_table(w,sz,isrms,doscroll,ttshown)
-  ! subroutine cost_estimate(cs,imethod,ismol,idx,npat,npair,isunique,isvcpair,tmodel,msg,tip)
+  ! subroutine cost_estimate(cs,imethod,ismol,idx,npat,lambda,th2end,npair,isunique,isvcpair,tmodel,msg,tip)
   ! subroutine export_plot(w)
   ! subroutine sel_update(cs,usesel)
   ! subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown,ipw,ipat)
   ! subroutine pat_update(cs,withpat,ipw,ipat)
   ! subroutine pat_choose(cs,ipw,ipat,imode)
   ! subroutine pat_take(cs,ipw,ipat,take)
+  ! subroutine pat_radiation(cs,ipw,ipat,lambda,th2,lamfixed,errmsg)
   ! function pair_ordered(cs,i,j) result(pair)
   ! function pair_shown(cs,i,j,isrms) result(shown)
   ! subroutine pair_cell(cs,i,j,ka,kb)
@@ -217,15 +218,15 @@ contains
     integer :: i, j, k, n, ns, nok, nloading, nhidden, nmol, ncrys, nbot, nlin, iwrite, imethod, isys, iview
     integer :: ikind, nchar, nbutton, nmolsel, ncryssel, na, nb, nab, nu, nrow, ncol, ir, jc, krow
     integer :: ipw, npat
-    logical :: withpat
+    logical :: withpat, lamfixed
     integer, allocatable :: idx(:), iu(:), ipat(:)
     integer(c_int) :: tflags, legendloc
     real(c_float) :: hmin, hbelow, wtab
-    real*8 :: tcost, npair
+    real*8 :: tcost, npair, lam, th2(2)
     type(ImVec2) :: sz0, szero
     type(c_ptr) :: clipper
     type(ImGuiListClipper), pointer :: clipper_f
-    character(len=:), allocatable :: reason, tips, xlabel, ylabel, hint, costmsg, costtip, skind
+    character(len=:), allocatable :: reason, tips, xlabel, ylabel, hint, costmsg, costtip, skind, raderr
     character(len=:,kind=c_char), allocatable, target :: str1
 
     logical, save :: ttshown = .false. ! tooltip flag
@@ -347,6 +348,19 @@ contains
     elseif (imethod == icompare_vc .and. .not.gaussian_compare_available()) then
        okcalc = .false.
        reason = "The variable-cell comparison needs critic2 built with NLOPT"
+    end if
+
+    ! the wavelength and the 2*theta range of the comparison: those of
+    ! the form or, with patterns, what they make of them
+    lam = w%cs%lambda
+    th2 = w%cs%th2
+    lamfixed = .false.
+    if (npat > 0) then
+       call pat_radiation(w%cs,ipw,ipat,lam,th2,lamfixed,raderr)
+       if (len_trim(raderr) > 0 .and. okcalc) then
+          okcalc = .false.
+          reason = raderr
+       end if
     end if
 
     ! a file dialog for the image of a plot is open (the two plots share
@@ -502,10 +516,33 @@ contains
                 decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
              call iw_tooltip("Initial and final angles of the powder diffraction patterns,&
                 & at the wavelength below",ttshown)
+             if (npat > 0 .and. th2(2) > th2(1)) then
+                ! (with patterns: the part of it that they cover)
+                call iw_text("Compared: " // string(th2(1),'f',decimal=2) // " to " //&
+                   string(th2(2),'f',decimal=2),sameline=.true.)
+                call iw_tooltip("The part of the range that the patterns chosen in the Against table&
+                   & cover, which is the one compared",ttshown)
+             end if
              call iw_text("Wavelength (Å)",alignframe=.true.)
-             ldum = iw_dragfloat_real8("##comparelambda",x1=w%cs%lambda,speed=0.001d0,min=0.01d0,max=10d0,&
-                decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-             call iw_tooltip("Wavelength of the radiation (1.5406 Å is Cu Kα)",ttshown)
+             if (lamfixed) then
+                ! (the wavelength of the patterns; the one of the form is kept)
+                call igBeginDisabled(.true._c_bool)
+                ldum = iw_dragfloat_real8("##comparelambdapat",x1=lam,speed=0.001d0,min=0.01d0,max=10d0,&
+                   decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+                call igEndDisabled()
+                call iw_tooltip("The wavelength of the patterns chosen in the Against table, at which&
+                   & the patterns of the crystals are calculated too",ttshown,whendisabled=.true.)
+             else
+                ldum = iw_dragfloat_real8("##comparelambda",x1=w%cs%lambda,speed=0.001d0,min=0.01d0,max=10d0,&
+                   decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+                if (npat > 0) then
+                   call iw_tooltip("Wavelength of the radiation for the patterns of the crystals (1.5406 Å&
+                      & is Cu Kα). The patterns chosen in the Against table have different wavelengths:&
+                      & each is compared at its own",ttshown)
+                else
+                   call iw_tooltip("Wavelength of the radiation (1.5406 Å is Cu Kα)",ttshown)
+                end if
+             end if
              call iw_text("Polarization",alignframe=.true.,gap=.true.)
              ldum = iw_dragfloat_real8("##comparefpol",x1=w%cs%fpol,speed=0.01d0,min=0d0,max=1d0,&
                 decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
@@ -950,7 +987,7 @@ contains
     tcost = 0d0
     costmsg = ""
     if (okcalc) &
-       call cost_estimate(w%cs,imethod,ismol,iu(1:nu),npat,npair,isunique,isvcpair,tcost,costmsg,costtip)
+       call cost_estimate(w%cs,imethod,ismol,iu(1:nu),npat,lam,th2(2),npair,isunique,isvcpair,tcost,costmsg,costtip)
     ! (the row: the text of the estimate counts as one more button,
     ! less the padding of its frame)
     nchar = len(costmsg) + len("Calculate") + len("Close")
@@ -1397,10 +1434,8 @@ contains
     call move_alloc(msg,w%cs%msg)
     w%cs%done = .true.
     ! (the estimates of the time for this method follow this one, if
-    ! it was long enough to tell and all its pairs were compared; not
-    ! with patterns, whose wavelength and range the estimate does not
-    ! have)
-    if (iop /= iop_unique .and. npk == 0 .and. w%cs%pending_cost > 0d0 .and. telap > cost_mincal .and.&
+    ! it was long enough to tell and all its pairs were compared)
+    if (iop /= iop_unique .and. w%cs%pending_cost > 0d0 .and. telap > cost_mincal .and.&
        (w%cs%pending_method == icompare_vc .or. cmp%imethod_used == w%cs%pending_method)) &
        cost_scale(w%cs%pending_method) = min(max(telap / w%cs%pending_cost,1d-1),1d1)
     ! (the heat map is made again; for other systems, the differences
@@ -3202,6 +3237,82 @@ contains
 
   end subroutine pat_take
 
+  !> The wavelength (lambda, angstrom) and the 2*theta range (th2,
+  !> degrees, at that wavelength) of a comparison with the settings of
+  !> the form cs and the patterns chosen in its Against table, which
+  !> are among the patterns ipat of the powder diffraction window ipw.
+  !> The comparison kernel decides them (struct_comparison%radiation)
+  !> from the wavelength and the range of each pattern, as in the
+  !> comparison itself. lamfixed: the patterns have all the same
+  !> wavelength, and it is the one used instead of that of the form.
+  !> Returns a non-empty errmsg if they cannot be compared in that
+  !> range.
+  subroutine pat_radiation(cs,ipw,ipat,lambda,th2,lamfixed,errmsg)
+    use crystalmod, only: struct_comparison
+    type(compare_state), intent(in) :: cs
+    integer, intent(in) :: ipw
+    integer, intent(in) :: ipat(:)
+    real*8, intent(out) :: lambda
+    real*8, intent(out) :: th2(2)
+    logical, intent(out) :: lamfixed
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    type(struct_comparison) :: cmp
+    integer :: k, n
+
+    ! the same options as the comparison (run_compare)
+    cmp%lambda = cs%lambda
+    cmp%lambdaset = .false.
+    cmp%th2clamp = .true.
+    cmp%fpol = cs%fpol
+    cmp%fpolset = .true.
+    cmp%th2ini = cs%th2(1)
+    cmp%xend = cs%th2(2)
+
+    ! the patterns, as lists with no peaks: only the wavelength and
+    ! the range of each count
+    n = size(cs%selpat,1)
+    allocate(cmp%ispeaks(n),cmp%pk(n))
+    cmp%ispeaks = .true.
+    cmp%ns = 0
+    do k = 1, size(ipat,1)
+       associate(p => win(ipw)%pw%pat(ipat(k)))
+         if (.not.any(cs%selpat == p%id)) cycle
+         cmp%ns = cmp%ns + 1
+         associate(pk => cmp%pk(cmp%ns))
+           call p%pk0%get_range(p%lambda0,pk%th2ini,pk%th2end)
+           pk%haveth2limits = .true.
+           pk%havelambda = .true.
+           pk%lambda = p%lambda0
+         end associate
+       end associate
+    end do
+
+    call cmp%radiation(errmsg)
+    th2(1) = cmp%th2ini_used
+    th2(2) = cmp%xend_used
+    ! (the wavelength, also if the range is not valid: the one the
+    ! patterns share, within the tolerance of the kernel for it, or
+    ! that of the form)
+    lambda = cs%lambda
+    lamfixed = .false.
+    if (allocated(cmp%pklambda) .and. cmp%ns > 0) then
+       lamfixed = all(abs(cmp%pklambda - cmp%pklambda(1)) < 1d-4)
+       if (lamfixed) lambda = cmp%pklambda(1)
+    end if
+    if (len_trim(errmsg) > 0) then
+       ! (the messages of the kernel, as the form says it)
+       th2 = 0d0
+       if (index(errmsg,"overlap") > 0) then
+          errmsg = "The 2θ range does not overlap that of the patterns chosen in the Against table"
+       else
+          errmsg = "The 2θ range cannot be compared with the patterns chosen in the Against table (" //&
+             errmsg // ")"
+       end if
+    end if
+
+  end subroutine pat_radiation
+
   !> Structures i and j of the last comparison in cs in the order of
   !> the pair section (the second of two molecules is moved onto the
   !> first): the structure of the Against table first. That is i
@@ -3290,14 +3401,15 @@ contains
   !> Estimate the time that the comparison of the systems idx and
   !> npat patterns (lists of peaks) with
   !> method imethod (as molecules if ismol) and the settings in the
-  !> form cs would take: npair pairs of them are compared (at most,
+  !> form cs, at wavelength lambda (angstrom) and up to 2*theta
+  !> th2end (degrees), would take: npair pairs of them are compared (at most,
   !> if isunique: the unique structures are found), or one search for
   !> the cell is made (isvcpair). Returns the seconds the
   !> built-in model gives (tmodel) and, if the time after the
   !> correction measured in this session is long, a short message
   !> with it (msg) and a longer explanation (tip); msg is blank
   !> otherwise. The sizes are those of a sample of the systems.
-  subroutine cost_estimate(cs,imethod,ismol,idx,npat,npair,isunique,isvcpair,tmodel,msg,tip)
+  subroutine cost_estimate(cs,imethod,ismol,idx,npat,lambda,th2end,npair,isunique,isvcpair,tmodel,msg,tip)
     use systems, only: sys
     use crystalmod, only: molecule_leaves
     use tools_io, only: string
@@ -3308,6 +3420,7 @@ contains
     logical, intent(in) :: ismol
     integer, intent(in) :: idx(:)
     integer, intent(in) :: npat
+    real*8, intent(in) :: lambda, th2end
     real*8, intent(in) :: npair
     logical, intent(in) :: isunique, isvcpair
     real*8, intent(out) :: tmodel
@@ -3330,7 +3443,7 @@ contains
     !$ nthr = omp_get_max_threads()
 
     ! the sizes: averages over a sample of the structures
-    dmin = max(cs%lambda / (2d0 * sin(0.5d0 * min(cs%th2(2),180d0) * pi / 180d0)),0.5d0 * xrpd_lambda_def)
+    dmin = max(lambda / (2d0 * sin(0.5d0 * min(th2end,180d0) * pi / 180d0)),0.5d0 * xrpd_lambda_def)
     s_at = 0d0
     s_at3 = 0d0
     s_refl = 0d0

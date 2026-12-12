@@ -721,6 +721,7 @@ module crystalmod
      logical, allocatable :: msgwarn(:) ! whether the message is a warning
    contains
      procedure :: setup => compare_setup
+     procedure :: radiation => compare_radiation
      procedure :: descriptors => compare_descriptors
      procedure :: matrix => compare_matrix
      procedure :: curve => compare_curve
@@ -2397,6 +2398,10 @@ module crystalmod
        character*(*), intent(in), optional :: peaksfile(:)
        type(xrpd_peaklist), intent(in), optional :: peaks(:)
      end subroutine compare_setup
+     module subroutine compare_radiation(cmp,errmsg)
+       class(struct_comparison), intent(inout) :: cmp
+       character(len=:), allocatable, intent(out) :: errmsg
+     end subroutine compare_radiation
      module subroutine compare_descriptors(cmp,c,errmsg,verbose)
        class(struct_comparison), intent(inout) :: cmp
        type(crystal), intent(inout) :: c(:)

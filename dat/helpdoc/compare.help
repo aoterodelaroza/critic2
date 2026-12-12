@@ -52,14 +52,15 @@ structure that a measured pattern belongs to.
   "Compare" table is compared with it. With the variable-cell method, the pattern is the
   reference and the cell of the crystal is the one that changes.
 - Each pattern is compared at the wavelength it has in the Powder Diffraction window,
-  and the patterns of the crystals are calculated at that wavelength, not at the one of
-  this window; if several patterns with different wavelengths are chosen, at the one of
-  this window. The other settings of the pattern in that window (range, width, scale)
-  are for its plot and do not count.
-- The 2θ range is the part of the range of this window that the pattern covers: the
-  limits in its file, or the range of the profile it was fitted to, or from its first to
-  its last peak with a margin of half a degree. The comparison fails if they do not
-  overlap.
+  and the patterns of the crystals are calculated at that wavelength: "Wavelength" shows
+  it and cannot be changed while a pattern is chosen. If several patterns with different
+  wavelengths are chosen, the crystals are calculated at the wavelength of this window.
+  The other settings of the pattern in that window (range, width, scale) are for its
+  plot and do not count.
+- The 2θ range is the part of the range of this window, at that wavelength, that the
+  pattern covers, shown next to it as "Compared": the limits in its file, or the range
+  of the profile it was fitted to, or from its first to its last peak with a margin of
+  half a degree. "Calculate" is disabled if they do not overlap.
 - In the results a pattern goes by its name alone. One pattern and one crystal with the
   variable-cell method give the cell that matches the pattern, and "Create System" adds
   the crystal in that cell.

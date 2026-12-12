@@ -46,7 +46,7 @@ contains
   !> comparison method if it is not given or not valid, remove the
   !> hydrogens from the structures in c if cmp%noh and, in the methods
   !> that use powder diffraction patterns, read the lists of peaks and
-  !> find the radiation and the 2*theta range. The options in cmp are
+  !> find the radiation and the 2*theta range (radiation). The options in cmp are
   !> not modified: the values used in the comparison are returned in
   !> the corresponding _used fields. Returns non-empty errmsg on error.
   module subroutine compare_setup(cmp,c,errmsg,peaksfile,peaks)
@@ -59,15 +59,11 @@ contains
     character*(*), intent(in), optional :: peaksfile(:)
     type(xrpd_peaklist), intent(in), optional :: peaks(:)
 
-    integer :: i, is, iz, ns, ndis, ndrop, nl
-    logical :: lzc, ok, havefiles, th2iniset, xendset, cut
-    logical, allocatable :: have(:)
+    integer :: i, is, iz, ns, ndis, ndrop
+    logical :: lzc, ok, havelam
     integer, allocatable :: zcount1(:), zcount2(:)
-    real*8, allocatable :: lami(:), val(:)
-    real*8 :: lamf, fpolf, xa, xb, xar, xbr, xar0, xbr0, tshift, pad
-    real*8 :: th2ini, xend, lambda, fpol
+    real*8 :: tshift, pad
     type(crystalseed) :: seed
-    type(vstring) :: lines(5)
 
     ! initialize
     errmsg = ""
@@ -254,17 +250,11 @@ contains
        errmsg = 'SIGMA must be positive in the POWDER comparison'
        return
     end if
-    th2ini = cmp%th2ini_used
-    xend = cmp%xend_used
-    lambda = cmp%lambda_used
-    fpol = cmp%fpol_used
 
     ! read the lists of peaks
-    allocate(cmp%pk(ns),lami(ns))
-    havefiles = .false.
+    allocate(cmp%pk(ns))
     do i = 1, ns
        if (.not.cmp%ispeaks(i)) cycle
-       havefiles = .true.
        ok = present(peaks)
        if (ok) ok = (peaks(i)%npeak > 0)
        if (ok) then
@@ -285,6 +275,75 @@ contains
        end if
     end do
     errmsg = ""
+
+    ! the radiation and the 2*theta range
+    call cmp%radiation(errmsg)
+    if (len_trim(errmsg) > 0) return
+    havelam = any(cmp%pk%havelambda .and. cmp%ispeaks)
+
+    ! The lists of peaks: convert to the angles at the reference
+    ! wavelength and remove the peaks outside the range (in powder,
+    ! keep those with tails inside the range).
+    tshift = cmp%sigma * sqrt(-2d0 * log(1d-25)) ! peak tails in powder
+    pad = 1d-10
+    if (cmp%imethod_used == icompare_powder) pad = tshift
+    do i = 1, ns
+       if (.not.cmp%ispeaks(i)) cycle
+       if (abs(cmp%pklambda(i) - cmp%lambda_used) > xrpd_lambda_eps) then
+          call compare_addmsg(cmp,"# Wavelength (ang) of pattern " // string(i) // " (" // cmp%label(i)%s //&
+             "): " // string(cmp%pklambda(i),'f',decimal=6))
+       elseif (.not.cmp%lambdaset .and. .not.cmp%pk(i)%havelambda .and. havelam) then
+          call compare_addmsg(cmp,"# Wavelength (ang) of pattern " // string(i) // " (" // cmp%label(i)%s //&
+             "), not given in the file: " // string(cmp%pklambda(i),'f',decimal=6))
+       end if
+       call cmp%pk(i)%change_lambda(cmp%pklambda(i),xrpd_lambda_def,ndis)
+       call cmp%pk(i)%restrict(cmp%xinir-pad,cmp%xendr+pad,ndrop)
+       if (ndis + ndrop > 0) &
+          call compare_addmsg(cmp,"# Peaks outside the 2*theta range in pattern " // string(i) // " (" //&
+             cmp%label(i)%s // "), not compared: " // string(ndis+ndrop))
+       if (cmp%pk(i)%npeak == 0) then
+          errmsg = "no peaks in the 2*theta range in pattern " // string(i) // ": " // cmp%label(i)%s
+          return
+       end if
+    end do
+
+  end subroutine compare_setup
+
+  !> Find the radiation and the 2*theta range of a comparison with
+  !> powder diffraction patterns, from the options in cmp and its
+  !> lists of peaks, still at their own wavelengths (cmp%ns,
+  !> cmp%ispeaks and cmp%pk). Returns the wavelength and polarization
+  !> of the calculated patterns and the 2*theta range at that
+  !> wavelength (lambda_used, fpol_used, th2ini_used, xend_used), the
+  !> wavelength of each list (pklambda) and the range at the reference
+  !> wavelength (xinir, xendr), or non-empty errmsg on error. This is
+  !> part of setup. It can also be called by itself, to know them
+  !> before a comparison: of each list, only its wavelength, its
+  !> polarization and its 2*theta range are used (its limits or, if it
+  !> has none, its first and last peaks: the list must be sorted).
+  module subroutine compare_radiation(cmp,errmsg)
+    use tools_io, only: string
+    class(struct_comparison), intent(inout) :: cmp
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: i, ns, nl
+    logical :: ok, havefiles, th2iniset, xendset, cut
+    logical, allocatable :: have(:)
+    real*8, allocatable :: lami(:), val(:)
+    real*8 :: lamf, fpolf, xa, xb, xar, xbr, xar0, xbr0
+    real*8 :: th2ini, xend, lambda, fpol
+    type(vstring) :: lines(5)
+
+    errmsg = ""
+    ns = cmp%ns
+    th2ini = cmp%th2ini
+    xend = cmp%xend
+    lambda = cmp%lambda
+    fpol = cmp%fpol
+    cmp%xinir = -1d0
+    cmp%xendr = -1d0
+    havefiles = any(cmp%ispeaks)
+    allocate(lami(ns))
 
     ! Radiation. The wavelength (lambda) and polarization (fpol) of
     ! the calculated patterns are, in order of preference: the values
@@ -425,33 +484,7 @@ contains
        end do
     end if
 
-    ! The lists of peaks: convert to the angles at the reference
-    ! wavelength and remove the peaks outside the range (in powder,
-    ! keep those with tails inside the range).
-    tshift = cmp%sigma * sqrt(-2d0 * log(1d-25)) ! peak tails in powder
-    pad = 1d-10
-    if (cmp%imethod_used == icompare_powder) pad = tshift
-    do i = 1, ns
-       if (.not.cmp%ispeaks(i)) cycle
-       if (abs(lami(i) - lambda) > xrpd_lambda_eps) then
-          call compare_addmsg(cmp,"# Wavelength (ang) of pattern " // string(i) // " (" // cmp%label(i)%s //&
-             "): " // string(lami(i),'f',decimal=6))
-       elseif (.not.cmp%lambdaset .and. .not.cmp%pk(i)%havelambda .and. lamf > 0d0) then
-          call compare_addmsg(cmp,"# Wavelength (ang) of pattern " // string(i) // " (" // cmp%label(i)%s //&
-             "), not given in the file: " // string(lami(i),'f',decimal=6))
-       end if
-       call cmp%pk(i)%change_lambda(lami(i),xrpd_lambda_def,ndis)
-       call cmp%pk(i)%restrict(cmp%xinir-pad,cmp%xendr+pad,ndrop)
-       if (ndis + ndrop > 0) &
-          call compare_addmsg(cmp,"# Peaks outside the 2*theta range in pattern " // string(i) // " (" //&
-             cmp%label(i)%s // "), not compared: " // string(ndis+ndrop))
-       if (cmp%pk(i)%npeak == 0) then
-          errmsg = "no peaks in the 2*theta range in pattern " // string(i) // ": " // cmp%label(i)%s
-          return
-       end if
-    end do
-
-  end subroutine compare_setup
+  end subroutine compare_radiation
 
   !> Calculate the functions used in the comparison for each of the
   !> structures in c (the same list as in setup): diffraction peaks
