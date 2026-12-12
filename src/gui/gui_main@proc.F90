@@ -1045,10 +1045,11 @@ contains
 
     ! Tools -> Simulated Experiments: what an instrument would record,
     ! to compare with measurements
-    if (iw_beginmenu("Simulated Experiments",enabled=enabled)) then
+    if (iw_beginmenu("Simulated Experiments")) then
        ! the powder diffraction patterns of the crystals in the tree
        ! (POWDER) and those read from files: one window, which does
-       ! not belong to a view
+       ! not belong to a view (and opens with no system loaded, for
+       ! the patterns from files)
        if (iw_menuitem("Powder Diffraction...")) &
           idum = stack_create_window(wintype_powder,.true.,orraise=-1)
        call iw_tooltip("Plot the powder diffraction patterns of the crystals in the tree&

@@ -677,15 +677,20 @@ contains
          call iw_tooltip("Remove the background of this profile, and its fit, which was made&
             & with it",ttshown,whendisabled=.true.)
 
-         ! what is drawn, besides the profile
+         ! what is drawn of the pattern: the profile as it was read
+         ! (the same setting as the Profile column of the table), its
+         ! background and what is left without it
+         chdraw = iw_checkbox("Original##powderbgorig",p%profile,labelleft=.true.)
+         call iw_tooltip("Draw the profile as it was read from the file (the same setting as the&
+            & Profile column of the table, which is hidden at first)",ttshown)
          call igBeginDisabled(logical(.not.hasbg,c_bool))
-         ch = iw_checkbox("Background##powderbgdraw",p%bg%drawbg,labelleft=.true.)
+         ch = iw_checkbox("Background##powderbgdraw",p%bg%drawbg,labelleft=.true.,gap=.true.)
          call iw_tooltip("Draw the background, in a darker color",ttshown,whendisabled=.true.)
          ldum = iw_checkbox("Subtracted##powderbgsub",p%bg%drawsub,labelleft=.true.,gap=.true.)
          call iw_tooltip("Draw the profile minus its background. The highest point in the 2θ&
             & range of what is drawn of the pattern is at 100",ttshown,whendisabled=.true.)
          call igEndDisabled()
-         if (ch .or. ldum) recurve = .true.
+         if (chdraw .or. ch .or. ldum) recurve = .true.
 
          if (w%pw%secbg%more) then
             ! the deviation of the points
@@ -705,9 +710,9 @@ contains
                & counts (NOISE). Zero: it is estimated from the profile",ttshown,whendisabled=.true.)
             if (hasbg) then
                if (p%bg%sigma < 0d0) then
-                  call iw_text("Used: square root",alignframe=.true.,disabled=.true.,gap=.true.)
+                  call iw_text("Current noise: square root",alignframe=.true.,disabled=.true.,gap=.true.)
                else
-                  call iw_text("Used: " // string(p%bg%sigma,'e',decimal=3),alignframe=.true.,disabled=.true.,&
+                  call iw_text("Current noise: " // string(p%bg%sigma,'e',decimal=3),alignframe=.true.,disabled=.true.,&
                      gap=.true.)
                end if
                call iw_tooltip("The standard deviation of the points that the background was&
@@ -716,7 +721,7 @@ contains
 
             ! the reference
             hasref = (len(p%bg%reffile) > 0)
-            call iw_text("Reference",alignframe=.true.)
+            call iw_text("Reference background",alignframe=.true.)
             if (iw_button("Browse...##powderbgref",sameline=.true.,disabled=dlgopen)) then
                w%pw%dlgid = p%id
                idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
@@ -739,7 +744,7 @@ contains
                call iw_tooltip(p%bg%reffile,ttshown)
             end if
             call igBeginDisabled(logical(.not.hasref,c_bool))
-            ldum = iw_checkbox("Fit scale##powderbgfitscale",p%bg%fitscale,labelleft=.true.)
+            ldum = iw_checkbox("Reference fit scale##powderbgfitscale",p%bg%fitscale,labelleft=.true.)
             call iw_tooltip("The scale factor of the reference is fitted to the profile; if this is&
                & off, it is the one given (SCALE)",ttshown,whendisabled=.true.)
             call igEndDisabled()
@@ -800,7 +805,7 @@ contains
          call igBeginDisabled(logical(.not.allocated(p%fit%y),c_bool))
          ch = iw_checkbox("Fitted profile##powderfitdraw",p%fit%draw,labelleft=.true.)
          call iw_tooltip("Draw the profile that the fitted peaks make. Their sticks are drawn&
-            & with Sticks, in the section of the pattern, and they are listed in&
+            & with Sticks, in the table of patterns, and they are listed in&
             & Reflections",ttshown,whendisabled=.true.)
          call igEndDisabled()
          if (ch) recurve = .true.

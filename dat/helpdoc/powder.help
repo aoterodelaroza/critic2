@@ -86,18 +86,21 @@ calculates it (the robust Bayesian method of David and Sivia).
   many knots the calculation takes long: Esc cancels it, and the profile keeps the
   background it had. Both buttons remove the fit of the profile, which was made with the
   background it had.
-- "Background" draws the background, in a darker color, and "Subtracted" draws the profile
-  minus the background. Together with "Profile", in the table of patterns, they choose what is
-  drawn of the pattern; the highest point of that in the range of angles is at 100.
+- "Original" draws the profile as it was read from the file (it is the same setting as the
+  "Profile" column of the table of patterns, which is hidden at first), "Background" draws
+  the background, in a darker color, and "Subtracted" draws the profile minus the
+  background. The three choose what is drawn of the pattern; the highest point of that in
+  the range of angles is at 100.
 - "More" has the rest of the settings. "Counts": the intensities are counts, and the
   standard deviation of a point is the square root of its intensity; this needs all the
   intensities to be positive. If it is off, all the points have the same deviation: the
-  "Noise" given or, if it is zero, an estimate from the profile. "Used" is the deviation
-  the background was calculated with.
-- "Reference": the profile of a reference measured in the same conditions, for instance
-  the amorphous phase, in a file with two columns whose angles cover those of the profile.
-  The background is then a spline plus the reference times a scale factor, which is fitted
-  ("Fit scale") or given in "Scale". After the calculation, "Scale" has the factor used.
+  "Noise" given or, if it is zero, an estimate from the profile. "Current noise" is the
+  deviation the background was calculated with.
+- "Reference background": the profile of a reference measured in the same conditions, for
+  instance the amorphous phase, in a file with two columns whose angles cover those of the
+  profile. The background is then a spline plus the reference times a scale factor, which
+  is fitted ("Reference fit scale") or given in "Scale". After the calculation, "Scale" has
+  the factor used.
 
 # Fit
 

@@ -50,7 +50,8 @@ The tool windows, described in the other help topics.
 - "Dynamics": "Vibrations...", "Dynamics...", "Rattle Structure...".
 - "Structure Analysis": "Atomic Environments...", "Compare Structures...", "Crystal
   Voids...", "K-Point Grid...", "K-Path Selection...".
-- "Simulated Experiments": "Powder Diffraction...".
+- "Simulated Experiments": "Powder Diffraction...". This one opens with no system loaded
+  too, for the patterns read from files.
 - "Field Plots": "Point Properties...", "Line Profile...", "Plane Map...",
   "Isosurface...", "Calculate Grid...", "NCI Plot...", "Molecular Orbitals...".
 - "QTAIM": "Critical Points...", "Trace Gradient Paths...".
