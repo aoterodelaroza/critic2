@@ -64,6 +64,7 @@ submodule (windows) compare
   ! subroutine pat_choose(cs,ipw,ipat,imode)
   ! subroutine pat_take(cs,ipw,ipat,take)
   ! subroutine pat_radiation(cs,ipw,ipat,lambda,th2,lamfixed,errmsg)
+  ! subroutine radiation_options(cs,haspat,cmp)
   ! function pair_ordered(cs,i,j) result(pair)
   ! function pair_shown(cs,i,j,isrms) result(shown)
   ! subroutine pair_cell(cs,i,j,ka,kb)
@@ -523,25 +524,24 @@ contains
                 call iw_tooltip("The part of the range that the patterns chosen in the Against table&
                    & cover, which is the one compared",ttshown)
              end if
-             call iw_text("Wavelength (Å)",alignframe=.true.)
+             ! (with patterns that share a wavelength: theirs, and the
+             ! one of the form is kept)
+             call iw_text("Wavelength (Å)",alignframe=.true.,disabled=lamfixed)
+             call igBeginDisabled(logical(lamfixed,c_bool))
+             ldum = iw_dragfloat_real8("##comparelambda",x1=lam,speed=0.001d0,min=0.01d0,max=10d0,&
+                decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
+             call igEndDisabled()
              if (lamfixed) then
-                ! (the wavelength of the patterns; the one of the form is kept)
-                call igBeginDisabled(.true._c_bool)
-                ldum = iw_dragfloat_real8("##comparelambdapat",x1=lam,speed=0.001d0,min=0.01d0,max=10d0,&
-                   decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-                call igEndDisabled()
                 call iw_tooltip("The wavelength of the patterns chosen in the Against table, at which&
                    & the patterns of the crystals are calculated too",ttshown,whendisabled=.true.)
+             elseif (npat > 0) then
+                w%cs%lambda = lam
+                call iw_tooltip("Wavelength of the radiation for the patterns of the crystals (1.5406 Å&
+                   & is Cu Kα). The patterns chosen in the Against table have different wavelengths:&
+                   & each is compared at its own",ttshown)
              else
-                ldum = iw_dragfloat_real8("##comparelambda",x1=w%cs%lambda,speed=0.001d0,min=0.01d0,max=10d0,&
-                   decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
-                if (npat > 0) then
-                   call iw_tooltip("Wavelength of the radiation for the patterns of the crystals (1.5406 Å&
-                      & is Cu Kα). The patterns chosen in the Against table have different wavelengths:&
-                      & each is compared at its own",ttshown)
-                else
-                   call iw_tooltip("Wavelength of the radiation (1.5406 Å is Cu Kα)",ttshown)
-                end if
+                w%cs%lambda = lam
+                call iw_tooltip("Wavelength of the radiation (1.5406 Å is Cu Kα)",ttshown)
              end if
              call iw_text("Polarization",alignframe=.true.,gap=.true.)
              ldum = iw_dragfloat_real8("##comparefpol",x1=w%cs%fpol,speed=0.01d0,min=0d0,max=1d0,&
@@ -1235,23 +1235,14 @@ contains
     cmp%savetime = .true.
     if (cmp%imethod == icompare_vc) cmp%imethod = icompare_gpwdf
     cmp%noh = w%cs%noh
-    ! (with patterns: each is at its own wavelength, which is that of
-    ! the crystals too if they all have the same, and the range is
-    ! cut to the one they cover)
-    cmp%lambda = w%cs%lambda
-    cmp%lambdaset = (npk == 0)
-    cmp%th2clamp = (npk > 0)
-    cmp%fpol = w%cs%fpol
-    cmp%fpolset = .true.
+    call radiation_options(w%cs,npk > 0,cmp)
     cmp%alpha = w%cs%alpha
     cmp%amd_norm = w%cs%amdnorm
+    cmp%sigma = w%cs%sigma
     if (cmp%ismol .or. cmp%imethod == icompare_rdf) then
+       ! (distances, not angles)
        cmp%xend = w%cs%rend / bohrtoa
        cmp%sigma = w%cs%rsigma / bohrtoa
-    else
-       cmp%th2ini = w%cs%th2(1)
-       cmp%xend = w%cs%th2(2)
-       cmp%sigma = w%cs%sigma
     end if
 
     ! the search for the cell (variable cell)
@@ -3242,11 +3233,10 @@ contains
   !> the form cs and the patterns chosen in its Against table, which
   !> are among the patterns ipat of the powder diffraction window ipw.
   !> The comparison kernel decides them (struct_comparison%radiation)
-  !> from the wavelength and the range of each pattern, as in the
-  !> comparison itself. lamfixed: the patterns have all the same
-  !> wavelength, and it is the one used instead of that of the form.
-  !> Returns a non-empty errmsg if they cannot be compared in that
-  !> range.
+  !> from the same options and lists of peaks as the comparison
+  !> itself (run_compare). lamfixed: the patterns set the wavelength,
+  !> instead of the form. Returns a non-empty errmsg if they cannot
+  !> be compared in the range of the form (th2 is zero then).
   subroutine pat_radiation(cs,ipw,ipat,lambda,th2,lamfixed,errmsg)
     use crystalmod, only: struct_comparison
     type(compare_state), intent(in) :: cs
@@ -3260,46 +3250,28 @@ contains
     type(struct_comparison) :: cmp
     integer :: k, n
 
-    ! the same options as the comparison (run_compare)
-    cmp%lambda = cs%lambda
-    cmp%lambdaset = .false.
-    cmp%th2clamp = .true.
-    cmp%fpol = cs%fpol
-    cmp%fpolset = .true.
-    cmp%th2ini = cs%th2(1)
-    cmp%xend = cs%th2(2)
-
-    ! the patterns, as lists with no peaks: only the wavelength and
-    ! the range of each count
-    n = size(cs%selpat,1)
-    allocate(cmp%ispeaks(n),cmp%pk(n))
-    cmp%ispeaks = .true.
-    cmp%ns = 0
+    ! the patterns chosen (the lists of that window are sorted)
+    call radiation_options(cs,.true.,cmp)
+    n = 0
+    allocate(cmp%pk(size(cs%selpat,1)))
     do k = 1, size(ipat,1)
        associate(p => win(ipw)%pw%pat(ipat(k)))
+         if (n == size(cmp%pk,1)) exit
          if (.not.any(cs%selpat == p%id)) cycle
-         cmp%ns = cmp%ns + 1
-         associate(pk => cmp%pk(cmp%ns))
-           call p%pk0%get_range(p%lambda0,pk%th2ini,pk%th2end)
-           pk%haveth2limits = .true.
-           pk%havelambda = .true.
-           pk%lambda = p%lambda0
-         end associate
+         n = n + 1
+         call powder_pattern_peaks(p,cmp%pk(n))
        end associate
     end do
+    cmp%ns = n
+    allocate(cmp%ispeaks(n))
+    cmp%ispeaks = .true.
+    if (n < size(cmp%pk,1)) cmp%pk = cmp%pk(1:n)
 
     call cmp%radiation(errmsg)
+    lambda = cmp%lambda_used
+    lamfixed = cmp%pklambda_common
     th2(1) = cmp%th2ini_used
     th2(2) = cmp%xend_used
-    ! (the wavelength, also if the range is not valid: the one the
-    ! patterns share, within the tolerance of the kernel for it, or
-    ! that of the form)
-    lambda = cs%lambda
-    lamfixed = .false.
-    if (allocated(cmp%pklambda) .and. cmp%ns > 0) then
-       lamfixed = all(abs(cmp%pklambda - cmp%pklambda(1)) < 1d-4)
-       if (lamfixed) lambda = cmp%pklambda(1)
-    end if
     if (len_trim(errmsg) > 0) then
        ! (the messages of the kernel, as the form says it)
        th2 = 0d0
@@ -3312,6 +3284,29 @@ contains
     end if
 
   end subroutine pat_radiation
+
+  !> Set the options of the comparison cmp for the radiation and the
+  !> 2*theta range of the powder diffraction patterns, from the form
+  !> cs: for a comparison (run_compare) and for what the form shows
+  !> of it before (pat_radiation). haspat: with patterns of the powder
+  !> diffraction window. Each of them is at its own wavelength, which
+  !> is that of the crystals too if they all have the same, and the
+  !> range is cut to the one they cover.
+  subroutine radiation_options(cs,haspat,cmp)
+    use crystalmod, only: struct_comparison
+    type(compare_state), intent(in) :: cs
+    logical, intent(in) :: haspat
+    type(struct_comparison), intent(inout) :: cmp
+
+    cmp%lambda = cs%lambda
+    cmp%lambdaset = .not.haspat
+    cmp%th2clamp = haspat
+    cmp%fpol = cs%fpol
+    cmp%fpolset = .true.
+    cmp%th2ini = cs%th2(1)
+    cmp%xend = cs%th2(2)
+
+  end subroutine radiation_options
 
   !> Structures i and j of the last comparison in cs in the order of
   !> the pair section (the second of two molecules is moved onto the
@@ -3399,16 +3394,16 @@ contains
   end function ref_isfirst
 
   !> Estimate the time that the comparison of the systems idx and
-  !> npat patterns (lists of peaks) with
-  !> method imethod (as molecules if ismol) and the settings in the
-  !> form cs, at wavelength lambda (angstrom) and up to 2*theta
-  !> th2end (degrees), would take: npair pairs of them are compared (at most,
-  !> if isunique: the unique structures are found), or one search for
-  !> the cell is made (isvcpair). Returns the seconds the
-  !> built-in model gives (tmodel) and, if the time after the
-  !> correction measured in this session is long, a short message
-  !> with it (msg) and a longer explanation (tip); msg is blank
-  !> otherwise. The sizes are those of a sample of the systems.
+  !> npat patterns (lists of peaks) with method imethod (as molecules
+  !> if ismol) and the settings in the form cs, at wavelength lambda
+  !> (angstrom) and up to 2*theta th2end (degrees), would take: npair
+  !> pairs of them are compared (at most, if isunique: the unique
+  !> structures are found), or one search for the cell is made
+  !> (isvcpair). Returns the seconds the built-in model gives (tmodel)
+  !> and, if the time after the correction measured in this session
+  !> is long, a short message with it (msg) and a longer explanation
+  !> (tip); msg is blank otherwise. The sizes are those of a sample
+  !> of the systems.
   subroutine cost_estimate(cs,imethod,ismol,idx,npat,lambda,th2end,npair,isunique,isvcpair,tmodel,msg,tip)
     use systems, only: sys
     use crystalmod, only: molecule_leaves

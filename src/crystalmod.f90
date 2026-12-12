@@ -701,6 +701,7 @@ module crystalmod
      integer :: ns = 0 ! number of structures
      logical, allocatable :: ispeaks(:) ! whether the structure is a list of peaks (read from a file, or given)
      real*8, allocatable :: pklambda(:) ! the wavelength of each list of peaks (angstrom), before it is set to the reference
+     logical :: pklambda_common = .false. ! the lists of peaks set lambda_used: those that have a wavelength share it
      type(vstring), allocatable :: label(:) ! label for the structure in the output
      logical :: isreflambda = .true. ! whether lambda is the reference wavelength (xrpd_lambda_def)
      real*8 :: xinir = -1d0, xendr = -1d0 ! powder: 2*theta range at the reference wavelength

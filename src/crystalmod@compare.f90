@@ -42,13 +42,13 @@ contains
   !> corresponding element of c is not used. If peaks is also present,
   !> the lists in it that have peaks are used instead of reading the
   !> file, whose name is then only the label of the list (and can be
-  !> blank). Decide the
-  !> comparison method if it is not given or not valid, remove the
-  !> hydrogens from the structures in c if cmp%noh and, in the methods
-  !> that use powder diffraction patterns, read the lists of peaks and
-  !> find the radiation and the 2*theta range (radiation). The options in cmp are
-  !> not modified: the values used in the comparison are returned in
-  !> the corresponding _used fields. Returns non-empty errmsg on error.
+  !> blank). Decide the comparison method if it is not given or not
+  !> valid, remove the hydrogens from the structures in c if cmp%noh
+  !> and, in the methods that use powder diffraction patterns, read
+  !> the lists of peaks and find the radiation and the 2*theta range
+  !> (radiation). The options in cmp are not modified: the values
+  !> used in the comparison are returned in the corresponding _used
+  !> fields. Returns non-empty errmsg on error.
   module subroutine compare_setup(cmp,c,errmsg,peaksfile,peaks)
     use crystalseedmod, only: crystalseed
     use tools_io, only: string
@@ -59,11 +59,12 @@ contains
     character*(*), intent(in), optional :: peaksfile(:)
     type(xrpd_peaklist), intent(in), optional :: peaks(:)
 
-    integer :: i, is, iz, ns, ndis, ndrop
+    integer :: i, is, iz, ns, ndis, ndrop, nl
     logical :: lzc, ok, havelam
     integer, allocatable :: zcount1(:), zcount2(:)
     real*8 :: tshift, pad
     type(crystalseed) :: seed
+    type(vstring) :: lines(5)
 
     ! initialize
     errmsg = ""
@@ -76,6 +77,7 @@ contains
     cmp%lambda_used = cmp%lambda
     cmp%fpol_used = cmp%fpol
     cmp%isreflambda = .true.
+    cmp%pklambda_common = .false.
     cmp%xinir = -1d0
     cmp%xendr = -1d0
     if (allocated(cmp%ispeaks)) deallocate(cmp%ispeaks)
@@ -279,6 +281,19 @@ contains
     ! the radiation and the 2*theta range
     call cmp%radiation(errmsg)
     if (len_trim(errmsg) > 0) return
+    if (.not.cmp%isreflambda) &
+       call compare_addmsg(cmp,"# Wavelength (ang): " // string(cmp%lambda_used,'f',decimal=6))
+    if (.not.cmp%isreflambda .or. cmp%th2ini >= 0d0 .or. any(cmp%ispeaks)) then
+       call compare_addmsg(cmp,"# Initial and final 2*theta: " // string(cmp%th2ini_used,'f',decimal=4) //&
+          " " // string(cmp%xend_used,'f',decimal=4))
+    end if
+    if (.not.cmp%isreflambda .and. cmp%imethod_used == icompare_gpwdf) then
+       call xrpd_kernel_info("# ",cmp%alpha,cmp%sigma,cmp%lambda_used,&
+          0.5d0*(cmp%th2ini_used+cmp%xend_used),nl,lines)
+       do i = 1, nl
+          call compare_addmsg(cmp,lines(i)%s)
+       end do
+    end if
     havelam = any(cmp%pk%havelambda .and. cmp%ispeaks)
 
     ! The lists of peaks: convert to the angles at the reference
@@ -311,28 +326,30 @@ contains
 
   !> Find the radiation and the 2*theta range of a comparison with
   !> powder diffraction patterns, from the options in cmp and its
-  !> lists of peaks, still at their own wavelengths (cmp%ns,
-  !> cmp%ispeaks and cmp%pk). Returns the wavelength and polarization
-  !> of the calculated patterns and the 2*theta range at that
-  !> wavelength (lambda_used, fpol_used, th2ini_used, xend_used), the
-  !> wavelength of each list (pklambda) and the range at the reference
-  !> wavelength (xinir, xendr), or non-empty errmsg on error. This is
-  !> part of setup. It can also be called by itself, to know them
-  !> before a comparison: of each list, only its wavelength, its
-  !> polarization and its 2*theta range are used (its limits or, if it
-  !> has none, its first and last peaks: the list must be sorted).
+  !> lists of peaks, still at their own wavelengths (cmp%ispeaks and
+  !> cmp%pk, both with cmp%ns elements). Returns the wavelength and
+  !> polarization of the calculated patterns (lambda_used, fpol_used),
+  !> the wavelength of each list (pklambda), whether the lists set
+  !> lambda_used because they share it (pklambda_common), the 2*theta
+  !> range at lambda_used (th2ini_used, xend_used) and at the
+  !> reference wavelength (xinir, xendr), or non-empty errmsg if the
+  !> range is not valid: the wavelengths are returned then too. Its
+  !> warnings are added to the messages of cmp. This is part of
+  !> setup. It can also be called by itself, to know them before a
+  !> comparison: of each list, only its wavelength, its polarization
+  !> and its 2*theta range are used (its limits or, if it has none,
+  !> its first and last peaks: the list must be sorted).
   module subroutine compare_radiation(cmp,errmsg)
     use tools_io, only: string
     class(struct_comparison), intent(inout) :: cmp
     character(len=:), allocatable, intent(out) :: errmsg
 
-    integer :: i, ns, nl
+    integer :: i, ns
     logical :: ok, havefiles, th2iniset, xendset, cut
     logical, allocatable :: have(:)
     real*8, allocatable :: lami(:), val(:)
     real*8 :: lamf, fpolf, xa, xb, xar, xbr, xar0, xbr0
     real*8 :: th2ini, xend, lambda, fpol
-    type(vstring) :: lines(5)
 
     errmsg = ""
     ns = cmp%ns
@@ -340,6 +357,7 @@ contains
     xend = cmp%xend
     lambda = cmp%lambda
     fpol = cmp%fpol
+    cmp%pklambda_common = .false.
     cmp%xinir = -1d0
     cmp%xendr = -1d0
     havefiles = any(cmp%ispeaks)
@@ -359,6 +377,7 @@ contains
        val = cmp%pk%lambda
        call common_value(have,val,lamf,ok)
        if (lamf > 0d0 .and. ok) lambda = lamf
+       cmp%pklambda_common = (lamf > 0d0 .and. ok)
        if (.not.ok) &
           call compare_addmsg(cmp,"# The peaks files have different wavelengths: using the default for the rest.")
     end if
@@ -376,6 +395,8 @@ contains
     end if
     cmp%isreflambda = (abs(lambda - xrpd_lambda_def) < xrpd_lambda_eps)
     cmp%pklambda = lami
+    cmp%lambda_used = lambda
+    cmp%fpol_used = fpol
 
     ! The patterns are compared using the angles of the reflections
     ! at the reference wavelength, so the peak widths have the same
@@ -469,20 +490,6 @@ contains
     end if
     cmp%th2ini_used = th2ini
     cmp%xend_used = xend
-    cmp%lambda_used = lambda
-    cmp%fpol_used = fpol
-    if (.not.cmp%isreflambda) &
-       call compare_addmsg(cmp,"# Wavelength (ang): " // string(lambda,'f',decimal=6))
-    if (.not.cmp%isreflambda .or. th2iniset .or. havefiles) then
-       call compare_addmsg(cmp,"# Initial and final 2*theta: " // string(th2ini,'f',decimal=4) //&
-          " " // string(xend,'f',decimal=4))
-    end if
-    if (.not.cmp%isreflambda .and. cmp%imethod_used == icompare_gpwdf) then
-       call xrpd_kernel_info("# ",cmp%alpha,cmp%sigma,lambda,0.5d0*(th2ini+xend),nl,lines)
-       do i = 1, nl
-          call compare_addmsg(cmp,lines(i)%s)
-       end do
-    end if
 
   end subroutine compare_radiation
 
