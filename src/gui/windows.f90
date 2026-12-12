@@ -1093,6 +1093,15 @@ module windows
   end type kpoints_state
   public :: kpoints_state
 
+  !> A pattern of the powder diffraction window, as it was taken for
+  !> a comparison of the compare structures window.
+  type compare_pattern
+     integer :: id = 0 ! its id in the powder diffraction window
+     character(len=:), allocatable :: name ! its name
+     type(xrpd_peaklist) :: pk ! its list of peaks, with its wavelength
+  end type compare_pattern
+  public :: compare_pattern
+
   !> Per-window state of the compare structures window (COMPARE): the
   !> form, the systems of the calculation that is about to run, and
   !> the results of the last one, which do not follow the systems
@@ -1105,6 +1114,11 @@ module windows
      integer*8, allocatable :: seluid(:) ! the system each slot had when its row of sel was set
      logical :: selauto = .true. ! the two tables follow the selection of the tree (the user has not changed them)
      integer :: selanchor(2) = 0 ! the slot last clicked in each table (a shift-click selects from it)
+     ! the patterns of the powder diffraction window chosen in the
+     ! Against table (read from a file: lists of peaks, and profiles
+     ! that have been fitted)
+     integer, allocatable :: selpat(:) ! the patterns, by their id in that window
+     integer*8 :: selpatwin = 0 ! the window they belong to (its uid)
      logical :: unique = .false. ! find the unique structures of the Compare table (the Against table is not used)
      integer(c_int) :: icrys = 0 ! method for crystals, as a position in its combo
      integer(c_int) :: imol = 0 ! method for molecules, as a position in its combo
@@ -1126,6 +1140,7 @@ module windows
      ! when Calculate is pressed
      type(sys_ref), allocatable :: pending(:) ! systems to compare: those chosen in either table
      logical, allocatable :: pending_a(:), pending_b(:) ! whether each is in the Compare and in the Against table
+     type(compare_pattern), allocatable :: pending_pat(:) ! patterns to compare them with, as they were (not allocated: none)
      logical :: pending_unique = .false. ! find the unique structures among them
      logical :: pending_ismol = .false. ! compare them as molecules
      integer :: pending_method = 0 ! method (icompare_*)
@@ -1144,9 +1159,9 @@ module windows
      integer, allocatable :: irow(:), icol(:) ! structures in the rows (Compare table) and columns (Against) of the matrix
      real*8 :: opeps = 0d0 ! unique structures: the threshold they were found with, as the window shows it
      type(struct_comparison) :: cmp ! the comparison: method used, differences (diff, bohr)
-     integer, allocatable :: id(:) ! the system each one came from
+     integer, allocatable :: id(:) ! the system each one came from, or minus the id of its pattern (powder diffraction window)
      type(vstring), allocatable :: name(:) ! and its name at the time
-     type(sys_ref), allocatable :: sref(:) ! the systems themselves, to find them in the view
+     type(sys_ref), allocatable :: sref(:) ! the systems themselves, to find them in the view (a pattern has none)
      type(crystal), allocatable :: mol(:) ! the molecules as they were compared (rms of the atomic positions only)
      integer :: nmsg = 0 ! number of warnings from the comparison
      type(vstring), allocatable :: msg(:) ! the warnings
@@ -3359,6 +3374,14 @@ module windows
      module subroutine run_powder(w)
        class(window), intent(inout), target :: w
      end subroutine run_powder
+     module function powder_pattern_haspeaks(p) result(haspeaks)
+       type(powder_pattern), intent(in) :: p
+       logical :: haspeaks
+     end function powder_pattern_haspeaks
+     module subroutine powder_pattern_peaks(p,pk)
+       type(powder_pattern), intent(in) :: p
+       type(xrpd_peaklist), intent(out) :: pk
+     end subroutine powder_pattern_peaks
      !xx! environ submodule !xx!
      module subroutine draw_environ(w)
        class(window), intent(inout), target :: w

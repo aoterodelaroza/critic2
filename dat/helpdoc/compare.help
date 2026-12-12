@@ -21,9 +21,9 @@ view: it works on the systems of the tree.
   highlighted; the number beside the name of the table says how many. Every system chosen
   in the first table is compared with every system chosen in the second: each pair once,
   and no system with itself. A system can be chosen in both.
-- Click a row to choose that system or to leave it out. Shift-click chooses all the rows
-  from the last one clicked. "All" and "None" choose all the systems of the table or none,
-  and "Toggle" chooses the ones that were left out instead of the chosen ones.
+- Click a row to choose that system or to leave it out. Shift-click chooses all the
+  systems from the last one clicked. "All" and "None" choose all the rows of the table or
+  none, and "Toggle" chooses the ones that were left out instead of the chosen ones.
 - At first both tables follow the tree: if several of the listed systems are selected in
   the tree (control-click, shift-click or the buttons of the tree), those are chosen in
   both tables; otherwise all the systems are. Once a table is changed they stop following
@@ -33,6 +33,36 @@ view: it works on the systems of the tree.
   all the pairs, above all for molecules. See "Result" for what each choice shows.
 - Systems that are not loaded are left out: those still loading, and the members of
   collapsed groups (expand the group in the tree to load them).
+
+# Measured patterns
+
+With the methods "Gaussian powder patterns (GPWDF)" and its variable-cell version, the
+crystals can be compared with a diffraction pattern read from a file, to find the
+structure that a measured pattern belongs to.
+
+- The patterns come from the Powder Diffraction window (Tools, Simulated Experiments):
+  while it is open, the "Against" table lists first the patterns that window has read
+  from files, without a number. The patterns it calculates from systems are not listed:
+  choose the system itself.
+- What is compared is the list of peaks of the pattern, as it is when "Calculate" is
+  pressed. A list of peaks read from a file has it; a profile (angles and intensities)
+  has to be fitted first in the Fit section of that window, and its row is disabled
+  until then.
+- A pattern is chosen like a system, with a click on its row, and each crystal of the
+  "Compare" table is compared with it. With the variable-cell method, the pattern is the
+  reference and the cell of the crystal is the one that changes.
+- Each pattern is compared at the wavelength it has in the Powder Diffraction window,
+  and the patterns of the crystals are calculated at that wavelength, not at the one of
+  this window; if several patterns with different wavelengths are chosen, at the one of
+  this window. The other settings of the pattern in that window (range, width, scale)
+  are for its plot and do not count.
+- The 2θ range is the part of the range of this window that the pattern covers: the
+  limits in its file, or the range of the profile it was fitted to, or from its first to
+  its last peak with a margin of half a degree. The comparison fails if they do not
+  overlap.
+- In the results a pattern goes by its name alone. One pattern and one crystal with the
+  variable-cell method give the cell that matches the pattern, and "Create System" adds
+  the crystal in that cell.
 
 # Unique structures
 
@@ -91,7 +121,8 @@ cell (VC-GPWDF)", and its result when two crystals are compared:
   search, relative to the cell of the crystal that is deformed.
 - In each pair, the crystal of the "Against" table is the reference and keeps its cell,
   and the one of the "Compare" table is deformed: its atoms keep their fractional
-  coordinates. If both crystals are in both tables, the first is the reference.
+  coordinates. If both crystals are in both tables, the first is the reference. A
+  measured pattern is always the reference (see "Measured patterns").
 - The cells that are found are not kept, except when two crystals are compared: then the
   result is the difference with the cell that was found and with the original cell, and a
   table with the two cells and the change of each parameter. Right-click its header

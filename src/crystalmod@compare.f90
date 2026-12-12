@@ -41,7 +41,8 @@ contains
   !> lists of diffraction peaks read from that file, and the
   !> corresponding element of c is not used. If peaks is also present,
   !> the lists in it that have peaks are used instead of reading the
-  !> file, whose name is then only the label of the list. Decide the
+  !> file, whose name is then only the label of the list (and can be
+  !> blank). Decide the
   !> comparison method if it is not given or not valid, remove the
   !> hydrogens from the structures in c if cmp%noh and, in the methods
   !> that use powder diffraction patterns, read the lists of peaks and
@@ -59,7 +60,7 @@ contains
     type(xrpd_peaklist), intent(in), optional :: peaks(:)
 
     integer :: i, is, iz, ns, ndis, ndrop, nl
-    logical :: lzc, ok, havefiles, th2iniset, xendset
+    logical :: lzc, ok, havefiles, th2iniset, xendset, cut
     logical, allocatable :: have(:)
     integer, allocatable :: zcount1(:), zcount2(:)
     real*8, allocatable :: lami(:), val(:)
@@ -108,6 +109,7 @@ contains
        end if
        do i = 1, ns
           cmp%ispeaks(i) = (len_trim(peaksfile(i)) > 0)
+          if (present(peaks)) cmp%ispeaks(i) = cmp%ispeaks(i) .or. (peaks(i)%npeak > 0)
        end do
     end if
 
@@ -208,6 +210,7 @@ contains
     do i = 1, ns
        if (cmp%ispeaks(i)) then
           cmp%label(i)%s = trim(peaksfile(i))
+          if (len(cmp%label(i)%s) == 0) cmp%label(i)%s = "list of peaks " // string(i)
        else
           cmp%label(i)%s = c(i)%origin_label()
        end if
@@ -322,7 +325,8 @@ contains
     ! preference: the th2ini and xend given by the user (angles at
     ! lambda), the range common to all the lists of peaks (their
     ! limits or, if they have none, their first and last peaks plus a
-    ! margin), the default range. The reflections that are not
+    ! margin), the default range. With th2clamp, the range given by
+    ! the user is cut to that of the lists. The reflections that are not
     ! observable at the reference wavelength (d < lambda_ref/2) are
     ! not compared.
     th2iniset = (th2ini >= 0d0)
@@ -345,7 +349,8 @@ contains
        call xrpd_th2_change_lambda(xend,lambda,xrpd_lambda_def,cmp%xendr)
        if (cmp%xendr < 0d0) cmp%xendr = 180d0
     end if
-    if (havefiles .and. (cmp%xinir < 0d0 .or. cmp%xendr < 0d0)) then
+    cut = .false.
+    if (havefiles .and. (cmp%th2clamp .or. cmp%xinir < 0d0 .or. cmp%xendr < 0d0)) then
        xar0 = 0d0
        xbr0 = 180d0
        do i = 1, ns
@@ -358,8 +363,22 @@ contains
           xar0 = max(xar0,xar)
           xbr0 = min(xbr0,xbr)
        end do
-       if (cmp%xinir < 0d0) cmp%xinir = xar0
-       if (cmp%xendr < 0d0) cmp%xendr = xbr0
+       ! (an angle that is cut is not the one given any more: the
+       ! angle at lambda comes from it, below)
+       if (cmp%xinir < 0d0) then
+          cmp%xinir = xar0
+       elseif (cmp%th2clamp .and. xar0 > cmp%xinir) then
+          cmp%xinir = xar0
+          th2iniset = .false.
+          cut = .true.
+       end if
+       if (cmp%xendr < 0d0) then
+          cmp%xendr = xbr0
+       elseif (cmp%th2clamp .and. xbr0 < cmp%xendr) then
+          cmp%xendr = xbr0
+          xendset = .false.
+          cut = .true.
+       end if
     end if
     if (cmp%xinir < 0d0) cmp%xinir = xrpd_th2ini_def
     if (cmp%xendr < 0d0) cmp%xendr = xrpd_th2end_def
@@ -380,7 +399,9 @@ contains
        end if
     end if
     if (cmp%xinir >= cmp%xendr .or. th2ini >= xend) then
-       if (havefiles .and. .not.(th2iniset .or. xendset)) then
+       if (cut) then
+          errmsg = 'the 2*theta range does not overlap that of the lists of peaks'
+       elseif (havefiles .and. .not.(th2iniset .or. xendset)) then
           errmsg = 'the 2*theta ranges of the peaks files do not overlap'
        else
           errmsg = 'invalid 2*theta range'

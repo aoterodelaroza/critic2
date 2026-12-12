@@ -676,6 +676,7 @@ module crystalmod
      logical :: savetime = .false. ! Ullmann: keep the time of each pair (tdiff)
      real*8 :: th2ini = -1d0 ! powder: initial 2*theta at lambda (degrees); < 0 for the default
      real*8 :: xend = -1d0 ! powder: final 2*theta at lambda (degrees), rdf: final distance (bohr); < 0 for the default
+     logical :: th2clamp = .false. ! powder: th2ini and xend are cut to the 2*theta range that the lists of peaks cover
      real*8 :: lambda = xrpd_lambda_def ! wavelength of the radiation (angstrom)
      logical :: lambdaset = .false. ! lambda was given by the user (it overrides the wavelength in the peaks files)
      real*8 :: fpol = xrpd_fpol_def ! polarization correction factor

@@ -1221,6 +1221,31 @@ contains
 
   end subroutine run_powder
 
+  !> Whether pattern p of the powder diffraction window has a list of
+  !> peaks, for another window to use (powder_pattern_peaks): one read
+  !> from a file, or the peaks fitted to its profile.
+  module function powder_pattern_haspeaks(p) result(haspeaks)
+    type(powder_pattern), intent(in) :: p
+    logical :: haspeaks
+
+    haspeaks = (p%kind == pwkind_peaks) .or. (p%kind == pwkind_xy .and. allocated(p%fit%y))
+    if (haspeaks) haspeaks = (p%pk0%npeak > 0)
+
+  end function powder_pattern_haspeaks
+
+  !> The list of peaks (pk) of pattern p of the powder diffraction
+  !> window, for a file or for another window: all its peaks, at the
+  !> wavelength of the pattern in the window, which the list carries.
+  module subroutine powder_pattern_peaks(p,pk)
+    type(powder_pattern), intent(in) :: p
+    type(xrpd_peaklist), intent(out) :: pk
+
+    pk = p%pk0
+    pk%havelambda = .true.
+    pk%lambda = p%lambda0
+
+  end subroutine powder_pattern_peaks
+
   !xx! private procedures
 
   !> Add a pattern to the patterns of the powder diffraction window
@@ -2532,14 +2557,12 @@ contains
            end if
            if (w%pw%dlgsave == pwsave_peaks) then
               ! the list of peaks (restrict sets the range as its limits)
-              pk = p%pk0
+              call powder_pattern_peaks(p,pk)
               call pk%restrict(th2(1),th2(2))
               if (pk%npeak == 0) then
                  w%errmsg = "The pattern has no peaks in the 2θ range: nothing was written"
                  return
               end if
-              pk%havelambda = .true.
-              pk%lambda = p%lambda0
               call pk%write(file,errmsg)
               if (len_trim(errmsg) > 0) then
                  w%errmsg = "Could not open file: " // trim(file)

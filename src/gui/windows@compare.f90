@@ -34,6 +34,7 @@ submodule (windows) compare
   ! function quantity_name(imethod) result(str)
   ! function value_string(imethod,x) result(str)
   ! function system_label(cs,i) result(str)
+  ! function system_id(cs,i) result(str)
   ! subroutine pair_curves(cs)
   ! subroutine pair_axes(imethod,xlabel,ylabel,legendloc)
   ! subroutine pair_update(w)
@@ -55,10 +56,13 @@ submodule (windows) compare
   ! subroutine groups_table(w,sz,isrms,doscroll,ttshown)
   ! subroutine ref_update(cs)
   ! subroutine ref_table(w,sz,isrms,doscroll,ttshown)
-  ! subroutine cost_estimate(cs,imethod,ismol,idx,npair,isunique,isvcpair,tmodel,msg,tip)
+  ! subroutine cost_estimate(cs,imethod,ismol,idx,npat,npair,isunique,isvcpair,tmodel,msg,tip)
   ! subroutine export_plot(w)
   ! subroutine sel_update(cs,usesel)
-  ! subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown)
+  ! subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown,ipw,ipat)
+  ! subroutine pat_update(cs,withpat,ipw,ipat)
+  ! subroutine pat_choose(cs,ipw,ipat,imode)
+  ! subroutine pat_take(cs,ipw,ipat,take)
   ! function pair_ordered(cs,i,j) result(pair)
   ! function pair_shown(cs,i,j,isrms) result(shown)
   ! subroutine pair_cell(cs,i,j,ka,kb)
@@ -187,7 +191,10 @@ contains
   !> positions, the atoms of the two molecules, with the second
   !> molecule moved onto the first in the view. Two crystals with the
   !> variable-cell method: the cell of the Compare crystal that
-  !> matches the Against crystal best.
+  !> matches the Against crystal best. With the methods that compare
+  !> lists of diffraction peaks (GPWDF, variable cell), the Against
+  !> table also has the patterns that the powder diffraction window
+  !> read from files: the crystals are compared with their peaks.
   module subroutine draw_compare(w)
     use systems, only: sys, sysc, sys_init, ok_system
     use gui_main, only: g
@@ -209,7 +216,9 @@ contains
     logical(c_bool) :: issel
     integer :: i, j, k, n, ns, nok, nloading, nhidden, nmol, ncrys, nbot, nlin, iwrite, imethod, isys, iview
     integer :: ikind, nchar, nbutton, nmolsel, ncryssel, na, nb, nab, nu, nrow, ncol, ir, jc, krow
-    integer, allocatable :: idx(:), iu(:)
+    integer :: ipw, npat
+    logical :: withpat
+    integer, allocatable :: idx(:), iu(:), ipat(:)
     integer(c_int) :: tflags, legendloc
     real(c_float) :: hmin, hbelow, wtab
     real*8 :: tcost, npair
@@ -284,6 +293,13 @@ contains
     ! table only)
     call sel_update(w%cs,usesel)
     isunique = w%cs%unique
+    ! (and the patterns of the powder diffraction window chosen in the
+    ! Against table, which lists them for the methods that compare
+    ! lists of peaks)
+    withpat = .not.ismol .and. (imethod == icompare_gpwdf .or. imethod == icompare_vc)
+    call pat_update(w%cs,withpat,ipw,ipat)
+    npat = 0
+    if (ipw > 0 .and. .not.isunique) npat = size(w%cs%selpat,1)
     na = 0
     nb = 0
     nab = 0
@@ -302,6 +318,8 @@ contains
           ub(nu) = inb
        end if
     end do
+    ! (a pattern is one more structure of the Against table)
+    nb = nb + npat
     ! (the pairs: one structure of each table, each pair once and no
     ! structure with itself)
     if (isunique) then
@@ -309,9 +327,9 @@ contains
     else
        npair = real(na,8) * real(nb,8) - real(nab,8) - 0.5d0 * real(nab,8) * real(nab-1,8)
     end if
-    ! (two crystals with the variable-cell method: the search for the
-    ! cell is part of the result)
-    isvcpair = (imethod == icompare_vc .and. .not.isunique .and. nu == 2)
+    ! (two crystals, or a crystal and a pattern, with the variable-cell
+    ! method: the search for the cell is part of the result)
+    isvcpair = (imethod == icompare_vc .and. .not.isunique .and. nu + npat == 2)
 
     ! whether the comparison can be run and, if not, the reason
     okcalc = (npair >= 1d0)
@@ -356,9 +374,9 @@ contains
        ! is compared with every system chosen in the second
        call igGetContentRegionAvail(sz0)
        wtab = 0.5_c_float * (sz0%x - g%Style%ItemSpacing%x)
-       call sel_table(w,1,idx(1:n),ismol,wtab,.false.,ttshown)
+       call sel_table(w,1,idx(1:n),ismol,wtab,.false.,ttshown,0,ipat(1:0))
        call igSameLine(0._c_float,-1._c_float)
-       call sel_table(w,2,idx(1:n),ismol,wtab,isunique,ttshown)
+       call sel_table(w,2,idx(1:n),ismol,wtab,isunique,ttshown,ipw,ipat)
 
        ! the systems left out
        if (ismol .and. ncrys == 1) then
@@ -686,7 +704,7 @@ contains
                 tips = c_null_char
                 do j = 1, ncol
                    jc = w%cs%icol(j)
-                   call iw_table_column(string(w%cs%id(jc)) // "##comparecol" // string(j),id=int(j,c_int),&
+                   call iw_table_column(system_id(w%cs,jc) // "##comparecol" // string(j),id=int(j,c_int),&
                       flags=ImGuiTableColumnFlags_WidthFixed)
                    tips = tips // system_label(w%cs,jc) // c_null_char
                 end do
@@ -931,7 +949,8 @@ contains
     ! (and the time the comparison would take, if it is long)
     tcost = 0d0
     costmsg = ""
-    if (okcalc) call cost_estimate(w%cs,imethod,ismol,iu(1:nu),npair,isunique,isvcpair,tcost,costmsg,costtip)
+    if (okcalc) &
+       call cost_estimate(w%cs,imethod,ismol,iu(1:nu),npat,npair,isunique,isvcpair,tcost,costmsg,costtip)
     ! (the row: the text of the estimate counts as one more button,
     ! less the padding of its frame)
     nchar = len(costmsg) + len("Calculate") + len("Close")
@@ -966,7 +985,8 @@ contains
     end if
 
     ! run the comparison: a blocking job (run_compare) with the systems
-    ! chosen in the two tables now
+    ! chosen in the two tables now, and the peaks of the patterns
+    ! chosen as they are now
     if (iw_button("Calculate##comparecalc",danger=.true.,disabled=.not.okcalc,&
        sameline=(hasnew .or. len(costmsg) > 0))) then
        if (w%request_block()) then
@@ -983,6 +1003,7 @@ contains
           w%cs%pending_method = imethod
           w%cs%pending_cost = tcost
           w%cs%pending_kind = cmpjob_compare
+          call pat_take(w%cs,ipw,ipat,npat > 0)
        end if
     end if
     call iw_tooltip("Compare the systems chosen in the two tables",ttshown)
@@ -1034,9 +1055,12 @@ contains
     else
        title = "Comparing the structures..."
        info = ""
-       if (allocated(w%cs%pending)) &
-          info = "Systems: " // string(size(w%cs%pending,1)) // newline //&
-          "Method:  " // method_name(w%cs%pending_method)
+       if (allocated(w%cs%pending)) then
+          info = "Systems: " // string(size(w%cs%pending,1)) // newline
+          if (allocated(w%cs%pending_pat)) &
+             info = info // "Patterns: " // string(size(w%cs%pending_pat,1)) // newline
+          info = info // "Method:  " // method_name(w%cs%pending_method)
+       end if
     end if
     call iw_wait_overlay(title,info,.true.)
 
@@ -1055,7 +1079,15 @@ contains
   !> and the Compare crystal is deformed; the job searches for the
   !> cell of the second, then compares the powder patterns of the
   !> reference, the second crystal and the second crystal in the cell
-  !> it found.
+  !> it found. The patterns taken with the systems (lists of peaks of
+  !> the powder diffraction window, chosen in the Against table) are
+  !> the first structures of the comparison: each is at its own
+  !> wavelength, the patterns of the crystals are calculated at that
+  !> wavelength if all have the same, and the 2*theta range is the
+  !> part of the range of the form that all of them cover (the
+  !> comparison kernel sees to both). A pattern
+  !> and a crystal with the variable-cell method: the pattern is the
+  !> reference.
   module subroutine run_compare(w)
     use systems, only: sys, sysc, sys_init
     use gui_main, only: begin_cancellable, end_cancellable
@@ -1067,16 +1099,19 @@ contains
     use param, only: isformat_r_derived
     class(window), intent(inout), target :: w
 
-    integer :: i, ns, nc, nmsg, imode, maxfeval, iop, ikind, iref, na, nb, ka, kb
+    integer :: i, k, ns, nsy, npk, nc, nmsg, imode, maxfeval, iop, ikind, iref, na, nb, ka, kb
     integer*8 :: tick(2), tickrate
     real*8 :: telap
     integer, allocatable :: isys(:)
     logical :: cancelled, samesys, isvc
     logical, allocatable :: seta(:), setb(:)
-    real*8 :: vcdiff, besteps, vclim(2), opeps
+    real*8 :: vcdiff, besteps, vclim(2), opeps, lamvc
     type(crystal), allocatable :: c(:)
     type(struct_comparison) :: cmp
     type(xrpd_peaklist) :: p2
+    type(compare_pattern), allocatable :: pat(:)
+    type(xrpd_peaklist), allocatable :: pks(:)
+    character(len=:), allocatable :: pkfile(:)
     real*8, allocatable :: mdiff(:,:), mf(:,:), mfx(:,:), mt(:)
     type(xrpd_peaklist), allocatable :: mpk(:)
     real*4, allocatable :: mtd(:,:)
@@ -1097,17 +1132,29 @@ contains
     if (.not.allocated(w%cs%pending)) return
     w%errmsg = ""
 
-    ! the systems: all of them must still be there
-    ns = size(w%cs%pending,1)
-    allocate(isys(ns))
-    do i = 1, ns
-       isys(i) = w%cs%pending(i)%get(sys_init)
+    ! the structures: the patterns, then the systems (isys: zero for
+    ! a pattern), all of which must still be there
+    nsy = size(w%cs%pending,1)
+    npk = 0
+    if (allocated(w%cs%pending_pat)) then
+       call move_alloc(w%cs%pending_pat,pat)
+       npk = size(pat,1)
+    end if
+    ns = npk + nsy
+    allocate(isys(ns),seta(ns),setb(ns))
+    isys = 0
+    do i = 1, nsy
+       isys(npk+i) = w%cs%pending(i)%get(sys_init)
     end do
     deallocate(w%cs%pending)
-    ! (and the table each was chosen in: taken with them)
-    call move_alloc(w%cs%pending_a,seta)
-    call move_alloc(w%cs%pending_b,setb)
-    if (any(isys == 0)) then
+    ! (and the table each was chosen in: taken with them; a pattern
+    ! is in the Against table)
+    seta(1:npk) = .false.
+    setb(1:npk) = .true.
+    seta(npk+1:ns) = w%cs%pending_a
+    setb(npk+1:ns) = w%cs%pending_b
+    deallocate(w%cs%pending_a,w%cs%pending_b)
+    if (any(isys(npk+1:ns) == 0)) then
        w%cs%done = .false.
        w%errmsg = "Some of the systems are no longer available"
        return
@@ -1119,7 +1166,8 @@ contains
     ! Two crystals with the variable-cell method: the search for the
     ! cell is made here, with the reference (Against) first and the
     ! crystal that is deformed (Compare) second; if both are in both
-    ! tables, in their order
+    ! tables, in their order. A pattern and a crystal: they are in
+    ! that order already
     na = count(seta)
     nb = count(setb)
     iop = iop_all
@@ -1150,8 +1198,12 @@ contains
     cmp%savetime = .true.
     if (cmp%imethod == icompare_vc) cmp%imethod = icompare_gpwdf
     cmp%noh = w%cs%noh
+    ! (with patterns: each is at its own wavelength, which is that of
+    ! the crystals too if they all have the same, and the range is
+    ! cut to the one they cover)
     cmp%lambda = w%cs%lambda
-    cmp%lambdaset = .true.
+    cmp%lambdaset = (npk == 0)
+    cmp%th2clamp = (npk > 0)
     cmp%fpol = w%cs%fpol
     cmp%fpolset = .true.
     cmp%alpha = w%cs%alpha
@@ -1192,13 +1244,25 @@ contains
     if (isvc) nc = 3
     allocate(c(nc),msg(10))
     do i = 1, ns
-       c(i) = sys(isys(i))%c
+       if (isys(i) > 0) c(i) = sys(isys(i))%c
     end do
     if (isvc) c(3) = c(2)
     nmsg = 0
     call begin_cancellable()
     call system_clock(tick(1),tickrate)
-    call cmp%setup(c,errmsg)
+    ! (the lists of peaks of the patterns, with their names as labels)
+    k = 1
+    do i = 1, npk
+       k = max(k,len(pat(i)%name))
+    end do
+    allocate(character(len=k) :: pkfile(nc))
+    allocate(pks(nc))
+    pkfile = ""
+    do i = 1, npk
+       pkfile(i) = pat(i)%name
+       pks(i) = pat(i)%pk
+    end do
+    call cmp%setup(c,errmsg,pkfile,pks)
     call collect_warnings()
     ! (unique structures: the threshold for the kind of difference of
     ! the method that is used; the kernel compares distances in bohr)
@@ -1211,12 +1275,20 @@ contains
     end if
     if (isvc .and. len_trim(errmsg) == 0) then
        ! the cell of the second crystal that makes its pattern match
-       ! the pattern of the reference best
-       call p2%from_crystal(c(1),cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,&
-          .false.,.false.,errmsg)
+       ! the pattern of the reference best (a list of peaks: the one
+       ! the comparison has, back at its own wavelength)
+       lamvc = cmp%lambda_used
+       if (cmp%ispeaks(1)) then
+          lamvc = cmp%pklambda(1)
+          p2 = cmp%pk(1)
+          call p2%change_lambda(xrpd_lambda_def,lamvc)
+       else
+          call p2%from_crystal(c(1),cmp%th2ini_used,cmp%xend_used,cmp%lambda_used,cmp%fpol_used,&
+             .false.,.false.,errmsg)
+       end if
        if (len_trim(errmsg) == 0) &
           call gaussian_compare(c(2),p2,imode,vcdiff,errmsg,seedout=seed,verbose0=.false.,&
-          alpha0=cmp%alpha,lambda0=cmp%lambda_used,fpol0=cmp%fpol_used,maxfeval0=maxfeval,&
+          alpha0=cmp%alpha,lambda0=lamvc,fpol0=cmp%fpol_used,maxfeval0=maxfeval,&
           besteps0=besteps,max_elong_def0=vclim(1),max_ang_def0=vclim(2),sigma0=cmp%sigma)
        if (len_trim(errmsg) == 0) call c(3)%struct_new(seed,errmsg)
     end if
@@ -1249,7 +1321,11 @@ contains
        if (size(w%cs%sref,1) == ns) then
           samesys = .true.
           do i = 1, ns
-             if (.not.w%cs%sref(i)%is(isys(i),sys_init)) samesys = .false.
+             if (isys(i) > 0) then
+                if (.not.w%cs%sref(i)%is(isys(i),sys_init)) samesys = .false.
+             else
+                if (w%cs%id(i) /= -pat(i)%id) samesys = .false.
+             end if
           end do
        end if
     end if
@@ -1282,9 +1358,15 @@ contains
     if (allocated(w%cs%sref)) deallocate(w%cs%sref)
     allocate(w%cs%id(nc),w%cs%name(nc),w%cs%sref(nc))
     do i = 1, ns
-       w%cs%id(i) = isys(i)
-       w%cs%name(i)%s = trim(sysc(isys(i))%seed%name)
-       call w%cs%sref(i)%set(isys(i))
+       if (isys(i) > 0) then
+          w%cs%id(i) = isys(i)
+          w%cs%name(i)%s = trim(sysc(isys(i))%seed%name)
+          call w%cs%sref(i)%set(isys(i))
+       else
+          ! (a pattern: no system)
+          w%cs%id(i) = -pat(i)%id
+          w%cs%name(i)%s = pat(i)%name
+       end if
     end do
     ! (variable cell: the difference found by the search, the two
     ! cells, and the crystal in the new cell with all its atoms)
@@ -1315,8 +1397,10 @@ contains
     call move_alloc(msg,w%cs%msg)
     w%cs%done = .true.
     ! (the estimates of the time for this method follow this one, if
-    ! it was long enough to tell and all its pairs were compared)
-    if (iop /= iop_unique .and. w%cs%pending_cost > 0d0 .and. telap > cost_mincal .and.&
+    ! it was long enough to tell and all its pairs were compared; not
+    ! with patterns, whose wavelength and range the estimate does not
+    ! have)
+    if (iop /= iop_unique .and. npk == 0 .and. w%cs%pending_cost > 0d0 .and. telap > cost_mincal .and.&
        (w%cs%pending_method == icompare_vc .or. cmp%imethod_used == w%cs%pending_method)) &
        cost_scale(w%cs%pending_method) = min(max(telap / w%cs%pending_cost,1d-1),1d1)
     ! (the heat map is made again; for other systems, the differences
@@ -1589,16 +1673,36 @@ contains
   end function value_nomatch
 
   !> The name of structure i of the last comparison in cs: the id of
-  !> its system and its name.
+  !> its system and its name, or the name of its pattern.
   function system_label(cs,i) result(str)
     use tools_io, only: string
     type(compare_state), intent(in) :: cs
     integer, intent(in) :: i
     character(len=:), allocatable :: str
 
-    str = string(cs%id(i)) // ": " // cs%name(i)%s
+    if (cs%id(i) > 0) then
+       str = string(cs%id(i)) // ": " // cs%name(i)%s
+    else
+       str = cs%name(i)%s
+    end if
 
   end function system_label
+
+  !> The short name of structure i of the last comparison in cs: the
+  !> id of its system or, for a pattern, which has none, its name.
+  function system_id(cs,i) result(str)
+    use tools_io, only: string
+    type(compare_state), intent(in) :: cs
+    integer, intent(in) :: i
+    character(len=:), allocatable :: str
+
+    if (cs%id(i) > 0) then
+       str = string(cs%id(i))
+    else
+       str = cs%name(i)%s
+    end if
+
+  end function system_id
 
   !> Make the curves of the plot for the pair of structures chosen in
   !> cs (cs%pc, one structure if both are the same; none if the
@@ -2044,6 +2148,7 @@ contains
     class(window), intent(inout) :: w
 
     type(crystalseed), allocatable :: seed(:)
+    character(len=:), allocatable :: ref
 
     w%okmsg = ""
     if (.not.w%cs%isvc .or. .not.allocated(w%cs%name)) return
@@ -2051,8 +2156,13 @@ contains
     allocate(seed(1))
     seed(1) = w%cs%vcseed
     seed(1)%name = w%cs%name(3)%s
+    if (w%cs%id(1) > 0) then
+       ref = "system " // string(w%cs%id(1))
+    else
+       ref = "pattern " // w%cs%name(1)%s
+    end if
     call add_new_system(w,seed,"Deformed crystal: system " // string(w%cs%id(2)) //&
-       " in the cell that matches system " // string(w%cs%id(1)))
+       " in the cell that matches " // ref)
 
   end subroutine vc_new_system
 
@@ -2292,7 +2402,7 @@ contains
              jc = w%cs%icol(j)
              ! the pair under the mouse: the two systems and their difference
              call igBeginTooltip()
-             call iw_text(string(w%cs%id(ir)) // "/" // string(w%cs%id(jc)) // ": " //&
+             call iw_text(system_id(w%cs,ir) // "/" // system_id(w%cs,jc) // ": " //&
                 value_string(imethod,w%cs%cmp%diff(ir,jc)))
              call igEndTooltip()
 
@@ -2723,8 +2833,10 @@ contains
              i = w%cs%reforder(k)
              call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
              if (k == krow) call igSetScrollHereY(0.5_c_float)
-             if (igTableSetColumnIndex(0_c_int)) &
-                call iw_cell_right(string(w%cs%id(i)))
+             ! (a pattern has no number)
+             if (igTableSetColumnIndex(0_c_int)) then
+                if (w%cs%id(i) > 0) call iw_cell_right(string(w%cs%id(i)))
+             end if
 
              ! the row chooses the pair: the reference and this
              ! structure, or the reference alone (not a molecule: there
@@ -2809,9 +2921,13 @@ contains
   !> the Against table (2), with the systems in idx (molecules if
   !> ismol) and the ones chosen in it highlighted. A click on a row
   !> chooses the system or leaves it out, a shift-click chooses all
-  !> the rows from the last one clicked, and the buttons choose all,
-  !> none or the others. disabled: the table is not used.
-  subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown)
+  !> the systems from the last one clicked, and the buttons choose
+  !> all the rows, none or the others. disabled: the table is not
+  !> used. The table has first the patterns ipat of the powder
+  !> diffraction window ipw (pat_update; none if ipat is empty),
+  !> chosen with a click too; those with no peaks to compare
+  !> (powder_pattern_haspeaks) are disabled.
+  subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown,ipw,ipat)
     use systems, only: sysc
     use utils, only: iw_text, iw_button, iw_tooltip, iw_table_column, iw_table_headers_row,&
        iw_calcheight, iw_cell_right, iw_highlight_selectable
@@ -2823,11 +2939,13 @@ contains
     real(c_float), intent(in) :: width
     logical, intent(in) :: disabled
     logical, intent(inout) :: ttshown
+    integer, intent(in) :: ipw
+    integer, intent(in) :: ipat(:)
 
     integer, parameter :: nrows = 6 ! rows of the table in view
 
-    integer :: i, n, nsel, ianchor, i0, i1
-    logical :: ldum, clicked, changed
+    integer :: i, k, n, np, nsel, ianchor, i0, i1
+    logical :: ldum, clicked, changed, usable
     integer(c_int) :: tflags
     type(ImVec2) :: sz
     type(c_ptr) :: clipper
@@ -2836,37 +2954,44 @@ contains
     character(len=:,kind=c_char), allocatable, target :: str1
 
     n = size(idx,1)
+    np = size(ipat,1)
     sid = string(itab)
     changed = .false.
     nsel = count(w%cs%sel(itab,idx))
+    if (np > 0) nsel = nsel + size(w%cs%selpat,1)
 
     call igBeginGroup()
     call igBeginDisabled(logical(disabled,c_bool))
-    ! the name of the table, the number of systems chosen, and the buttons
+    ! the name of the table, the number of rows chosen, and the buttons
     if (itab == 1) then
        call iw_text("Compare (" // string(nsel) // ")",highlight=.true.,alignframe=.true.)
        tip = "The systems that are compared with those of the Against table"
     else
        call iw_text("Against (" // string(nsel) // ")",highlight=.true.,alignframe=.true.)
        tip = "The systems that those of the Compare table are compared with"
+       if (.not.ismol) tip = tip // ". With the GPWDF methods, the patterns that the Powder Diffraction&
+          & window has read from files come first"
     end if
-    call iw_tooltip(tip // ". Click a system to choose it or leave it out; shift-click to choose&
-       & all from the last one clicked",ttshown)
+    call iw_tooltip(tip // ". Click a row to choose it or leave it out; shift-click to choose&
+       & all the systems from the last one clicked",ttshown)
     if (iw_button("All##comparesel" // sid,sameline=.true.)) then
        w%cs%sel(itab,idx) = .true.
+       if (np > 0) call pat_choose(w%cs,ipw,ipat,1)
        changed = .true.
     end if
-    call iw_tooltip("Choose all the systems in this table",ttshown)
+    call iw_tooltip("Choose all the rows of this table",ttshown)
     if (iw_button("None##comparesel" // sid,sameline=.true.)) then
        w%cs%sel(itab,idx) = .false.
+       if (np > 0) call pat_choose(w%cs,ipw,ipat,0)
        changed = .true.
     end if
-    call iw_tooltip("Leave out all the systems in this table",ttshown)
+    call iw_tooltip("Leave out all the rows of this table",ttshown)
     if (iw_button("Toggle##comparesel" // sid,sameline=.true.)) then
        w%cs%sel(itab,idx) = .not.w%cs%sel(itab,idx)
+       if (np > 0) call pat_choose(w%cs,ipw,ipat,-1)
        changed = .true.
     end if
-    call iw_tooltip("Choose the systems that are left out in this table, and leave out those that&
+    call iw_tooltip("Choose the rows that are left out in this table, and leave out those that&
        & are chosen",ttshown)
 
     tflags = ImGuiTableFlags_None
@@ -2881,34 +3006,66 @@ contains
        call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
        call iw_table_column("System",id=1_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
        call iw_table_headers_row(freezetop=.true.)
-       if (n > 0) then
+       if (n + np > 0) then
           clipper = ImGuiListClipper_ImGuiListClipper()
-          call ImGuiListClipper_Begin(clipper,n,-1._c_float)
+          call ImGuiListClipper_Begin(clipper,n+np,-1._c_float)
           do while (ImGuiListClipper_Step(clipper))
              call c_f_pointer(clipper,clipper_f)
              do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
                 call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+                if (i <= np) then
+                   ! a pattern of the powder diffraction window (it has
+                   ! no number); one that cannot be compared says why
+                   associate(p => win(ipw)%pw%pat(ipat(i)))
+                     usable = powder_pattern_haspeaks(p)
+                     ldum = igTableSetColumnIndex(0_c_int)
+                     call igBeginDisabled(logical(.not.usable,c_bool))
+                     ldum = iw_highlight_selectable("##comparepatrow" // sid // "_" // string(p%id),&
+                        clicked=clicked,selected=any(w%cs%selpat == p%id),nonav=.true.)
+                     call igEndDisabled()
+                     if (usable) then
+                        call iw_tooltip("Pattern of the Powder Diffraction window, read from " // p%file,&
+                           ttshown)
+                     else
+                        call iw_tooltip("This profile has no peaks to compare yet: fit it in the Fit section&
+                           & of the Powder Diffraction window",ttshown,whendisabled=.true.)
+                     end if
+                     if (igTableSetColumnIndex(1_c_int)) call iw_text(p%name,disabled=.not.usable)
+                     if (clicked) then
+                        if (any(w%cs%selpat == p%id)) then
+                           w%cs%selpat = pack(w%cs%selpat,w%cs%selpat /= p%id)
+                        else
+                           w%cs%selpat = (/w%cs%selpat,p%id/)
+                        end if
+                        changed = .true.
+                     end if
+                   end associate
+                   cycle
+                end if
+
+                ! a system
+                k = i - np
                 if (igTableSetColumnIndex(0_c_int)) &
-                   call iw_cell_right(string(idx(i)))
+                   call iw_cell_right(string(idx(k)))
                 ! (a click toggles the row: moving to it with the keyboard
                 ! is not one)
-                ldum = iw_highlight_selectable("##comparesysrow" // sid // "_" // string(idx(i)),&
-                   clicked=clicked,selected=w%cs%sel(itab,idx(i)),nonav=.true.)
+                ldum = iw_highlight_selectable("##comparesysrow" // sid // "_" // string(idx(k)),&
+                   clicked=clicked,selected=w%cs%sel(itab,idx(k)),nonav=.true.)
                 if (clicked) then
                    ! (the row last clicked, if it is still in the table)
                    ianchor = findloc(idx,w%cs%selanchor(itab),dim=1)
                    if (igIsKeyDown(ImGuiKey_ModShift) .and. ianchor > 0) then
-                      i0 = min(ianchor,i)
-                      i1 = max(ianchor,i)
+                      i0 = min(ianchor,k)
+                      i1 = max(ianchor,k)
                       w%cs%sel(itab,idx(i0:i1)) = .true.
                    else
-                      w%cs%sel(itab,idx(i)) = .not.w%cs%sel(itab,idx(i))
-                      w%cs%selanchor(itab) = idx(i)
+                      w%cs%sel(itab,idx(k)) = .not.w%cs%sel(itab,idx(k))
+                      w%cs%selanchor(itab) = idx(k)
                    end if
                    changed = .true.
                 end if
                 if (igTableSetColumnIndex(1_c_int)) &
-                   call iw_text(trim(sysc(idx(i))%seed%name))
+                   call iw_text(trim(sysc(idx(k))%seed%name))
              end do
           end do
           call ImGuiListClipper_End(clipper)
@@ -2935,6 +3092,115 @@ contains
     end if
 
   end subroutine sel_table
+
+  !> Find the patterns of the powder diffraction window that the
+  !> Against table of the form cs lists: those read from a file, if
+  !> the comparison takes lists of peaks (withpat) and that window is
+  !> open. Returns the window (ipw; zero: none) and the patterns, as
+  !> positions in its list (ipat; empty if there are none). The
+  !> patterns chosen in the table (cs%selpat) are dropped if they are
+  !> not there any more, have no peaks to compare
+  !> (powder_pattern_haspeaks) or belong to another window; they are
+  !> kept, and not looked at, while the comparison does not take them.
+  subroutine pat_update(cs,withpat,ipw,ipat)
+    type(compare_state), intent(inout) :: cs
+    logical, intent(in) :: withpat
+    integer, intent(out) :: ipw
+    integer, allocatable, intent(out) :: ipat(:)
+
+    integer :: i, k
+    integer*8 :: uid
+    logical, allocatable :: keep(:)
+
+    ipw = 0
+    allocate(ipat(0))
+    if (.not.withpat) return
+
+    ! the window (there is one at most): the patterns chosen are its own
+    uid = 0
+    do i = 1, nwin
+       if (win(i)%isopen .and. win(i)%type == wintype_powder) then
+          ipw = i
+          uid = win(i)%uid
+       end if
+    end do
+    if (.not.allocated(cs%selpat)) allocate(cs%selpat(0))
+    if (cs%selpatwin /= uid) cs%selpat = cs%selpat(1:0)
+    cs%selpatwin = uid
+    if (ipw == 0) return
+
+    associate(pw => win(ipw)%pw)
+      if (pw%npat > 0) ipat = pack((/(i,i=1,pw%npat)/),pw%pat(1:pw%npat)%kind /= pwkind_calc)
+      allocate(keep(size(cs%selpat,1)))
+      keep = .false.
+      do k = 1, size(cs%selpat,1)
+         do i = 1, size(ipat,1)
+            if (pw%pat(ipat(i))%id == cs%selpat(k)) keep(k) = powder_pattern_haspeaks(pw%pat(ipat(i)))
+         end do
+      end do
+      if (.not.all(keep)) cs%selpat = pack(cs%selpat,keep)
+    end associate
+
+  end subroutine pat_update
+
+  !> Choose patterns of the Against table of the form cs, among the
+  !> patterns ipat of the powder diffraction window ipw that have
+  !> peaks to compare: all of them (imode = 1), none (0), or those
+  !> that are not chosen now (-1).
+  subroutine pat_choose(cs,ipw,ipat,imode)
+    type(compare_state), intent(inout) :: cs
+    integer, intent(in) :: ipw
+    integer, intent(in) :: ipat(:)
+    integer, intent(in) :: imode
+
+    integer :: k, n
+    integer, allocatable :: id(:)
+
+    n = 0
+    allocate(id(size(ipat,1)))
+    do k = 1, size(ipat,1)
+       associate(p => win(ipw)%pw%pat(ipat(k)))
+         if (imode == 0 .or. .not.powder_pattern_haspeaks(p)) cycle
+         if (imode < 0 .and. any(cs%selpat == p%id)) cycle
+         n = n + 1
+         id(n) = p%id
+       end associate
+    end do
+    cs%selpat = id(1:n)
+
+  end subroutine pat_choose
+
+  !> Take the patterns chosen in the Against table of the form cs for
+  !> the comparison that is about to run (cs%pending_pat), if take;
+  !> otherwise, it has none. They are those of the patterns ipat of the
+  !> powder diffraction window ipw, each with its name and its list of
+  !> peaks as it is now. The range and the other settings of a pattern
+  !> in that window, which are for its plot, do not count.
+  subroutine pat_take(cs,ipw,ipat,take)
+    type(compare_state), intent(inout) :: cs
+    integer, intent(in) :: ipw
+    integer, intent(in) :: ipat(:)
+    logical, intent(in) :: take
+
+    integer :: k, n
+
+    if (allocated(cs%pending_pat)) deallocate(cs%pending_pat)
+    if (.not.take) return
+
+    ! (the patterns chosen are among those listed: pat_update)
+    allocate(cs%pending_pat(size(cs%selpat,1)))
+    n = 0
+    do k = 1, size(ipat,1)
+       associate(p => win(ipw)%pw%pat(ipat(k)))
+         if (.not.any(cs%selpat == p%id)) cycle
+         n = n + 1
+         cs%pending_pat(n)%id = p%id
+         cs%pending_pat(n)%name = p%name
+         call powder_pattern_peaks(p,cs%pending_pat(n)%pk)
+       end associate
+    end do
+
+  end subroutine pat_take
 
   !> Structures i and j of the last comparison in cs in the order of
   !> the pair section (the second of two molecules is moved onto the
@@ -3021,7 +3287,8 @@ contains
 
   end function ref_isfirst
 
-  !> Estimate the time that the comparison of the systems idx with
+  !> Estimate the time that the comparison of the systems idx and
+  !> npat patterns (lists of peaks) with
   !> method imethod (as molecules if ismol) and the settings in the
   !> form cs would take: npair pairs of them are compared (at most,
   !> if isunique: the unique structures are found), or one search for
@@ -3030,7 +3297,7 @@ contains
   !> correction measured in this session is long, a short message
   !> with it (msg) and a longer explanation (tip); msg is blank
   !> otherwise. The sizes are those of a sample of the systems.
-  subroutine cost_estimate(cs,imethod,ismol,idx,npair,isunique,isvcpair,tmodel,msg,tip)
+  subroutine cost_estimate(cs,imethod,ismol,idx,npat,npair,isunique,isvcpair,tmodel,msg,tip)
     use systems, only: sys
     use crystalmod, only: molecule_leaves
     use tools_io, only: string
@@ -3040,6 +3307,7 @@ contains
     integer, intent(in) :: imethod
     logical, intent(in) :: ismol
     integer, intent(in) :: idx(:)
+    integer, intent(in) :: npat
     real*8, intent(in) :: npair
     logical, intent(in) :: isunique, isvcpair
     real*8, intent(out) :: tmodel
@@ -3055,8 +3323,9 @@ contains
     tmodel = 0d0
     msg = ""
     tip = ""
+    ! (a pattern costs nothing by itself: only its pairs count)
     n = size(idx,1)
-    if (n < 2) return
+    if (n + npat < 2 .or. n < 1) return
     nthr = 1
     !$ nthr = omp_get_max_threads()
 
@@ -3203,7 +3472,7 @@ contains
     else
        msg = "Over 100 days"
     end if
-    tip = "A rough estimate of the time this comparison takes: " // string(n) // " structures and "
+    tip = "A rough estimate of the time this comparison takes: " // string(n+npat) // " structures and "
     if (isvcpair) then
        tip = tip // "one search for the cell."
     elseif (isunique) then
