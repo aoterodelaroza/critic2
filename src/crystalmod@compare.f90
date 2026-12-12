@@ -49,7 +49,7 @@ contains
   module subroutine compare_setup(cmp,c,errmsg,peaksfile)
     use crystalseedmod, only: crystalseed
     use tools_io, only: string
-    use param, only: maxzat
+    use param, only: maxzat0
     class(struct_comparison), intent(inout) :: cmp
     type(crystal), intent(inout) :: c(:)
     character(len=:), allocatable, intent(out) :: errmsg
@@ -130,6 +130,15 @@ contains
        end if
     end if
 
+    if (cmp%ismol) then
+       do i = 1, ns
+          if (.not.c(i)%ismolecule) then
+             errmsg = 'structure ' // string(i) // ' is a crystal: it cannot be compared as a molecule'
+             return
+          end if
+       end do
+    end if
+
     ! strip the hydrogens (first: the method for molecules depends on
     ! the atoms that are compared)
     if (cmp%noh) then
@@ -149,8 +158,8 @@ contains
 
     ! decide on the method, if it is not already set to a valid value
     if (cmp%ismol) then
-       ! get the Z count for the first molecule
-       allocate(zcount1(maxzat),zcount2(maxzat))
+       ! get the Z count for the first molecule (ghost atoms have Z = 0)
+       allocate(zcount1(0:maxzat0),zcount2(0:maxzat0))
        zcount1 = 0
        do i = 1, c(1)%ncel
           iz = c(1)%spc(c(1)%atcel(i)%is)%z
@@ -170,10 +179,13 @@ contains
        end do
        deallocate(zcount1,zcount2)
 
-       ! rdf if the atom counts are not the same, otherwise ullmann is default
+       ! rdf if the atom counts are not the same, otherwise ullmann is
+       ! the default, and it replaces the methods that use diffraction
+       ! patterns (a molecule has none)
        if (.not.lzc) then
           cmp%imethod_used = icompare_rdf
-       elseif (cmp%imethod_used == icompare_default .or. cmp%imethod_used == icompare_powder) then
+       elseif (cmp%imethod_used == icompare_default .or. cmp%imethod_used == icompare_powder .or.&
+          cmp%imethod_used == icompare_gpwdf .or. cmp%imethod_used == icompare_emd) then
           cmp%imethod_used = icompare_ullmann
        end if
     else
@@ -760,7 +772,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     logical, intent(in), optional :: verbose
 
-    logical :: verb, doreduce, ok, hassets
+    logical :: verb, doreduce, ok, hassets, toomany
     integer :: i, j, k, ns, ib, nbatch, np, npair, ierr, ndone, nd
     integer :: k0, k1, nb, ia
     integer*8 :: tk0, tk1, tkrate
@@ -1057,13 +1069,13 @@ contains
           do j = i+1, ns
              if (.not.dopair(i,j)) cycle
              if (cmp%irepeat(j) > 0) cycle
-             if (cmp%singleatom(i) > 0 .and. cmp%singleatom(j) > 0) then
+             if (cmp%singleatom(i) >= 0 .and. cmp%singleatom(j) >= 0) then
                 if (cmp%singleatom(i) == cmp%singleatom(j)) then
                    cmp%diff(i,j) = 0d0
                 else
                    cmp%diff(i,j) = 1d0
                 end if
-             else if (cmp%singleatom(i) > 0 .or. cmp%singleatom(j) > 0) then
+             else if (cmp%singleatom(i) >= 0 .or. cmp%singleatom(j) >= 0) then
                 cmp%diff(i,j) = 1d0
              else
                 cmp%diff(i,j) = max(1d0 - dot_product(tg,cmp%f(:,j)) / xnorm(i) / xnorm(j),0d0)
@@ -1185,7 +1197,8 @@ contains
              k1 = min(k0 + molblock - 1,nb)
              if (compare_cancelled(errmsg,k1-k0+1)) return
              ndone = 0
-             !$omp parallel private(ia,j,nd,tk0,tk1,tkrate)
+             ierr = 0
+             !$omp parallel private(ia,j,nd,tk0,tk1,tkrate,toomany)
              !$omp do schedule(dynamic)
              do k = k0, k1
                 ia = plist(1,k)
@@ -1193,9 +1206,15 @@ contains
                 call system_clock(tk0,tkrate)
                 if (allocated(uvec)) then
                    call compare_molecule_pair(c(ia),c(j),cmp%imethod_used,cmp%diff(ia,j),&
-                      ug=uvec(ia)%u,uh=uvec(j)%u)
+                      ug=uvec(ia)%u,uh=uvec(j)%u,toomany=toomany)
                 else
-                   call compare_molecule_pair(c(ia),c(j),cmp%imethod_used,cmp%diff(ia,j))
+                   call compare_molecule_pair(c(ia),c(j),cmp%imethod_used,cmp%diff(ia,j),toomany=toomany)
+                end if
+                if (toomany) then
+                   ! report the first pair that fails
+                   !$omp critical (errmsg_)
+                   if (ierr == 0 .or. k < ierr) ierr = k
+                   !$omp end critical (errmsg_)
                 end if
                 cmp%diff(j,ia) = cmp%diff(ia,j)
                 if (allocated(cmp%tdiff)) then
@@ -1222,6 +1241,12 @@ contains
              !$omp end parallel
              if (abort_requested) then
                 errmsg = compare_cancelmsg
+                return
+             end if
+             if (ierr > 0) then
+                errmsg = "too many equivalent atomic sequences (more than " // string(compare_ullmann_maxlist) //&
+                   ") in the Ullmann matching of structures " // string(plist(1,ierr)) // " and " //&
+                   string(plist(2,ierr)) // ": use the UMEYAMA method"
                 return
              end if
              k0 = k1 + 1
@@ -1516,10 +1541,12 @@ contains
   !> number of atoms or Ullmann's method finds no matching sequence,
   !> rms is huge, perm is zero, mrot is the identity, and xfit1 and
   !> xfit2 have no atoms. The same happens if the atoms paired by
-  !> Umeyama's method or in the same order are not of the same element.
+  !> Umeyama's method or in the same order are not of the same element,
+  !> and if Ullmann's method finds more than compare_ullmann_maxlist
+  !> sequences (toomany, if present, is true then).
   !> ug and uh: the Umeyama eigenvectors of the two molecules, if they
   !> were calculated before (distmatrix with conn, then umeyama_vectors).
-  module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2,ug,uh)
+  module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2,ug,uh,toomany)
     use tools_math, only: rmsd_walker, umeyama_graph_matching, umeyama_match
     use param, only: eye
     type(crystal), intent(in) :: c1, c2
@@ -1529,6 +1556,7 @@ contains
     real*8, intent(out), optional :: mrot(3,3)
     real*8, allocatable, intent(inout), optional :: xfit1(:,:), xfit2(:,:)
     real*8, intent(in), optional :: ug(:,:), uh(:,:)
+    logical, intent(out), optional :: toomany
 
     integer :: k, n
     logical :: usevec
@@ -1540,6 +1568,7 @@ contains
     ! initialize
     n = c1%ncel
     rms = huge(1d0)
+    if (present(toomany)) toomany = .false.
     if (present(mrot)) mrot = eye
     if (present(perm)) then
        if (allocated(perm)) deallocate(perm)
@@ -1582,7 +1611,7 @@ contains
 
     elseif (imethod == icompare_ullmann) then
        ! the sequence compatible with the bonds with the lowest rms
-       call compare_molecule_ullmann(c1,c2,isperm,rms)
+       call compare_molecule_ullmann(c1,c2,isperm,rms,toomany=toomany)
        if (present(mrot) .and. all(isperm > 0)) then
           do k = 1, n
              x2(:,k) = c2%atcel(isperm(k))%r + c2%molx0
@@ -1664,7 +1693,11 @@ contains
   !> three atoms, or on a line in either molecule), all the sequences
   !> are tried and the rms is the lowest. The search polls for a
   !> cancel (abort_poll); if cancelled, the molecules are not matched.
-  module subroutine compare_molecule_ullmann(c1,c2,perm,rms,perminv,rmsinv)
+  !> Neither are they if the graph search finds more than
+  !> compare_ullmann_maxlist sequences (atoms with no bonds, or many
+  !> equal fragments: their number grows as a factorial); toomany, if
+  !> present, is true in that case.
+  module subroutine compare_molecule_ullmann(c1,c2,perm,rms,perminv,rmsinv,toomany)
     use tools_math, only: rmsd_walker, ullmann_graph_matching, munkres, eigsym
     use tools, only: qcksort
     use global, only: abort_poll, abort_requested
@@ -1673,10 +1706,11 @@ contains
     real*8, intent(out) :: rms
     integer, intent(out), optional :: perminv(:)
     real*8, intent(out), optional :: rmsinv
+    logical, intent(out), optional :: toomany
 
     integer :: i, k, n, nc, mcon, maxl, nlist, ncol
     real*8 :: cmc1(3), cma1(3), cma2(3)
-    logical :: ok, doinv
+    logical :: ok, doinv, full
     integer, allocatable :: iz1(:), iz2(:), ncon1(:), ncon2(:), idcon1(:,:), idcon2(:,:)
     integer, allocatable :: ic1(:), ic2(:), pos1(:), pos2(:), col1(:), col2(:)
     integer, allocatable :: ncc1(:), ncc2(:), idc1(:,:), idc2(:,:)
@@ -1691,6 +1725,7 @@ contains
     ! initialize
     n = c1%ncel
     doinv = present(perminv) .and. present(rmsinv)
+    if (present(toomany)) toomany = .false.
     call nomatch()
     if (c2%ncel /= n .or. n == 0) return
 
@@ -1716,7 +1751,9 @@ contains
     end if
     if (.not.ok) then
        ! all the sequences of the atoms compatible with the bonds
-       call ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list,abort_poll)
+       call ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list,abort_poll,&
+          compare_ullmann_maxlist,full)
+       if (present(toomany)) toomany = full
        call best_full(perm,rms)
        if (doinv) then
           x2 = -x2
@@ -1758,7 +1795,9 @@ contains
     call core_bonds(ic2,pos2,ncon2,idcon2,ncc2,idc2)
 
     ! all the matches of the core
-    call ullmann_graph_matching(col1,ncc1,idc1,col2,ncc2,idc2,nlist,list,abort_poll)
+    call ullmann_graph_matching(col1,ncc1,idc1,col2,ncc2,idc2,nlist,list,abort_poll,&
+       compare_ullmann_maxlist,full)
+    if (present(toomany)) toomany = full
 
     ! complete each match with the terminal atoms and keep the best
     allocate(p(n),pold(n),y2(3,n))

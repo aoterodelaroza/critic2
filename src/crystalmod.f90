@@ -652,6 +652,7 @@ module crystalmod
   integer, parameter, public :: icompare_ullmann = 6 ! molecules: Ullmann's graph matching
   integer, parameter, public :: icompare_amd = 7 ! crystals: average minimum distances
   integer, parameter, public :: icompare_emd = 8 ! crystals: powder patterns, earth mover's distance
+  integer, parameter, public :: compare_ullmann_maxlist = 100000 ! Ullmann: at most this many atomic sequences for a pair
   integer, parameter, public :: compare_emd_maxpeaks = 5000 ! emd: most peaks in a pattern (MAX_SIG_SIZE in emd/emd.h)
 
   !> Comparison of two or more structures (COMPARE keyword). The
@@ -2411,7 +2412,7 @@ module crystalmod
        real*8, allocatable, intent(inout) :: x(:), y(:)
        real*8, allocatable, intent(inout) :: xs(:), ys(:)
      end subroutine compare_curve
-     module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2,ug,uh)
+     module subroutine compare_molecule_pair(c1,c2,imethod,rms,perm,mrot,xfit1,xfit2,ug,uh,toomany)
        type(crystal), intent(in) :: c1, c2
        integer, intent(in) :: imethod
        real*8, intent(out) :: rms
@@ -2419,13 +2420,15 @@ module crystalmod
        real*8, intent(out), optional :: mrot(3,3)
        real*8, allocatable, intent(inout), optional :: xfit1(:,:), xfit2(:,:)
        real*8, intent(in), optional :: ug(:,:), uh(:,:)
+       logical, intent(out), optional :: toomany
      end subroutine compare_molecule_pair
-     module subroutine compare_molecule_ullmann(c1,c2,perm,rms,perminv,rmsinv)
+     module subroutine compare_molecule_ullmann(c1,c2,perm,rms,perminv,rmsinv,toomany)
        type(crystal), intent(in) :: c1, c2
        integer, intent(out) :: perm(:)
        real*8, intent(out) :: rms
        integer, intent(out), optional :: perminv(:)
        real*8, intent(out), optional :: rmsinv
+       logical, intent(out), optional :: toomany
      end subroutine compare_molecule_ullmann
      module subroutine molecule_leaves(c,leaf,mask)
        type(crystal), intent(in) :: c

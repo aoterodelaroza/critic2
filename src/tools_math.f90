@@ -478,7 +478,8 @@ module tools_math
        integer, intent(out) :: perm(n)
        integer, intent(in), optional :: izg(n), izh(n)
      end subroutine umeyama_match
-     module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list,abortfun)
+     module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list,abortfun,&
+        maxlist,toomany)
        integer, intent(in) :: iz1(:)
        integer, intent(in) :: ncon1(:)
        integer, intent(in) :: idcon1(:,:)
@@ -488,6 +489,8 @@ module tools_math
        integer, intent(out) :: nlist
        integer, allocatable, intent(inout) :: list(:,:)
        procedure(abort_check), optional :: abortfun
+       integer, intent(in), optional :: maxlist
+       logical, intent(out), optional :: toomany
      end subroutine ullmann_graph_matching
      pure module function invert_permutation(iperm) result(res)
        integer, intent(in) :: iperm(:)

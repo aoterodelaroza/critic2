@@ -2338,7 +2338,7 @@ contains
                    exit
                 end if
              end do
-             covercol(jk) = .true.
+             covercol(jk) = .false.
              zp(i0,:) = .false.
              do i = 1, n
                 do j = 1, n
@@ -2506,7 +2506,12 @@ contains
   ! If abortfun is given, it is called at each step of the search; if
   ! it returns true, the search stops and no permutations are returned
   ! (the caller tells this from no match by its own record of the stop).
-  module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list,abortfun)
+  ! If maxlist is given and there are more than maxlist permutations
+  ! (their number grows as a factorial in graphs with no edges or with
+  ! equal fragments), the search stops, no permutations are returned
+  ! and toomany, if present, is true.
+  module subroutine ullmann_graph_matching(iz1,ncon1,idcon1,iz2,ncon2,idcon2,nlist,list,abortfun,&
+     maxlist,toomany)
     use tools_io, only: ferror, faterr
     use types, only: realloc
     integer, intent(in) :: iz1(:)
@@ -2518,12 +2523,14 @@ contains
     integer, intent(out) :: nlist
     integer, allocatable, intent(inout) :: list(:,:)
     procedure(abort_check), optional :: abortfun
+    integer, intent(in), optional :: maxlist
+    logical, intent(out), optional :: toomany
 
     logical*1, allocatable :: passign(:,:)
     integer, allocatable :: as(:)
     integer :: ntot, nas
     integer :: i, j
-    logical :: stopped
+    logical :: stopped, full
 
     ! consistency check
     ntot = size(iz1,1)
@@ -2549,11 +2556,13 @@ contains
     ! run the recursive depth-first search
     nas = 0
     stopped = .false.
+    full = .false.
     allocate(as(ntot))
     call ullmann_recurse(passign,nas,as)
 
     ! wrap up
     if (stopped) nlist = 0
+    if (present(toomany)) toomany = full
     call realloc(list,ntot,nlist)
 
   contains
@@ -2588,6 +2597,14 @@ contains
 
       ! if all vertices are done, record the match and finish
       if (nas == ntot) then
+         ! (one more than the caller takes: stop the search)
+         if (present(maxlist)) then
+            if (nlist >= maxlist) then
+               full = .true.
+               stopped = .true.
+               return
+            end if
+         end if
          nlist = nlist + 1
          if (nlist > size(list,2)) then
             call realloc(list,ntot,2*nlist)

@@ -6212,7 +6212,7 @@ contains
 
   !> Put the atoms of one molecule in the same order as another.
   module subroutine struct_molreorder(line,lp,s)
-    use crystalmod, only: crystal, compare_molecule_ullmann
+    use crystalmod, only: crystal, compare_molecule_ullmann, compare_ullmann_maxlist
     use crystalseedmod, only: crystalseed
     use global, only: abort_requested
     use tools, only: qcksort
@@ -6235,7 +6235,7 @@ contains
     real*8, allocatable :: x1(:,:), x2(:,:), rmsd(:)
     logical, allocatable :: isinv(:)
     real*8, allocatable :: ddg(:,:), ddh(:,:), mrot(:,:,:)
-    logical :: moveatoms, doinv, umeyama
+    logical :: moveatoms, doinv, umeyama, toomany
     integer, allocatable :: iaux(:)
     character(len=:), allocatable :: errmsg
 
@@ -6243,6 +6243,7 @@ contains
     integer, parameter :: isuse_different_nat = 1
     integer, parameter :: isuse_incompatible_z = 2
     integer, parameter :: isuse_permutation_not_found = 3
+    integer, parameter :: isuse_too_many_permutations = 4
 
     write(uout,'("* MOLREORDER: reorder the atoms in a molecule or a molecular crystal")')
 
@@ -6376,12 +6377,16 @@ contains
        do is = 1, ns
           if (isuse(is) /= isuse_valid) cycle
           if (doinv) then
-             call compare_molecule_ullmann(cref,c(is),isperm(:,is),rmsmin,perminv=iaux,rmsinv=rms1)
+             call compare_molecule_ullmann(cref,c(is),isperm(:,is),rmsmin,perminv=iaux,rmsinv=rms1,toomany=toomany)
              if (rms1 < rmsmin) isperm(:,is) = iaux
           else
-             call compare_molecule_ullmann(cref,c(is),isperm(:,is),rmsmin)
+             call compare_molecule_ullmann(cref,c(is),isperm(:,is),rmsmin,toomany=toomany)
           end if
-          if (all(isperm(:,is) == 0)) isuse(is) = isuse_permutation_not_found
+          if (toomany) then
+             isuse(is) = isuse_too_many_permutations
+          elseif (all(isperm(:,is) == 0)) then
+             isuse(is) = isuse_permutation_not_found
+          end if
        end do
        deallocate(iaux)
        ! (cancelled in the GUI: no results)
@@ -6432,6 +6437,9 @@ contains
           msg = "the target and reference structures have different atomic types"
        elseif (isuse(is) == isuse_permutation_not_found) then
           msg = "ullmann could not find an appropriate permutation for the atomic sequence"
+       elseif (isuse(is) == isuse_too_many_permutations) then
+          msg = "too many equivalent atomic sequences for ullmann (more than " // string(compare_ullmann_maxlist) //&
+             "): use UMEYAMA"
        else
           msg = ""
           do i = 1, nat
