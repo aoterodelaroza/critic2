@@ -71,8 +71,14 @@ structure that a measured pattern belongs to.
   of the profile it was fitted to, or from its first to its last peak with a margin of
   half a degree. "Calculate" is disabled if they do not overlap.
 - In the results a pattern goes by its name alone. One pattern and one crystal with the
-  variable-cell method give the cell that matches the pattern, and "Create System" adds
-  the crystal in that cell.
+  variable-cell method give the cell that matches the pattern; "Create System" adds
+  the crystal in that cell, and "Plot Pattern..." shows its pattern with the measured one
+  in the Powder Diffraction window (see "Variable cell").
+- For a pattern that is a fitted profile, the plot of the Pair section also draws the
+  measured profile, less its background, behind the peaks: it shows whether the peaks
+  are where the measurement has them and whether any was left out. It is scaled so
+  that its strongest fitted peak is as high as in the plot; a peak of another width
+  does not reach its stick, which is the area of the peak.
 
 # Unique structures
 
@@ -142,6 +148,13 @@ cell (VC-GPWDF)", and its result when two crystals are compared:
   those of the deformed crystal in the new cell and in its original one, and "Create
   System" adds the deformed crystal as a new system, with all its atoms (also if the
   hydrogens were ignored in the comparison).
+- "Plot Pattern..." shows the diffraction pattern of the deformed crystal in the Powder
+  Diffraction window, which is opened if needed, with its reference: the pattern it was
+  matched to, or that of the reference crystal, which is added if it is not there. The
+  system of the deformed crystal is added first, unless either button has added it
+  already and it is still there. Its pattern takes the wavelength and the 2θ range that
+  the reference has in that window, or those of the comparison if the reference is a
+  pattern that is no longer there.
 - A cancelled search gives no result.
 
 # Methods for molecules

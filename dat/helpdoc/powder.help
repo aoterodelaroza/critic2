@@ -197,3 +197,8 @@ table to the Compare Structures window, to find the crystal of the tree it belon
 pattern is chosen in its "Against" table, in place of those chosen there. The pattern has to
 be a list of peaks or a fitted profile. See the help of Compare Structures for how it is
 compared.
+
+After a variable-cell comparison of one crystal with the pattern, "Plot Pattern..." in that
+window adds the crystal in the cell that was found as a new system, and its pattern to the
+table of this window, with the wavelength and the 2θ range of the measured pattern, to see
+one over the other.

@@ -42,10 +42,11 @@ submodule (windows) compare
   ! subroutine pair_clear(cs)
   ! subroutine pair_molecules(cs)
   ! subroutine pair_new_system(w)
-  ! subroutine add_new_system(w,seed,line)
+  ! subroutine add_new_system(w,seed,line,id)
   ! subroutine view_system(sref)
   ! subroutine vc_result(w,ttshown)
   ! subroutine vc_new_system(w)
+  ! subroutine vc_plot_pattern(w)
   ! function value_nomatch(imethod,x) result(nomatch)
   ! subroutine heat_map(w,hgt,isrms,ttshown,forprint)
   ! function result_view(cs) result(iview)
@@ -180,6 +181,9 @@ submodule (windows) compare
      0.95_c_float,0.35_c_float,0.20_c_float,&
      0.20_c_float,0.55_c_float,0.95_c_float,&
      0.60_c_float,0.60_c_float,0.60_c_float/),(/3,3/))
+  ! (the measured profile of a pattern has the color of the pattern,
+  ! mixed with this much of the last one)
+  real(c_float), parameter :: profile_grey = 0.55_c_float
 
 contains
 
@@ -1005,6 +1009,10 @@ contains
        nchar = nchar + len("Create System")
        nbutton = nbutton + 1
     end if
+    if (isvc) then
+       nchar = nchar + len("Plot Pattern...")
+       nbutton = nbutton + 1
+    end if
     if (len(costmsg) > 0) nbutton = nbutton + 1
     call iw_setpos_bottomright(nchar,nbutton)
     if (len(costmsg) > 0) call igSetCursorPosX(igGetCursorPosX() + 2._c_float * g%Style%FramePadding%x)
@@ -1013,6 +1021,10 @@ contains
           if (iw_button("Create System##comparenew")) call vc_new_system(w)
           call iw_tooltip("Add a system with the deformed crystal: the same atoms in the cell that&
              & matches the reference best",ttshown)
+          if (iw_button("Plot Pattern...##compareplotpat",sameline=.true.)) call vc_plot_pattern(w)
+          call iw_tooltip("Show the diffraction pattern of the deformed crystal in the Powder Diffraction&
+             & window, with the reference. The crystal is added as a new system first, as Create System&
+             & does, unless that has been done and the system is still there",ttshown)
        else
           oknew = all(w%cs%pair > 0) .and. w%cs%molok .and. .not.w%cs%cmp%noh
           if (iw_button("Create System##comparenew",disabled=.not.oknew)) call pair_new_system(w)
@@ -1405,9 +1417,12 @@ contains
           w%cs%name(i)%s = pat(i)%name
        end if
     end do
+    ! (the patterns, for the profile in the plot of a pair)
+    call move_alloc(pat,w%cs%pat)
     ! (variable cell: the difference found by the search, the two
     ! cells, and the crystal in the new cell with all its atoms)
     w%cs%isvc = isvc
+    w%cs%vcsref = sys_ref()
     if (isvc) then
        w%cs%id(3) = isys(2)
        w%cs%name(3)%s = w%cs%name(2)%s // " (deformed)"
@@ -1785,20 +1800,27 @@ contains
   !> Make the curves of the plot for the pair of structures chosen in
   !> cs (cs%pc, one structure if both are the same; none if the
   !> method has nothing to plot for them): the functions the last
-  !> comparison compared, with the distances in angstrom. A new pair
-  !> also sets the axes of the plot to show its curves.
+  !> comparison compared, with the distances in angstrom. Behind them,
+  !> the measured profile of a pattern that has one, less its
+  !> background, with the strongest peak fitted to it as high as in
+  !> the plot. A new pair also sets the axes of the plot to show its
+  !> curves.
   subroutine pair_curves(cs)
     use utils, only: iw_plotcurve, iw_plotkind_line, iw_plotkind_sticks
+    use crystalmod, only: xrpd_th2_change_lambda
     use tools_io, only: string
+    use param, only: pi
     type(compare_state), intent(inout) :: cs
 
-    integer :: k, nk, nc, ids(3), icol(3)
+    integer :: k, nk, nc, np, ids(3), icol(3)
     real*8 :: xfac, yfac
     real*8, allocatable :: x(:), y(:), xs(:), ys(:)
     character(len=:), allocatable :: label
-    type(iw_plotcurve) :: pc(6)
+    type(iw_plotcurve) :: pc(6), pp(3)
+    type(iw_plotcurve), allocatable :: aux(:)
 
     nc = 0
+    np = 0
     if (any(cs%pairkey /= cs%pair)) cs%pairfit = .true.
     cs%pairkey = cs%pair
 
@@ -1831,8 +1853,13 @@ contains
        label = system_label(cs,ids(k)) // "##comparecurve" // string(k)
        call add_curve(iw_plotkind_line,x,y)
        call add_curve(iw_plotkind_sticks,xs,ys)
+       call add_profile()
     end do
-    cs%pc = pc(1:nc)
+    ! (the profiles first: they are drawn behind the rest)
+    allocate(aux(np+nc))
+    aux(1:np) = pp(1:np)
+    aux(np+1:np+nc) = pc(1:nc)
+    call move_alloc(aux,cs%pc)
 
   contains
     !> Add the curve with points xx, yy and kind ikind (iw_plotkind_*)
@@ -1850,6 +1877,49 @@ contains
       pc(nc)%y = yy * yfac
 
     end subroutine add_curve
+
+    !> Add the measured profile of structure k of the pair, if it is a
+    !> pattern that has one: the part in the range of the comparison,
+    !> at its wavelength. The strongest of the peaks fitted to it in
+    !> that range, which are in the units of the profile, is as high
+    !> as the highest stick (ys). Peaks of another width do not reach
+    !> their sticks: a stick is the area of its peak.
+    subroutine add_profile()
+      integer :: i, n, km
+      real*8 :: top
+      real*8, allocatable :: xp(:), xk(:)
+      logical, allocatable :: inr(:), ink(:)
+
+      i = ids(k)
+      if (cs%id(i) >= 0 .or. size(ys,1) == 0) return
+      associate(pt => cs%pat(i), lo => cs%cmp%th2ini_used, hi => cs%cmp%xend_used)
+        n = pt%pk%npeak
+        if (size(pt%x,1) == 0 .or. n == 0 .or. .not.pt%pk%havepeakshape) return
+
+        ! the angles at the wavelength of the comparison (one that is
+        ! not reached comes back negative)
+        allocate(xp(size(pt%x,1)),xk(n))
+        call xrpd_th2_change_lambda(pt%x,pt%pk%lambda,cs%cmp%lambda_used,xp)
+        call xrpd_th2_change_lambda(pt%pk%th2(1:n),pt%pk%lambda,cs%cmp%lambda_used,xk)
+        inr = (xp >= lo .and. xp <= hi)
+        ink = (xk >= lo .and. xk <= hi .and. pt%pk%fwhm(1:n) > 0d0)
+        if (.not.any(inr) .or. .not.any(ink)) return
+
+        ! the top of the strongest peak (a pseudo-Voigt function)
+        km = maxloc(pt%pk%ip(1:n),1,mask=ink)
+        top = pt%pk%ip(km) * (pt%pk%cgau(km) * 2d0 * sqrt(log(2d0) / pi) +&
+           (1d0 - pt%pk%cgau(km)) * 2d0 / pi) / pt%pk%fwhm(km)
+        if (.not.(top > 0d0)) return
+
+        np = np + 1
+        pp(np)%label = cs%name(i)%s // " (measured)##compareprofile" // string(k)
+        pp(np)%kind = iw_plotkind_line
+        pp(np)%rgb = (1._c_float - profile_grey) * pair_rgb(:,icol(k)) + profile_grey * pair_rgb(:,3)
+        pp(np)%x = pack(xp,inr)
+        pp(np)%y = pack(pt%y,inr) * (maxval(ys) / top)
+      end associate
+
+    end subroutine add_profile
 
   end subroutine pair_curves
 
@@ -2074,20 +2144,24 @@ contains
 
   !> Add the system in seed(1) to the tree, from the compare
   !> structures window w: the window shows its number and the output
-  !> gets the line (what the system is).
-  subroutine add_new_system(w,seed,line)
+  !> gets the line (what the system is). id, if present: its slot,
+  !> zero if it was not added.
+  subroutine add_new_system(w,seed,line,id)
     use systems, only: add_systems_from_seeds, launch_initialization_thread
     use crystalseedmod, only: crystalseed
     use tools_io, only: string, uout
     class(window), intent(inout) :: w
     type(crystalseed), allocatable, intent(in) :: seed(:)
     character*(*), intent(in) :: line
+    integer, intent(out), optional :: id
 
     integer, allocatable :: idlist(:)
 
+    if (present(id)) id = 0
     call add_systems_from_seeds(1,seed,idlist=idlist,noselect=.true.)
     call launch_initialization_thread()
     if (size(idlist,1) > 0) then
+       if (present(id)) id = idlist(1)
        w%okmsg = "Created system " // string(idlist(1)) // ": " // trim(seed(1)%name)
        write (uout,'(A)') line
     end if
@@ -2219,12 +2293,14 @@ contains
   end subroutine vc_result
 
   !> Add a system with the crystal that the variable-cell comparison
-  !> of window w deformed, in the cell it found.
+  !> of window w deformed, in the cell it found. The window keeps
+  !> which one it is (vcsref), for its diffraction pattern.
   subroutine vc_new_system(w)
     use crystalseedmod, only: crystalseed
     use tools_io, only: string
     class(window), intent(inout) :: w
 
+    integer :: id
     type(crystalseed), allocatable :: seed(:)
     character(len=:), allocatable :: ref
 
@@ -2240,9 +2316,38 @@ contains
        ref = "pattern " // w%cs%name(1)%s
     end if
     call add_new_system(w,seed,"Deformed crystal: system " // string(w%cs%id(2)) //&
-       " in the cell that matches " // ref)
+       " in the cell that matches " // ref,id)
+    call w%cs%vcsref%set(id)
 
   end subroutine vc_new_system
+
+  !> Show the diffraction pattern of the crystal that the
+  !> variable-cell comparison of window w deformed, in the cell it
+  !> found, in the powder diffraction window, with the reference it
+  !> was matched to and the radiation of the comparison. The crystal
+  !> is the last system made from it, if it is still there, or a new
+  !> one (vc_new_system).
+  subroutine vc_plot_pattern(w)
+    use systems, only: sys_loaded_not_init
+    class(window), intent(inout) :: w
+
+    integer :: idpat
+    integer*8 :: uidpw
+
+    if (.not.w%cs%vcsref%ok(sys_loaded_not_init)) call vc_new_system(w)
+    if (.not.w%cs%vcsref%ok(sys_loaded_not_init)) return
+
+    ! the reference: a system, or a pattern of that window
+    idpat = 0
+    uidpw = 0
+    if (w%cs%id(1) < 0) then
+       idpat = -w%cs%id(1)
+       uidpw = w%cs%pat(1)%uidwin
+    end if
+    call powder_show_system(w%cs%vcsref,w%cs%sref(1),uidpw,idpat,w%cs%cmp%lambda_used,&
+       w%cs%cmp%fpol_used,(/w%cs%cmp%th2ini_used,w%cs%cmp%xend_used/))
+
+  end subroutine vc_plot_pattern
 
   !> Draw the heat map of the differences between the structures of
   !> the last comparison of window w, as wide as the window and with
@@ -3267,8 +3372,10 @@ contains
   !> the comparison that is about to run (cs%pending_pat), if take;
   !> otherwise, it has none. They are those of the patterns ipat of the
   !> powder diffraction window ipw, each with its name and its list of
-  !> peaks as it is now. The range and the other settings of a pattern
-  !> in that window, which are for its plot, do not count.
+  !> peaks as it is now, and a profile with its points less the
+  !> background, for the plot of a pair. The range and the other
+  !> settings of a pattern in that window, which are for its plot, do
+  !> not count.
   subroutine pat_take(cs,ipw,ipat,take)
     type(compare_state), intent(inout) :: cs
     integer, intent(in) :: ipw
@@ -3288,8 +3395,10 @@ contains
          if (.not.any(cs%selpat == p%id)) cycle
          n = n + 1
          cs%pending_pat(n)%id = p%id
+         cs%pending_pat(n)%uidwin = win(ipw)%uid
          cs%pending_pat(n)%name = p%name
          call powder_pattern_peaks(p,cs%pending_pat(n)%pk)
+         call powder_pattern_profile(p,cs%pending_pat(n)%x,cs%pending_pat(n)%y)
        end associate
     end do
 

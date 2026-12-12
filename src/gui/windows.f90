@@ -1097,8 +1097,10 @@ module windows
   !> a comparison of the compare structures window.
   type compare_pattern
      integer :: id = 0 ! its id in the powder diffraction window
+     integer*8 :: uidwin = 0 ! that window (its uid)
      character(len=:), allocatable :: name ! its name
      type(xrpd_peaklist) :: pk ! its list of peaks, with its wavelength
+     real*8, allocatable :: x(:), y(:) ! a profile: its angles (degrees, at that wavelength) and its intensities less the background (no points: a list of peaks)
   end type compare_pattern
   public :: compare_pattern
 
@@ -1163,6 +1165,7 @@ module windows
      integer, allocatable :: id(:) ! the system each one came from, or minus the id of its pattern (powder diffraction window)
      type(vstring), allocatable :: name(:) ! and its name at the time
      type(sys_ref), allocatable :: sref(:) ! the systems themselves, to find them in the view (a pattern has none)
+     type(compare_pattern), allocatable :: pat(:) ! the patterns, which are the first structures, as they were compared (not allocated: none)
      type(crystal), allocatable :: mol(:) ! the molecules as they were compared (rms of the atomic positions only)
      integer :: nmsg = 0 ! number of warnings from the comparison
      type(vstring), allocatable :: msg(:) ! the warnings
@@ -1185,6 +1188,7 @@ module windows
      real*8 :: vccell(6,2) = 0d0 ! cell lengths (bohr) and angles (degrees): original, deformed
      real*8 :: vclim(2) = 0d0 ! limits of the search: relative change of the lengths, change of the angles (degrees)
      type(crystalseed) :: vcseed ! the crystal in the deformed cell, with all its atoms
+     type(sys_ref) :: vcsref ! the last system made from it (Create System), for its diffraction pattern
      ! the unique and repeated structures found by the comparison
      ! (cmp%irepeat), as COMPARE REDUCE (a cache: made again if grporder
      ! is not allocated, or for another comparison)
@@ -1311,6 +1315,23 @@ module windows
   end type powder_pattern
   public :: powder_pattern
 
+  !> The pattern of a system that the compare structures window asked
+  !> the powder diffraction window for (powder_show_system), to see
+  !> it with the reference it was compared with. It is added once the
+  !> system is loaded.
+  type powder_request
+     type(sys_ref) :: sref ! the system (none: nothing asked)
+     type(sys_ref) :: ref ! the reference, if it is a system: its pattern is added too
+     integer :: idpat = 0 ! the reference, if it is a pattern of this window: its id (0: it is not)
+     ! the radiation and the 2*theta range of the comparison, for the
+     ! pattern if its reference is not in the window, and for the
+     ! pattern of a reference that is added
+     real*8 :: lambda = xrpd_lambda_def ! wavelength (Å)
+     real*8 :: fpol = xrpd_fpol_def ! polarization
+     real*8 :: th2(2) = (/5d0,90d0/) ! 2*theta range (degrees)
+  end type powder_request
+  public :: powder_request
+
   !> A reflection of a pattern of the powder diffraction window, for
   !> the link between the table of reflections and the plot.
   type powder_reflection
@@ -1355,6 +1376,7 @@ module windows
      integer :: dlgid = 0 ! the pattern (id) that the file dialog (reference of a background, peaks of a refit, data file) is for (0: a data file for no pattern)
      integer :: dlgsave = 0 ! what the data file that the file dialog asks for gets (pwsave_* in the powder submodule)
      logical :: askfile = .false. ! the compare structures window asked for patterns from files: open the file dialog for them
+     type(powder_request) :: ask ! the compare structures window asked for the pattern of a system
      integer :: job = 0 ! what the blocking job does (pwjob_* in the powder submodule; 0: the reflections)
      integer :: jobid = 0 ! the pattern (id) that the job is for
      character(len=:), allocatable :: jobfile ! a fit: the file with the peaks it starts from (empty: the peaks are detected)
@@ -3389,8 +3411,18 @@ module windows
        type(powder_pattern), intent(in) :: p
        type(xrpd_peaklist), intent(out) :: pk
      end subroutine powder_pattern_peaks
+     module subroutine powder_pattern_profile(p,x,y)
+       type(powder_pattern), intent(in) :: p
+       real*8, allocatable, intent(out) :: x(:), y(:)
+     end subroutine powder_pattern_profile
      module subroutine powder_ask_patterns()
      end subroutine powder_ask_patterns
+     module subroutine powder_show_system(sref,ref,uidpw,idpat,lambda,fpol,th2)
+       type(sys_ref), intent(in) :: sref, ref
+       integer*8, intent(in) :: uidpw
+       integer, intent(in) :: idpat
+       real*8, intent(in) :: lambda, fpol, th2(2)
+     end subroutine powder_show_system
      module function powder_dialog_open() result(isopen)
        logical :: isopen
      end function powder_dialog_open

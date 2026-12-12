@@ -22,12 +22,15 @@ submodule (windows) powder
   implicit none
 
   !xx! private procedures
+  ! function window_raise() result(ipw)
   ! function dialog_open(id) result(isopen)
   ! subroutine pattern_new(pw)
   ! subroutine pattern_add(pw,isys)
   ! subroutine pattern_add_file(pw,file,errmsg)
   ! subroutine pattern_remove(pw,i)
   ! function pattern_listed(pw,isys) result(listed)
+  ! function pattern_system(pw,isys) result(ip)
+  ! subroutine pattern_show_system(pw,recurve)
   ! function pattern_ok(p) result(ok)
   ! function pattern_label(p) result(label)
   ! function pattern_drawn(p) result(drawn)
@@ -292,6 +295,11 @@ contains
        newmsg = .true.
        w%pw%newmsg = .false.
     end if
+
+    ! the compare structures window asked for the pattern of a system
+    ! (powder_show_system): once the system is loaded, and after the
+    ! first patterns
+    if (w%pw%init .and. w%pw%ask%sref%ok(sys_init)) call pattern_show_system(w%pw,recurve)
 
     ! the patterns of the systems that are gone are removed
     i = 1
@@ -1292,6 +1300,23 @@ contains
 
   end subroutine powder_pattern_peaks
 
+  !> The profile of pattern p of the powder diffraction window, for
+  !> another window: its angles (x, degrees, at the wavelength of the
+  !> pattern) and its intensities less its background, if it has one
+  !> (y). No points if the pattern is not a profile read from a file.
+  module subroutine powder_pattern_profile(p,x,y)
+    type(powder_pattern), intent(in) :: p
+    real*8, allocatable, intent(out) :: x(:), y(:)
+
+    if (p%kind == pwkind_xy) then
+       x = p%x0
+       y = fit_input(p)
+    else
+       allocate(x(0),y(0))
+    end if
+
+  end subroutine powder_pattern_profile
+
   !> Ask for the files of diffraction patterns for the compare
   !> structures window: the powder diffraction window is opened if it
   !> is not, and it opens its dialog to add patterns from files
@@ -1303,13 +1328,40 @@ contains
   module subroutine powder_ask_patterns()
     integer :: ipw
 
-    ipw = stack_create_window(wintype_powder,.true.,orraise=-1)
-    if (ipw <= 0) return
+    ipw = window_raise()
     win(ipw)%pw%askfile = .true.
-    ! (a collapsed window is not drawn, and would not see the request)
-    call igSetWindowCollapsed_Str(c_loc(win(ipw)%name),.false._c_bool,ImGuiCond_Always)
 
   end subroutine powder_ask_patterns
+
+  !> Show the diffraction pattern of the system sref, for the compare
+  !> structures window, which compared it with a reference: the
+  !> system ref, or pattern idpat of the powder diffraction window
+  !> with unique id uidpw (not that pattern if the window is another
+  !> one by now). lambda, fpol, th2: the wavelength (angstrom), the
+  !> polarization and the 2*theta range (degrees) of the comparison.
+  !> The powder diffraction window is opened if it is not, and it
+  !> adds the pattern once the system is loaded (draw_powder,
+  !> pattern_show_system).
+  module subroutine powder_show_system(sref,ref,uidpw,idpat,lambda,fpol,th2)
+    type(sys_ref), intent(in) :: sref, ref
+    integer*8, intent(in) :: uidpw
+    integer, intent(in) :: idpat
+    real*8, intent(in) :: lambda, fpol, th2(2)
+
+    integer :: ipw
+
+    ipw = window_raise()
+    associate(ask => win(ipw)%pw%ask)
+      ask%sref = sref
+      ask%ref = ref
+      ask%idpat = 0
+      if (win(ipw)%uid == uidpw) ask%idpat = idpat
+      ask%lambda = lambda
+      ask%fpol = fpol
+      ask%th2 = th2
+    end associate
+
+  end subroutine powder_show_system
 
   !> Whether the powder diffraction window is open and has a file
   !> dialog open: it cannot open another then (powder_ask_patterns).
@@ -1326,6 +1378,18 @@ contains
   end function powder_dialog_open
 
   !xx! private procedures
+
+  !> Open the powder diffraction window, or bring it to the front if
+  !> it is open, for a request from another window: its place in the
+  !> stack.
+  function window_raise() result(ipw)
+    integer :: ipw
+
+    ipw = stack_create_window(wintype_powder,.true.,orraise=-1)
+    ! (a collapsed window is not drawn, and would not see the request)
+    call igSetWindowCollapsed_Str(c_loc(win(ipw)%name),.false._c_bool,ImGuiCond_Always)
+
+  end function window_raise
 
   !> Whether window id (the powder diffraction window) has a file
   !> dialog open: for the image of the plot, for the file of a
@@ -1496,21 +1560,106 @@ contains
   !> Whether the system in slot isys has a pattern in the powder
   !> diffraction window (pw).
   function pattern_listed(pw,isys) result(listed)
-    use systems, only: sys_init
     type(powder_state), intent(in) :: pw
     integer, intent(in) :: isys
     logical :: listed
 
-    integer :: i
-
-    listed = .false.
-    do i = 1, pw%npat
-       if (pw%pat(i)%kind /= pwkind_calc) cycle
-       listed = pw%pat(i)%sref%is(isys,sys_init)
-       if (listed) return
-    end do
+    listed = (pattern_system(pw,isys) > 0)
 
   end function pattern_listed
+
+  !> The pattern of the powder diffraction window (pw) calculated
+  !> from the system in slot isys: its place in the table, or zero if
+  !> the system has none.
+  function pattern_system(pw,isys) result(ip)
+    use systems, only: sys_init
+    type(powder_state), intent(in) :: pw
+    integer, intent(in) :: isys
+    integer :: ip
+
+    integer :: i
+
+    ip = 0
+    do i = 1, pw%npat
+       if (pw%pat(i)%kind /= pwkind_calc) cycle
+       if (pw%pat(i)%sref%is(isys,sys_init)) then
+          ip = i
+          return
+       end if
+    end do
+
+  end function pattern_system
+
+  !> Add the pattern of the system that the compare structures window
+  !> asked for (pw%ask, whose system is loaded) to the powder
+  !> diffraction window (pw), if it is not there, and select it.
+  !> Before it, the pattern of the reference it was compared with, if
+  !> that is a system and is not there either. The pattern takes the
+  !> radiation and the 2*theta range that its reference has in the
+  !> window, to be drawn with it; those of the comparison if the
+  !> reference is not there (a pattern that was removed) or was
+  !> added now. Both are shown. recurve: the curves of the plot are
+  !> made again.
+  subroutine pattern_show_system(pw,recurve)
+    use systems, only: sys_init
+    type(powder_state), intent(inout) :: pw
+    logical, intent(inout) :: recurve
+
+    integer :: isys, iref, ip, kref
+    type(powder_request) :: ask
+
+    ! (the request is served: there is none from now on)
+    ask = pw%ask
+    pw%ask = powder_request()
+    isys = ask%sref%get(sys_init)
+    iref = ask%ref%get(sys_init)
+
+    ! the reference: a pattern of the window, or that of a system
+    kref = pattern_index(pw,ask%idpat)
+    if (iref > 0) then
+       kref = pattern_system(pw,iref)
+       if (kref == 0) then
+          call pattern_add(pw,iref)
+          kref = pw%npat
+          call set_radiation(kref,ask%lambda,ask%fpol,ask%th2)
+       end if
+    end if
+
+    ! the system
+    ip = pattern_system(pw,isys)
+    if (ip == 0) then
+       call pattern_add(pw,isys)
+       ip = pw%npat
+    end if
+    if (kref > 0) then
+       ! (a pattern from a file has no polarization)
+       if (pw%pat(kref)%kind == pwkind_calc) ask%fpol = pw%pat(kref)%fpol0
+       call set_radiation(ip,pw%pat(kref)%lambda0,ask%fpol,pw%pat(kref)%th20)
+       pw%pat(kref)%show = .true.
+    else
+       call set_radiation(ip,ask%lambda,ask%fpol,ask%th2)
+    end if
+    pw%pat(ip)%show = .true.
+    if (.not.pattern_drawn(pw%pat(ip))) pw%pat(ip)%profile = .true.
+    pw%isel = ip
+    pw%secplot%open = .true.
+    recurve = .true.
+
+  contains
+    !> Set the wavelength, the polarization and the 2*theta range of
+    !> pattern i.
+    subroutine set_radiation(i,lambda,fpol,th2)
+      integer, intent(in) :: i
+      real*8, intent(in) :: lambda, fpol, th2(2)
+
+      pw%pat(i)%lambda0 = lambda
+      pw%pat(i)%fpol0 = fpol
+      pw%pat(i)%th20 = th2
+      call pattern_settings_set(pw,i,.true.,.true.,.true.,.false.,recurve)
+
+    end subroutine set_radiation
+
+  end subroutine pattern_show_system
 
   !> Whether pattern p of the powder diffraction window still has
   !> where it comes from: it was read from a file, or its system is
