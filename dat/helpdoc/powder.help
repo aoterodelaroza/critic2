@@ -35,7 +35,8 @@ measure how different two patterns are, use Compare Structures.
   the shown and the hidden ones.
 - Right click the headers of the table to choose its columns. The number of reflections,
   the polarization, "Profile" and "Sticks" are hidden at first; with all the columns
-  shown, the window has to be made wider for the names to fit.
+  shown, the window has to be made wider for the names to fit. The same menu writes the
+  table as text, with the columns shown, to the output window or to a file.
 - The name of a pattern whose calculation failed is in red, and the mouse over it says
   why. If the calculation was cancelled, a "Calculate" button before the name runs it
   again.
@@ -165,6 +166,8 @@ each, and their intensity is their area.
 - Click a row to choose its reflection, which keeps its mark in the plot. Click it again
   to have none.
 - With the plot closed, the table takes its place.
+- Right click the headers of the table to write it as text, all its rows, to the output
+  window or to a file.
 
 # Data files
 

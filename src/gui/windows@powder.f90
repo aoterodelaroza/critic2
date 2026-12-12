@@ -50,7 +50,7 @@ submodule (windows) powder
   ! function dspacing(lambda,th2) result(d)
   ! subroutine pattern_profile(pw,p,t,ih,fnorm,ok)
   ! subroutine make_curves(pw)
-  ! subroutine reflections_table(p,k0,n,height,ksel,kmark,scroll,khov,kclick,ttshown)
+  ! subroutine reflections_table(w,p,k0,n,height,ksel,kmark,scroll,khov,kclick,ttshown)
   ! function reflection_index(p,r) result(k)
   ! subroutine reflection_at(pw,mouse,r)
   ! subroutine reflection_tooltip(pw,r)
@@ -113,6 +113,10 @@ submodule (windows) powder
   integer, parameter :: itoken_reference = 2
   integer, parameter :: itoken_refit = 3
 
+  ! the tables of the window, for table_write_*
+  integer, parameter :: itable_patterns = 1
+  integer, parameter :: itable_reflections = 2
+
   ! what the data file that a file dialog asks for gets (pw%dlgsave),
   ! and the types of file of those dialogs
   integer, parameter :: pwsave_plot = 0 ! the curves of the plot
@@ -156,7 +160,8 @@ contains
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
        iw_separatortext, iw_checkbox, iw_plot_curves, iw_highlight_selectable, iw_coloredit,&
        iw_inputint, iw_menuitem, iw_calcwidth, iw_intstepper, file_name_base, file_name_root,&
-       iw_separatortext_height, iw_plotcurve, iw_close_button, iw_textwidth, pair_gap
+       iw_separatortext_height, iw_plotcurve, iw_close_button, iw_textwidth, pair_gap,&
+       iw_capture_text
     use tools_io, only: string
     use tools, only: qcksort
     class(window), intent(inout), target :: w
@@ -175,7 +180,7 @@ contains
     character(len=:), allocatable :: str
     real*8, allocatable :: yin(:)
     character(len=:,kind=c_char), allocatable, target :: str2
-    integer :: i, isys, ncrys, ncryssel, nloading, nstale, idum, iremove, k0, nrefl
+    integer :: i, isys, ncrys, ncryssel, nloading, nstale, idum, iremove, k0, nrefl, iwrite
     real*8 :: mouse(4), xfit(2)
     integer, allocatable :: idx(:)
     integer(c_int) :: tflags
@@ -408,7 +413,7 @@ contains
           call iw_table_column("Offset",id=11_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
           call iw_table_column("Profile",id=12_c_int,flags=colhide)
           call iw_table_column("Sticks",id=13_c_int,flags=colhide)
-          call iw_table_headers_row(freezetop=.true.,ttshown=ttshown,tooltips=&
+          call iw_table_headers_row(freezetop=.true.,writemenu=iwrite,ttshown=ttshown,tooltips=&
              "" // c_null_char //&
              "Draw the pattern in the plot, and its color" // c_null_char //&
              "Number of the system in the tree (none if the pattern is from a file)" // c_null_char //&
@@ -432,6 +437,9 @@ contains
              "Draw a vertical line at each reflection of the pattern, as high as the peak of a&
              & reflection that overlaps no other (a profile read from a file, once its peaks&
              & are fitted)" // c_null_char)
+          ! (the table as text, from the menu of its headers: the
+          ! boxes are written as yes or no)
+          call w%table_write_begin(itable_patterns,iwrite)
           do i = 1, w%pw%npat
              associate(p => w%pw%pat(i))
                sid = string(p%id)
@@ -446,6 +454,7 @@ contains
                if (igTableSetColumnIndex(1_c_int)) then
                   ! (the row is selected by a click anywhere else in it)
                   ch = iw_checkbox("##powdershow" // sid,p%show)
+                  call iw_capture_text(merge("yes","no ",p%show))
                   if (ch) w%pw%refit = .true.
                   ldum = iw_coloredit("##powdercolor" // sid,rgb=p%rgb,sameline=.true.)
                   if (ch .or. ldum) recurve = .true.
@@ -462,7 +471,7 @@ contains
                failed = .not.stale .and. (len_trim(p%errmsg) > 0)
                if (igTableSetColumnIndex(3_c_int)) then
                   if (p%cancelled .and. .not.stale) then
-                     if (iw_button("Calculate##powderretry" // sid)) p%done = .false.
+                     if (iw_button("Calculate##powderretry" // sid,nocapture=.true.)) p%done = .false.
                      call iw_tooltip("The calculation of this pattern was cancelled. Calculate it now",ttshown)
                      call iw_text(p%name,sameline=.true.)
                   else
@@ -528,6 +537,7 @@ contains
                end if
                if (igTableSetColumnIndex(12_c_int)) then
                   ldum = iw_checkbox("##powdertprofile" // sid,p%profile)
+                  call iw_capture_text(merge("yes","no ",p%profile))
                   chdraw = chdraw .or. ldum
                end if
                if (igTableSetColumnIndex(13_c_int)) then
@@ -535,11 +545,13 @@ contains
                   call igBeginDisabled(logical(nosticks,c_bool))
                   ldum = iw_checkbox("##powdertsticks" // sid,p%sticks)
                   call igEndDisabled()
+                  call iw_capture_text(merge("yes","no ",p%sticks))
                   chdraw = chdraw .or. ldum
                end if
                call pattern_settings_set(w%pw,i,chlam,chpol,chth2,chdraw,recurve)
              end associate
           end do
+          call w%table_write_end(itable_patterns,"Powder diffraction patterns")
           call igEndTable()
        end if
        if (iremove > 0) call pattern_remove(w%pw,iremove)
@@ -1019,7 +1031,7 @@ contains
                w%heightslack = w%heightslack + sz0%y - htable
                htable = sz0%y
             end if
-            call reflections_table(p,k0,nrefl,htable,ksel,reflection_index(p,rplot),(w%pw%rscroll > 0),&
+            call reflections_table(w,p,k0,nrefl,htable,ksel,reflection_index(p,rplot),(w%pw%rscroll > 0),&
                khov,kclick,ttshown)
             ! (the table too, if the window is too short for it)
             if (w%pw%rscroll > 0) call igSetScrollHereY(1._c_float)
@@ -2161,11 +2173,13 @@ contains
   !> that of kmark as if the mouse were on it (zero: none); if
   !> scroll, the former is brought into view. Returns the reflection
   !> of the row under the mouse (khov) and that of the row that was
-  !> clicked (kclick), zero if none. ttshown is the tooltip flag.
-  subroutine reflections_table(p,k0,n,height,ksel,kmark,scroll,khov,kclick,ttshown)
+  !> clicked (kclick), zero if none. ttshown is the tooltip flag. The
+  !> menu of its headers writes the table as text, through window w.
+  subroutine reflections_table(w,p,k0,n,height,ksel,kmark,scroll,khov,kclick,ttshown)
     use gui_main, only: ColorTableHighlightRow
     use utils, only: iw_text, iw_table_column, iw_table_headers_row, iw_highlight_selectable
     use tools_io, only: string
+    class(window), intent(inout), target :: w
     type(powder_pattern), intent(in) :: p
     integer, intent(in) :: k0, n
     real(c_float), intent(in) :: height
@@ -2174,7 +2188,7 @@ contains
     integer, intent(out) :: khov, kclick
     logical, intent(inout) :: ttshown
 
-    integer :: k, kr
+    integer :: k, kr, iwrite
     integer(c_int) :: tflags, ic
     logical :: hkl, clicked
     real*8 :: imax
@@ -2218,10 +2232,12 @@ contains
        call iw_table_column("2θ (°)",id=ic,flags=ImGuiTableColumnFlags_WidthFixed)
        call iw_table_column("d (Å)",id=ic+1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
        call iw_table_column("Intensity",id=ic+2_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
-       call iw_table_headers_row(freezetop=.true.,ttshown=ttshown,tooltips=tips)
+       call iw_table_headers_row(freezetop=.true.,writemenu=iwrite,ttshown=ttshown,tooltips=tips)
 
        clipper = ImGuiListClipper_ImGuiListClipper()
        call ImGuiListClipper_Begin(clipper,int(n,c_int),-1._c_float)
+       ! (the table as text, from the menu of its headers: all its rows)
+       call w%table_write_begin(itable_reflections,iwrite,clipper)
        ! (the row that is brought into view has to be drawn)
        if (scroll .and. ksel > 0) &
           call ImGuiListClipper_ForceDisplayRangeByIndices(clipper,int(ksel-k0-1,c_int),int(ksel-k0,c_int))
@@ -2250,6 +2266,8 @@ contains
        end do
        call ImGuiListClipper_End(clipper)
        call ImGuiListClipper_destroy(clipper)
+       call w%table_write_end(itable_reflections,"Reflections of " // pattern_label(p) // ", wavelength " //&
+          string(p%lambda,'f',decimal=4) // " ang")
        call igEndTable()
     end if
 
