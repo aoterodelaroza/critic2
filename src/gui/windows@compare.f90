@@ -58,8 +58,9 @@ submodule (windows) compare
   ! subroutine ref_table(w,sz,isrms,doscroll,ttshown)
   ! subroutine cost_estimate(cs,imethod,ismol,idx,npat,lambda,th2end,npair,isunique,isvcpair,tmodel,msg,tip)
   ! subroutine export_plot(w)
-  ! subroutine sel_update(cs,usesel)
+  ! subroutine sel_update(cs,usesel,patonly)
   ! subroutine sel_table(w,itab,idx,ismol,width,disabled,ttshown,ipw,ipat)
+  ! subroutine pat_owner(cs,uid)
   ! subroutine pat_update(cs,withpat,ipw,ipat)
   ! subroutine pat_choose(cs,ipw,ipat,imode)
   ! subroutine pat_take(cs,ipw,ipat,take)
@@ -290,18 +291,18 @@ contains
     end do
     imethod = method_requested(w%cs,ismol)
 
-    ! the systems chosen in the two tables, and those of either: the
-    ! structures that are compared (unique structures: the Compare
-    ! table only)
-    call sel_update(w%cs,usesel)
-    isunique = w%cs%unique
-    ! (and the patterns of the powder diffraction window chosen in the
+    ! the patterns of the powder diffraction window chosen in the
     ! Against table, which lists them for the methods that compare
-    ! lists of peaks)
+    ! lists of peaks
+    isunique = w%cs%unique
     withpat = .not.ismol .and. (imethod == icompare_gpwdf .or. imethod == icompare_vc)
     call pat_update(w%cs,withpat,ipw,ipat)
     npat = 0
     if (ipw > 0 .and. .not.isunique) npat = size(w%cs%selpat,1)
+    ! the systems chosen in the two tables, and those of either: the
+    ! structures that are compared (unique structures: the Compare
+    ! table only)
+    call sel_update(w%cs,usesel,npat > 0)
     na = 0
     nb = 0
     nab = 0
@@ -384,6 +385,13 @@ contains
        ldum = iw_checkbox("Unique structures##compareunique",w%cs%unique,labelleft=.true.,gap=.true.)
        call iw_tooltip("Find the structures in the Compare table that are unique and those that are&
           & repeated",ttshown)
+       ! (measured patterns, through the powder diffraction window)
+       if (iw_button("Add Pattern...##compareaddpat",sameline=.true.,disabled=powder_dialog_open())) &
+          call powder_ask_patterns()
+       call iw_tooltip("Read measured diffraction patterns from files, to compare the crystals with&
+          & them. They are added to the Powder Diffraction window, and the lists of peaks are chosen&
+          & in the Against table; a profile has to be fitted in that window before it is compared.&
+          & Not while that window has a file dialog open",ttshown,whendisabled=.true.)
 
        ! the two tables, side by side: every system chosen in the first
        ! is compared with every system chosen in the second
@@ -436,7 +444,7 @@ contains
           do i = 0, ubound(met_crys,1)
              str1 = str1 // method_name(met_crys(i)) // c_null_char
           end do
-          call iw_combo_simple("##comparemetcrys",str1,w%cs%icrys,sameline=.true.,&
+          call iw_combo_simple("##comparemetcrys",str1,w%cs%icrys,sameline=.true.,changed=ch,&
              tooltips="Compare the powder diffraction patterns with Gaussian cross-correlation&
              & functions. The difference is zero for equal crystals and one at most" // c_null_char //&
              "As GPWDF, after changing the cell of the crystal of the Compare table to the one that&
@@ -451,6 +459,7 @@ contains
              & second... hundredth neighbor. The difference is a distance" // c_null_char //&
              "Compare the lists of powder diffraction peaks with the earth mover's distance. The&
              & difference is an angle" // c_null_char,ttshown=ttshown)
+          if (ch) w%cs%icrysauto = .false.
        end if
        if (imethod == icompare_vc) then
           call iw_text("Search",alignframe=.true.)
@@ -1499,6 +1508,49 @@ contains
     end subroutine collect_warnings
 
   end subroutine run_compare
+
+  !> Choose patterns of the powder diffraction window in the Against
+  !> table of the compare structures window, which is opened if it
+  !> is not and comes to the front: the patterns with ids idpat of
+  !> the window with unique id uidpw, in addition to those chosen
+  !> now if keep. The form is set to compare crystals with a method
+  !> that takes patterns: the one the user chose, if it is one of
+  !> them, and otherwise the variable-cell one, or the fixed-cell
+  !> one if that cannot run. If the user has not changed the tables,
+  !> the patterns are all there is in the Against table (sel_update).
+  module subroutine compare_take_patterns(uidpw,idpat,keep)
+    use crystalmod, only: gaussian_compare_available
+    integer*8, intent(in) :: uidpw
+    integer, intent(in) :: idpat(:)
+    logical, intent(in) :: keep
+
+    integer :: i, iw, imethod
+
+    iw = stack_create_window(wintype_compare,.true.,orraise=-1)
+    if (iw <= 0) return
+    associate(cs => win(iw)%cs)
+      ! crystals, against the patterns
+      cs%kind = 0
+      cs%kindauto = .false.
+      cs%unique = .false.
+      cs%secsys%open = .true.
+      imethod = method_requested(cs,.false.)
+      if (cs%icrysauto .or. (imethod /= icompare_gpwdf .and. imethod /= icompare_vc)) then
+         ! (met_crys starts at zero)
+         imethod = icompare_gpwdf
+         if (gaussian_compare_available()) imethod = icompare_vc
+         cs%icrys = findloc(met_crys,imethod,dim=1) - 1
+      end if
+
+      ! the patterns
+      call pat_owner(cs,uidpw)
+      if (.not.keep) cs%selpat = cs%selpat(1:0)
+      do i = 1, size(idpat,1)
+         if (.not.any(cs%selpat == idpat(i))) cs%selpat = (/cs%selpat,idpat(i)/)
+      end do
+    end associate
+
+  end subroutine compare_take_patterns
 
   !xx! private procedures
 
@@ -2899,13 +2951,16 @@ contains
   !> Bring the choice of systems in the two tables of the form cs up
   !> to date (cs%sel): until the user changes a table, both follow the
   !> selection of the tree, with the systems selected in it (usesel:
-  !> more than one of those listed are) or all the systems otherwise.
+  !> more than one of those listed are) or all the systems otherwise;
+  !> not the Against table if it has patterns by then (patonly: those
+  !> that compare_take_patterns chose), which are all there is in it.
   !> Afterwards, a new system is in neither table, and so is one that
   !> was not loaded yet.
-  subroutine sel_update(cs,usesel)
+  subroutine sel_update(cs,usesel,patonly)
     use systems, only: nsys, sysc, sys_init, ok_system
     type(compare_state), intent(inout) :: cs
     logical, intent(in) :: usesel
+    logical, intent(in) :: patonly
 
     integer :: i, nold
     logical, allocatable :: sel(:,:)
@@ -2934,6 +2989,7 @@ contains
           cs%seluid(i) = 0
           if (.not.ok_system(i,sys_init)) cycle
           cs%sel(:,i) = (sysc(i)%tselected .or. .not.usesel)
+          if (patonly) cs%sel(2,i) = .false.
        elseif (cs%seluid(i) /= sysc(i)%uid) then
           cs%sel(:,i) = .false.
        end if
@@ -3119,6 +3175,19 @@ contains
 
   end subroutine sel_table
 
+  !> The patterns chosen in the Against table of the form cs are
+  !> those of the powder diffraction window with unique id uid (zero:
+  !> none): the ones of another window are dropped.
+  subroutine pat_owner(cs,uid)
+    type(compare_state), intent(inout) :: cs
+    integer*8, intent(in) :: uid
+
+    if (.not.allocated(cs%selpat)) allocate(cs%selpat(0))
+    if (cs%selpatwin /= uid) cs%selpat = cs%selpat(1:0)
+    cs%selpatwin = uid
+
+  end subroutine pat_owner
+
   !> Find the patterns of the powder diffraction window that the
   !> Against table of the form cs lists: those read from a file, if
   !> the comparison takes lists of peaks (withpat) and that window is
@@ -3150,9 +3219,7 @@ contains
           uid = win(i)%uid
        end if
     end do
-    if (.not.allocated(cs%selpat)) allocate(cs%selpat(0))
-    if (cs%selpatwin /= uid) cs%selpat = cs%selpat(1:0)
-    cs%selpatwin = uid
+    call pat_owner(cs,uid)
     if (ipw == 0) return
 
     associate(pw => win(ipw)%pw)

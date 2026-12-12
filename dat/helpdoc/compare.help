@@ -44,6 +44,14 @@ structure that a measured pattern belongs to.
   while it is open, the "Against" table lists first the patterns that window has read
   from files, without a number. The patterns it calculates from systems are not listed:
   choose the system itself.
+- "Add Pattern..." reads patterns from files without leaving this window: it opens the
+  Powder Diffraction window if needed and its dialog to add files. The lists of peaks
+  read are added to those chosen in the "Against" table; a profile fitted in that window
+  comes here with its "Compare with Structures..." button, in place of those chosen.
+- A pattern that comes in either way sets this window to compare crystals with the
+  variable-cell method (the fixed-cell one if critic2 was built without NLOPT), unless
+  you have chosen one of the two. While you have not changed the two tables, the
+  patterns are all there is in the "Against" table.
 - What is compared is the list of peaks of the pattern, as it is when "Calculate" is
   pressed. A list of peaks read from a file has it; a profile (angles and intensities)
   has to be fitted first in the Fit section of that window, and its row is disabled

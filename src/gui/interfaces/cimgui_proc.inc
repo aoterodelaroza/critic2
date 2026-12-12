@@ -192,7 +192,13 @@ end subroutine igSetWindowFocus_Nil
 !x! void igSetWindowFontScale(float scale);
 !x! void igSetWindowPos_Str(const char* name,const ImVec2 pos,ImGuiCond cond);
 !x! void igSetWindowSize_Str(const char* name,const ImVec2 size,ImGuiCond cond);
-!x! void igSetWindowCollapsed_Str(const char* name,bool collapsed,ImGuiCond cond);
+! void igSetWindowCollapsed_Str(const char* name,bool collapsed,ImGuiCond cond);
+subroutine igSetWindowCollapsed_Str(name,collapsed,cond) bind(c,name="igSetWindowCollapsed_Str")
+  import c_ptr, c_bool, c_int
+  type(c_ptr), intent(in), value :: name
+  logical(c_bool), value :: collapsed
+  integer(c_int), value :: cond
+end subroutine igSetWindowCollapsed_Str
 ! void igSetWindowFocus_Str(const char* name);
 subroutine igSetWindowFocus_Str(name) bind(c,name="igSetWindowFocus_Str")
   import c_ptr

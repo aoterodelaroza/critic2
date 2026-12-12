@@ -1121,6 +1121,7 @@ module windows
      integer*8 :: selpatwin = 0 ! the window they belong to (its uid)
      logical :: unique = .false. ! find the unique structures of the Compare table (the Against table is not used)
      integer(c_int) :: icrys = 0 ! method for crystals, as a position in its combo
+     logical :: icrysauto = .true. ! the method for crystals is the default one (the user has not chosen it)
      integer(c_int) :: imol = 0 ! method for molecules, as a position in its combo
      real*8 :: reps(3) = (/0.05d0,0.1d0,0.1d0/) ! unique: the threshold, for differences from 0 to 1, distances (Å), angles (°)
      logical :: noh = .false. ! remove the hydrogens before comparing
@@ -1353,6 +1354,7 @@ module windows
      integer :: rscroll = 0 ! bring the chosen reflection into view in the table, for this many frames (two: a table does not scroll in the frame it appears)
      integer :: dlgid = 0 ! the pattern (id) that the file dialog (reference of a background, peaks of a refit, data file) is for (0: a data file for no pattern)
      integer :: dlgsave = 0 ! what the data file that the file dialog asks for gets (pwsave_* in the powder submodule)
+     logical :: askfile = .false. ! the compare structures window asked for patterns from files: open the file dialog for them
      integer :: job = 0 ! what the blocking job does (pwjob_* in the powder submodule; 0: the reflections)
      integer :: jobid = 0 ! the pattern (id) that the job is for
      character(len=:), allocatable :: jobfile ! a fit: the file with the peaks it starts from (empty: the peaks are detected)
@@ -3364,6 +3366,11 @@ module windows
      module subroutine compare_free_texture(w)
        class(window), intent(inout), target :: w
      end subroutine compare_free_texture
+     module subroutine compare_take_patterns(uidpw,idpat,keep)
+       integer*8, intent(in) :: uidpw
+       integer, intent(in) :: idpat(:)
+       logical, intent(in) :: keep
+     end subroutine compare_take_patterns
      !xx! powder submodule !xx!
      module subroutine draw_powder(w)
        class(window), intent(inout), target :: w
@@ -3382,6 +3389,11 @@ module windows
        type(powder_pattern), intent(in) :: p
        type(xrpd_peaklist), intent(out) :: pk
      end subroutine powder_pattern_peaks
+     module subroutine powder_ask_patterns()
+     end subroutine powder_ask_patterns
+     module function powder_dialog_open() result(isopen)
+       logical :: isopen
+     end function powder_dialog_open
      !xx! environ submodule !xx!
      module subroutine draw_environ(w)
        class(window), intent(inout), target :: w

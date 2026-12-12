@@ -22,6 +22,7 @@ submodule (windows) powder
   implicit none
 
   !xx! private procedures
+  ! function dialog_open(id) result(isopen)
   ! subroutine pattern_new(pw)
   ! subroutine pattern_add(pw,isys)
   ! subroutine pattern_add_file(pw,file,errmsg)
@@ -112,6 +113,7 @@ submodule (windows) powder
   integer, parameter :: itoken_pattern = 1
   integer, parameter :: itoken_reference = 2
   integer, parameter :: itoken_refit = 3
+  integer, parameter :: itoken_pattern_compare = 4
 
   ! the tables of the window, for table_write_*
   integer, parameter :: itable_patterns = 1
@@ -168,11 +170,11 @@ contains
 
     logical :: doquit, ldum, ch, ok, clicked, still, dlgopen, hasplot, recurve, stale, hov
     logical :: newmsg, hasbg, hasref, noscale, canproc, nosticks, nowidth
-    logical :: hastable, plotdrawn, fromplot, nopat, nofit
+    logical :: hastable, plotdrawn, fromplot, nopat, nofit, cancmp
     logical :: chlam, chpol, chth2, chdraw, chsig, chsca, chprof, chstick, failed
     integer(c_int) :: colfix, colhide
     real(c_float) :: xl1, xl2, xl3, xw1, xw2
-    integer :: k, ksel, khov, kclick
+    integer :: k, ksel, khov, kclick, n0, nfit
     real(c_float) :: hbelow, htable
     integer :: nmark
     type(powder_reflection) :: rplot, rnew
@@ -182,7 +184,7 @@ contains
     character(len=:,kind=c_char), allocatable, target :: str2
     integer :: i, isys, ncrys, ncryssel, nloading, nstale, idum, iremove, k0, nrefl, iwrite
     real*8 :: mouse(4), xfit(2)
-    integer, allocatable :: idx(:)
+    integer, allocatable :: idx(:), idnew(:)
     integer(c_int) :: tflags
     real(c_float) :: hmin, hmsg
     real*8 :: tcost, now, speed
@@ -247,6 +249,7 @@ contains
        else
           ! (one pattern from each of the files, which come separated
           ! by null characters; a message for each that cannot be read)
+          n0 = w%pw%npat
           str = trim(w%okfile)
           do while (len(str) > 0)
              k = index(str,c_null_char)
@@ -261,10 +264,27 @@ contains
              end if
              str = str(k+1:)
           end do
+          ! (the compare structures window asked for them: those that
+          ! have peaks to compare go to its Against table, and it comes
+          ! back to the front; a profile stays here, to be fitted)
+          if (w%itoken == itoken_pattern_compare) then
+             allocate(idnew(w%pw%npat-n0))
+             k = 0
+             do i = n0+1, w%pw%npat
+                if (.not.powder_pattern_haspeaks(w%pw%pat(i))) cycle
+                k = k + 1
+                idnew(k) = w%pw%pat(i)%id
+             end do
+             nfit = w%pw%npat - n0 - k
+             if (k > 0) call compare_take_patterns(w%uid,idnew(1:k),.true.)
+             if (nfit > 0) &
+                w%okmsg = "A profile has no peaks to compare until it is fitted: fit it in the Fit section,&
+                & then use Compare with Structures"
+          end if
        end if
        w%okfile_set = .false.
        w%okfile_read = .false.
-       newmsg = (len_trim(w%errmsg) > 0)
+       newmsg = (len_trim(w%errmsg) > 0 .or. len_trim(w%okmsg) > 0)
     end if
 
     ! the message that the blocking job left
@@ -331,14 +351,16 @@ contains
     ! time: the first two give their file in w%okfile, the last in
     ! w%oktext; what the data file gets is in dlgsave, and the
     ! pattern it is for, if it is for one, in dlgid)
-    dlgopen = .false.
-    do i = 1, nwin
-       if (win(i)%isopen .and. win(i)%type == wintype_dialog) then
-          if (win(i)%parent() /= w%id) cycle
-          if (win(i)%purpose == wpurp_dialog_savemapfile .or. win(i)%purpose == wpurp_dialog_openonefilemodal .or.&
-             win(i)%purpose == wpurp_dialog_savetextfile) dlgopen = .true.
-       end if
-    end do
+    dlgopen = dialog_open(w%id)
+
+    ! the compare structures window asked for patterns from files
+    ! (powder_ask_patterns): the same dialog as Add from File, with
+    ! its own token. Not if another dialog of this window is open:
+    ! they share the file and the token
+    if (w%pw%askfile) then
+       w%pw%askfile = .false.
+       if (.not.dlgopen) call pattern_dialog(itoken_pattern_compare)
+    end if
 
     ! the patterns
     call iw_separatortext("Patterns (" // string(w%pw%npat) // ")",w%pw%secpat)
@@ -365,13 +387,8 @@ contains
           call igEndPopup()
        end if
        call iw_tooltip("Add the powder diffraction patterns of crystals in the tree",ttshown)
-       if (iw_button("Add from File...##powderaddfile",sameline=.true.,disabled=dlgopen)) then
-          w%errmsg = ""
-          w%okmsg = ""
-          idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
-             itoken=itoken_pattern,dialog_filter=pattern_filter)
-          if (idum > 0) win(idum)%dialog_multi = .true.
-       end if
+       if (iw_button("Add from File...##powderaddfile",sameline=.true.,disabled=dlgopen)) &
+          call pattern_dialog(itoken_pattern)
        call iw_tooltip("Add the patterns read from one or more files, each of them a profile (two&
           & columns, the angle 2θ in degrees and the intensity) or, if the file has the peaks&
           & extension, a list of peaks as the XRPD keyword writes it",ttshown,whendisabled=.true.)
@@ -1082,8 +1099,23 @@ contains
     if (newmsg) call igSetScrollHereY(1._c_float)
 
     ! the bottom row
-    call iw_setpos_bottomright(len("Save Data...") + len("Save Plot...") + len("Close"),3)
-    if (iw_button("Save Data...##powderdata",disabled=(dlgopen .or. .not.hasplot))) &
+    call iw_setpos_bottomright(len("Compare with Structures...") + len("Save Data...") + len("Save Plot...") +&
+       len("Close"),4)
+    ! (the pattern selected in the table, to the compare structures window)
+    cancmp = (w%pw%isel > 0)
+    if (cancmp) cancmp = powder_pattern_haspeaks(w%pw%pat(w%pw%isel))
+    if (iw_button("Compare with Structures...##powdercompare",disabled=.not.cancmp)) &
+       call compare_take_patterns(w%uid,(/w%pw%pat(w%pw%isel)%id/),.false.)
+    if (cancmp) then
+       call iw_tooltip("Compare the pattern selected in the table with crystals of the tree, to find the&
+          & one it belongs to: it is chosen in the Against table of the Compare Structures window, which&
+          & compares its peaks with those of the crystals",ttshown)
+    else
+       call iw_tooltip("Compare a pattern read from a file with crystals of the tree, in the Compare&
+          & Structures window. Select in the table a list of peaks, or a profile that has been&
+          & fitted (Fit section)",ttshown,whendisabled=.true.)
+    end if
+    if (iw_button("Save Data...##powderdata",sameline=.true.,disabled=(dlgopen .or. .not.hasplot))) &
        call save_dialog(pwsave_plot,0,"powder_patterns","dat","Save Pattern Data",data_save_filter)
     call iw_tooltip("Write the patterns shown in the plot to a text file, as they are drawn (with&
        & their scale factors, their offsets and the stacking): one block of two columns, the&
@@ -1126,6 +1158,20 @@ contains
       h = sz%y + g%Style%ItemSpacing%y
 
     end function msg_height
+
+    !> Open the file dialog for the files of patterns to add to the
+    !> window. itoken: itoken_pattern, or itoken_pattern_compare if
+    !> the patterns are for the compare structures window too.
+    subroutine pattern_dialog(itoken)
+      integer, intent(in) :: itoken
+
+      w%errmsg = ""
+      w%okmsg = ""
+      idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
+         itoken=itoken,dialog_filter=pattern_filter)
+      if (idum > 0) win(idum)%dialog_multi = .true.
+
+    end subroutine pattern_dialog
 
     !> Open the file dialog for a data file of the window: what
     !> (pwsave_*) says what is written to it, and id is the pattern
@@ -1246,7 +1292,61 @@ contains
 
   end subroutine powder_pattern_peaks
 
+  !> Ask for the files of diffraction patterns for the compare
+  !> structures window: the powder diffraction window is opened if it
+  !> is not, and it opens its dialog to add patterns from files
+  !> (draw_powder), unless it has a file dialog open
+  !> (powder_dialog_open). The patterns read that have peaks to
+  !> compare are then chosen in the Against table of the compare
+  !> structures window (compare_take_patterns), and the others stay
+  !> in this window to be fitted.
+  module subroutine powder_ask_patterns()
+    integer :: ipw
+
+    ipw = stack_create_window(wintype_powder,.true.,orraise=-1)
+    if (ipw <= 0) return
+    win(ipw)%pw%askfile = .true.
+    ! (a collapsed window is not drawn, and would not see the request)
+    call igSetWindowCollapsed_Str(c_loc(win(ipw)%name),.false._c_bool,ImGuiCond_Always)
+
+  end subroutine powder_ask_patterns
+
+  !> Whether the powder diffraction window is open and has a file
+  !> dialog open: it cannot open another then (powder_ask_patterns).
+  module function powder_dialog_open() result(isopen)
+    logical :: isopen
+
+    integer :: i
+
+    isopen = .false.
+    do i = 1, nwin
+       if (win(i)%isopen .and. win(i)%type == wintype_powder) isopen = dialog_open(win(i)%id)
+    end do
+
+  end function powder_dialog_open
+
   !xx! private procedures
+
+  !> Whether window id (the powder diffraction window) has a file
+  !> dialog open: for the image of the plot, for the file of a
+  !> pattern or for a data file. One at a time: they give their file
+  !> in the same fields of the window.
+  function dialog_open(id) result(isopen)
+    integer, intent(in) :: id
+    logical :: isopen
+
+    integer :: i
+
+    isopen = .false.
+    do i = 1, nwin
+       if (win(i)%isopen .and. win(i)%type == wintype_dialog) then
+          if (win(i)%parent() /= id) cycle
+          if (win(i)%purpose == wpurp_dialog_savemapfile .or. win(i)%purpose == wpurp_dialog_openonefilemodal .or.&
+             win(i)%purpose == wpurp_dialog_savetextfile) isopen = .true.
+       end if
+    end do
+
+  end function dialog_open
 
   !> Add a pattern to the patterns of the powder diffraction window
   !> (pw), the last one, with its id and its color, and select it in

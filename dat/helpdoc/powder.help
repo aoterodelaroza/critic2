@@ -189,3 +189,11 @@ The files written by the window:
   angle, its area, its width and its Gaussian fraction. The file can be read again with
   "Add from File..." and with "Refit from File...".
 - In the file dialog, the type of file chosen sets the extension of the name.
+
+# Comparison with structures
+
+"Compare with Structures...", at the bottom of the window, takes the pattern selected in the
+table to the Compare Structures window, to find the crystal of the tree it belongs to: the
+pattern is chosen in its "Against" table, in place of those chosen there. The pattern has to
+be a list of peaks or a fitted profile. See the help of Compare Structures for how it is
+compared.
