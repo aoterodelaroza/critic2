@@ -34,7 +34,6 @@ submodule (windows) powder
   ! subroutine pattern_range(pw,p,lo,hi)
   ! subroutine pattern_calc_range(pw,p,lo,hi)
   ! function pattern_stale(pw,p) result(stale)
-  ! function pattern_ready(pw,p) result(ready)
   ! function is_peaks_file(file)
   ! function pattern_cost(pw,p) result(t)
   ! subroutine pattern_calc(pw,i)
@@ -114,6 +113,16 @@ submodule (windows) powder
   integer, parameter :: itoken_reference = 2
   integer, parameter :: itoken_refit = 3
 
+  ! what the data file that a file dialog asks for gets (pw%dlgsave),
+  ! and the types of file of those dialogs
+  integer, parameter :: pwsave_plot = 0 ! the curves of the plot
+  integer, parameter :: pwsave_bg = 1 ! a profile, its background and what is left without it
+  integer, parameter :: pwsave_fit = 2 ! the profile fitted to a profile
+  integer, parameter :: pwsave_peaks = 3 ! the list of peaks fitted to a profile
+  character(len=*), parameter :: xy_save_filter = "Pattern (*.xy) {.xy}"
+  character(len=*), parameter :: peaks_save_filter = "List of peaks (*.peaks) {.peaks}"
+  character(len=*), parameter :: data_save_filter = "Text data (*.dat) {.dat}"
+
   ! the blocking jobs of the window (pw%job), besides the reflections
   ! of the patterns: the background and the fit of a profile
   integer, parameter :: pwjob_none = 0
@@ -154,7 +163,7 @@ contains
 
     logical :: doquit, ldum, ch, ok, clicked, still, dlgopen, hasplot, recurve, stale, hov
     logical :: newmsg, hasbg, hasref, noscale, canproc, nosticks, nowidth
-    logical :: hastable, plotdrawn, fromplot, nopat
+    logical :: hastable, plotdrawn, fromplot, nopat, nofit
     logical :: chlam, chpol, chth2, chdraw, chsig, chsca, chprof, chstick, failed
     integer(c_int) :: colfix, colhide
     real(c_float) :: xl1, xl2, xl3, xw1, xw2
@@ -313,9 +322,10 @@ contains
     end if
 
     ! a file dialog of this window is open: for the image of the
-    ! plot, for the file of a pattern or for the data file of one
-    ! (one at a time: the first two give their file in w%okfile, the
-    ! last in w%oktext; the last two are for the pattern in dlgid)
+    ! plot, for the file of a pattern or for a data file (one at a
+    ! time: the first two give their file in w%okfile, the last in
+    ! w%oktext; what the data file gets is in dlgsave, and the
+    ! pattern it is for, if it is for one, in dlgid)
     dlgopen = .false.
     do i = 1, nwin
        if (win(i)%isopen .and. win(i)%type == wintype_dialog) then
@@ -403,8 +413,8 @@ contains
              "Draw the pattern in the plot, and its color" // c_null_char //&
              "Number of the system in the tree (none if the pattern is from a file)" // c_null_char //&
              "Name of the system, or of the file the pattern was read from. Click a pattern to&
-             & select it: its reflections, its background and its fit are below, and Save Data&
-             & writes it" // c_null_char //&
+             & select it: its reflections, its background and its fit are&
+             & below" // c_null_char //&
              "Number of reflections in the 2θ range (those with the same angle count&
              & once)" // c_null_char //&
              "Wavelength of the radiation (Å): that the pattern was measured with, if it is from&
@@ -676,6 +686,12 @@ contains
          end if
          call iw_tooltip("Remove the background of this profile, and its fit, which was made&
             & with it",ttshown,whendisabled=.true.)
+         if (iw_button("Save...##powderbgsave",sameline=.true.,disabled=(dlgopen .or. .not.hasbg))) &
+            call save_dialog(pwsave_bg,p%id,file_name_root(p%name) // "_background","xy",&
+            "Save Background",xy_save_filter)
+         call iw_tooltip("Write this profile, in its 2θ range, to a text file with four columns:&
+            & the angle, the intensity as it was read (the original), the background and the&
+            & intensity minus the background",ttshown,whendisabled=.true.)
 
          ! what is drawn of the pattern: the profile as it was read
          ! (the same setting as the Profile column of the table), its
@@ -800,6 +816,18 @@ contains
             recurve = .true.
          end if
          call iw_tooltip("Remove the fit of this profile",ttshown,whendisabled=.true.)
+         nofit = dlgopen .or. .not.allocated(p%fit%y)
+         if (iw_button("Save Profile...##powderfitsave",sameline=.true.,disabled=nofit)) &
+            call save_dialog(pwsave_fit,p%id,file_name_root(p%name) // "_fit","xy",&
+            "Save Fitted Profile",xy_save_filter)
+         call iw_tooltip("Write the fitted profile, in the 2θ range of the pattern, to a text file&
+            & with two columns: the angle and the intensity",ttshown,whendisabled=.true.)
+         if (iw_button("Save Peaks...##powderfitpeaks",sameline=.true.,disabled=nofit)) &
+            call save_dialog(pwsave_peaks,p%id,file_name_root(p%name),"peaks",&
+            "Save Fitted Peaks",peaks_save_filter)
+         call iw_tooltip("Write the fitted peaks in the 2θ range of the pattern, those of the&
+            & Reflections table, to a file in the format of the XRPD keyword: it can be read&
+            & again with Add from File and with Refit from File",ttshown,whendisabled=.true.)
 
          ! what is drawn, and the result
          call igBeginDisabled(logical(.not.allocated(p%fit%y),c_bool))
@@ -1022,8 +1050,8 @@ contains
        end if
     end if
 
-    ! the image of the plot and the data file of a pattern that the
-    ! file dialogs asked for
+    ! the image of the plot and the data file that the file dialogs
+    ! asked for
     if (w%okfile_set .and. .not.w%okfile_read) then
        call export_plot(w)
        w%okfile_set = .false.
@@ -1043,29 +1071,11 @@ contains
 
     ! the bottom row
     call iw_setpos_bottomright(len("Save Data...") + len("Save Plot...") + len("Close"),3)
-    ok = (w%pw%isel >= 1 .and. w%pw%isel <= w%pw%npat)
-    if (ok) ok = pattern_ready(w%pw,w%pw%pat(w%pw%isel))
-    if (iw_button("Save Data...##powderdata",disabled=(dlgopen .or. .not.ok))) then
-       ! (the file the dialog starts at: named after the system or
-       ! the file of the pattern, but not as the file itself)
-       w%errmsg = ""
-       w%okmsg = ""
-       associate(p => w%pw%pat(w%pw%isel))
-         w%pw%dlgid = p%id
-         if (p%kind == pwkind_calc) then
-            w%oktext = okfile_default(p%sref%get(sys_init),"pattern","xy")
-         else
-            w%oktext = okfile_default(0,file_name_root(p%name) // "_data","xy")
-         end if
-       end associate
-       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savetextfile,idparent=w%id,orraise=-1,&
-          dialog_title="Save Pattern Data",dialog_filter="Pattern (*.xy) {.xy},List of peaks (*.peaks) {.peaks}")
-    end if
-    call iw_tooltip("Write the pattern selected in the table to a text file, in its 2θ range. A&
-       & file with the peaks extension gets its list of peaks, the reflections of the table; any&
-       & other, its profile in columns: for a profile read from a file, with its background,&
-       & what is left without it and the fitted profile",ttshown,&
-       whendisabled=.true.)
+    if (iw_button("Save Data...##powderdata",disabled=(dlgopen .or. .not.hasplot))) &
+       call save_dialog(pwsave_plot,0,"powder_patterns","dat","Save Pattern Data",data_save_filter)
+    call iw_tooltip("Write the patterns shown in the plot to a text file, as they are drawn (with&
+       & their scale factors, their offsets and the stacking): one block of two columns, the&
+       & angle and the intensity, for each curve of the plot",ttshown,whendisabled=.true.)
     ! (the image is the plot as it is in the window: its size and its axes)
     if (iw_button("Save Plot...##powderpng",sameline=.true.,disabled=(dlgopen .or. .not.plotdrawn))) then
        w%errmsg = ""
@@ -1104,6 +1114,24 @@ contains
       h = sz%y + g%Style%ItemSpacing%y
 
     end function msg_height
+
+    !> Open the file dialog for a data file of the window: what
+    !> (pwsave_*) says what is written to it, and id is the pattern
+    !> it is for (0: none). The dialog has this title and filter, and
+    !> starts at a file with this root and extension.
+    subroutine save_dialog(what,id,root,ext,title,filter)
+      integer, intent(in) :: what, id
+      character(len=*), intent(in) :: root, ext, title, filter
+
+      w%errmsg = ""
+      w%okmsg = ""
+      w%pw%dlgsave = what
+      w%pw%dlgid = id
+      w%oktext = okfile_default(0,root,ext)
+      idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savetextfile,idparent=w%id,orraise=-1,&
+         dialog_title=title,dialog_filter=filter)
+
+    end subroutine save_dialog
 
   end subroutine draw_powder
 
@@ -1468,23 +1496,7 @@ contains
 
   end function pattern_stale
 
-  !> Whether pattern p of the powder diffraction window (pw) has its
-  !> reflections or its points for its radiation and its 2*theta
-  !> range: they have been calculated, without being
-  !> cancelled and without an error, and they are not out of date.
-  function pattern_ready(pw,p) result(ready)
-    type(powder_state), intent(in) :: pw
-    type(powder_pattern), intent(in) :: p
-    logical :: ready
-
-    ready = p%done .and. .not.p%cancelled
-    if (ready) ready = (len_trim(p%errmsg) == 0)
-    if (ready) ready = .not.pattern_stale(pw,p)
-
-  end function pattern_ready
-
   !> Whether a file is a list of peaks: it has the peaks extension.
-  !> The same for the files that are read and for those written.
   function is_peaks_file(file)
     use tools_io, only: splitext, lower
     character(len=*), intent(in) :: file
@@ -2417,87 +2429,36 @@ contains
 
   end subroutine export_plot
 
-  !> Write the pattern of the powder diffraction window (w) that the
-  !> file dialog was for (w%pw%dlgid) to the file it gave
-  !> (w%oktext), as the window has it: at its wavelength and in
-  !> its 2*theta range. A file with the peaks extension gets the list
-  !> of peaks of the pattern, in the format of the XRPD keyword: its
-  !> reflections in the range, those of the Reflections table (the
-  !> peaks of a list read from a file, one by one). Any other file
-  !> gets its profile in columns of text: the angle and the
-  !> intensity, the highest point of which is 100; for a profile read
-  !> from a file, the intensities of the file and, if it has them,
-  !> the background, the profile less the background and the fitted
-  !> profile (not a number at the last points of the profile, if the
-  !> fit did not use them).
+  !> Write the data file that the file dialog of the powder
+  !> diffraction window (w) gave (w%oktext). What it gets is in
+  !> w%pw%dlgsave. pwsave_plot: the curves of the plot, as they are
+  !> drawn (with the scale factors, the offsets and the stacking of
+  !> the patterns), a block of two columns each. The others are for
+  !> the pattern in w%pw%dlgid, a profile read from a file, in its
+  !> 2*theta range and with the intensities of the file. pwsave_bg:
+  !> the profile, its background and the profile less the
+  !> background, in columns. pwsave_fit: the fitted profile, at the
+  !> points of the profile that the fit used. pwsave_peaks: the
+  !> fitted peaks, those of the Reflections table, in the format of
+  !> the XRPD keyword.
   subroutine export_data(w)
+    use utils, only: iw_plotkind_sticks
     use tools_io, only: fopen_write, fclose, string, uout
-    use ieee_arithmetic, only: ieee_value, ieee_quiet_nan
     class(window), intent(inout), target :: w
 
-    integer :: ip, lu, k, k0, n, nc, nf
-    real*8 :: fnorm, v(5)
-    real*8, allocatable :: t(:), ih(:)
-    logical :: ok, hasbg
-    character(len=:), allocatable :: errmsg
+    integer :: ip, lu, i, k, nf
+    logical :: ok, isbg
+    character(len=:), allocatable :: errmsg, label
     type(xrpd_peaklist) :: pk
 
     w%errmsg = ""
     w%okmsg = ""
-    ip = pattern_index(w%pw,w%pw%dlgid)
-    if (ip == 0) then
-       w%errmsg = "The pattern is not in the window any more: nothing was written"
-       return
-    end if
-    ! (it may have changed while the dialog was open)
-    if (.not.pattern_ready(w%pw,w%pw%pat(ip))) then
-       w%errmsg = "The pattern changed while the dialog was open and it is not ready: nothing was written"
-       return
-    end if
-
-    associate(p => w%pw%pat(ip), file => w%oktext, th2 => w%pw%pat(ip)%th20)
-      if (is_peaks_file(file)) then
-         ! the list of peaks
-         call pattern_window(p,k0,n)
-         if (p%kind == pwkind_xy .and. .not.allocated(p%fit%y)) then
-            w%errmsg = "The pattern is a profile that has not been fitted: it has no peaks to write"
-            return
-         elseif (n == 0) then
-            w%errmsg = "The pattern has no reflections in the 2θ range: nothing was written"
-            return
-         end if
-         if (p%kind == pwkind_calc) then
-            pk%npeak = n
-            pk%th2 = p%th2p(k0+1:k0+n)
-            pk%ip = p%ip(k0+1:k0+n)
-            pk%havefpol = .true.
-            pk%fpol = p%fpol0
-         else
-            pk = p%pk0
-         end if
-         ! (this sets the range as the limits of the list)
-         call pk%restrict(th2(1),th2(2))
-         pk%havelambda = .true.
-         pk%lambda = p%lambda0
-         call pk%write(file,errmsg)
-         if (len_trim(errmsg) > 0) then
-            w%errmsg = "Could not open file: " // trim(file)
-            return
-         end if
-         w%okmsg = "List of peaks (" // string(pk%npeak) // ") written to: " // trim(file)
-      else
-         ! the profile: its points, before the file is opened
-         hasbg = .false.
-         nf = 0
-         if (p%kind == pwkind_xy) then
-            hasbg = allocated(p%bg%y)
-            if (allocated(p%fit%y)) nf = size(p%fit%y,1)
-            ok = any(p%x0 >= th2(1) .and. p%x0 <= th2(2))
-         else
-            call pattern_profile(w%pw,p,t,ih,fnorm,ok)
-         end if
-         if (.not.ok) then
-            w%errmsg = "The pattern has nothing in the 2θ range: nothing was written"
+    associate(file => w%oktext)
+      if (w%pw%dlgsave == pwsave_plot) then
+         ! the curves of the plot
+         if (.not.allocated(w%pw%pc)) call make_curves(w%pw)
+         if (size(w%pw%pc,1) == 0) then
+            w%errmsg = "There are no patterns in the plot: nothing was written"
             return
          end if
          lu = fopen_write(file,errstop=.false.)
@@ -2505,44 +2466,108 @@ contains
             w%errmsg = "Could not open file: " // trim(file)
             return
          end if
-         write (lu,'("# Powder diffraction pattern: ",A)') pattern_label(p)
-         write (lu,'("# Wavelength (ang): ",A)') string(p%lambda0,'f',decimal=6)
-         if (p%kind /= pwkind_xy .and. .not.pattern_shaped(p)) &
-            write (lu,'("# Gaussian peaks with standard deviation (degrees): ",A)') string(p%sigma,'f',decimal=4)
+         write (lu,'("# Powder diffraction patterns, as drawn in the plot: with the scale factor, the offset")')
+         write (lu,'("# and the stacking of each pattern. One block per curve, separated by two blank lines.")')
          write (lu,'("# Column 1: 2*theta (degrees)")')
-         if (p%kind == pwkind_xy) then
-            write (lu,'("# Column 2: intensity")')
-            nc = 2
-            if (hasbg) then
-               write (lu,'("# Column 3: background")')
-               write (lu,'("# Column 4: intensity minus background")')
-               nc = 4
-            end if
-            if (nf > 0) then
-               write (lu,'("# Column ",A,": profile fitted to column ",A,", ",A," peaks (NaN where the fit&
-                  & does not reach)")') string(nc+1), string(nc), string(p%pk0%npeak)
-               nc = nc + 1
-            end if
-            do k = 1, size(p%x0,1)
-               if (p%x0(k) < th2(1) .or. p%x0(k) > th2(2)) cycle
-               v(1) = p%x0(k)
-               v(2) = p%y0(k)
-               if (hasbg) v(3) = p%bg%y(k)
-               if (hasbg) v(4) = p%y0(k) - p%bg%y(k)
-               if (nf > 0) then
-                  v(nc) = ieee_value(1d0,ieee_quiet_nan)
-                  if (k <= nf) v(nc) = p%fit%y(k)
-               end if
-               write (lu,'(*(1X,ES18.10))') v(1:nc)
-            end do
-         else
-            write (lu,'("# Column 2: intensity (the highest point is 100)")')
-            do k = 1, size(t,1)
-               write (lu,'(*(1X,ES18.10))') t(k), ih(k)
-            end do
-         end if
+         write (lu,'("# Column 2: intensity")')
+         do i = 1, size(w%pw%pc,1)
+            associate(c => w%pw%pc(i))
+              ! (the name in the legend, without its id)
+              label = c%label
+              k = index(label,"##")
+              if (k > 0) label = label(1:k-1)
+              write (lu,'(/)')
+              if (c%kind == iw_plotkind_sticks) then
+                 write (lu,'("# ",A," (sticks, from ",A,")")') label, string(c%base,'f',decimal=4)
+              else
+                 write (lu,'("# ",A)') label
+              end if
+              do k = 1, size(c%x,1)
+                 write (lu,'(*(1X,ES18.10))') c%x(k), c%y(k)
+              end do
+            end associate
+         end do
          call fclose(lu)
-         w%okmsg = "Pattern written to: " // trim(file)
+         w%okmsg = "Patterns in the plot (" // string(size(w%pw%pc,1)) // " curves) written to: " // trim(file)
+      else
+         ! of a profile read from a file (it may have changed while
+         ! the dialog was open)
+         ip = pattern_index(w%pw,w%pw%dlgid)
+         if (ip == 0) then
+            w%errmsg = "The pattern is not in the window any more: nothing was written"
+            return
+         end if
+         associate(p => w%pw%pat(ip), th2 => w%pw%pat(ip)%th20)
+           isbg = (w%pw%dlgsave == pwsave_bg)
+           ok = (p%kind == pwkind_xy)
+           if (ok) then
+              if (isbg) then
+                 ok = allocated(p%bg%y)
+              else
+                 ok = allocated(p%fit%y)
+              end if
+           end if
+           if (.not.ok) then
+              w%errmsg = "The pattern changed while the dialog was open and does not have that any more:&
+                 & nothing was written"
+              return
+           end if
+           if (w%pw%dlgsave == pwsave_peaks) then
+              ! the list of peaks (restrict sets the range as its limits)
+              pk = p%pk0
+              call pk%restrict(th2(1),th2(2))
+              if (pk%npeak == 0) then
+                 w%errmsg = "The pattern has no peaks in the 2θ range: nothing was written"
+                 return
+              end if
+              pk%havelambda = .true.
+              pk%lambda = p%lambda0
+              call pk%write(file,errmsg)
+              if (len_trim(errmsg) > 0) then
+                 w%errmsg = "Could not open file: " // trim(file)
+                 return
+              end if
+              w%okmsg = "List of peaks (" // string(pk%npeak) // ") written to: " // trim(file)
+           else
+              ! columns, at the points of the profile in the range
+              ! (the fit, at those it used: the first of them)
+              nf = size(p%x0,1)
+              if (.not.isbg) nf = size(p%fit%y,1)
+              if (.not.any(p%x0(1:nf) >= th2(1) .and. p%x0(1:nf) <= th2(2))) then
+                 w%errmsg = "The pattern has nothing in the 2θ range: nothing was written"
+                 return
+              end if
+              lu = fopen_write(file,errstop=.false.)
+              if (lu < 0) then
+                 w%errmsg = "Could not open file: " // trim(file)
+                 return
+              end if
+              write (lu,'("# Powder diffraction pattern: ",A)') pattern_label(p)
+              write (lu,'("# Wavelength (ang): ",A)') string(p%lambda0,'f',decimal=6)
+              write (lu,'("# Column 1: 2*theta (degrees)")')
+              if (isbg) then
+                 write (lu,'("# Column 2: intensity")')
+                 write (lu,'("# Column 3: background")')
+                 write (lu,'("# Column 4: intensity minus background")')
+              else
+                 write (lu,'("# Column 2: fitted profile, ",A," peaks")') string(p%pk0%npeak)
+              end if
+              do k = 1, nf
+                 if (p%x0(k) < th2(1) .or. p%x0(k) > th2(2)) cycle
+                 if (isbg) then
+                    write (lu,'(*(1X,ES18.10))') p%x0(k), p%y0(k), p%bg%y(k), p%y0(k) - p%bg%y(k)
+                 else
+                    write (lu,'(*(1X,ES18.10))') p%x0(k), p%fit%y(k)
+                 end if
+              end do
+              call fclose(lu)
+              if (isbg) then
+                 w%okmsg = "Profile and background written to: " // trim(file)
+              else
+                 w%okmsg = "Fitted profile written to: " // trim(file)
+              end if
+           end if
+         end associate
       end if
       write (uout,'("* ",A/)') w%okmsg
       call okfile_save_dir(file)

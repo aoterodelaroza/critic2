@@ -1336,7 +1336,8 @@ module windows
      type(powder_reflection) :: rhov ! the reflection under the mouse in the last frame, in the plot or in the table
      type(powder_reflection) :: rpress ! the reflection the mouse button went down on in the plot
      integer :: rscroll = 0 ! bring the chosen reflection into view in the table, for this many frames (two: a table does not scroll in the frame it appears)
-     integer :: dlgid = 0 ! the pattern (id) that the file dialog (reference of a background, peaks of a refit, data file) is for
+     integer :: dlgid = 0 ! the pattern (id) that the file dialog (reference of a background, peaks of a refit, data file) is for (0: a data file for no pattern)
+     integer :: dlgsave = 0 ! what the data file that the file dialog asks for gets (pwsave_* in the powder submodule)
      integer :: job = 0 ! what the blocking job does (pwjob_* in the powder submodule; 0: the reflections)
      integer :: jobid = 0 ! the pattern (id) that the job is for
      character(len=:), allocatable :: jobfile ! a fit: the file with the peaks it starts from (empty: the peaks are detected)

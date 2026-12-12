@@ -86,6 +86,9 @@ calculates it (the robust Bayesian method of David and Sivia).
   many knots the calculation takes long: Esc cancels it, and the profile keeps the
   background it had. Both buttons remove the fit of the profile, which was made with the
   background it had.
+- "Save..." writes the profile, in the range of angles of the pattern, to a text file with
+  four columns: the angle, the intensity as it was read (the original), the background and
+  the intensity minus the background.
 - "Original" draws the profile as it was read from the file (it is the same setting as the
   "Profile" column of the table of patterns, which is hidden at first), "Background" draws
   the background, in a darker color, and "Subtracted" draws the profile minus the
@@ -116,6 +119,9 @@ calculate the background first.
   removed by hand. The positions move little from the ones in the file. If the file gives
   a wavelength, its peaks are converted to the one the profile was measured with.
 - "Clear" removes the fit.
+- "Save Profile..." writes the fitted profile, in the range of angles of the pattern, to a
+  text file with two columns, the angle and the intensity. "Save Peaks..." writes the
+  fitted peaks in that range to a file with the peaks extension (see Data files).
 - "Fitted profile" draws the profile that the fitted peaks make. Next to it, the number of
   peaks and the root mean square of the difference between the profile and the fit. The
   fitted peaks are the reflections of the pattern: "Sticks", in the table of patterns,
@@ -162,19 +168,21 @@ each, and their intensity is their area.
 
 # Data files
 
-"Save Data..." writes the pattern selected in the table to a text file, in its 2θ range.
-The extension of the file says what is written:
+The files written by the window:
 
-- A file with the peaks extension gets the list of peaks of the pattern, the reflections of
-  its table, in the format of the XRPD keyword: one line per peak with its angle and its
-  intensity and, if the peaks have shapes (those fitted to a profile, or read with them),
-  the width and the Gaussian fraction. It can be read again with "Add from File..." and
-  with "Refit from File...".
-- Any other file gets the profile in columns: the angle and the intensity, with the highest
-  point at 100. For a profile read from a file, the intensities are those of the file and
-  are followed by the background, the profile less the background and the fitted profile,
-  those it has. It can be read again with "Add from File...", which takes the first two
-  columns.
+- "Save Data...", at the bottom of the window, writes the patterns shown in the plot to a
+  text file, as they are drawn: with the scale factor, the offset and the stacking of each
+  pattern. Every curve of the plot (a pattern, its sticks, a background, a subtracted
+  profile, a fit) is a block of two columns, the angle and the intensity, under a line with
+  its name in the legend; two blank lines separate the blocks. It is the plot as numbers:
+  "Save Plot..." writes the same as an image.
+- "Save...", in the Background section, and "Save Profile...", in the Fit section, write a
+  profile read from a file with the intensities of the file, in columns: the angle and
+  then the original intensity, the background and the difference, or the fitted profile.
+  The scale factor, the offset and the stacking are not in these files. They can be read
+  again with "Add from File...", which takes the first two columns.
+- "Save Peaks...", in the Fit section, writes the peaks fitted to a profile, the
+  reflections of its table, in the format of the XRPD keyword: one line per peak with its
+  angle, its area, its width and its Gaussian fraction. The file can be read again with
+  "Add from File..." and with "Refit from File...".
 - In the file dialog, the type of file chosen sets the extension of the name.
-
-The scale factor, the offset and the stacking of the plot are not in the files.
