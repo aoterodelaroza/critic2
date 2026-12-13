@@ -397,9 +397,9 @@ contains
        call iw_tooltip("Add the powder diffraction patterns of crystals in the tree",ttshown)
        if (iw_button("Add from File...##powderaddfile",sameline=.true.,disabled=dlgopen)) &
           call pattern_dialog(itoken_pattern)
-       call iw_tooltip("Add the patterns read from one or more files, each of them a profile (two&
+       call iw_tooltip("Add the patterns read from one or more files containing a profile (two&
           & columns, the angle 2θ in degrees and the intensity) or, if the file has the peaks&
-          & extension, a list of peaks as Save Peaks (Fit section) writes it",ttshown,whendisabled=.true.)
+          & extension, a list of peaks",ttshown,whendisabled=.true.)
        if (iw_checkbox("Stack##powderstack",w%pw%stack,labelleft=.true.,gap=.true.)) then
           recurve = .true.
           w%pw%refit = .true.
@@ -441,27 +441,19 @@ contains
           call iw_table_headers_row(freezetop=.true.,writemenu=iwrite,ttshown=ttshown,tooltips=&
              "" // c_null_char //&
              "Draw the pattern in the plot, and its color" // c_null_char //&
-             "Number of the system in the tree (none if the pattern is from a file)" // c_null_char //&
-             "Name of the system, or of the file the pattern was read from. Click a pattern to&
-             & select it: its reflections, its background and its fit are&
-             & below" // c_null_char //&
-             "Number of reflections in the 2θ range (those with the same angle count&
-             & once)" // c_null_char //&
-             "Wavelength of the radiation (Å): that the pattern was measured with, if it is from&
-             & a file (a file that gives none starts from the global one)" // c_null_char //&
-             "Polarization of the radiation (calculated patterns only)" // c_null_char //&
+             "Number of the system in the tree" // c_null_char //&
+             "Name of the system" // c_null_char //&
+             "Number of reflections in the 2θ range" // c_null_char //&
+             "Wavelength of the radiation (Å)" // c_null_char //&
+             "Polarization of the radiation" // c_null_char //&
              "Initial angle 2θ of the pattern (°)" // c_null_char //&
              "Final angle 2θ of the pattern (°)" // c_null_char //&
-             "Gaussian broadening of the peaks of the pattern (°). A profile read from a file&
-             & is drawn as it is, and the peaks of a list that gives their shapes have&
-             & those" // c_null_char //&
+             "Gaussian broadening of the peaks of the pattern (°)" // c_null_char //&
              "Factor on the intensities of the pattern" // c_null_char //&
              "Added to the intensities of the pattern, after the scale factor" // c_null_char //&
              "Draw the pattern as a curve: a peak at each reflection, or the profile read from&
              & its file" // c_null_char //&
-             "Draw a vertical line at each reflection of the pattern, as high as the peak of a&
-             & reflection that overlaps no other (a profile read from a file, once its peaks&
-             & are fitted)" // c_null_char)
+             "Draw a vertical line at each reflection of the pattern" // c_null_char)
           ! (the table as text, from the menu of its headers: the
           ! boxes are written as yes or no)
           call w%table_write_begin(itable_patterns,iwrite)
@@ -620,9 +612,8 @@ contains
        call igSameLine(xw1,-1._c_float)
        chlam = iw_dragfloat_real8("##powderlambda",x1=w%pw%lambda,speed=0.001d0,min=lambda_min,&
           max=lambda_max,decimal=4,flags=ImGuiSliderFlags_AlwaysClamp,nchar=global_nchar)
-       call iw_tooltip("Wavelength of the radiation of all the calculated patterns (1.5406 Å is&
-          & Cu Kα). A pattern read from a file keeps the wavelength it was measured with, which&
-          & can be changed in the table",ttshown)
+       call iw_tooltip("Wavelength of the radiation of all the calculated patterns (1.5406 Å is Cu&
+          & Kα)",ttshown)
        call igSameLine(0._c_float,iw_calcwidth(pair_gap,0))
        xl2 = igGetCursorPosX()
        xw2 = xl2 + max(iw_textwidth("Polarization"),iw_textwidth("Scale")) + g%Style%ItemSpacing%x
@@ -643,9 +634,7 @@ contains
        call igSameLine(xw1,-1._c_float)
        chsig = iw_dragfloat_real8("##powdersigma",x1=w%pw%sigma,speed=0.001d0,min=0.001d0,max=5d0,&
           decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,nchar=global_nchar)
-       call iw_tooltip("Gaussian broadening of the diffraction peaks of all the patterns. A&
-          & profile read from a file is drawn as it is, and the peaks of a list that gives&
-          & their shapes have those",ttshown)
+       call iw_tooltip("Gaussian broadening of the diffraction peaks of all the patterns",ttshown)
        call igSameLine(xl2,-1._c_float)
        call iw_text("Scale",alignframe=.true.)
        call igSameLine(xw2,-1._c_float)
@@ -658,9 +647,7 @@ contains
        call iw_tooltip("Draw all the patterns as curves: a peak at each reflection, or the&
           & profile read from the file",ttshown)
        chstick = iw_checkbox("Sticks##powdersticks",w%pw%sticks,labelleft=.true.,gap=.true.)
-       call iw_tooltip("Draw a vertical line at each reflection of all the patterns, as high as&
-          & the peak of a reflection that overlaps no other (a profile read from a file has&
-          & them once its peaks are fitted)",ttshown)
+       call iw_tooltip("Draw a vertical line at each reflection of all the patterns",ttshown)
        chdraw = chsig .or. chsca .or. chprof .or. chstick
        if (chlam .or. chpol .or. chth2 .or. chdraw) then
           call settings_fix(w%pw%lambda,w%pw%fpol,w%pw%th2,w%pw%sigma,w%pw%scale)
@@ -700,8 +687,8 @@ contains
             ImGuiSliderFlags_AlwaysClamp)
          call igPopItemWidth()
          p%bg%nknot = max(min(p%bg%nknot,nknot_max),2_c_int)
-         call iw_tooltip("Number of knots of the spline that the background is: with more knots it&
-            & follows the profile more closely",ttshown)
+         call iw_tooltip("Number of knots of the spline that represents the background: with more&
+            & knots it follows the profile more closely",ttshown)
          if (iw_button("Calculate##powderbgcalc",sameline=.true.,disabled=.not.canproc)) then
             w%errmsg = ""
             w%okmsg = ""
@@ -709,9 +696,7 @@ contains
             w%pw%jobid = p%id
          end if
          if (canproc) then
-            call iw_tooltip("Calculate the background of this profile with these settings. The&
-               & fit of the profile, if it has one, is removed: it was made without this&
-               & background",ttshown)
+            call iw_tooltip("Calculate the background of this profile with these settings",ttshown)
          else
             call iw_tooltip("The background needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
          end if
@@ -734,8 +719,7 @@ contains
          ! (the same setting as the Profile column of the table), its
          ! background and what is left without it
          chdraw = iw_checkbox("Original##powderbgorig",p%profile,labelleft=.true.)
-         call iw_tooltip("Draw the profile as it was read from the file (the same setting as the&
-            & Profile column of the table, which is hidden at first)",ttshown)
+         call iw_tooltip("Draw the profile as it was read from the file",ttshown)
          call igBeginDisabled(logical(.not.hasbg,c_bool))
          ch = iw_checkbox("Background##powderbgdraw",p%bg%drawbg,labelleft=.true.,gap=.true.)
          call iw_tooltip("Draw the background, in a darker color",ttshown,whendisabled=.true.)
@@ -749,8 +733,8 @@ contains
             ! the deviation of the points
             ldum = iw_checkbox("Counts##powderbgcounts",p%bg%counts,labelleft=.true.)
             call iw_tooltip("The intensities are counts: the standard deviation of a point is the&
-               & square root of its intensity, if all of them are positive. If this is off, or&
-               & some intensity is not positive, all the points have the same deviation",ttshown)
+               & square root of its intensity, if all of them are positive. If this is off, or some&
+               & intensity is not positive, all the points have the same standard deviation",ttshown)
             call iw_text("Noise",alignframe=.true.,gap=.true.,disabled=p%bg%counts)
             speed = 1d-3 * max(maxval(abs(p%y0)),1d-6)
             call igBeginDisabled(logical(p%bg%counts,c_bool))
@@ -779,10 +763,9 @@ contains
                idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
                   itoken=itoken_reference,dialog_filter=reference_filter)
             end if
-            call iw_tooltip("The profile of a reference measured as this one, for instance the&
-               & amorphous phase: the background is then a spline plus the reference times a scale&
-               & factor. A file with two columns, the angle 2θ and the intensity; its&
-               & angles have to cover those of the profile",ttshown,whendisabled=.true.)
+            call iw_tooltip("A measured reference profile (for instance, an amorphous phase). The&
+               & background is calculated as a spline plus the reference times&
+               & a scale factor",ttshown,whendisabled=.true.)
             if (hasref) then
                ! (the name last: a long one runs off the window, not the button)
                if (iw_button("Clear##powderbgrefclear",sameline=.true.)) then
@@ -828,9 +811,7 @@ contains
             w%pw%jobfile = ""
          end if
          if (canproc) then
-            call iw_tooltip("Fit the peaks of this profile, less its background if it has one: a&
-               & peak is put at each maximum above the threshold, and the positions, widths, shapes&
-               & and areas of all of them are fitted to the profile",ttshown)
+            call iw_tooltip("Fit the peaks of this profile, less its background if it has one",ttshown)
          else
             call iw_tooltip("The fit needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
          end if
@@ -860,10 +841,8 @@ contains
          if (iw_button("Save Peaks...##powderfitpeaks",sameline=.true.,disabled=nofit)) &
             call save_dialog(pwsave_peaks,p%id,file_name_root(p%name),"peaks",&
             "Save Fitted Peaks",peaks_save_filter)
-         call iw_tooltip("Write the fitted peaks in the 2θ range of the pattern, those of the&
-            & Reflections table, to a file with one line per peak (angle, area, width and&
-            & Gaussian fraction): it can be read&
-            & again with Add from File and with Refit from File",ttshown,whendisabled=.true.)
+         call iw_tooltip("Write the fitted peaks in the 2θ range of the pattern to a file with one&
+            & line per peak (angle, area, width and Gaussian fraction)",ttshown,whendisabled=.true.)
 
          ! what is drawn, and the result
          call igBeginDisabled(logical(.not.allocated(p%fit%y),c_bool))
@@ -1114,9 +1093,7 @@ contains
     if (iw_button("Compare with Structures...##powdercompare",disabled=.not.cancmp)) &
        call compare_take_patterns(w%uid,(/w%pw%pat(w%pw%isel)%id/),.false.)
     if (cancmp) then
-       call iw_tooltip("Compare the pattern selected in the table with crystals of the tree, to find the&
-          & one it belongs to: it is chosen in the Against table of the Compare Structures window, which&
-          & compares its peaks with those of the crystals",ttshown)
+       call iw_tooltip("Compare the pattern selected in the table with crystals of the tree",ttshown)
     else
        call iw_tooltip("Compare a pattern read from a file with crystals of the tree, in the Compare&
           & Structures window. Select in the table a list of peaks, or a profile that has been&
@@ -1124,9 +1101,8 @@ contains
     end if
     if (iw_button("Save Data...##powderdata",sameline=.true.,disabled=(dlgopen .or. .not.hasplot))) &
        call save_dialog(pwsave_plot,0,"powder_patterns","dat","Save Pattern Data",data_save_filter)
-    call iw_tooltip("Write the patterns shown in the plot to a text file, as they are drawn (with&
-       & their scale factors, their offsets and the stacking): one block of two columns, the&
-       & angle and the intensity, for each curve of the plot",ttshown,whendisabled=.true.)
+    call iw_tooltip("Write the patterns shown in the plot to a text&
+       & file, as they are drawn",ttshown,whendisabled=.true.)
     ! (the image is the plot as it is in the window: its size and its axes)
     if (iw_button("Save Plot...##powderpng",sameline=.true.,disabled=(dlgopen .or. .not.plotdrawn))) then
        w%errmsg = ""
@@ -2490,12 +2466,11 @@ contains
     tips = ""
     if (hkl) then
        ic = 3_c_int
-       tips = repeat("Indices of the reflection: one of those at this angle" // c_null_char,3)
+       tips = repeat("Indices of the reflection" // c_null_char,3)
     end if
     tips = tips // "Diffraction angle. Click a reflection to mark it in the plot" // c_null_char //&
        "Distance between the planes of the reflection" // c_null_char //&
-       "Intensity of the reflections at this angle, relative to the strongest in the 2θ&
-       & range (100)" // c_null_char
+       "Intensity of the reflections at this angle, relative to the strongest in the 2θ range" // c_null_char
     if (igBeginTable(c_loc(str1),ic+3_c_int,tflags,sz0,0._c_float)) then
        if (hkl) then
           call iw_table_column("h",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
