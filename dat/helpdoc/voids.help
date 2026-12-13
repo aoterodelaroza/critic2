@@ -38,8 +38,7 @@ coordination polyhedra are drawn.
 In the packing tab, spheres are placed on atoms and empty space
 corresponds to those points outside an atomic sphere.
 
-- "Atomic radii": van der Waals, covalent, or half the nearest-neighbor distance, as in the
-  PACKING keyword.
+- "Atomic radii": van der Waals, covalent, or half the nearest-neighbor distance.
 - "Scale": factor multiplying the radius of every atom.
 - "Precision": the sphere volume is found by Monte Carlo sampling, which stops when its
   standard deviation divided by the volume reaches this value.

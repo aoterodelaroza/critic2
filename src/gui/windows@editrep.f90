@@ -6703,8 +6703,8 @@ contains
       end do
     end associate
     if (all(ncount == 0)) &
-       call iw_text("This field has no critical points other than the nuclei (run AUTO)",&
-          disabled=.true.,wrap=.true.)
+       call iw_text("This field has no critical points other than the nuclei (find them in the&
+          & Critical Points window)",disabled=.true.,wrap=.true.)
 
     ! the style: a global radius scale, then the per-type show, color
     ! and radius
@@ -6811,8 +6811,8 @@ contains
     if (.not.ok) then
        call iw_text("The selected field is not available in this system",danger=.true.,wrap=.true.)
     elseif (.not.field_has_cps(isys,w%rep%gpaths%fref%id,withpaths=.true.)) then
-       call iw_text("This field has no gradient paths (run AUTO, or load a checkpoint that has them)",&
-          disabled=.true.,wrap=.true.)
+       call iw_text("This field has no gradient paths (find them in the Critical Points window, or&
+          & load a checkpoint that has them)",disabled=.true.,wrap=.true.)
     end if
 
     ! periodicity override

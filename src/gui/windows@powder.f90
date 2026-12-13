@@ -399,7 +399,7 @@ contains
           call pattern_dialog(itoken_pattern)
        call iw_tooltip("Add the patterns read from one or more files, each of them a profile (two&
           & columns, the angle 2θ in degrees and the intensity) or, if the file has the peaks&
-          & extension, a list of peaks as the XRPD keyword writes it",ttshown,whendisabled=.true.)
+          & extension, a list of peaks as Save Peaks (Fit section) writes it",ttshown,whendisabled=.true.)
        if (iw_checkbox("Stack##powderstack",w%pw%stack,labelleft=.true.,gap=.true.)) then
           recurve = .true.
           w%pw%refit = .true.
@@ -452,9 +452,9 @@ contains
              "Polarization of the radiation (calculated patterns only)" // c_null_char //&
              "Initial angle 2θ of the pattern (°)" // c_null_char //&
              "Final angle 2θ of the pattern (°)" // c_null_char //&
-             "Gaussian broadening of the peaks of the pattern (°; the SIGMA of the POWDER&
-             & keyword). A profile read from a file is drawn as it is, and the peaks of a list&
-             & that gives their shapes have those" // c_null_char //&
+             "Gaussian broadening of the peaks of the pattern (°). A profile read from a file&
+             & is drawn as it is, and the peaks of a list that gives their shapes have&
+             & those" // c_null_char //&
              "Factor on the intensities of the pattern" // c_null_char //&
              "Added to the intensities of the pattern, after the scale factor" // c_null_char //&
              "Draw the pattern as a curve: a peak at each reflection, or the profile read from&
@@ -643,9 +643,9 @@ contains
        call igSameLine(xw1,-1._c_float)
        chsig = iw_dragfloat_real8("##powdersigma",x1=w%pw%sigma,speed=0.001d0,min=0.001d0,max=5d0,&
           decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,nchar=global_nchar)
-       call iw_tooltip("Gaussian broadening of the diffraction peaks of all the patterns (the SIGMA&
-          & of the POWDER keyword). A profile read from a file is drawn as it is, and the peaks&
-          & of a list that gives their shapes have those",ttshown)
+       call iw_tooltip("Gaussian broadening of the diffraction peaks of all the patterns. A&
+          & profile read from a file is drawn as it is, and the peaks of a list that gives&
+          & their shapes have those",ttshown)
        call igSameLine(xl2,-1._c_float)
        call iw_text("Scale",alignframe=.true.)
        call igSameLine(xw2,-1._c_float)
@@ -709,9 +709,9 @@ contains
             w%pw%jobid = p%id
          end if
          if (canproc) then
-            call iw_tooltip("Calculate the background of this profile with these settings (the&
-               & BACKGROUND of the XRPD keyword). The fit of the profile, if it has one, is&
-               & removed: it was made without this background",ttshown)
+            call iw_tooltip("Calculate the background of this profile with these settings. The&
+               & fit of the profile, if it has one, is removed: it was made without this&
+               & background",ttshown)
          else
             call iw_tooltip("The background needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
          end if
@@ -750,8 +750,7 @@ contains
             ldum = iw_checkbox("Counts##powderbgcounts",p%bg%counts,labelleft=.true.)
             call iw_tooltip("The intensities are counts: the standard deviation of a point is the&
                & square root of its intensity, if all of them are positive. If this is off, or&
-               & some intensity is not positive, all the points have the same deviation&
-               & (NOCOUNTS)",ttshown)
+               & some intensity is not positive, all the points have the same deviation",ttshown)
             call iw_text("Noise",alignframe=.true.,gap=.true.,disabled=p%bg%counts)
             speed = 1d-3 * max(maxval(abs(p%y0)),1d-6)
             call igBeginDisabled(logical(p%bg%counts,c_bool))
@@ -760,7 +759,7 @@ contains
             call igEndDisabled()
             if (.not.(p%bg%noise >= 0d0)) p%bg%noise = 0d0
             call iw_tooltip("The standard deviation of all the points, if the intensities are not&
-               & counts (NOISE). Zero: it is estimated from the profile",ttshown,whendisabled=.true.)
+               & counts. Zero: it is estimated from the profile",ttshown,whendisabled=.true.)
             if (hasbg) then
                if (p%bg%sigma < 0d0) then
                   call iw_text("Current noise: square root",alignframe=.true.,disabled=.true.,gap=.true.)
@@ -782,7 +781,7 @@ contains
             end if
             call iw_tooltip("The profile of a reference measured as this one, for instance the&
                & amorphous phase: the background is then a spline plus the reference times a scale&
-               & factor (AMORPHOUS). A file with two columns, the angle 2θ and the intensity; its&
+               & factor. A file with two columns, the angle 2θ and the intensity; its&
                & angles have to cover those of the profile",ttshown,whendisabled=.true.)
             if (hasref) then
                ! (the name last: a long one runs off the window, not the button)
@@ -799,7 +798,7 @@ contains
             call igBeginDisabled(logical(.not.hasref,c_bool))
             ldum = iw_checkbox("Reference fit scale##powderbgfitscale",p%bg%fitscale,labelleft=.true.)
             call iw_tooltip("The scale factor of the reference is fitted to the profile; if this is&
-               & off, it is the one given (SCALE)",ttshown,whendisabled=.true.)
+               & off, it is the one given",ttshown,whendisabled=.true.)
             call igEndDisabled()
             noscale = .not.hasref .or. p%bg%fitscale
             call iw_text("Scale",alignframe=.true.,gap=.true.,disabled=noscale)
@@ -831,8 +830,7 @@ contains
          if (canproc) then
             call iw_tooltip("Fit the peaks of this profile, less its background if it has one: a&
                & peak is put at each maximum above the threshold, and the positions, widths, shapes&
-               & and areas of all of them are fitted to the profile (the FIT of the XRPD&
-               & keyword)",ttshown)
+               & and areas of all of them are fitted to the profile",ttshown)
          else
             call iw_tooltip("The fit needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
          end if
@@ -843,8 +841,8 @@ contains
          end if
          if (canproc) then
             call iw_tooltip("Fit this profile, less its background if it has one, starting from the&
-               & peaks of a list read from a file (the REFIT of the XRPD keyword): for instance, a&
-               & list written by an earlier fit and edited by hand",ttshown,whendisabled=.true.)
+               & peaks of a list read from a file: for instance, a list written by an earlier&
+               & fit and edited by hand",ttshown,whendisabled=.true.)
          else
             call iw_tooltip("The fit needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
          end if
@@ -863,7 +861,8 @@ contains
             call save_dialog(pwsave_peaks,p%id,file_name_root(p%name),"peaks",&
             "Save Fitted Peaks",peaks_save_filter)
          call iw_tooltip("Write the fitted peaks in the 2θ range of the pattern, those of the&
-            & Reflections table, to a file in the format of the XRPD keyword: it can be read&
+            & Reflections table, to a file with one line per peak (angle, area, width and&
+            & Gaussian fraction): it can be read&
             & again with Add from File and with Refit from File",ttshown,whendisabled=.true.)
 
          ! what is drawn, and the result
@@ -917,12 +916,12 @@ contains
             ldum = iw_dragfloat_real8("##powderfitfwhmmax",x1=p%fit%fwhmmax,speed=0.01d0,min=fwhmmax_min,&
                max=fwhmmax_max,decimal=2,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
             if (.not.(p%fit%fwhmmax >= fwhmmax_min)) p%fit%fwhmmax = fwhmmax_min
-            call iw_tooltip("The largest full width at half maximum that a peak can have (FWHMMAX),&
+            call iw_tooltip("The largest full width at half maximum that a peak can have,&
                & in degrees at the wavelength of Cu Kα1. The fit puts peaks with this width where&
                & the profile has broad features that are not peaks",ttshown)
             ldum = iw_checkbox("Drop broad peaks##powderfitdropbroad",p%fit%dropbroad,labelleft=.true.)
             call iw_tooltip("Leave the peaks that have the maximum width out of the list of peaks:&
-               & they are in the fitted profile, but they are not reflections (DROPBROAD)",ttshown)
+               & they are in the fitted profile, but they are not reflections",ttshown)
          end if
        end associate
     end if
@@ -959,7 +958,7 @@ contains
        if (iw_checkbox("Peaks outside the range##powdersoft",w%pw%soft,labelleft=.true.,gap=.true.)) &
           recurve = .true.
        call iw_tooltip("The patterns have the tails of the peaks that are right outside their&
-          & 2θ ranges (SOFT in the POWDER keyword; HARD if this is off)",ttshown)
+          & 2θ ranges; if this is off, only the peaks inside them",ttshown)
     end if
     hmsg = msg_height(w%errmsg) + msg_height(w%okmsg)
     htable = iw_calcheight(refl_nrows,1,.false.)

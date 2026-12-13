@@ -1,5 +1,4 @@
 title: Point Properties
-keyword: POINT
 manual: graphics/#c2-point
 
 Calculates the value, gradient, Hessian and other properties of a field of the system at a
@@ -20,10 +19,9 @@ point, the field or the list of properties changes.
   each one, "Show" decides whether it appears in the table, "Format" chooses fixed or
   exponential notation and "Decimals" the number of decimal places. The delete icon removes a
   point property from the system.
-- "New": adds a point property, as the POINTPROP keyword does. Choose an arithmetic expression
-  of the fields (give it a "Name" of at most 10 characters and the "Expression", for instance
-  "$1 - $2") or one of the named functions, calculated from the field of the window, then
-  press "Add".
+- "New": adds a point property. Choose an arithmetic expression of the fields (give it a
+  "Name" of at most 10 characters and the "Expression", for instance "$1 - $2") or one of the
+  named functions, calculated from the field of the window, then press "Add".
 
 # Results
 

@@ -1,5 +1,4 @@
 title: K-Path Selection
-keyword: BZ SPECIAL
 manual: structure/#c2-bz
 cite: hinuma_2017
 
@@ -7,8 +6,8 @@ Chooses the path through k-points for a band structure calculation and writes it
 format of an electronic structure code. Tools > Structure Analysis > K-Path Selection
 switches the view to reciprocal space and opens the editor of its k-path object, making one
 if there is none (Draw > K-Path adds more). A new path is the one suggested for the crystal
-by Hinuma et al., which the BZ SPECIAL keyword prints with the special k-points. The path is
-drawn in the view as arrows from each point to the next. Only crystals have k-paths.
+by Hinuma et al. The path is drawn in the view as arrows from each point to the next. Only
+crystals have k-paths.
 
 # Options
 

@@ -1,5 +1,4 @@
 title: Vibrations
-keyword: VIBRATIONS
 
 Display an animation of the atomic vibrations of a system (normal modes of a molecule or
 phonons of a crystal) from the output of a vibrational or phonon calculation. Load the

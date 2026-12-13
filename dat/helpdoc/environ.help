@@ -1,16 +1,14 @@
 title: Atomic Environments
-keyword: ENVIRON
 manual: structure/#c2-environ
 cite: econ_1979 econ_2016
 
 Shows the environment of one atom of the system in the "System" line, or of a point in it: the
 list of its neighbors with their distances and ECoN weights, which of them are coordinated to
 it, the geometry of each shell of coordinated neighbors (with shells as rows), and the radial
-distributions. It brings together, for one atom or point at a time, what the ENVIRON, ECON,
-COORD and RDF keywords calculate. The center and its coordinated neighbors are marked in the
-view while the window is open, and everything is recalculated whenever the center, the options,
-the bonds or the geometry change. During a dynamics run the window keeps the last values, and
-updates when the run stops.
+distributions. The center and its coordinated neighbors are marked in the view while the window
+is open, and everything is recalculated whenever the center, the options, the bonds or the
+geometry change. During a dynamics run the window keeps the last values, and updates when the
+run stops.
 
 # Center
 
@@ -37,15 +35,15 @@ distribution its curves are named "around point".
   kinds.
 - "Species": list only the neighbors of one species.
 - "ECoN": the effective coordination number of the atom with the neighbors of the species in
-  "Species" (all of them, or one), as ECON calculates it: the sum of the weights
-  exp(1 - (d/d_av)^6) of the neighbors at distances d, where d_av is their mean weighted
-  distance (Hoppe's formula, iterated). It does not depend on "Up to".
+  "Species" (all of them, or one): the sum of the weights exp(1 - (d/d_av)^6) of the neighbors
+  at distances d, where d_av is their mean weighted distance (Hoppe's formula, iterated). It
+  does not depend on "Up to".
 - "Coordinated": which neighbors are coordinated to the atom. "Bonded": the atoms bonded to it
   in the bond list of the system (which the bonds objects draw unless they use their own
   criteria; it includes the bonds added or removed by hand). "Covalent radii": the atoms closer
   than the bond factor times the sum of the covalent radii, with the radii and bond factor of
-  the system (those used to calculate its bonds), as COORD does. "ECoN weight": the atoms whose
-  weight in the ECoN is at least 0.5, as ECON counts its integer coordination number.
+  the system (those used to calculate its bonds). "ECoN weight": the atoms whose weight in the
+  ECoN is at least 0.5.
 - "Rows": what a row of the table is: a neighbor ("Atoms") or a shell ("Shells").
 
 Right-click the header of the table to write it to the output, to a text file or to the
@@ -110,8 +108,8 @@ but it does not follow its "Species": the curves are chosen here.
 
 With the center atom, hover the plot to mark in the view, in yellow, the neighbors within two
 widths of the distance under the mouse, among those in the curves shown; the line below the plot
-gives their number and the coordination number at that distance. Unlike the RDF keyword, these
-are numbers of neighbors, not normalized by the density or by 4πr².
+gives their number and the coordination number at that distance. These are numbers of neighbors,
+not normalized by the density or by 4πr².
 
 "Export Data..." writes the curves shown in the plot to a text file: a commented header that
 says what they are, then one line for each distance (in Å) with the neighbors per Å and the

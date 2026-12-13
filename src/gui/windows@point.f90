@@ -47,7 +47,7 @@ submodule (windows) point
      "del2 fval                           ","d2f/dxi dxj                         ",&
      "l1, l2, l3                          ","l1/l2 - 1 (at bond-like points)     ",&
      "up and down: f, |grad f|, del2 f    ","up and down: G                      ",&
-     "                                    ","f, |grad f|, del2 f of each (ALL)   "/)
+     "                                    ","f, |grad f|, del2 f of each         "/)
 
 contains
 

@@ -1,5 +1,4 @@
 title: NCI Plot
-keyword: NCIPLOT
 manual: nciplot/
 cite: nci_2010 nci_2012
 
@@ -30,9 +29,9 @@ the latter. Low-RDG regions at low density mark non-covalent interactions: negat
 
 # Results
 
-"Calculate" evaluates the grids, loads them as two fields and adds an isosurface object
-"NCI plot" with its color bar to the view. The "Plot" section shows the
-scatter of s against sign(λ2)ρ; drag its lines to change the isovalue, the range and the
-color scale. "Domains" lists the connected regions under the isovalue with their volume and
-electrons. "Write Files..." writes the cube files of the NCIPLOT keyword and "Save Plot..."
+"Calculate" evaluates the grids, loads them as two fields and adds an isosurface object "NCI
+plot" with its color bar to the view. The "Plot" section shows the scatter of s against
+sign(λ2)ρ; drag its lines to change the isovalue, the range and the color scale. "Domains"
+lists the connected regions under the isovalue with their volume and electrons. "Write
+Files..." writes the cube files of the signed density and the masked RDG, and "Save Plot..."
 the scatter plot as a PNG image.

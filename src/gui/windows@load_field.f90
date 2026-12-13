@@ -659,7 +659,8 @@ contains
       call iw_text("Name",alignframe=.true.)
       ldum = iw_inputtext("##loadfieldname",bufsize=255,texta=w%lf%name,width=25,sameline=.true.,&
          flags=ImGuiInputTextFlags_CharsNoBlank)
-      call iw_tooltip("Identifier for the new field, usable in expressions and keywords (optional)",ttshown)
+      call iw_tooltip("Identifier for the new field, usable in expressions and in the input&
+         & console (optional)",ttshown)
 
       ! grid options, only if the load produces a grid and honors them
       if (producesgrid()) then
@@ -729,8 +730,8 @@ contains
       if (fileformat() == ifformat_wien) then
          call iw_text("Normalization",alignframe=.true.)
          call iw_combo_simple("##loadfieldwiennorm","Default"//c_null_char//&
-            "Density (RHONORM)"//c_null_char//"Potential (VNORM)"//c_null_char,w%lf%iwiennorm,&
-            sameline=.true.,tooltips="The normalization of a density (RHONORM)"//c_null_char//&
+            "Density"//c_null_char//"Potential"//c_null_char,w%lf%iwiennorm,&
+            sameline=.true.,tooltips="The default: the normalization of a density"//c_null_char//&
             "The file has the normalization of a WIEN2k density (clmsum and similar)"//c_null_char//&
             "The file has the normalization of a WIEN2k potential (vcoul, vtotal)"//c_null_char,&
             ttshown=ttshown)
@@ -745,10 +746,10 @@ contains
 
       ! smoothrho options
       if (producesgrid() .and. w%lf%iginterp == 4) then
-         call iw_text("Environment points (NENV)",alignframe=.true.)
+         call iw_text("Environment points",alignframe=.true.)
          ldum = iw_inputint("##loadfieldnenv",w%lf%nenv,width=6,sameline=.true.)
          call iw_tooltip("Number of environment grid points for the smoothrho fit (0 = default)",ttshown)
-         call iw_text("Distance factor (FDMAX)",alignframe=.true.)
+         call iw_text("Distance factor",alignframe=.true.)
          ldum = iw_inputfloat("##loadfieldfdmax",w%lf%fdmax,width=8,sameline=.true.)
          call iw_tooltip("Maximum distance factor for the smoothrho environment (0 = default)",ttshown)
       end if
@@ -756,7 +757,7 @@ contains
       ! core augmentation and pseudopotential charges
       ldum = iw_checkbox("Activate core augmentation##loadfielddocore",w%lf%docore,labelleft=.true.)
       call iw_tooltip("Augment the field with core density contributions, built from&
-         & the pseudopotential charges (ZPSP) below: the number of valence electrons&
+         & the pseudopotential charges below: the number of valence electrons&
          & of each species (leave at -1 to skip a species)",ttshown)
       if (w%lf%docore) then
          do i = 1, sys(isys)%c%nspc
@@ -803,7 +804,7 @@ contains
       integer :: jff
 
       character(len=*,kind=c_char), parameter :: zpspmsg =&
-         "Set at least one ZPSP charge (Advanced options) to enable OK"
+         "Set at least one pseudopotential charge (Advanced options) to enable OK"
 
       reason = ""
       select case (sourceopt)
@@ -1065,7 +1066,6 @@ contains
     use systems, only: sysc, sys_init, ok_system
     use utils, only: iw_wait_overlay
     use tools_io, only: string, lower
-    use param, only: newline
     class(window), intent(inout), target :: w
 
     character(len=:), allocatable :: info, line
@@ -1075,10 +1075,9 @@ contains
     info = ""
     isys = w%lf%pending_isys
     if (ok_system(isys,sys_init)) &
-       info = "System: " // string(isys) // ": " // trim(sysc(isys)%seed%name) // newline
+       info = "System: " // string(isys) // ": " // trim(sysc(isys)%seed%name)
     cancellable = .false.
     if (allocated(w%lf%pending_line)) then
-       info = info // "Input:  LOAD " // w%lf%pending_line
        ! only the grids evaluated point by point can be cancelled (not
        ! the reading of a file or an FFT)
        line = lower(adjustl(w%lf%pending_line))

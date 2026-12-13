@@ -1520,7 +1520,7 @@ contains
       call iw_text(s,sameline=.true.)
       call iw_tooltip("Effective coordination number of the center with the neighbors of the&
          & species in 'Species' (all of them, or one): each counts with a weight that decays&
-         & with its distance relative to their mean weighted distance (iterated, as ECON)",ttshown)
+         & with its distance relative to their mean weighted distance (found iteratively)",ttshown)
 
       call iw_text("Coordinated",alignframe=.true.)
       if (ispt) then

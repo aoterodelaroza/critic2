@@ -1011,14 +1011,14 @@ contains
        if (iw_menuitem("Atomic Environments...")) &
           idum = stack_create_window(wintype_environ,.true.,idparent=idparent,orraise=-1)
        call iw_tooltip("List the neighbors of an atom, with their distances, coordination and&
-          & ECoN weights (ENVIRON, ECON, COORD)",ttshown)
+          & ECoN weights",ttshown)
 
        ! compare the systems in the tree with each other (COMPARE):
        ! one window, which does not belong to a view
        if (iw_menuitem("Compare Structures...")) &
           idum = stack_create_window(wintype_compare,.true.,orraise=-1)
        call iw_tooltip("Compare the crystals or molecules selected in the tree with each&
-          & other (COMPARE)",ttshown)
+          & other",ttshown)
 
        ! measure the empty space in the crystal
        ok = .not.sys(isys)%c%ismolecule
@@ -1030,7 +1030,7 @@ contains
        if (iw_menuitem("K-Point Grid...",enabled=ok)) &
           idum = stack_create_window(wintype_kpoints,.true.,idparent=idparent,orraise=-1)
        call iw_tooltip("Calculate the dimensions of a uniform k-point grid from a length&
-          & parameter (KPOINTS)",ttshown)
+          & parameter",ttshown)
 
        ! the path through k-points of a band structure: the k-path
        ! object of the reciprocal-space scene of the view (made if
@@ -1053,7 +1053,7 @@ contains
        if (iw_menuitem("Powder Diffraction...")) &
           idum = stack_create_window(wintype_powder,.true.,orraise=-1)
        call iw_tooltip("Plot the powder diffraction patterns of the crystals in the tree&
-          & (POWDER) and of patterns read from files",ttshown)
+          & and of patterns read from files",ttshown)
        call igEndMenu()
     end if
 

@@ -21,8 +21,8 @@
 ! button the window framework draws in every tool window with a topic
 ! opens this window at that topic (help_open).
 !
-! Help file format: a header of "name: value" lines (title, keyword,
-! manual, cite) up to the first blank line, then the body: blank lines
+! Help file format: a header of "name: value" lines (title, manual,
+! cite) up to the first blank line, then the body: blank lines
 ! separate paragraphs, "# " starts a section heading, "- " a bullet
 ! (continuation lines indented), anything else is paragraph text.
 submodule (windows) help
@@ -54,8 +54,8 @@ submodule (windows) help
 contains
 
   !> Draw the help window: the list of topics on the left and the
-  !> selected topic on the right (title, console keyword, body,
-  !> references), with the manual link in the bottom row.
+  !> selected topic on the right (title, body, references), with the
+  !> manual link in the bottom row.
   module subroutine draw_help(w)
     use gui_main, only: fontsize
     use utils, only: iw_text, iw_button, iw_tooltip, iw_setpos_bottomright, iw_close_event,&
@@ -114,13 +114,8 @@ contains
           w%hp%scrolltop = .false.
        end if
        associate (tp => w%hp%tp(w%hp%itopic))
-         ! title and console keyword
+         ! title
          call iw_text(tp%title,highlight=.true.)
-         if (len_trim(tp%keyword) > 0) then
-            call iw_text("Console keyword: " // tp%keyword)
-            call iw_tooltip("The keyword that does the same from the input console; the Help button "//&
-               "of the console opens its manual section",ttshown)
-         end if
 
          ! the file could not be read
          if (.not.tp%found) then
@@ -313,7 +308,6 @@ contains
     tp%found = .false.
     tp%file = trim(critic_home) // dirsep // "helpdoc" // dirsep // key // ".help"
     tp%title = key
-    tp%keyword = ""
     tp%manual = ""
     allocate(tp%icite(0))
     allocate(tp%block(0))
@@ -344,8 +338,6 @@ contains
           val = trim(adjustl(line(idx+1:)))
           if (name == "title") then
              tp%title = val
-          elseif (name == "keyword") then
-             tp%keyword = val
           elseif (name == "manual") then
              tp%manual = val
           elseif (name == "cite") then

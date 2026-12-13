@@ -1,13 +1,12 @@
 title: Powder Diffraction
-keyword: POWDER, XRPD
 manual: structure/#c2-powder
 cite: xrpd_bg_2001 gpwdf_2024
 
-Plots the X-ray powder diffraction patterns of one or more crystals, as the POWDER keyword
-calculates them, and patterns read from files, such as measured ones. Use it to see the
-pattern of a structure, or to put the patterns of several structures and a measured pattern
-in one plot. The window does not belong to a view: it works on the crystals of the tree. To
-measure how different two patterns are, use Compare Structures.
+Plots the X-ray powder diffraction patterns of one or more crystals and patterns read from
+files, such as measured ones. Use it to see the pattern of a structure, or to put the
+patterns of several structures and a measured pattern in one plot. The window does not
+belong to a view: it works on the crystals of the tree. To measure how different two
+patterns are, use Compare Structures.
 
 # Patterns
 
@@ -17,11 +16,11 @@ measure how different two patterns are, use Compare Structures.
   the patterns of the crystals selected in the tree if they are several, and otherwise the
   pattern of the system in the main view.
 - "Add from File..." adds the patterns read from one or more files: select several in the
-  dialog with the Control or the Shift key. A file with the peaks extension is a
-  list of peaks, as the XRPD keyword writes it: the angle and the intensity of each peak
-  and, optionally, its width and its Gaussian fraction. Any other file is a profile: two
-  columns of numbers, the angle 2θ in degrees and the intensity. A profile is drawn as it
-  is, and has no reflections until its peaks are fitted (see Fit).
+  dialog with the Control or the Shift key. A file with the peaks extension is a list of
+  peaks, as "Save Peaks..." writes it: the angle and the intensity of each peak and,
+  optionally, its width and its Gaussian fraction. Any other file is a profile: two columns
+  of numbers, the angle 2θ in degrees and the intensity. A profile is drawn as it is, and
+  has no reflections until its peaks are fitted (see Fit).
 - The table has one row per pattern: the red X that removes it, the box that shows or hides
   it in the plot, its color (click it to change it), the system or the file, its number of
   reflections in its range of angles ("Refl."), its wavelength ("λ/Å"), polarization
@@ -65,8 +64,8 @@ measured with. The offset has no global option: it is set for each pattern in th
   radiation. Only for calculated patterns: a pattern from a file has the intensities that
   were measured.
 - "2θ range (°)": the initial and final angles of the patterns.
-- "Peak width (°)": each reflection is a Gaussian peak with this standard deviation (the
-  SIGMA of the keyword). The peaks of a list that gives their shapes have those instead.
+- "Peak width (°)": each reflection is a Gaussian peak with this standard deviation. The
+  peaks of a list that gives their shapes have those instead.
 - "Scale": the highest point of every pattern in the range of angles is 100, times this
   factor.
 - "Profile" draws the pattern as a curve, and "Sticks" draws a vertical line at each
@@ -77,8 +76,8 @@ measured with. The offset has no global option: it is set for each pattern in th
 
 # Background
 
-For a profile read from a file: its background, as the BACKGROUND option of the XRPD keyword
-calculates it (the robust Bayesian method of David and Sivia).
+For a profile read from a file: its background, calculated with the robust Bayesian method
+of David and Sivia.
 
 - "Knots": the background is a spline with this number of knots. With more knots it follows
   the profile more closely.
@@ -108,10 +107,9 @@ calculates it (the robust Bayesian method of David and Sivia).
 
 # Fit
 
-For a profile read from a file: its peaks, fitted as the FIT and REFIT options of the XRPD
-keyword do. Each peak is a pseudo-Voigt function, with a position, a width, a Gaussian
-fraction and an area. What is fitted is the profile minus its background, if it has one:
-calculate the background first.
+For a profile read from a file: the fit of its peaks. Each peak is a pseudo-Voigt function,
+with a position, a width, a Gaussian fraction and an area. What is fitted is the profile
+minus its background, if it has one: calculate the background first.
 
 - "Fit" puts a peak at each maximum of the profile above the threshold, fits them one at a
   time and then all together. Esc cancels the fit, and the profile keeps the one it had.
@@ -140,8 +138,8 @@ calculate the background first.
 - Drag the plot to move it, use the mouse wheel to zoom, and double click to show all of
   the patterns again: the plot covers the ranges of angles of all those drawn.
 - "More" shows the number of points of each pattern and "Peaks outside the range": if it is
-  on, a peak right outside the range of a pattern still shows its tail inside it (SOFT in
-  the keyword); if it is off, only the peaks in the range are in the pattern (HARD).
+  on, a peak right outside the range of a pattern still shows its tail inside it; if it is
+  off, only the peaks in the range are in the pattern.
 - Put the mouse on a peak to see its reflection: pattern, indices, angle, distance between
   planes and intensity.
 - Click a peak to choose its reflection: its pattern is selected in the table of patterns,
@@ -184,10 +182,10 @@ The files written by the window:
   then the original intensity, the background and the difference, or the fitted profile.
   The scale factor, the offset and the stacking are not in these files. They can be read
   again with "Add from File...", which takes the first two columns.
-- "Save Peaks...", in the Fit section, writes the peaks fitted to a profile, the
-  reflections of its table, in the format of the XRPD keyword: one line per peak with its
-  angle, its area, its width and its Gaussian fraction. The file can be read again with
-  "Add from File..." and with "Refit from File...".
+- "Save Peaks...", in the Fit section, writes the peaks fitted to a profile, the reflections
+  of its table: one line per peak with its angle, its area, its width and its Gaussian
+  fraction. The file can be read again with "Add from File..." and with "Refit from
+  File...".
 - In the file dialog, the type of file chosen sets the extension of the name.
 
 # Comparison with structures

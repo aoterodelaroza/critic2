@@ -1,11 +1,10 @@
 title: Critical Points
-keyword: AUTO
 manual: cpsearch/#c2-auto
 cite: critic2_2014 critic2_2009
 
 Finds the critical points (CPs) of a scalar field, the points where its gradient vanishes,
-shows them in the view and lists their properties, as the AUTO keyword does. Choose the
-"Field" at the top; its CPs are what the three tabs search, inspect and export.
+shows them in the view and lists their properties. Choose the "Field" at the top; its CPs
+are what the three tabs search, inspect and export.
 
 # Search tab
 
@@ -13,13 +12,14 @@ shows them in the view and lists their properties, as the AUTO keyword does. Cho
   a bond, or the clicked point) and adds it to the list.
 - Seeds: the points the search starts from. Each entry adds a set of seeds of one kind
   (Wigner-Seitz subdivision, atom pairs, triplets, line, sphere, octahedron, point, mesh).
-  "Add Seeds" adds an entry, "Reset Seeds" restores the default seeding of AUTO, and
-  "Show seeds" draws the seeds in the view.
+  "Add Seeds" adds an entry, "Reset Seeds" restores the default seeding, and "Show seeds"
+  draws the seeds in the view.
 - Run: "Discard the existing critical points" starts from the nuclei only instead of adding
   to the list; "Do not write the checkpoint" skips saving the CPs to <field file>.chk_cps,
-  which the GUI reads when the field is loaded again. More shows the AUTO thresholds
-  (GRADEPS, CPEPS, NUCEPS, NUCEPSH, EPSDEGEN), DISCARD and CLIP. "Run" launches the search;
-  "Estimate Cost" times a sample of the seeds.
+  which the GUI reads when the field is loaded again. More shows the thresholds of the
+  search: "Gradient norm", "CP distance (Å)", "Nucleus distance (Å)", "Hydrogen distance
+  (Å)" and "Degenerate eigenvalue", and also "Discard" and "Clip". "Run" launches the
+  search; "Estimate Cost" times a sample of the seeds.
 
 # Results tab
 

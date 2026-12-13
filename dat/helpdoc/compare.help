@@ -1,14 +1,13 @@
 title: Compare Structures
-keyword: COMPARE, COMPAREVC
 manual: structure/#c2-compare
 cite: gpwdf_2024 degelder_2001 amd_2022 emd_2000
 
-Compares systems with each other, as the COMPARE keyword does, and reports how different
-they are: every system chosen in the "Compare" table is compared with every system chosen
-in the "Against" table. Use it to find out whether two structures are the same, to locate
-the duplicates in a set of structures, to see which structures of a set resemble each
-other, or to find the ones closest to a given structure. The window does not belong to a
-view: it works on the systems of the tree.
+Compares systems with each other and reports how different they are: every system chosen in
+the "Compare" table is compared with every system chosen in the "Against" table. Use it to
+find out whether two structures are the same, to locate the duplicates in a set of
+structures, to see which structures of a set resemble each other, or to find the ones
+closest to a given structure. The window does not belong to a view: it works on the systems
+of the tree.
 
 # Systems
 
@@ -83,8 +82,8 @@ structure that a measured pattern belongs to.
 # Unique structures
 
 With "Unique structures" (beside the selector at the top), the systems chosen in the
-"Compare" table are sorted into those that are unique and those that repeat one of them, as
-the REDUCE option of COMPARE does. The "Against" table is not used.
+"Compare" table are sorted into those that are unique and those that repeat one of them.
+The "Against" table is not used.
 
 - Two structures are the same if their difference is less than "Threshold" (in the Method
   section), which is in the units the window shows the difference in (a distance is in Å).
@@ -108,9 +107,9 @@ the REDUCE option of COMPARE does. The "Against" table is not used.
   of one crystal of each pair is changed to the one that makes its pattern match the
   pattern of the other best. Two crystals that are the same structure with different cells
   (temperature, pressure, calculated against measured) come out as equal. There is one
-  search for each pair, as the COMPAREVC keyword does, so it is much slower than the other
-  methods, and it needs critic2 built with the NLOPT library. See "Variable cell" below
-  for the crystal that is changed and for the cell that is found.
+  search for each pair, so it is much slower than the other methods, and it needs critic2
+  built with the NLOPT library. See "Variable cell" below for the crystal that is changed
+  and for the cell that is found.
 - "Powder patterns (de Gelder)": compares the powder diffraction patterns using de Gelder's
   cross-correlation function, with the triangle weight.
 - "Radial distribution functions (RDF)": compares the radial distribution functions with

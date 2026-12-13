@@ -25,11 +25,11 @@ submodule (windows) cp
 
   ! names of the seed kinds for the combo, and their AUTO keywords, in
   ! the order of the cpseed_* values
-  character(len=*), parameter :: seedkind_names = "Wigner-Seitz (WS)" // c_null_char //&
-     "Atom pairs (PAIR)" // c_null_char // "Atom triplets (TRIPLET)" // c_null_char //&
-     "Line (LINE)" // c_null_char // "Sphere (SPHERE)" // c_null_char //&
-     "Octahedron (OH)" // c_null_char // "Point (POINT)" // c_null_char //&
-     "Molecular mesh (MESH)" // c_null_char
+  character(len=*), parameter :: seedkind_names = "Wigner-Seitz" // c_null_char //&
+     "Atom pairs" // c_null_char // "Atom triplets" // c_null_char //&
+     "Line" // c_null_char // "Sphere" // c_null_char //&
+     "Octahedron" // c_null_char // "Point" // c_null_char //&
+     "Molecular mesh" // c_null_char
   character(len=7), parameter :: seedkind_kw(0:7) = (/"ws     ","pair   ","triplet",&
      "line   ","sphere ","oh     ","point  ","mesh   "/)
   ! description of each seed kind, for the tooltips of the kind combo
@@ -191,7 +191,7 @@ contains
           ! each tooltip goes right after its tab: after the tab's
           ! contents, it would apply to their last widget
           tabopen = iw_begintabitem("Search##drawcp_searchtab")
-          call iw_tooltip("Find the critical points of a field (AUTO)",ttshown)
+          call iw_tooltip("Find the critical points of a field",ttshown)
           if (tabopen) then
              call draw_search_tab(w,isys,iview,ttshown)
              call igEndTabItem()
@@ -276,7 +276,7 @@ contains
        title = "Searching for critical points..."
     end select
 
-    ! the system, field, and input
+    ! the system and the field
     info = ""
     isys = w%cp%sys%get(sys_init)
     if (isys > 0) then
@@ -285,15 +285,6 @@ contains
           info = info // newline // "Field:  " // string(w%cp%fref%id) // ": " //&
           trim(sys(isys)%f(w%cp%fref%id)%name)
     end if
-    if (allocated(w%cp%pending_line)) then
-       select case (w%cp%pending_kind)
-       case (cpjob_search,cpjob_add)
-          info = info // newline // "Input:  AUTO " // w%cp%pending_line
-       case (cpjob_export)
-          info = info // newline // "Input:  CPREPORT " // w%cp%pending_line
-       end select
-    end if
-
     call iw_wait_overlay(title,info,cp_cancellable(w%cp%pending_kind))
 
   end subroutine block_cp
@@ -395,7 +386,7 @@ contains
        w%errmsg = trim(w%errmsg) // " was cancelled: the critical points are unchanged"
        return
     elseif (.not.ok) then
-       w%errmsg = "AUTO did not run: the options were rejected (see the output console)"
+       w%errmsg = "The search did not run: the options were rejected (see the output console)"
        return
     end if
 
@@ -1842,7 +1833,7 @@ contains
     if (ichosen > 0 .and. ichosen /= iexp_json) then
        call iw_separatortext("Options",w%cp%secoptions)
        if (w%cp%secoptions%open) then
-          ldum = iw_checkbox("Include the gradient paths (GRAPH)##cpexpgraph",w%cp%expgraph,labelleft=.true.)
+          ldum = iw_checkbox("Include the gradient paths##cpexpgraph",w%cp%expgraph,labelleft=.true.)
           call iw_tooltip("Also write the points of the bond paths, as extra atoms",ttshown)
           if (userk) then
              call iw_text("RKlength",alignframe=.true.)
@@ -1871,7 +1862,7 @@ contains
                    speed=0.001_c_float,min=0._c_float,max=10._c_float,decimal=3,flags=ImGuiSliderFlags_AlwaysClamp,&
                    sameline=.true.)
                 call iw_tooltip("Bond critical points with a density above this value are shown as&
-                   & strong bonds (STRONG)",ttshown)
+                   & strong bonds",ttshown)
              end if
              call iw_text("The script reads the structure from " // file_name_root(w%okfile) //&
                 merge(".pdb",".xyz",w%cp%exppdb) // ", written next to it (overwritten if it exists)",wrap=.true.)
@@ -2531,7 +2522,7 @@ contains
           call reset_seeds(w,isys)
           call cancel_seed_pick(w)
        end if
-       call iw_tooltip("Go back to the seeding AUTO uses by default for this system",ttshown)
+       call iw_tooltip("Go back to the default seeding for this system",ttshown)
        ldum = iw_checkbox("Show seeds##cpshowseeds",w%cp%showseeds,gap=.true.,labelleft=.true.)
        call iw_tooltip("Show the starting points of the searches in the view (grey spheres), after&
           & the pruning and the clipping",ttshown)
@@ -2743,45 +2734,45 @@ contains
     real(c_float) :: xcol
 
     ! the widget column: after the longest label and a checkbox
-    xcol = igGetCursorPosX() + max(iw_textwidth("Gradient norm (GRADEPS)"),&
-       iw_textwidth("CP distance (CPEPS, Å)"),iw_textwidth("Nucleus distance (NUCEPS, Å)"),&
-       iw_textwidth("Hydrogen distance (NUCEPSH, Å)"),iw_textwidth("Degenerate eigenvalue (EPSDEGEN)"),&
-       iw_textwidth("Discard (DISCARD)"),iw_textwidth("Clip (CLIP)"),iw_textwidth("Box corner 1" // xunit),&
+    xcol = igGetCursorPosX() + max(iw_textwidth("Gradient norm"),&
+       iw_textwidth("CP distance (Å)"),iw_textwidth("Nucleus distance (Å)"),&
+       iw_textwidth("Hydrogen distance (Å)"),iw_textwidth("Degenerate eigenvalue"),&
+       iw_textwidth("Discard"),iw_textwidth("Clip"),iw_textwidth("Box corner 1" // xunit),&
        iw_textwidth("Center" // xunit),iw_textwidth("Radius (Å)")) + igGetFrameHeight() +&
        3 * g%Style%ItemSpacing%x
 
     tt = "Maximum gradient norm of a critical point (default 1e-12)"
-    call check_label("Gradient norm (GRADEPS)##cpusegradeps",w%cp%use_gradeps,tt)
+    call check_label("Gradient norm##cpusegradeps",w%cp%use_gradeps,tt)
     ldum = iw_inputtext("##cpgradeps",bufsize=31,textf=w%cp%gradeps,width=8)
     call iw_tooltip(tt,ttshown)
 
     tt = "Two critical points closer than this are the same (default 0.0053 Å)"
-    call check_label("CP distance (CPEPS, Å)##cpusecpeps",w%cp%use_cpeps,tt)
+    call check_label("CP distance (Å)##cpusecpeps",w%cp%use_cpeps,tt)
     ldum = iw_dragfloat_real8("##cpcpeps",x1=w%cp%cpeps,speed=0.001d0,min=0d0,max=10d0,decimal=4)
     call iw_tooltip(tt,ttshown)
 
     tt = "Discard critical points closer than this to a nucleus (default 0.053 Å; larger for grids)"
-    call check_label("Nucleus distance (NUCEPS, Å)##cpusenuceps",w%cp%use_nuceps,tt)
+    call check_label("Nucleus distance (Å)##cpusenuceps",w%cp%use_nuceps,tt)
     ldum = iw_dragfloat_real8("##cpnuceps",x1=w%cp%nuceps,speed=0.001d0,min=0d0,max=10d0,decimal=4)
     call iw_tooltip(tt,ttshown)
 
     tt = "Same, for hydrogen nuclei (default 0.106 Å; larger for grids)"
-    call check_label("Hydrogen distance (NUCEPSH, Å)##cpusenucepsh",w%cp%use_nucepsh,tt)
+    call check_label("Hydrogen distance (Å)##cpusenucepsh",w%cp%use_nucepsh,tt)
     ldum = iw_dragfloat_real8("##cpnucepsh",x1=w%cp%nucepsh,speed=0.001d0,min=0d0,max=10d0,decimal=4)
     call iw_tooltip(tt,ttshown)
 
     tt = "Hessian eigenvalues smaller than this make a degenerate critical point (default 1e-8)"
-    call check_label("Degenerate eigenvalue (EPSDEGEN)##cpuseepsdegen",w%cp%use_epsdegen,tt)
+    call check_label("Degenerate eigenvalue##cpuseepsdegen",w%cp%use_epsdegen,tt)
     ldum = iw_inputtext("##cpepsdegen",bufsize=31,textf=w%cp%epsdegen,width=8)
     call iw_tooltip(tt,ttshown)
 
     tt = "Discard the critical points where this expression is not zero, e.g. $0 < 1e-3 (empty = none)"
-    call label("Discard (DISCARD)",tt)
+    call label("Discard",tt)
     ldum = iw_inputtext("##cpdiscard",bufsize=1023,textf=w%cp%discard,width=30)
     call iw_tooltip(tt,ttshown)
 
     tt = "Only use the seeds inside this region"
-    call label("Clip (CLIP)",tt)
+    call label("Clip",tt)
     call iw_combo_simple("##cpclip","None" // c_null_char // "Box" // c_null_char //&
        "Sphere" // c_null_char,w%cp%iclip,changed=ch,tooltips=&
        "Use all the seeds" // c_null_char //&
@@ -2944,11 +2935,11 @@ contains
 
     errmsg = ""
     if (w%cp%use_gradeps .and. .not.isnumber(w%cp%gradeps)) then
-       errmsg = "GRADEPS is not a number"
+       errmsg = "The gradient norm is not a number"
     elseif (w%cp%use_epsdegen .and. .not.isnumber(w%cp%epsdegen)) then
-       errmsg = "EPSDEGEN is not a number"
+       errmsg = "The degenerate eigenvalue is not a number"
     elseif (index(w%cp%discard,'"') > 0) then
-       errmsg = "The DISCARD expression cannot contain double quotes"
+       errmsg = "The discard expression cannot contain double quotes"
     end if
 
   contains

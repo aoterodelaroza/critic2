@@ -1568,7 +1568,7 @@ contains
          if (iw_beginmenu("Core Augmentation")) then
             ldum = iw_checkbox("Activate core augmentation##fieldmenudocore",fielddocore)
             call iw_tooltip("Augment the field with core density contributions, built from&
-               & the pseudopotential charges (ZPSP) below: the number of valence electrons&
+               & the pseudopotential charges below: the number of valence electrons&
                & of each species (leave at -1 to skip a species)",ttshown)
             if (fielddocore) then
                do is = 1, sys(i)%c%nspc
@@ -1653,9 +1653,9 @@ contains
          if (sys(i)%f(k)%type == type_wien) then
             if (allocated(sys(i)%f(k)%wien)) then
                if (iw_beginmenu("Normalization Convention")) then
-                  if (iw_menuitem("Density (RHONORM)",selected=sys(i)%f(k)%wien%cnorm)) &
+                  if (iw_menuitem("Density",selected=sys(i)%f(k)%wien%cnorm)) &
                      call field_setopt(i,k,"rhonorm")
-                  if (iw_menuitem("Potential (VNORM)",selected=.not.sys(i)%f(k)%wien%cnorm)) &
+                  if (iw_menuitem("Potential",selected=.not.sys(i)%f(k)%wien%cnorm)) &
                      call field_setopt(i,k,"vnorm")
                   call igEndMenu()
                end if
@@ -2753,7 +2753,7 @@ contains
     if (allocated(f%zpsp)) then
        ! f%zpsp is indexed by species (1:nspc), not by atomic number
        if (any(f%zpsp > 0)) then
-          call iw_text("Core charges (ZPSP): ",highlight=.true.)
+          call iw_text("Pseudopotential charges: ",highlight=.true.)
           str = ""
           do i = 1, min(size(f%zpsp,1),sys(si)%c%nspc)
              if (f%zpsp(i) > 0) then

@@ -1013,13 +1013,12 @@ module windows
   end type help_block
   public :: help_block
 
-  ! A help topic: the header of its file (title, console keyword,
-  ! manual link, citations) and its body as blocks
+  ! A help topic: the header of its file (title, manual link,
+  ! citations) and its body as blocks
   type help_topic
      logical :: found = .false. ! the file was read
      character(len=:), allocatable :: file ! the file (for the message when it is missing)
      character(len=:), allocatable :: title ! title: (the window title)
-     character(len=:), allocatable :: keyword ! keyword: (the console keyword, or empty)
      character(len=:), allocatable :: manual ! manual: (page/#anchor of the manual, or empty)
      integer, allocatable :: icite(:) ! cite: (citation ids, citations module)
      type(help_block), allocatable :: block(:) ! the body

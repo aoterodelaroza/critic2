@@ -2671,8 +2671,8 @@ contains
          & supercell" // c_null_char //&
          "Displaced structures that a finite-displacement phonon calculation needs in the&
          & supercell" // c_null_char //&
-         "Lattice vectors of the supercell in crystallographic coordinates of the current cell&
-         & (the arguments of NEWCELL)" // c_null_char)
+         "Lattice vectors of the supercell in crystallographic coordinates of the current&
+         & cell" // c_null_char)
 
     end function cell_table_begin
 

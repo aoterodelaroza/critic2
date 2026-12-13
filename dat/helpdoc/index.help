@@ -9,9 +9,7 @@ it from the list in this window. Each topic says what the window does, what its 
 an object in the 3D view, or in the Output console.
 
 The "Open in Manual" button opens the section of the online manual that covers the topic in
-the web browser. The manual is the authoritative reference for the behavior of the program and
-for the syntax of the command-line keyword that the window corresponds to, named at the top of
-the topic.
+the web browser. The manual is the authoritative reference for the behavior of the program.
 
 The References section at the end of a topic lists the papers that describe the method the
 window uses. "Open DOI" opens the paper in the browser and "Copy" copies the reference to the
@@ -22,5 +20,5 @@ button, which describes each keyword.
 # Citing critic2
 
 Please cite the two program papers listed under References in any work that uses critic2,
-whichever tool or keyword was used. Methods with papers of their own (NCI, XDM, Bader
-integration, Hirshfeld partitioning and others) list them in the References of their topic.
+whichever tool was used. Methods with papers of their own (NCI, XDM, Bader integration,
+Hirshfeld partitioning and others) list them in the References of their topic.

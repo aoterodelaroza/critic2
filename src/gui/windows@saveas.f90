@@ -196,8 +196,7 @@ contains
     ! show the unit cell in the 3D model
     if (usecell .and. showopt) then
        ldum = iw_checkbox("Show unit cell##saveasdocell",w%saveas_docell,labelleft=.true.)
-       call iw_tooltip("Draw the unit cell edges in the written 3D model file&
-          & (same as the CELL option to WRITE)",ttshown)
+       call iw_tooltip("Draw the unit cell edges in the written 3D model file",ttshown)
     end if
 
     ! maybe the error message

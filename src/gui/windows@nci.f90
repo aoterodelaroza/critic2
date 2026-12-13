@@ -957,8 +957,8 @@ contains
          & in the xyz file written next to the cube files",ttshown)
       if (iw_button("Write Files...##nciwrite",sameline=.true.,disabled=.not.okwrite)) &
          idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savencifiles,idparent=w%id,orraise=-1)
-      call iw_tooltip("Write the files of the NCIPLOT keyword: the cube files of the signed&
-         & density and the masked RDG",ttshown,whendisabled=.true.)
+      call iw_tooltip("Write the cube files of the signed density and the masked RDG",ttshown,&
+         whendisabled=.true.)
 
       ! the image of the plot, as last drawn in the Plot section
       if (iw_button("Save Plot...##ncisaveplot",sameline=.true.,disabled=.not.(okwrite .and. all(w%smap%szmap > 0._c_float)))) &

@@ -737,7 +737,7 @@ contains
        return
     end if
     w%errmsg = ""
-    write (uout,'("* CUBE written to file: ",A/)') string(w%okfile)
+    write (uout,'("* Grid written to file: ",A/)') string(w%okfile)
     call okfile_save_dir(w%okfile)
 
   contains

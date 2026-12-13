@@ -1,5 +1,4 @@
 title: Plane Map
-keyword: PLANE
 manual: graphics/#c2-plane
 
 Maps the values of a field of the system, one of its derivatives or an arithmetic expression

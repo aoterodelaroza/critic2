@@ -1,5 +1,4 @@
 title: Line Profile
-keyword: LINE
 manual: graphics/#c2-line
 
 Plots the values of one or more fields of the system, their derivatives or arithmetic

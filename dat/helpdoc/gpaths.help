@@ -1,13 +1,11 @@
 title: Trace Gradient Paths
-keyword: FLUXPRINT
 manual: gradientpath/#c2-fluxprint
 
-Traces gradient paths of a scalar field, the curves that follow its gradient up to a
-maximum (usually a nucleus) and down to a minimum, and draws them as tubes in the 3D view.
-Paths started around the critical points draw the elements of the
-QTAIM topology (interatomic surfaces, ring surfaces and ring paths), as FLUXPRINT does.
-Choose the "Field" at the top; it needs critical points, found with the Critical Points
-window or read from a checkpoint.
+Traces gradient paths of a scalar field, the curves that follow its gradient up to a maximum
+(usually a nucleus) and down to a minimum, and draws them as tubes in the 3D view. Paths
+started around the critical points draw the elements of the QTAIM topology (interatomic
+surfaces, ring surfaces and ring paths). Choose the "Field" at the top; it needs critical
+points, found with the Critical Points window or read from a checkpoint.
 
 # Seeds
 

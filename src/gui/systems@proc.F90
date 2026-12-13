@@ -5153,7 +5153,7 @@ contains
     if (.not.ok_system(isys,sys_init)) return
     if (sys(isys)%c%ismolecule) return
     if (.not.sys(isys)%c%ismol3d) then
-       errmsg = "WHOLEMOLS can only be applied to a molecular crystal"
+       errmsg = "Whole Molecules can only be applied to a molecular crystal"
        return
     end if
 
