@@ -15,6 +15,8 @@ set(TESTS
   007_xdm_grid     ## xdm, grid keyword
   008_makemolsnc   ## makemols for neighcrys
   009_stm_options  ## stm, top/npts/line options
+  010_stm_axis     ## stm, vacuum along a, field that is not a grid
+  011_stm_adatom   ## stm, adsorbed atom, slab across the cell face
   )
 
 runtests(${TESTS})

@@ -83,7 +83,8 @@ module citations
   integer, parameter, public :: cite_econ_1979 = 30
   integer, parameter, public :: cite_hinuma_2017 = 31
   integer, parameter, public :: cite_xrpd_bg_2001 = 32
-  integer, parameter :: ncite = 32
+  integer, parameter, public :: cite_stm_1985 = 33
+  integer, parameter :: ncite = 33
 
   !> The citations of the program itself (start-up banner, About window)
   integer, parameter, public :: cite_program(2) = (/cite_critic2_2014,cite_critic2_2009/)
@@ -249,7 +250,12 @@ module citations
         "W. I. F. David and D. S. Sivia",&
         "Background estimation using a robust Bayesian analysis",&
         "J. Appl. Cryst.","34","2001","318-324",&
-        "10.1107/S0021889801004332")&
+        "10.1107/S0021889801004332"),&
+     citation("stm_1985","article",&
+        "J. Tersoff and D. R. Hamann",&
+        "Theory of the scanning tunneling microscope",&
+        "Phys. Rev. B","31","1985","805-813",&
+        "10.1103/PhysRevB.31.805")&
      /)
 
   interface

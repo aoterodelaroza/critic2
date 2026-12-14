@@ -1,0 +1,25 @@
+## check: 011_stm_adatom.cro -a1e-10
+## check: 011_stm_adatom_a_stm.dat -a1e-10
+## check: 011_stm_adatom_b_stm.dat -a1e-10
+## delete: 011_stm_adatom_a_stm.gnu
+## delete: 011_stm_adatom_b_stm.gnu
+## labels: regression quick
+
+# a slab across the cell face with an adsorbed atom: over the atom
+# the tip stays on it, elsewhere it comes down to the layer under it
+crystal
+  cell 4 4 20 90 90 90 ang
+  spg p 1
+  neq 0.0 0.0 0.95 mg
+  neq 0.5 0.5 0.95 mg
+  neq 0.0 0.0 0.05 o
+endcrystal
+
+# constant current, promolecular density
+root 011_stm_adatom_a
+stm current 1e-3 npts 4 4
+
+# constant current, on the nodes of a grid
+load as "$0" 8 8 80
+root 011_stm_adatom_b
+stm current 1e-3

@@ -23,30 +23,43 @@ submodule (stm) proc
   implicit none
 
   !xx! private procedures
-  ! subroutine detect_vacuum(ix,rtop)
-  ! function stm_bisect(x,ix,rho0) result(z)
-  ! function stm_bisect_grid(i1,i2,iz,ip1,ip2,ix,rho0) result(z)
+  ! function mode_string(opts,fr) result(str)
+  ! subroutine write_data_header(fid,s,opts,fr)
+  ! function point_signal(s,opts,fr,x2,ok) result(f)
+  ! function height_signal(fr,z,ok) result(f)
+  ! function plane_xy(s,fr,x1,x2) result(xy)
+  ! function line_point(x0,x1,i,nn) result(x)
+  ! function height_bisect(s,id,fr,x,rho0,ok) result(z)
+  ! function height_grid(g,fr,i1,i2,rho0,ok) result(z)
+
+  ! names of the crystallographic axes
+  character*1, parameter :: laxis(3) = (/"a","b","c"/)
+
+  ! the angles of the vacuum axis with the other two are right if
+  ! they differ from 90 degrees by less than this (degrees)
+  real*8, parameter :: angle_eps = 1d-2
 
 contains
 
+  !> Driver of the STM keyword: read the options in line, calculate
+  !> the STM signal of the reference field on the surface plane (or
+  !> along a line on it) and write the data file and the gnuplot
+  !> script.
   module subroutine stm_driver(line)
     use systemmod, only: sy
-    use fieldmod, only: type_grid
-    use global, only: eval_next, fileroot
-    use tools_io, only: ferror, faterr, uout, lgetword, equal, string,&
-       fopen_write, fclose
-    use param, only: bohrtoa
+    use citations, only: cite_print, cite_stm_1985
+    use global, only: eval_next, fileroot, abort_requested
+    use tools_io, only: ferror, faterr, uout, lgetword, equal, string
 
     character*(*), intent(inout) :: line
 
-    character(len=:), allocatable :: word, fname
-    logical :: ok, iscur, doline, isgrid
-    integer :: fid, lp, i, j, i1, i2, idx
-    integer :: ix, nx(2), nn, ip1, ip2, np1, np2
-    real*8 :: rtop, rtop0, rcur, rhei, rtmp, x0(2), x1(2), xx(3), xr(3), axlen
-    real*8 :: faux, xmin, xmax, ymin, ymax, dist
+    type(stm_options) :: opts
+    type(stm_frame) :: fr
+    character(len=:), allocatable :: word, fname, errmsg
+    logical :: ok, doline
+    integer :: lp, nn, nfail
+    real*8 :: rtmp, x0(2), x1(2)
     real*8, allocatable :: ff(:,:), fl(:)
-    character*1, parameter :: laxis(3) = (/"a","b","c"/)
 
     if (sy%c%ismolecule) then
        call ferror("stm_driver","STM can not be used with molecules",faterr,syntax=.true.)
@@ -55,53 +68,45 @@ contains
 
     ! header
     write (uout,'("* Scanning tunneling microscopy plots ")')
+    call cite_print((/cite_stm_1985/))
 
     ! defaults
-    iscur = .true.
-    rcur = 1d-3
-    rhei = -1d0
-    rtop0 = -1d0
-    nx = 1
+    opts%ifield = sy%iref
     doline = .false.
     x0 = 0d0
     x1 = 1d0
     nn = 201
-    if (sy%f(sy%iref)%type == type_grid) then
-       np1 = -1
-       np2 = -1
-    else
-       np1 = 51
-       np2 = 51
-    endif
 
     ! parse the input and check sanity
     lp = 1
     do while(.true.)
        word = lgetword(line,lp)
        if (equal(word,"current")) then
-          iscur = .true.
+          opts%iscur = .true.
           ok = eval_next(rtmp,line,lp)
-          if (ok) rcur = rtmp
+          if (ok) opts%rcur = rtmp
        elseif (equal(word,"height")) then
-          iscur = .false.
+          opts%iscur = .false.
           ok = eval_next(rtmp,line,lp)
-          if (ok) rhei = rtmp
+          if (ok) opts%rhei = rtmp
        elseif (equal(word,"top")) then
-          ok = eval_next(rtop0,line,lp)
+          ok = eval_next(opts%rtop,line,lp)
           if (.not.ok) then
              call ferror('stm_driver','Wrong syntax in STM/TOP',faterr,syntax=.true.)
              return
           end if
        elseif (equal(word,"npts")) then
-          ok = eval_next(np1,line,lp)
-          ok = ok .and. eval_next(np2,line,lp)
+          ok = eval_next(opts%np(1),line,lp)
+          ok = ok .and. eval_next(opts%np(2),line,lp)
+          if (ok) ok = all(opts%np > 0)
           if (.not.ok) then
              call ferror('stm_driver','Wrong syntax in STM/NPTS',faterr,syntax=.true.)
              return
           end if
        elseif (equal(word,"cells").or.equal(word,"cell")) then
-          ok = eval_next(nx(1),line,lp)
-          ok = ok .and. eval_next(nx(2),line,lp)
+          ok = eval_next(opts%nx(1),line,lp)
+          ok = ok .and. eval_next(opts%nx(2),line,lp)
+          if (ok) ok = all(opts%nx > 0)
           if (.not.ok) then
              call ferror('stm_driver','Wrong syntax in STM/CELLS',faterr,syntax=.true.)
              return
@@ -113,6 +118,7 @@ contains
           ok = ok .and. eval_next(x1(1),line,lp)
           ok = ok .and. eval_next(x1(2),line,lp)
           ok = ok .and. eval_next(nn,line,lp)
+          if (ok) ok = (nn >= 2)
           if (.not.ok) then
              call ferror('stm_driver','Wrong syntax in STM/LINE',faterr,syntax=.true.)
              return
@@ -122,217 +128,68 @@ contains
        end if
     end do
 
-    ! detect the vacuum direction, assign the two in-plane directions
-    call detect_vacuum(ix,rtop)
-    ip1 = 0
-    do i = 1, 3
-       if (i /= ix) then
-          if (ip1 == 0) then
-             ip1 = i
-          else
-             ip2 = i
-          endif
-       endif
-    end do
-    axlen = sy%c%aa(ix)
-    if (rhei < 0d0) rhei = rtop + 1d0 / axlen
-    if (rtop0 < 0d0) rtop0 = rtop
+    ! the vacuum axis, the surface and the default options
+    call stm_setup(sy,opts,fr,errmsg)
+    if (len_trim(errmsg) > 0) then
+       call ferror('stm_driver',errmsg,faterr,syntax=.true.)
+       return
+    end if
+    write (uout,'("  Vacuum along the ",A," axis; surface at ",A,"-axis coord. = ",A)') &
+       laxis(fr%ix), laxis(fr%ix), trim(string(fr%rsurf,'f',8,4))
 
     if (.not.doline) then
-       ! Calculate the STM signal in a plane
-       ! Allocate the 2d plane
-       if (np1 == -1 .and. np2 == -1) then
-          np1 = sy%f(sy%iref)%grid%n(ip1)
-          np2 = sy%f(sy%iref)%grid%n(ip2)
-          isgrid = .true.
-       else
-          isgrid = .false.
-       endif
-       allocate(ff(np1,np2))
+       ! calculate the STM signal in a plane
+       write (uout,'("  Mode: ",A)') mode_string(opts,fr)
+       write (uout,'("  In-plane points: ",A,", ",A)') string(fr%np(1)), string(fr%np(2))
+       call stm_map(sy,opts,fr,ff,nfail)
+       if (abort_requested) then
+          write (uout,'("+ The calculation was cancelled: no file was written."/)')
+          return
+       end if
+       if (nfail > 0) then
+          call ferror('stm_driver','Could not find the target density over ' // string(nfail) //&
+             ' of the ' // string(fr%np(1)*fr%np(2)) // ' points of the plane',faterr,syntax=.true.)
+          return
+       end if
 
-       ! Calculate the values on the plane
-       if (iscur) then
-          write (uout,'("  Mode: constant current, ",A," density.")') &
-             trim(string(rcur,'e',9,3))
-          write (uout,'("  In-plane points: ",A,", ",A)') &
-             string(np1), string(np2)
-          !$omp parallel do private (xx,faux) schedule(dynamic)
-          do i = 1, np1
-             do j = 1, np2
-                xx(ip1) = real(i-1,8)/np1
-                xx(ip2) = real(j-1,8)/np2
-                xx(ix) = rtop + 0.2d0 / axlen
-                if (isgrid) then
-                   idx = nint(xx(ix) * sy%f(sy%iref)%grid%n(ix))
-                   faux = (stm_bisect_grid(i,j,idx,ip1,ip2,ix,rcur) - rtop0 * axlen) * bohrtoa
-                else
-                   faux = (stm_bisect(xx,ix,rcur) - rtop0 * axlen) * bohrtoa
-                endif
-                ff(i,j) = faux
-             end do
-          end do
-          !$omp end parallel do
-       else
-          ! constant height
-          write (uout,'("  Mode: constant height, ",A,"-axis coord. = ",A)') laxis(ix), trim(string(rhei,'f',8,4))
-          write (uout,'("  In-plane points: ",A,", ",A)') string(np1), string(np2)
-          !$omp parallel do private (xx,faux)
-          do i = 1, np1
-             do j = 1, np2
-                xx(ip1) = real(i-1,8)/np1
-                xx(ip2) = real(j-1,8)/np2
-                xx(ix) = rhei
-                xx = sy%c%x2c(xx)
-                faux = max(sy%f(sy%iref)%grd0(xx),0d0)
-                ff(i,j) = faux
-             end do
-          end do
-          !$omp end parallel do
-       endif
-
-       ! Write the data to a file
+       ! write the data to a file
        fname = trim(fileroot) // "_stm.dat"
        write (uout,'("+ Name of the STM data file: ",A)') string(fname)
-       fid = fopen_write(fname)
-       write (fid,'("## STM data generated by critic2.")')
-       write (fid,'("## Using field number ",A," of type ",A)') string(sy%iref), sy%f(sy%iref)%typestring(.false.)
-       if (iscur) then
-          write (fid,'("## Mode: constant current, ",A," density.")') &
-             trim(string(rcur,'e',9,3))
-       else
-          write (fid,'("## Mode: constant height, ",A,"-axis coord. = ",A)') &
-             laxis(ix), trim(string(rhei,'f',8,4))
-       endif
-       write (fid,'("## In-plane points: ",A,", ",A)') string(np1), string(np2)
-       write (fid,'("## All cartesian units are angstrom. fstm is a.u. for constant-height/ang for constant-current.")')
-       write (fid,'("## Columns: xcryst, ycryst, xcart, ycart, fstm")')
-       xmin = 1d40
-       xmax = -1d40
-       ymin = 1d40
-       ymax = -1d40
-       do i1 = 1, nx(1)
-          do i = 1, np1
-             do i2 = 1, nx(2)
-                do j = 1, np2
-                   xx(ip1) = i1-1 + real(i-1,8)/np1
-                   xx(ip2) = i2-1 + real(j-1,8)/np2
-                   xx(ix) = rtop0
-                   xr = sy%c%x2c(xx) * bohrtoa
-                   xmin = min(xmin,xr(ip1))
-                   xmax = max(xmax,xr(ip1))
-                   ymin = min(ymin,xr(ip2))
-                   ymax = max(ymax,xr(ip2))
-                   write (fid,'(5(A," "))') string(xx(ip1),'e',15,7,4), string(xx(ip2),'e',15,7,4), &
-                      string(xr(ip1),'e',15,7,4), string(xr(ip2),'e',15,7,4), &
-                      string(ff(i,j),'e',20,12,6)
-                end do
-             end do
-             write (fid,*)
-          end do
-       end do
-       call fclose(fid)
+       call stm_write_map(sy,opts,fr,ff,fname,errmsg)
+       if (len_trim(errmsg) > 0) then
+          call ferror('stm_driver',errmsg,faterr,syntax=.true.)
+          return
+       end if
 
-       ! Write the gnuplot script
+       ! write the gnuplot script
        fname = trim(fileroot) // "_stm.gnu"
        write (uout,'("+ Name of the STM gnuplot script: ",A)') string(fname)
-       fid = fopen_write(fname)
-       write (fid,'("set encoding iso_8859_1")')
-       write (fid,'("set terminal postscript eps color enhanced ''Helvetica, 20''")')
-       write (fid,'("set output ''",A,"''")') trim(fileroot) // "_stm.eps"
-       write (fid,*)
-       ! write (fid,'("set palette model XYZ functions gray**0.35, gray**0.5, gray**0.8")')
-       write (fid,'("set palette rgb 34,35,36")')
-       write (fid,'("set style line 1 lt 1 lw 1 lc rgb ''#000000''")')
-       write (fid,'("set style line 2 lt 1 lw 1 lc rgb ''#000000''")')
-       write (fid,*)
-       if (iscur) then
-          write (fid,'("set title ''Constant current plot, ",A," density")') &
-             trim(string(rcur,'e',9,3))
-       else
-          write (fid,'("set title ''Constant height plot, ",A,"-axis coord. = ",A,"''")') &
-             laxis(ix), trim(string(rhei,'f',8,4))
-       endif
-       write (fid,*)
-       write (fid,'("set xrange [",A,":",A,"]")') trim(string(xmin,'e',12,6)), trim(string(xmax,'e',12,6))
-       write (fid,'("set yrange [",A,":",A,"]")') trim(string(ymin,'e',12,6)), trim(string(ymax,'e',12,6))
-       write (fid,'("set xtics nomirror out")')
-       write (fid,'("set ytics nomirror out")')
-       write (fid,'("set xlabel ''x (\305)''")')
-       write (fid,'("set ylabel ''y (\305)''")')
-       write (fid,*)
-       write (fid,'("unset key")')
-       write (fid,'("set size ratio -1")')
-       write (fid,*)
-       write (fid,'("# set pm3d at b map interpolate 5,5")')
-       write (fid,'("set pm3d at b map")')
-       write (fid,*)
-       if (iscur) then
-          write (fid,'("set cbtics")')
-       else
-          write (fid,'("set cbtics format ''%.3f''")')
+       call stm_write_gnu(sy,opts,fr,fname,trim(fileroot) // "_stm.dat",trim(fileroot) // "_stm.eps",errmsg)
+       if (len_trim(errmsg) > 0) then
+          call ferror('stm_driver',errmsg,faterr,syntax=.true.)
+          return
        end if
-       if (iscur) then
-          write (fid,'("set cblabel ''Distance to the surface (\305)''")')
-       else
-          write (fid,'("set cblabel ''Electron density (a.u.)''")')
-       endif
-       write (fid,*)
-       write (fid,'("splot ''",A,"'' u 3:4:5 w pm3d notitle ls 1")') &
-          trim(fileroot) // "_stm.dat"
-       call fclose(fid)
-
-       ! wrap up
-       deallocate(ff)
     else
-       allocate(fl(nn))
-       ! Calculate the STM signal along a line
-       !$omp parallel do private (xx,faux) schedule(dynamic)
-       do i = 1, nn
-          xx(ip1) = x0(1) + (x1(1)-x0(1)) * real(i-1,8) / (nn-1)
-          xx(ip2) = x0(2) + (x1(2)-x0(2)) * real(i-1,8) / (nn-1)
-          if (iscur) then
-             ! constant-current
-             xx(ix) = rtop + 0.2d0 / axlen
-             faux = (stm_bisect(xx,ix,rcur) - rtop0 * axlen) * bohrtoa
-          else
-             xx(ix) = rhei
-             xx = sy%c%x2c(xx)
-             faux = max(sy%f(sy%iref)%grd0(xx),0d0)
-          endif
-          fl(i) = faux
-       end do
-       !$omp end parallel do
+       ! calculate the STM signal along a line
+       call stm_line(sy,opts,fr,x0,x1,nn,fl,nfail)
+       if (abort_requested) then
+          write (uout,'("+ The calculation was cancelled: no file was written."/)')
+          return
+       end if
+       if (nfail > 0) then
+          call ferror('stm_driver','Could not find the target density over ' // string(nfail) //&
+             ' of the ' // string(nn) // ' points of the line',faterr,syntax=.true.)
+          return
+       end if
 
-       ! Write the line to a file
+       ! write the line to a file
        fname = trim(fileroot) // "_stm_line.dat"
        write (uout,'("+ Name of the STM data file (line): ",A)') string(fname)
-       fid = fopen_write(fname)
-       write (fid,'("## STM data generated by critic2.")')
-       write (fid,'("## Using field number ",A," of type ",A)') string(sy%iref), sy%f(sy%iref)%typestring(.false.)
-       if (iscur) then
-          write (fid,'("## Mode: constant current, ",A," density.")') &
-             trim(string(rcur,'e',9,3))
-       else
-          write (fid,'("## Mode: constant height, ",A,"-axis coord. = ",A)') &
-             laxis(ix), trim(string(rhei,'f',8,4))
-       endif
-       write (fid,'("## Initial point (cryst): ",A,", ",A)') trim(string(x0(1),'e',12,5)), trim(string(x0(2),'e',12,5))
-       write (fid,'("## Final point (cryst): ",A,", ",A)') trim(string(x1(1),'e',12,5)), trim(string(x1(2),'e',12,5))
-       write (fid,'("## Number of  points: ",A)') trim(string(nn))
-       write (fid,'("## All cartesian units are angstrom. fstm is a.u. for constant-height/ang for constant-current.")')
-       write (fid,'("## Columns: xcryst, ycryst, xcart, ycart, distance, fstm")')
-       do i = 1, nn
-          xx(ip1) = x0(1) + (x1(1)-x0(1)) * real(i-1,8) / (nn-1)
-          xx(ip2) = x0(2) + (x1(2)-x0(2)) * real(i-1,8) / (nn-1)
-          xx(ix) = rtop0
-          xr = sy%c%x2c(xx) * bohrtoa
-          dist = sqrt(xr(ip2)**2+xr(ip1)**2)
-          write (fid,'(6(A," "))') string(xx(ip1),'e',15,7,4), string(xx(ip2),'e',15,7,4), &
-             string(xr(ip1),'e',15,7,4), string(xr(ip2),'e',15,7,4), &
-             string(dist,'e',15,7,4), string(fl(i),'e',20,12,6)
-       end do
-       call fclose(fid)
-       deallocate(fl)
+       call stm_write_line(sy,opts,fr,x0,x1,fl,fname,errmsg)
+       if (len_trim(errmsg) > 0) then
+          call ferror('stm_driver',errmsg,faterr,syntax=.true.)
+          return
+       end if
     endif
 
     ! final blank line
@@ -340,204 +197,562 @@ contains
 
   end subroutine stm_driver
 
-  !xx! private procedures
-
-  subroutine detect_vacuum(ix,rtop)
-    use systemmod, only: sy
-    use tools_io, only: faterr, ferror
-    integer, intent(out) :: ix
-    real*8, intent(out) :: rtop
-
-    integer :: i, j, jj, idx, nempty
-    integer, allocatable :: ibin(:)
-    real*8 :: rcur
-    logical :: iszero
-
-    integer, parameter :: nbin = 100
-    integer, parameter :: nbin_empty = 25
-
-    allocate(ibin(nbin))
-
-    ! Apply a 0.01-binning in each of the crystallographic directions
-    do i = 3, 1, -1
-       ! Bin all the atoms according to their position along that
-       ! crystallographic axis
-       ibin = 0
-       do j = 1, sy%c%ncel
-          idx = nint(sy%c%atcel(j)%x(i) / (1d0/nbin))
-          idx = modulo(idx,nbin)+1
-          ibin(idx) = ibin(idx) + 1
-       end do
-
-       ! detect if there is a 25%-length contiguous segment of ibin with
-       ! zero population
-       iszero = .false.
-       nempty = 0
-       do jj = 1, nbin+nbin_empty
-          j = modulo(jj-1,nbin)+1
-          if (ibin(j) > 0) then
-             iszero = .false.
-             nempty = 0
-          else
-             if (.not.iszero) then
-                iszero = .true.
-                rcur = real(j-1,8) / nbin
-             end if
-             nempty = nempty + 1
-             if (nempty >= nbin_empty) then
-                ix = i
-                rtop = rcur
-                if (allocated(ibin)) deallocate(ibin)
-                return
-             endif
-          endif
-       end do
-    end do
-    if (allocated(ibin)) deallocate(ibin)
-
-    call ferror('detect_vacuum','Could not detect vacuum for STM calculation',faterr)
-
-  end subroutine detect_vacuum
-
-  !> Starting at point x in cryst coords, bracket and bisect in the
-  !> ix direction until the rho0 value of the reference field is found
-  !> The reference field is assumed to be locally monotonic along ix.
-  !> The output z is in cartesian.
-  function stm_bisect(x,ix,rho0) result(z)
-    use systemmod, only: sy
-    use tools_io, only: faterr, ferror
-
-    real*8, intent(in) :: x(3)
-    integer, intent(in) :: ix
-    real*8, intent(in) :: rho0
-    real*8 :: z
-
-    real*8 :: x0(3), ff, xbra(2), fbra(2), axlen, xx(3)
-
-    real*8, parameter :: step = 0.3d0
-
-    axlen = sy%c%aa(ix)
-
-    ! determine the bracketing direction
-    x0 = sy%c%x2c(x)
-    ff = sy%f(sy%iref)%grd0(x0)
-    xbra(1) = x0(ix)
-    fbra(1) = ff
-
-    ! bracket
-    xx = x0
-    do while(abs(xx(ix)-x0(ix)) < 0.5d0*axlen)
-       xx(ix) = xx(ix) + step
-       ff = sy%f(sy%iref)%grd0(xx)
-       if (ff <= rho0) exit
-    end do
-    if (abs(xx(ix)-x0(ix)) >= 0.5d0*axlen) &
-       call ferror('stm_bisect','Could not bracket target density',faterr)
-    if (xx(3) < xbra(1)) then
-       xbra(2) = xbra(1)
-       fbra(2) = fbra(1)
-       xbra(1) = xx(3)
-       fbra(1) = ff
-    else
-       xbra(2) = xx(3)
-       fbra(2) = ff
-    endif
-    fbra = fbra - rho0
-
-    ! bisection
-    do while (abs(xbra(1)-xbra(2)) > 1d-4)
-       xx(3) = 0.5d0 * (xbra(1) + xbra(2))
-       ff = sy%f(sy%iref)%grd0(xx) - rho0
-       if (ff * fbra(1) > 0d0) then
-          xbra(1) = xx(3)
-          fbra(1) = ff
-       else
-          xbra(2) = xx(3)
-          fbra(2) = ff
-       endif
-    end do
-    z = 0.5d0*(xbra(1)+xbra(2))
-
-  endfunction stm_bisect
-
-  !> Find the grid point in the ix direction whose density is closest
-  !> to rho0, then do a linear interpolation to find the fractional
-  !> coordinate corresponding to that point. ip1 and ip2 are the indices
-  !> for the other two crystallographic axes. The ix-line is given
-  !> by grid points i1 (ip1-axis) and i2 (ip2-axis) and the search starts
-  !> at iz. The output z is in cartesian. The reference field is
-  !> assumed to be locally monotonic along ix.
-  function stm_bisect_grid(i1,i2,iz,ip1,ip2,ix,rho0) result(z)
-    use systemmod, only: sy
+  !> Prepare the STM calculation of system s with options opts: find
+  !> the vacuum axis (the first of c, b, a that has a vacuum, as the
+  !> rest of the program understands it: an empty gap longer than
+  !> iperiod_vacthr, and is perpendicular to the other two) and the
+  !> surface (the last atom before the vacuum), and set the options
+  !> left to their defaults (reference for the heights,
+  !> constant-height plane, number of points). Returns a non-empty
+  !> errmsg if the STM signal cannot be calculated in this system.
+  module subroutine stm_setup(s,opts,fr,errmsg)
+    use systemmod, only: system
     use fieldmod, only: type_grid
-    use tools_io, only: ferror, faterr
+    use crystalmod, only: iperiod_vacthr
+    type(system), intent(in) :: s
+    type(stm_options), intent(in) :: opts
+    type(stm_frame), intent(out) :: fr
+    character(len=:), allocatable, intent(out) :: errmsg
 
-    integer, intent(in) :: i1, i2, iz, ip1, ip2, ix
-    real*8, intent(in) :: rho0
-    real*8 :: z
+    integer :: i, id
+    real*8 :: v1(3), v2(3)
+    logical :: isvac(3), isperp(3)
 
-    integer :: i, k, nx, ibra(2)
-    real*8 :: axlen, f0, f1, fbra(2)
-    logical :: found
-
-    if (sy%f(sy%iref)%type /= type_grid) &
-       call ferror('stm_bisect_grid','not a grid',faterr)
-    axlen = sy%c%aa(ix)
-    nx = sy%f(sy%iref)%grid%n(ix)
-
-    ! determine the stepping direction
-    f0 = feval_grid(i1,i2,iz,ip1,ip2,ix)
-
-    ! find the interval
-    found = .false.
-    k = iz
-    do i = 1, nx/2
-       k = modulo(k,nx)+1
-       f1 = feval_grid(i1,i2,k,ip1,ip2,ix)
-       if (f1 <= rho0) then
-          ibra(1) = k-1
-          fbra(1) = feval_grid(i1,i2,modulo(k-1-1,nx)+1,ip1,ip2,ix)
-          ibra(2) = k
-          fbra(2) = f1
-          found =.true.
-          exit
-       endif
-    end do
-    if (.not.found) then
-       call ferror('stm_bisect_grid','Could not find density bracket',faterr)
+    errmsg = ""
+    if (s%c%ismolecule) then
+       errmsg = "STM can not be used with molecules"
+       return
+    end if
+    id = opts%ifield
+    if (.not.s%goodfield(id)) then
+       errmsg = "The field for the STM calculation is not defined"
+       return
     end if
 
-    ! interpolate the point in grid coordinates (1 to nx)
-    z = ibra(1) + (rho0-fbra(1))/(fbra(2)-fbra(1)) * (ibra(2)-ibra(1))
+    ! the vacuum axis: the first of c, b, a with a vacuum and
+    ! perpendicular to the other two axes (angle i is the one between
+    ! the other two axes, so those of axis i are the other two angles)
+    isvac = (s%c%vaclength > iperiod_vacthr)
+    do i = 1, 3
+       isperp(i) = all(abs(s%c%bb - 90d0) <= angle_eps .or. (/1,2,3/) == i)
+    end do
+    fr%ix = 0
+    do i = 3, 1, -1
+       if (isvac(i) .and. isperp(i)) then
+          fr%ix = i
+          exit
+       end if
+    end do
+    if (fr%ix == 0) then
+       if (any(isvac)) then
+          errmsg = "The vacuum axis is not perpendicular to the other two axes"
+       else
+          errmsg = "Could not detect vacuum for STM calculation"
+       end if
+       return
+    end if
 
-    ! transform to crystallographic
-    z = (z-1) / nx
-    z = z - floor(z)
+    ! the in-plane axes and the frame of the plane
+    fr%ip = pack((/1,2,3/),(/1,2,3/) /= fr%ix)
+    v1 = s%c%m_x2c(:,fr%ip(1))
+    v2 = s%c%m_x2c(:,fr%ip(2))
+    fr%e(:,1) = v1 / norm2(v1)
+    v2 = v2 - dot_product(v2,fr%e(:,1)) * fr%e(:,1)
+    fr%e(:,2) = v2 / norm2(v2)
 
-    ! transform to cartesian
-    z = z * axlen
+    ! the surface, the middle of the vacuum, the other face of the
+    ! slab, and the heights
+    fr%axlen = s%c%aa(fr%ix)
+    fr%rsurf = s%c%vacbot(fr%ix)
+    fr%rvac = 0.5d0 * (s%c%vacbot(fr%ix) + s%c%vactop(fr%ix))
+    fr%rbot = s%c%vactop(fr%ix) - 1d0
+    fr%rtop = opts%rtop
+    if (fr%rtop < 0d0) fr%rtop = fr%rsurf
+    fr%rhei = opts%rhei
+    if (fr%rhei < 0d0) fr%rhei = fr%rsurf + 1d0 / fr%axlen
+
+    ! the points in the plane
+    fr%isgrid = .false.
+    if (all(opts%np > 0)) then
+       fr%np = opts%np
+    elseif (s%f(id)%type == type_grid) then
+       fr%np = s%f(id)%grid%n(fr%ip)
+       fr%isgrid = .not.s%f(id)%grid%partial
+    else
+       fr%np = 51
+    end if
+
+  end subroutine stm_setup
+
+  !> Calculate the STM signal of system s on the points of the surface
+  !> plane, with the options opts and the frame fr from stm_setup.
+  !> Returns ff(np(1),np(2)): the value at the point with coordinates
+  !> (i-1)/np(1), (j-1)/np(2) along the in-plane axes. In constant
+  !> current mode, the height of the tip over the reference, in
+  !> angstrom; in constant height mode, the value of the field (never
+  !> negative). nfail is the number of points over which the field
+  !> does not take the constant-current value between the middle of
+  !> the vacuum and the other face of the slab; their value is NaN. If
+  !> the calculation is cancelled (abort_requested), the rows left
+  !> are zero.
+  module subroutine stm_map(s,opts,fr,ff,nfail)
+    use systemmod, only: system
+    use global, only: abort_poll
+    type(system), intent(inout) :: s
+    type(stm_options), intent(in) :: opts
+    type(stm_frame), intent(in) :: fr
+    real*8, allocatable, intent(out) :: ff(:,:)
+    integer, intent(out) :: nfail
+
+    integer :: i, j
+    real*8 :: z
+    logical :: ok
+
+    nfail = 0
+    allocate(ff(fr%np(1),fr%np(2)))
+    ff = 0d0
+
+    !$omp parallel do private(j,z,ok) reduction(+:nfail) schedule(dynamic)
+    do i = 1, fr%np(1)
+       if (abort_poll()) cycle
+       do j = 1, fr%np(2)
+          if (opts%iscur .and. fr%isgrid) then
+             z = height_grid(s%f(opts%ifield)%grid,fr,i,j,opts%rcur,ok)
+             ff(i,j) = height_signal(fr,z,ok)
+          else
+             ff(i,j) = point_signal(s,opts,fr,(/real(i-1,8) / fr%np(1),real(j-1,8) / fr%np(2)/),ok)
+          end if
+          if (.not.ok) nfail = nfail + 1
+       end do
+    end do
+    !$omp end parallel do
+
+  end subroutine stm_map
+
+  !> Calculate the STM signal of system s on nn points of the line
+  !> from x0 to x1 (coordinates along the two in-plane axes, cryst.),
+  !> with the options opts and the frame fr from stm_setup. Returns
+  !> fl(nn), as the values of stm_map, and nfail, the number of points
+  !> over which the constant-current value is not found (NaN).
+  module subroutine stm_line(s,opts,fr,x0,x1,nn,fl,nfail)
+    use systemmod, only: system
+    use global, only: abort_poll
+    type(system), intent(inout) :: s
+    type(stm_options), intent(in) :: opts
+    type(stm_frame), intent(in) :: fr
+    real*8, intent(in) :: x0(2), x1(2)
+    integer, intent(in) :: nn
+    real*8, allocatable, intent(out) :: fl(:)
+    integer, intent(out) :: nfail
+
+    integer :: i
+    logical :: ok
+
+    nfail = 0
+    allocate(fl(nn))
+    fl = 0d0
+
+    !$omp parallel do private(ok) reduction(+:nfail) schedule(dynamic)
+    do i = 1, nn
+       if (abort_poll()) cycle
+       fl(i) = point_signal(s,opts,fr,line_point(x0,x1,i,nn),ok)
+       if (.not.ok) nfail = nfail + 1
+    end do
+    !$omp end parallel do
+
+  end subroutine stm_line
+
+  !> Write the STM signal on the plane (ff, from stm_map) to a data
+  !> file: one line per point, with the number of cells of the options
+  !> along each in-plane axis. Returns a non-empty errmsg if the file
+  !> could not be written.
+  module subroutine stm_write_map(s,opts,fr,ff,file,errmsg)
+    use systemmod, only: system
+    use tools_io, only: fopen_write, fclose, string
+    type(system), intent(in) :: s
+    type(stm_options), intent(in) :: opts
+    type(stm_frame), intent(in) :: fr
+    real*8, intent(in) :: ff(:,:)
+    character*(*), intent(in) :: file
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: fid, i, j, i1, i2
+    real*8 :: x(2), xy(2)
+
+    errmsg = ""
+    fid = fopen_write(file,errstop=.false.)
+    if (fid < 0) then
+       errmsg = "Error opening the file: " // trim(file)
+       return
+    end if
+    call write_data_header(fid,s,opts,fr)
+    write (fid,'("## In-plane points: ",A,", ",A)') string(fr%np(1)), string(fr%np(2))
+    write (fid,'("## All cartesian units are angstrom. fstm is a.u. for constant-height/ang for constant-current.")')
+    write (fid,'("## Columns: xcryst, ycryst, xcart, ycart, fstm")')
+    do i1 = 1, opts%nx(1)
+       do i = 1, fr%np(1)
+          do i2 = 1, opts%nx(2)
+             do j = 1, fr%np(2)
+                x(1) = i1-1 + real(i-1,8) / fr%np(1)
+                x(2) = i2-1 + real(j-1,8) / fr%np(2)
+                xy = plane_xy(s,fr,x(1),x(2))
+                write (fid,'(5(A," "))') string(x(1),'e',15,7,4), string(x(2),'e',15,7,4), &
+                   string(xy(1),'e',15,7,4), string(xy(2),'e',15,7,4), &
+                   string(ff(i,j),'e',20,12,6)
+             end do
+          end do
+          write (fid,*)
+       end do
+    end do
+    call fclose(fid)
+
+  end subroutine stm_write_map
+
+  !> Write a gnuplot script that plots the data file of stm_write_map
+  !> (called datname in the script) to the postscript file epsname.
+  !> Returns a non-empty errmsg if the file could not be written.
+  module subroutine stm_write_gnu(s,opts,fr,file,datname,epsname,errmsg)
+    use systemmod, only: system
+    use tools_io, only: fopen_write, fclose, string
+    type(system), intent(in) :: s
+    type(stm_options), intent(in) :: opts
+    type(stm_frame), intent(in) :: fr
+    character*(*), intent(in) :: file, datname, epsname
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: fid, i, j
+    real*8 :: x(2), xy(2), xmin(2), xmax(2)
+
+    ! the limits of the plot: the points are on a parallelogram, so
+    ! those at its corners
+    xmin = 1d40
+    xmax = -1d40
+    do i = 0, 1
+       do j = 0, 1
+          x = 0d0
+          if (i == 1) x(1) = opts%nx(1)-1 + real(fr%np(1)-1,8) / fr%np(1)
+          if (j == 1) x(2) = opts%nx(2)-1 + real(fr%np(2)-1,8) / fr%np(2)
+          xy = plane_xy(s,fr,x(1),x(2))
+          xmin = min(xmin,xy)
+          xmax = max(xmax,xy)
+       end do
+    end do
+
+    errmsg = ""
+    fid = fopen_write(file,errstop=.false.)
+    if (fid < 0) then
+       errmsg = "Error opening the file: " // trim(file)
+       return
+    end if
+    write (fid,'("set encoding iso_8859_1")')
+    write (fid,'("set terminal postscript eps color enhanced ''Helvetica, 20''")')
+    write (fid,'("set output ''",A,"''")') trim(epsname)
+    write (fid,*)
+    write (fid,'("set palette rgb 34,35,36")')
+    write (fid,'("set style line 1 lt 1 lw 1 lc rgb ''#000000''")')
+    write (fid,'("set style line 2 lt 1 lw 1 lc rgb ''#000000''")')
+    write (fid,*)
+    if (opts%iscur) then
+       write (fid,'("set title ''Constant current plot, ",A," density''")') &
+          trim(string(opts%rcur,'e',9,3))
+    else
+       write (fid,'("set title ''Constant height plot, ",A,"-axis coord. = ",A,"''")') &
+          laxis(fr%ix), trim(string(fr%rhei,'f',8,4))
+    endif
+    write (fid,*)
+    write (fid,'("set xrange [",A,":",A,"]")') trim(string(xmin(1),'e',12,6)), trim(string(xmax(1),'e',12,6))
+    write (fid,'("set yrange [",A,":",A,"]")') trim(string(xmin(2),'e',12,6)), trim(string(xmax(2),'e',12,6))
+    write (fid,'("set xtics nomirror out")')
+    write (fid,'("set ytics nomirror out")')
+    write (fid,'("set xlabel ''x (\305)''")')
+    write (fid,'("set ylabel ''y (\305)''")')
+    write (fid,*)
+    write (fid,'("unset key")')
+    write (fid,'("set size ratio -1")')
+    write (fid,*)
+    write (fid,'("# set pm3d at b map interpolate 5,5")')
+    write (fid,'("set pm3d at b map")')
+    write (fid,*)
+    if (opts%iscur) then
+       write (fid,'("set cbtics")')
+       write (fid,'("set cblabel ''Distance to the surface (\305)''")')
+    else
+       write (fid,'("set cbtics format ''%.3f''")')
+       write (fid,'("set cblabel ''Electron density (a.u.)''")')
+    endif
+    write (fid,*)
+    write (fid,'("splot ''",A,"'' u 3:4:5 w pm3d notitle ls 1")') trim(datname)
+    call fclose(fid)
+
+  end subroutine stm_write_gnu
+
+  !> Write the STM signal along the line from x0 to x1 (fl, from
+  !> stm_line) to a data file. Returns a non-empty errmsg if the file
+  !> could not be written.
+  module subroutine stm_write_line(s,opts,fr,x0,x1,fl,file,errmsg)
+    use systemmod, only: system
+    use tools_io, only: fopen_write, fclose, string
+    type(system), intent(in) :: s
+    type(stm_options), intent(in) :: opts
+    type(stm_frame), intent(in) :: fr
+    real*8, intent(in) :: x0(2), x1(2)
+    real*8, intent(in) :: fl(:)
+    character*(*), intent(in) :: file
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: fid, i, nn
+    real*8 :: x(2), xy(2), xy0(2)
+
+    nn = size(fl,1)
+    errmsg = ""
+    fid = fopen_write(file,errstop=.false.)
+    if (fid < 0) then
+       errmsg = "Error opening the file: " // trim(file)
+       return
+    end if
+    call write_data_header(fid,s,opts,fr)
+    write (fid,'("## Initial point (cryst): ",A,", ",A)') trim(string(x0(1),'e',12,5)), trim(string(x0(2),'e',12,5))
+    write (fid,'("## Final point (cryst): ",A,", ",A)') trim(string(x1(1),'e',12,5)), trim(string(x1(2),'e',12,5))
+    write (fid,'("## Number of  points: ",A)') trim(string(nn))
+    write (fid,'("## All cartesian units are angstrom. fstm is a.u. for constant-height/ang for constant-current.")')
+    write (fid,'("## Columns: xcryst, ycryst, xcart, ycart, distance, fstm")')
+    xy0 = plane_xy(s,fr,x0(1),x0(2))
+    do i = 1, nn
+       x = line_point(x0,x1,i,nn)
+       xy = plane_xy(s,fr,x(1),x(2))
+       write (fid,'(6(A," "))') string(x(1),'e',15,7,4), string(x(2),'e',15,7,4), &
+          string(xy(1),'e',15,7,4), string(xy(2),'e',15,7,4), &
+          string(norm2(xy-xy0),'e',15,7,4), string(fl(i),'e',20,12,6)
+    end do
+    call fclose(fid)
+
+  end subroutine stm_write_line
+
+  !xx! private procedures
+
+  !> The mode of the STM calculation and its value, for the output
+  !> and the data files.
+  function mode_string(opts,fr) result(str)
+    use tools_io, only: string
+    type(stm_options), intent(in) :: opts
+    type(stm_frame), intent(in) :: fr
+    character(len=:), allocatable :: str
+
+    if (opts%iscur) then
+       str = "constant current, " // trim(string(opts%rcur,'e',9,3)) // " density."
+    else
+       str = "constant height, " // laxis(fr%ix) // "-axis coord. = " // trim(string(fr%rhei,'f',8,4))
+    end if
+
+  end function mode_string
+
+  !> Write the first lines of the header of the STM data files to
+  !> logical unit fid.
+  subroutine write_data_header(fid,s,opts,fr)
+    use systemmod, only: system
+    use tools_io, only: string
+    integer, intent(in) :: fid
+    type(system), intent(in) :: s
+    type(stm_options), intent(in) :: opts
+    type(stm_frame), intent(in) :: fr
+
+    write (fid,'("## STM data generated by critic2.")')
+    write (fid,'("## Using field number ",A," of type ",A)') string(opts%ifield), s%f(opts%ifield)%typestring(.false.)
+    write (fid,'("## Mode: ",A)') mode_string(opts,fr)
+
+  end subroutine write_data_header
+
+  !> The STM signal of system s at the in-plane point x2 (cryst.),
+  !> with the options opts and the frame fr: the height of the tip
+  !> over the reference (angstrom) in constant current mode, the value
+  !> of the field (never negative) in constant height mode. Returns
+  !> NaN and ok = .false. if the constant-current height is not found.
+  function point_signal(s,opts,fr,x2,ok) result(f)
+    use systemmod, only: system
+    type(system), intent(inout) :: s
+    type(stm_options), intent(in) :: opts
+    type(stm_frame), intent(in) :: fr
+    real*8, intent(in) :: x2(2)
+    logical, intent(out) :: ok
+    real*8 :: f
+
+    real*8 :: xx(3), z
+
+    xx(fr%ip) = x2
+    if (opts%iscur) then
+       ! constant current
+       xx(fr%ix) = 0d0
+       z = height_bisect(s,opts%ifield,fr,xx,opts%rcur,ok)
+       f = height_signal(fr,z,ok)
+    else
+       ! constant height
+       xx(fr%ix) = fr%rhei
+       f = max(s%f(opts%ifield)%grd0(s%c%x2c(xx)),0d0)
+       ok = .true.
+    end if
+
+  end function point_signal
+
+  !> The constant-current signal of the tip at height z from the cell
+  !> origin along the vacuum axis (bohr): its height over the
+  !> reference (angstrom), or NaN if the height was not found (ok =
+  !> .false.).
+  function height_signal(fr,z,ok) result(f)
+    use param, only: bohrtoa
+    use ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+    type(stm_frame), intent(in) :: fr
+    real*8, intent(in) :: z
+    logical, intent(in) :: ok
+    real*8 :: f
+
+    if (ok) then
+       f = (z - fr%rtop * fr%axlen) * bohrtoa
+    else
+       f = ieee_value(f,ieee_quiet_nan)
+    end if
+
+  end function height_signal
+
+  !> Position in the frame of the surface plane (angstrom) of the
+  !> point with coordinates x1 and x2 along the in-plane axes (cryst.).
+  function plane_xy(s,fr,x1,x2) result(xy)
+    use systemmod, only: system
+    use param, only: bohrtoa
+    type(system), intent(in) :: s
+    type(stm_frame), intent(in) :: fr
+    real*8, intent(in) :: x1, x2
+    real*8 :: xy(2)
+
+    real*8 :: xx(3)
+
+    xx(fr%ip(1)) = x1
+    xx(fr%ip(2)) = x2
+    xx(fr%ix) = 0d0
+    xx = s%c%x2c(xx)
+    xy(1) = dot_product(xx,fr%e(:,1)) * bohrtoa
+    xy(2) = dot_product(xx,fr%e(:,2)) * bohrtoa
+
+  end function plane_xy
+
+  !> Point i of the nn points of the line from x0 to x1.
+  pure function line_point(x0,x1,i,nn) result(x)
+    real*8, intent(in) :: x0(2), x1(2)
+    integer, intent(in) :: i, nn
+    real*8 :: x(2)
+
+    x = x0 + (x1 - x0) * real(i-1,8) / real(max(nn-1,1),8)
+
+  end function line_point
+
+  !> Height of the tip at constant current over the in-plane point x
+  !> (cryst.; the coordinate along the vacuum axis is not used): the
+  !> tip comes down from the middle of the vacuum until field id of
+  !> system s is higher than rho0, and the height where it equals
+  !> rho0 is found by bisection. Returns the height from the cell
+  !> origin along the vacuum axis (bohr), or ok = .false. if the field
+  !> is already higher than rho0 in the middle of the vacuum or it is
+  !> not when the tip reaches the other face of the slab (over an
+  !> adsorbed molecule the tip stays on it, and elsewhere it goes on
+  !> down to the surface under it).
+  function height_bisect(s,id,fr,x,rho0,ok) result(z)
+    use systemmod, only: system
+    type(system), intent(inout) :: s
+    integer, intent(in) :: id
+    type(stm_frame), intent(in) :: fr
+    real*8, intent(in) :: x(3)
+    real*8, intent(in) :: rho0
+    logical, intent(out) :: ok
+    real*8 :: z
+
+    real*8 :: za, zb, zm, zlow
+
+    real*8, parameter :: step = 0.3d0 ! step of the tip (bohr)
+    real*8, parameter :: zeps = 1d-4 ! the height is converged to this (bohr)
+
+    ok = .false.
+    z = 0d0
+    zlow = fr%rbot * fr%axlen
+    zb = fr%rvac * fr%axlen
+    if (feval(zb) > rho0) return
+
+    do while (zb > zlow)
+       za = max(zb - step,zlow)
+       if (feval(za) > rho0) then
+          ! the field is higher than rho0 at za and not at zb
+          do while (zb - za > zeps)
+             zm = 0.5d0 * (za + zb)
+             if (feval(zm) > rho0) then
+                za = zm
+             else
+                zb = zm
+             end if
+          end do
+          z = 0.5d0 * (za + zb)
+          ok = .true.
+          return
+       end if
+       zb = za
+    end do
 
   contains
-    function feval_grid(i,j,k,n1,n2,n3) result(ff)
-      integer, intent(in) :: i, j, k, n1, n2, n3
-      real*8 :: ff
+    !> the field at height zz over the point
+    function feval(zz)
+      real*8, intent(in) :: zz
+      real*8 :: feval
 
-      if (n1 == 1 .and. n2 == 2 .and. n3 == 3) then
-         ff = sy%f(sy%iref)%grid%f(i,j,k)
-      elseif (n1 == 1 .and. n2 == 3 .and. n3 == 2) then
-         ff = sy%f(sy%iref)%grid%f(i,k,j)
-      elseif (n1 == 2 .and. n2 == 1 .and. n3 == 3) then
-         ff = sy%f(sy%iref)%grid%f(j,i,k)
-      elseif (n1 == 2 .and. n2 == 3 .and. n3 == 1) then
-         ff = sy%f(sy%iref)%grid%f(k,i,j)
-      elseif (n1 == 3 .and. n2 == 1 .and. n3 == 2) then
-         ff = sy%f(sy%iref)%grid%f(j,k,i)
-      elseif (n1 == 3 .and. n2 == 2 .and. n3 == 1) then
-         ff = sy%f(sy%iref)%grid%f(k,j,i)
-      else
-         call ferror('feval_grid','Unknown grid direction indices',faterr)
-      endif
-    endfunction feval_grid
-  endfunction stm_bisect_grid
+      real*8 :: xx(3)
+
+      xx = x
+      xx(fr%ix) = zz / fr%axlen
+      feval = s%f(id)%grd0(s%c%x2c(xx))
+
+    end function feval
+  end function height_bisect
+
+  !> Height of the tip at constant current over the node i1, i2
+  !> (along the in-plane axes) of the grid g, which spans the cell:
+  !> the tip comes down from node kvac along the vacuum axis (the
+  !> middle of the vacuum) to node kfloor (the other face of the slab;
+  !> both counted from zero and not reduced to the cell), and the
+  !> height where the field equals rho0 is interpolated linearly
+  !> between the first node where it is higher and the one above.
+  !> Returns the height from the cell origin along the vacuum axis
+  !> (bohr), or ok = .false. if the field is already higher than rho0
+  !> at kvac or it is not at any node down to kfloor.
+  function height_grid(g,fr,i1,i2,rho0,ok) result(z)
+    use grid3mod, only: grid3
+    type(grid3), intent(in) :: g
+    type(stm_frame), intent(in) :: fr
+    integer, intent(in) :: i1, i2
+    real*8, intent(in) :: rho0
+    logical, intent(out) :: ok
+    real*8 :: z
+
+    integer :: k, n, idx(3), kfloor, kvac
+    real*8 :: f0, f1
+
+    ok = .false.
+    z = 0d0
+    n = g%n(fr%ix)
+    kfloor = nint(fr%rbot * n)
+    kvac = nint(fr%rvac * n)
+    idx(fr%ip(1)) = i1
+    idx(fr%ip(2)) = i2
+    idx(fr%ix) = modulo(kvac,n) + 1
+    f1 = g%f(idx(1),idx(2),idx(3))
+    if (f1 > rho0) return
+
+    do k = kvac-1, kfloor, -1
+       idx(fr%ix) = modulo(k,n) + 1
+       f0 = g%f(idx(1),idx(2),idx(3))
+       if (f0 > rho0) then
+          z = (real(k,8) + (rho0 - f0) / (f1 - f0)) / real(n,8) * fr%axlen
+          ok = .true.
+          return
+       end if
+       f1 = f0
+    end do
+
+  end function height_grid
 
 end submodule proc

@@ -6,7 +6,7 @@ set palette rgb 34,35,36
 set style line 1 lt 1 lw 1 lc rgb '#000000'
 set style line 2 lt 1 lw 1 lc rgb '#000000'
 
-set title 'Constant current plot, 5.000E-05 density
+set title 'Constant current plot, 5.000E-05 density'
 
 set xrange [0.000000E+00:3.683382E+00]
 set yrange [0.000000E+00:5.209088E+00]

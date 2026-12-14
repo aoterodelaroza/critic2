@@ -1,0 +1,27 @@
+## check: 010_stm_axis.cro -a1e-10
+## check: 010_stm_axis_a_stm.dat -a1e-10
+## check: 010_stm_axis_b_stm_line.dat -a1e-10
+## check: 010_stm_axis_c_stm.dat -a1e-10
+## delete: 010_stm_axis_a_stm.gnu
+## delete: 010_stm_axis_c_stm.gnu
+## labels: regression quick
+
+# a slab with the vacuum along the a axis; promolecular density
+crystal
+  cell 20 3 4 90 90 90 ang
+  spg p 1
+  neq 0.10 0.0 0.0 mg
+  neq 0.20 0.5 0.5 o
+endcrystal
+
+# constant current, field that is not a grid
+root 010_stm_axis_a
+stm current 1e-3 npts 6 4
+
+# constant current, line that does not start at the origin
+root 010_stm_axis_b
+stm current 1e-3 line 0.25 0.25 0.75 0.75 5
+
+# constant height
+root 010_stm_axis_c
+stm height 0.25 npts 3 3

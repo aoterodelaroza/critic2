@@ -27,6 +27,9 @@
 * Field number 1 is now REFERENCE.
 
 * Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the c axis; surface at c-axis coord. = 0.5097
   Mode: constant height, c-axis coord. = 0.5420
   In-plane points: 18, 25
 + Name of the STM data file: 003_stm_height_stm.dat

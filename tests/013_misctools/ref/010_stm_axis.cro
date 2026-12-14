@@ -1,0 +1,24 @@
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the a axis; surface at a-axis coord. = 0.2000
+  Mode: constant current, 1.000E-03 density.
+  In-plane points: 6, 4
++ Name of the STM data file: 010_stm_axis_a_stm.dat
++ Name of the STM gnuplot script: 010_stm_axis_a_stm.gnu
+
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the a axis; surface at a-axis coord. = 0.2000
++ Name of the STM data file (line): 010_stm_axis_b_stm_line.dat
+
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the a axis; surface at a-axis coord. = 0.2000
+  Mode: constant height, a-axis coord. = 0.2500
+  In-plane points: 3, 3
++ Name of the STM data file: 010_stm_axis_c_stm.dat
++ Name of the STM gnuplot script: 010_stm_axis_c_stm.gnu
+
