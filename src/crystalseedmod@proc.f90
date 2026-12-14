@@ -5840,8 +5840,8 @@ contains
     type(thread_info), intent(in), optional :: ti
 
     integer :: lu
-    integer :: version, i
-    character*3, allocatable :: atm(:)
+    integer :: version, i, ios
+    character*6, allocatable :: atm(:)
     real*8 :: alat
     type(rawseed) :: rec
 
@@ -5864,9 +5864,17 @@ contains
 
     read (lu,err=999,end=999) rec%nspc, rec%nat, alat
 
-    ! species
+    ! species: 6-character names since QE 7.3, 3-character before,
+    ! with the same pwc version number. Try the long ones first: a
+    ! 6-character read of a short record fails, but a 3-character
+    ! read of a long record would silently truncate the names.
     allocate(atm(rec%nspc),rec%spc(rec%nspc))
-    read (lu,err=999,end=999) atm
+    read (lu,iostat=ios) atm
+    if (ios /= 0) then
+       backspace(lu)
+       atm = ""
+       read (lu,err=999,end=999) (atm(i)(1:3), i = 1, rec%nspc)
+    end if
     do i = 1, rec%nspc
        rec%spc(i)%name = trim(atm(i))
        rec%spc(i)%z = zatguess(rec%spc(i)%name)
