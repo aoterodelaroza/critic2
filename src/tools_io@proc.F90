@@ -1502,9 +1502,11 @@ contains
        ! a thread with all its LUs in use
        ios = 1
     elseif (present(form)) then
-       open(unit=lu,file=ofile,status='unknown',iostat=ios,form=form)
+       ! (without the action, gfortran opens a file that cannot be written
+       ! for reading only, and the first write stops the program)
+       open(unit=lu,file=ofile,status='unknown',action='write',iostat=ios,form=form)
     else
-       open(unit=lu,file=ofile,status='unknown',iostat=ios)
+       open(unit=lu,file=ofile,status='unknown',action='write',iostat=ios)
     end if
     if (ios /= 0) then
        if (lu >= 0) call fdealloc(lu)
@@ -1548,9 +1550,9 @@ contains
        ! a thread with all its LUs in use
        ios = 1
     elseif (present(form)) then
-       open(unit=lu,file=ofile,status='old',access='append',iostat=ios,form=form)
+       open(unit=lu,file=ofile,status='old',access='append',action='write',iostat=ios,form=form)
     else
-       open(unit=lu,file=ofile,status='old',access='append',iostat=ios)
+       open(unit=lu,file=ofile,status='old',access='append',action='write',iostat=ios)
     end if
     if (ios /= 0) then
        if (lu >= 0) call fdealloc(lu)
@@ -1560,6 +1562,22 @@ contains
     end if
 
   end function fopen_append
+
+  !> True if the file can be opened for writing (the file is created
+  !> if it does not exist). For a caller that has to know before it
+  !> hands the name over to a routine that stops on the error.
+  module function file_writable(file,ti) result(ok)
+    character*(*), intent(in) :: file
+    type(thread_info), intent(in), optional :: ti
+    logical :: ok
+
+    integer :: lu
+
+    lu = fopen_write(file,errstop=.false.,ti=ti)
+    ok = (lu >= 0)
+    if (ok) call fclose(lu)
+
+  end function file_writable
 
   !> Open a scratch file for writing
   module function fopen_scratch(form,errstop,ti) result(lu)

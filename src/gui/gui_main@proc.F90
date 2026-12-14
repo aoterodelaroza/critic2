@@ -55,10 +55,14 @@ submodule (gui_main) proc
   logical :: reset_layout = .false.
 
   ! how an error reported by the glfw error callback is handled: fatal (the
-  ! default), a warning, or silently ignored.
+  ! default, during the start-up), a warning in the output, silently
+  ! ignored, or a message on the terminal (in the main loop, where a glfw
+  ! error must not end the session, and a warning would go to the output
+  ! console).
   integer, parameter :: glfwerr_fatal = 0
   integer, parameter :: glfwerr_warn = 1
   integer, parameter :: glfwerr_ignore = 2
+  integer, parameter :: glfwerr_report = 3
   integer :: glfw_errmode = glfwerr_fatal
 
   ! the progress (done, total) that cancel_hook drew last in the
@@ -364,7 +368,9 @@ contains
     ! start initializing the systems from the command line
     call launch_initialization_thread()
 
-    ! main loop
+    ! main loop: from here on, an error of glfw is reported and the
+    ! GUI carries on
+    glfw_errmode = glfwerr_report
     show_demo_window = .false.
     show_implot_demo_window = .false.
     firstpass = .true.
@@ -644,6 +650,7 @@ contains
     subroutine error_callback(error,description) bind(c)
       use c_interface_module, only: c_f_string_alloc, c_strlen
       use tools_io, only: ferror, faterr, string, warning
+      use iso_fortran_env, only: error_unit
       integer(c_int), value :: error
       type(c_ptr), intent(in), value :: description
 
@@ -652,10 +659,14 @@ contains
       if (glfw_errmode == glfwerr_ignore) return
 
       call c_f_string_alloc(description,msg)
+      msg = "GLFW error (" // string(error) // "): " // trim(msg)
       if (glfw_errmode == glfwerr_warn) then
-         call ferror('glfw',"GLFW error (" // string(error) // "): " // trim(msg),warning)
+         call ferror('glfw',msg,warning)
+      elseif (glfw_errmode == glfwerr_report) then
+         write (error_unit,'(A)') msg
+         flush(error_unit)
       else
-         call ferror('glfw',"GLFW error (" // string(error) // "): " // trim(msg)//gl_fail_hint,faterr)
+         call ferror('glfw',msg//gl_fail_hint,faterr)
       end if
 
     end subroutine error_callback

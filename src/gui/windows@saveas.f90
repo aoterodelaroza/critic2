@@ -38,7 +38,7 @@ contains
     use crystalmod, only: struct_detect_write_format
     use utils, only: iw_text, iw_button, iw_tooltip, iw_checkbox,&
        iw_combo_simple, iw_dragfloat_realc, iw_close_event, iw_setpos_bottomright,&
-       iw_inputtext, file_name_root, iw_separatortext
+       iw_inputtext, file_name_root, file_name_base, iw_separatortext
     use keybindings, only: is_bind_event, BIND_OK_FOCUSED_DIALOG
     use tools_io, only: string, uout
     class(window), intent(inout), target :: w
@@ -211,7 +211,10 @@ contains
     ok = ok .or. iw_button("OK",disabled=.not.okvalid)
     if (ok) then
        ! write the structure; pass the rklength only if it applies
-       if (userk) then
+       if (ifmt == isformat_w_obj .and. index(file_name_base(w%okfile),'.') == 0) then
+          w%errmsg = "The file name needs an extension: the materials are written to a file with the&
+             & same name and the .mtl extension"
+       elseif (userk) then
           call sys(isys)%c%write_any_file(w%okfile,w%errmsg,iwformat=ifmt,&
              rklength=real(w%saveas_rk,8),nosym=w%saveas_nosym,cartesian=w%saveas_cartesian,&
              docell=w%saveas_docell)

@@ -38,6 +38,7 @@ submodule (systems) proc
   ! function cen_axis(xcen)
   ! subroutine undo_step(sysc,idir,errmsg)
   ! subroutine objstate_move(a,b)
+  ! subroutine md_drop_stale(sysc)
   ! function is_scene_file(file)
 
   ! degenerate-distance threshold shared by the geometry helpers (bohr)
@@ -1814,10 +1815,8 @@ contains
        sysc%timelastchange_rebond > sysc%md_time) then
        ! the structure was changed under the run (console command, geometry
        ! window, undo, rebond, ...): stop it. md%r is stale, so the run
-       ! cannot resume (clearing ready makes the next md_start re-initialize)
-       sysc%md_run = .false.
-       sysc%md%ready = .false.
-       sysc%md%errmsg = "Run stopped: the structure was modified"
+       ! cannot resume
+       call md_drop_stale(sysc)
        if (sysc%timelastchange_geometry <= sysc%md_time) then
           ! rebond-only trigger: the mutator did not rebuild the crystal, but
           ! the run had moved the atoms with display-only updates — rebuild
@@ -1857,6 +1856,26 @@ contains
        call sysc%md_stop(errmsg)
 
   end subroutine md_advance
+
+  !> Put the atoms back where the run started (does nothing without
+  !> a run). If atoms were added or removed while the run was stopped,
+  !> its positions belong to another structure: the run is dropped
+  !> instead (md%ready is then false).
+  module subroutine md_reset(sysc)
+    class(sysconf), intent(inout) :: sysc
+
+    integer :: id
+
+    id = sysc%id
+    if (.not.sysc%md%ready) return
+    if (.not.ok_system(id,sys_init)) return
+    if (sysc%md%nat /= sys(id)%c%ncel) then
+       call md_drop_stale(sysc)
+       return
+    end if
+    call sysc%md%reset(sys(id)%c)
+
+  end subroutine md_reset
 
   !> Change the mode (md_dynamics/md_relax) of the run.
   module subroutine md_set_mode(sysc,mode)
@@ -5225,6 +5244,18 @@ contains
   end subroutine spg_analysis
 
   !xx! private procedures
+
+  !> Drop the run of the system because the structure was changed
+  !> under it: its positions are stale, and clearing ready makes the
+  !> next md_start begin a new run.
+  subroutine md_drop_stale(sysc)
+    class(sysconf), intent(inout) :: sysc
+
+    sysc%md_run = .false.
+    sysc%md%ready = .false.
+    sysc%md%errmsg = "Run stopped: the structure was modified"
+
+  end subroutine md_drop_stale
 
   !> True if the file name has the extension of a scene file (.scene,
   !> in any case).

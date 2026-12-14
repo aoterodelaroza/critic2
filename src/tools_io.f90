@@ -52,6 +52,7 @@ module tools_io
   public :: fopen_read
   public :: fopen_write
   public :: fopen_append
+  public :: file_writable
   public :: fopen_scratch
   public :: fclose
   public :: mkpath
@@ -304,6 +305,11 @@ module tools_io
        type(thread_info), intent(in), optional :: ti
        integer :: lu
      end function fopen_append
+     module function file_writable(file,ti) result(ok)
+       character*(*), intent(in) :: file
+       type(thread_info), intent(in), optional :: ti
+       logical :: ok
+     end function file_writable
      module function fopen_scratch(form,errstop,ti) result(lu)
        character*(*), intent(in), optional :: form
        logical, intent(in), optional :: errstop

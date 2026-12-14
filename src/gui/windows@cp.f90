@@ -1755,15 +1755,15 @@ contains
     use utils, only: iw_text, iw_button, iw_tooltip, iw_inputtext, iw_checkbox,&
        iw_combo_simple, iw_dragfloat_realc, file_name_root, iw_separatortext
     use crystalmod, only: struct_detect_write_format
-    use tools_io, only: lower, fopen_write, fclose, string
+    use tools_io, only: lower, file_writable, string
     use param, only: dirsep, isformat_w_unknown, isformat_write_is3d
     type(window), intent(inout), target :: w
     integer, intent(in) :: isys, iview
     logical, intent(inout) :: ttshown
 
-    integer :: iaux, i0, i1, isformat, lu, idetect, ichosen, ifmt
+    integer :: iaux, i0, i1, isformat, idetect, ichosen, ifmt
     logical :: ldum, changed, ismol, userk, usecart, usecell
-    character(len=:), allocatable :: ext, errexp, line
+    character(len=:), allocatable :: ext, errexp, line, aux
 
     if (.not.field_cps_or_say(isys,w%cp%fref%id)) return
 
@@ -1884,21 +1884,28 @@ contains
        errexp = "The extension does not match the selected format"
     end if
     if (iw_button("Write##cpexportwrite",danger=.true.,disabled=(len(errexp) > 0))) then
-       ! the writers stop the program if the file cannot be opened:
-       ! check first, opening it as they do
-       lu = fopen_write(trim(w%okfile),errstop=.false.)
-       if (lu < 0) then
-          w%errmsg = "Cannot write the file: " // trim(w%okfile)
-       else
-          call fclose(lu)
-          line = trim(w%okfile)
-          if (ichosen /= iexp_json .and. w%cp%expgraph) line = line // " graph"
-          if (userk) line = line // " " // string(real(w%cp%exprk,8),'f',decimal=4)
-          if (usecart .and. w%cp%expcartesian) line = line // " cartesian"
-          if (usecell .and. w%cp%expdocell) line = line // " cell"
-          if (ichosen == iexp_vmd .and. w%cp%exppdb) &
-             line = line // " pdb strong " // string(real(w%cp%expstrong,8),'e',decimal=6)
-          call request_job(w,iview,cpjob_export,line)
+       ! the writers stop the program if the file cannot be opened, and
+       ! the JSON writer also if a point property fails: check both first
+       w%errmsg = ""
+       if (ichosen == iexp_json) w%errmsg = pointprop_reason(w,.true.)
+       if (len_trim(w%errmsg) == 0) then
+          if (.not.file_writable(trim(w%okfile))) then
+             w%errmsg = "Cannot write the file: " // trim(w%okfile)
+          elseif (ichosen == iexp_vmd) then
+             ! the structure file that goes with the script
+             aux = w%okfile(1:index(w%okfile,'.',.true.)-1) // merge(".pdb",".xyz",w%cp%exppdb)
+             if (.not.file_writable(aux)) w%errmsg = "Cannot write the file: " // aux
+          end if
+          if (len_trim(w%errmsg) == 0) then
+             line = trim(w%okfile)
+             if (ichosen /= iexp_json .and. w%cp%expgraph) line = line // " graph"
+             if (userk) line = line // " " // string(real(w%cp%exprk,8),'f',decimal=4)
+             if (usecart .and. w%cp%expcartesian) line = line // " cartesian"
+             if (usecell .and. w%cp%expdocell) line = line // " cell"
+             if (ichosen == iexp_vmd .and. w%cp%exppdb) &
+                line = line // " pdb strong " // string(real(w%cp%expstrong,8),'e',decimal=6)
+             call request_job(w,iview,cpjob_export,line)
+          end if
        end if
     end if
     call iw_tooltip("Write the critical points to the file (the output goes to the output console)",ttshown)
@@ -2406,12 +2413,23 @@ contains
   !> Request a blocking job of kind kind (cpjob_*) for view iview, with
   !> the AUTO options line (search, add). The main loop runs it after
   !> the frame with its overlay; a second request in the same frame is
-  !> ignored.
+  !> ignored. A search or an add reports the point properties of the
+  !> system at the critical points: it is not requested if one of them
+  !> cannot be calculated, and w%errmsg has the reason.
   subroutine request_job(w,iview,kind,line)
     type(window), intent(inout), target :: w
     integer, intent(in) :: iview, kind
     character(len=*), intent(in), optional :: line
 
+    character(len=:), allocatable :: reason
+
+    if (kind == cpjob_search .or. kind == cpjob_add) then
+       reason = pointprop_reason(w,.false.)
+       if (len(reason) > 0) then
+          w%errmsg = reason
+          return
+       end if
+    end if
     if (.not.w%request_block()) return
     w%cp%pending_kind = kind
     if (present(line)) w%cp%pending_line = line
@@ -2419,6 +2437,57 @@ contains
     w%errmsg = ""
 
   end subroutine request_job
+
+  !> Why the point properties of the system cannot be calculated at
+  !> the critical points of the window's field; empty if they can. The
+  !> report of a search and the JSON export (json) stop the program if
+  !> one of them fails, so they are tried first, as each of the two
+  !> does, at the critical points the field has now (the nuclei, at
+  !> least). A property that fails only at a critical point that the
+  !> search finds is not caught.
+  function pointprop_reason(w,json) result(reason)
+    use systems, only: sys, sys_init
+    use systemmod, only: propty_item
+    use types, only: scalar_value
+    type(window), intent(in), target :: w
+    logical, intent(in) :: json
+    character(len=:), allocatable :: reason
+
+    integer :: isys, ifield, i, k, nitem
+    real*8 :: fres
+    type(scalar_value) :: res
+    type(propty_item), allocatable :: item(:)
+    character(len=:), allocatable :: errmsg
+
+    reason = ""
+    isys = w%cp%sys%get(sys_init)
+    if (isys <= 0) return
+    if (.not.w%cp%fref%ok(sys(isys))) return
+    if (sys(isys)%npropp == 0) return
+    ifield = w%cp%fref%id
+    do i = 1, sys(isys)%f(ifield)%ncp
+       errmsg = ""
+       if (json) then
+          ! the expressions, whatever the field gives at the point
+          do k = 1, sys(isys)%npropp
+             if (sys(isys)%propp(k)%ispecial /= 0) cycle
+             fres = sys(isys)%eval(sys(isys)%propp(k)%expr,errmsg,sys(isys)%f(ifield)%cp(i)%r)
+             if (len_trim(errmsg) > 0) exit
+          end do
+       else
+          ! the properties, from the field values kept with the point
+          res = sys(isys)%f(ifield)%cp(i)%s
+          call sys(isys)%propty_items(ifield,sys(isys)%f(ifield)%cp(i)%x,res,.true.,.false.,&
+             item,nitem,errmsg)
+       end if
+       if (len_trim(errmsg) > 0) then
+          reason = "A point property cannot be calculated at the critical points (" // trim(errmsg) //&
+             "): remove it from the point properties"
+          return
+       end if
+    end do
+
+  end function pointprop_reason
 
   !> Recompute the caches of the results table if the CP list of the
   !> field (or the field) changed: the Wyckoff letters of the

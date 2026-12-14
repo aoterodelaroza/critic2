@@ -627,10 +627,18 @@ contains
       else
          frdum = sys(isys)%c%listatoms_molcenter(nx=int(w%extract_nx),fr0=frpool)
       end if
+      ! only the discrete molecules: a periodic fragment (a framework,
+      ! a layer) cannot be part of an n-mer
       npool = 0
-      if (allocated(frpool)) npool = size(frpool,1)
+      if (allocated(frpool)) then
+         do j = 1, size(frpool,1)
+            if (.not.frpool(j)%discrete) cycle
+            npool = npool + 1
+            if (npool < j) frpool(npool) = frpool(j)
+         end do
+      end if
       if (npool == 0) then
-         w%errmsg = "No molecule has its center of mass in the region"
+         w%errmsg = "No discrete molecule has its center of mass in the region"
          return
       end if
 

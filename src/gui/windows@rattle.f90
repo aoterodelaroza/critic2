@@ -443,7 +443,7 @@ contains
       w%rattle_running = .false.
       if (is > 0) then
          ! the sampling must not move the structure it sampled from
-         if (sysc(is)%md%ready) call sysc(is)%md%reset(sys(is)%c)
+         call sysc(is)%md_reset()
          call sysc(is)%md_stop(errmsg)
          if (len_trim(errmsg) > 0) w%errmsg = errmsg
       end if

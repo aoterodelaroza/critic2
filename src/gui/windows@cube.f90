@@ -274,6 +274,7 @@ contains
     subroutine draw_wavefunction()
       integer :: ic, nopt, jpsi
       character(len=:), allocatable :: str
+      logical :: uniform
 
       associate(qe => sys(isys)%f(ifield)%grid%qe)
         ! the band, k-point, and spin within this field's, also if the
@@ -281,15 +282,24 @@ contains
         w%cu%ibnd = max(min(w%cu%ibnd,qe%nbnd),1)
         w%cu%ik = max(min(w%cu%ik,qe%nks),1)
         if (qe%nspin /= 2) w%cu%ispin = 1
+        ! the Wannier transformation needs all the k-points of the grid
+        ! with the same weight (a calculation without symmetry)
+        uniform = all(abs(qe%wk - qe%wk(1)) <= 1d-5)
+        if (.not.uniform .and. (w%cu%ipsi == cubepsi_wannier .or. w%cu%ipsi == cubepsi_mlwf)) &
+           w%cu%ipsi = cubepsi_none
 
         call iw_separatortext("Wavefunction",w%cu%sec(cube_sec_wfn))
         if (.not.w%cu%sec(cube_sec_wfn)%open) return
         str = "None (the field)" // c_null_char // "Bloch function" // c_null_char //&
-           "Periodic part of the Bloch function" // c_null_char // "Wannier function" // c_null_char
-        nopt = 4
-        if (sys(isys)%f(ifield)%grid%iswan) then
-           str = str // "Maximally localized Wannier function" // c_null_char
-           nopt = 5
+           "Periodic part of the Bloch function" // c_null_char
+        nopt = 3
+        if (uniform) then
+           str = str // "Wannier function" // c_null_char
+           nopt = 4
+           if (sys(isys)%f(ifield)%grid%iswan) then
+              str = str // "Maximally localized Wannier function" // c_null_char
+              nopt = 5
+           end if
         end if
         ic = 0
         do jpsi = 0, nopt-1
@@ -300,7 +310,9 @@ contains
         w%cu%ipsi = psi_of_combo(max(min(ic,nopt-1),0))
         call iw_tooltip("Write the field itself, or one of the wavefunctions in its QE file: a Bloch&
            & function (psi_nk), its periodic part (u_nk), a Wannier function, or a maximally&
-           & localized Wannier function (with a wannier90 checkpoint)",ttshown)
+           & localized Wannier function (with a wannier90 checkpoint). The Wannier functions&
+           & are offered only for a calculation without symmetry (all the k-points with the same&
+           & weight)",ttshown)
         if (w%cu%ipsi == cubepsi_none) return
 
         call iw_text("Band",alignframe=.true.)
@@ -529,7 +541,7 @@ contains
     !> system, the field (-1 = the expression) and the points of the
     !> region (the native grid is set up by the job).
     subroutine request_job(load)
-      use rhoplot, only: rhoplot_cube_outform, cubefmt_cube, cubefmt_bincube
+      use rhoplot, only: rhoplot_cube_outform, cubefmt_cube, cubefmt_bincube, cubefmt_xsf
       logical, intent(in) :: load
       integer :: outform, j
 
@@ -540,6 +552,10 @@ contains
             outform /= cubefmt_cube .and. outform /= cubefmt_bincube) then
             w%errmsg = "XSF and VASP files hold grids on the whole cell: choose the unit cell or the native&
                & grid as the region, or write a cube file"
+            return
+         end if
+         if (outform == cubefmt_xsf .and. sys(isys)%c%ismolecule) then
+            w%errmsg = "XSF files cannot be written for a molecule: write a cube file"
             return
          end if
       end if
@@ -604,7 +620,7 @@ contains
        rhoplot_cube_write, rhoplot_cube_outform, cubepsi_none, cubepsi_unk
     use representations, only: iso_region_cell
     use gui_main, only: begin_cancellable, end_cancellable
-    use tools_io, only: uout, fopen_write, fopen_append, fclose, string
+    use tools_io, only: uout, fopen_read, fopen_write, fopen_append, fclose, string
     class(window), intent(inout), target :: w
 
     integer :: isys, ifield, ia(3), na(3), lu, j, ishift(3), inr(3), nn(3), id, idq, ntiq
@@ -656,6 +672,16 @@ contains
        if (len_trim(errmsg) > 0) then
           call fail(errmsg)
           return
+       end if
+       ! the wavefunctions are read from the QE file again (the reader
+       ! stops the program if it is not there any more)
+       if (w%cu%ipsi /= cubepsi_none .and. .not.w%cu%header) then
+          lu = fopen_read(sys(isys)%f(ifield)%grid%qe%fpwc,form="unformatted",errstop=.false.)
+          if (lu < 0) then
+             call fail("Could not open the QE wavefunction file: " // trim(sys(isys)%f(ifield)%grid%qe%fpwc))
+             return
+          end if
+          call fclose(lu)
        end if
        if (super) then
           na = w%cu%nsuper

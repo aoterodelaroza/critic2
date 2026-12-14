@@ -1012,6 +1012,7 @@ contains
   !> grid's own box for a partial grid). ok is false, and nothing is
   !> written, if f is not an initialized grid field.
   module subroutine write_grid_cube(f,file,binary,ok)
+    use tools_io, only: file_writable
     class(field), intent(in) :: f
     character*(*), intent(in) :: file
     logical, intent(in) :: binary
@@ -1024,6 +1025,10 @@ contains
     if (.not.f%isinit .or. f%type /= type_grid .or. .not.associated(f%c)) return
     if (.not.allocated(f%grid)) return
     if (.not.f%grid%isinit) return
+
+    ! the cube writer stops the program if the file cannot be opened
+    if (.not.file_writable(file)) return
+
     call f%grid%get_domain(x2cd,x0c)
     do j = 1, 3
        xd(:,j) = x2cd(:,j) / real(f%grid%n(j),8)
@@ -1499,7 +1504,7 @@ contains
   !> thread-safe.
   recursive module function grd0(f,v,periodic,valid)
     use arithmetic, only: eval
-    use tools_io, only: ferror, faterr
+    use tools_io, only: ferror, faterr, usegui
     use param, only: icrd_cart
     class(field), intent(inout) :: f
     real*8, dimension(3), intent(in) :: v !< Target point in cartesian or spherical coordinates.
@@ -1578,8 +1583,13 @@ contains
        call f%c%promolecular_atom(wcr,icrd_cart,rho,grad,h,0,fr=f%fr)
     case(type_ghost)
        rho = eval(f%expr,errmsg,wc,f%sptr,periodic)
-       if (len_trim(errmsg) > 0) &
-          call ferror("grd",errmsg,faterr)
+       if (len_trim(errmsg) > 0) then
+          ! in the GUI, a point where the expression cannot be evaluated
+          ! is a point outside the domain of the field
+          if (.not.usegui) call ferror("grd",errmsg,faterr)
+          rho = 0d0
+          if (present(valid)) valid = .false.
+       end if
     case default
        call ferror("grd","unknown scalar field type",faterr)
     end select

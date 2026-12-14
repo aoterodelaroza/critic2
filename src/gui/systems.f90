@@ -271,6 +271,7 @@ module systems
      procedure :: md_resolve_eamfile
      procedure :: md_stop ! stop the run and rebuild the moved structure
      procedure :: md_advance ! advance the run by one step if active
+     procedure :: md_reset ! put the atoms back where the run started
      procedure :: md_set_mode ! change the run mode
      ! highlights
      procedure :: highlight_atoms
@@ -656,6 +657,9 @@ module systems
        class(sysconf), intent(inout) :: sysc
        character(len=:), allocatable, intent(inout) :: errmsg
      end subroutine md_advance
+     module subroutine md_reset(sysc)
+       class(sysconf), intent(inout) :: sysc
+     end subroutine md_reset
      module subroutine md_set_mode(sysc,mode)
        class(sysconf), intent(inout) :: sysc
        integer, intent(in) :: mode

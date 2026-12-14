@@ -2141,9 +2141,13 @@ contains
              call json%add(ap2,'expression',trim(sy%propp(ip)%expr))
              if (sy%propp(ip)%ispecial == 0) then
                 fres = sy%eval(sy%propp(ip)%expr,errmsg,xp)
-                if (len_trim(errmsg) > 0) &
-                   call ferror('cp_json_report',errmsg,faterr)
-                call json%add(ap2,'value',fres)
+                if (len_trim(errmsg) > 0) then
+                   ! an interactive session carries on without the value
+                   call ferror('cp_json_report',errmsg,faterr,syntax=.true.)
+                   call json%add(ap2,'error',errmsg)
+                else
+                   call json%add(ap2,'value',fres)
+                end if
              else
                 ! stress tensor
                 call sy%f(sy%iref)%grd(xp,request,res)

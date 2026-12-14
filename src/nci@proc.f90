@@ -1043,7 +1043,7 @@ contains
   !> the script by their base name, say).
   module subroutine nci_write_vmd(oname,opts,s,domolmotif,errmsg,refroot)
     use systemmod, only: system
-    use tools_io, only: fopen_write, fclose
+    use tools_io, only: fopen_write, fclose, file_writable
     use types, only: realloc
     use param, only: bohrtoa, icrd_crys
     character*(*), intent(in) :: oname
@@ -1175,7 +1175,13 @@ contains
        return
     end if
 
-    ! write the fragment to the file
+    ! write the fragment to the file (its writer stops the program if
+    ! the file cannot be opened: try first)
+    if (.not.file_writable(trim(oname) // "_cell.xyz")) then
+       errmsg = "error opening the xyz file"
+       call fclose(luvmd)
+       return
+    end if
     call fr0%writexyz(trim(oname) // "_cell.xyz",.false.)
 
     ! write vmd script

@@ -1749,7 +1749,7 @@ contains
     allocate(lcen(3,1))
     lcen = 0d0
 
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -2154,7 +2154,7 @@ contains
     call seed%end()
     errmsg = ""
 
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -2273,7 +2273,7 @@ contains
     call seed%end()
     errmsg = ""
 
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -2445,7 +2445,7 @@ contains
     lp = 1
 
     ! open the file
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -2897,7 +2897,7 @@ contains
     hadspc = .false.
 
     ! open the file
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -3007,7 +3007,7 @@ contains
     ! open the file for reading
     call seed%end()
     errmsg = "Error reading file: " // trim(file)
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) goto 999
     seed%file = file
     seed%name = file
@@ -3194,7 +3194,7 @@ contains
 
     call seed%end()
     errmsg = "Error reading file: " // trim(file)
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -3332,7 +3332,7 @@ contains
 
     call seed%end()
     errmsg = "Error reading file: " // trim(file)
-    lu = fopen_read(file,form="unformatted",ti=ti)
+    lu = fopen_read(file,form="unformatted",errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -3448,7 +3448,7 @@ contains
     seed%isformat = isformat_r_struct
 
     ! first pass to see whether we have symmetry or not
-    lut = fopen_read(file,ti=ti)
+    lut = fopen_read(file,errstop=.false.,ti=ti)
     if (lut < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -3674,18 +3674,21 @@ contains
     call seed%end()
     errmsg = "Error reading file: " // trim(file)
     hastypes = .true.
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
     end if
 
     ! read the title and the scale line
-    ok = getline_raw(lu,line,.true.)
-    ok = getline_raw(lu,line,.true.)
+    ok = getline_raw(lu,line)
+    if (.not.ok) goto 999
+    ok = getline_raw(lu,line)
+    if (.not.ok) goto 999
     lp = 1
     ok = isreal(scalex,line,lp)
-    ok = ok .and. isreal(scaley,line,lp)
+    if (.not.ok) goto 999
+    ok = isreal(scaley,line,lp)
     if (.not.ok) then
        scale = scalex
        scalex = 1d0
@@ -3698,7 +3701,7 @@ contains
 
     ! read the cell vectors and calculate the metric tensor
     do i = 1, 3
-       read (lu,*) rprim(1,i), rprim(2,i), rprim(3,i)
+       read (lu,*,err=999,end=999) rprim(1,i), rprim(2,i), rprim(3,i)
     end do
     if (scale < 0d0) then
        gprim = matmul(transpose(rprim),rprim)
@@ -3743,11 +3746,10 @@ contains
           word = getword(line,lp)
        end do
        call realloc(seed%spc,seed%nspc)
-       ok = getline_raw(lu,line,.true.)
+       ok = getline_raw(lu,line)
        if (.not.ok) goto 999
        hastypes = .true.
     else
-       errmsg = ""
        hastypes = .false.
     end if
 
@@ -3930,9 +3932,9 @@ contains
     rec%cellmode = 2
     rec%lunit = lunit_bohr
 
-    ok = getline_raw(lu,line,.false.)
+    ok = getline_raw(lu,line)
     if (.not.ok) goto 999
-    ok = getline_raw(lu,line,.true.)
+    ok = getline_raw(lu,line)
     if (.not.ok) goto 999
     if (equal(line,'molecule')) then
        errmsg = "Isolated molecules not supported."
@@ -5684,8 +5686,9 @@ contains
     ok = getline(lu,line)
     if (ok) then
        do i = 1, 3
-          ok = getline(lu,line,.true.)
-          read (line,*) r(i,:)
+          ok = getline(lu,line)
+          if (.not.ok) goto 999
+          read (line,*,err=999,end=999) r(i,:)
        end do
        if (isfrac == "c") then
           errmsg = 'Lattice plus C not supported.'
@@ -5735,7 +5738,7 @@ contains
     call seed%end()
     ismol = .false.
     errmsg = ""
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -5916,7 +5919,7 @@ contains
     ! open
     call seed%end()
     errmsg = ""
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -6451,7 +6454,7 @@ contains
     ! open the file
     call seed%end()
     errmsg = "Error reading file: " // trim(file)
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -7442,7 +7445,7 @@ contains
 
     ! open
     errmsg = "Error reading file: " // trim(file)
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -7707,7 +7710,11 @@ contains
     inloop = .false.
     spg = ""
     havefields = .false.
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
+    if (lu < 0) then
+       errmsg = "Error opening file: " // trim(file)
+       return
+    end if
     main: do while (getline_raw(lu,line))
        line = adjustl(line)
 
@@ -8149,7 +8156,11 @@ contains
     indata = .false.
 
     ! main loop
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
+    if (lu < 0) then
+       errmsg = "Error opening file: " // trim(file)
+       return
+    end if
     main: do while (getline(lu,line))
 
        ! scan for ATOM (if in data-reading mode)
@@ -8321,7 +8332,11 @@ contains
 
     ! main loop
     idseed = 0
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
+    if (lu < 0) then
+       errmsg = "Error opening file: " // trim(file)
+       return
+    end if
     main: do while (.true.)
        ! prepare the new seed
        call seed%end()
@@ -9689,7 +9704,7 @@ contains
     if (allocated(z)) deallocate(z)
     if (allocated(name)) deallocate(name)
 
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)
        return
@@ -9796,7 +9811,7 @@ contains
     logical :: ok
 
     isformat = 0
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) return
     line = ""
     do while(getline_raw(lu,line))
@@ -9853,7 +9868,7 @@ contains
 
     ! parse the input file looking for mandatory keywords
     isformat = 0
-    lu = fopen_read(file,ti=ti)
+    lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) return
     line = ""
     do while(getline_raw(lu,line))
@@ -9998,9 +10013,9 @@ contains
     ismol_cube = .false.
     errmsg = "Error reading file: " // trim(file)
     if (isbin) then
-       lu = fopen_read(file,form="unformatted",ti=ti)
+       lu = fopen_read(file,form="unformatted",errstop=.false.,ti=ti)
     else
-       lu = fopen_read(file,ti=ti)
+       lu = fopen_read(file,errstop=.false.,ti=ti)
     end if
     if (lu < 0) then
        errmsg = "Error opening file: " // trim(file)

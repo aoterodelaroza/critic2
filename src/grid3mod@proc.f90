@@ -530,6 +530,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc
     integer :: nat
     integer :: istat, n(3), i, j, k
@@ -566,7 +567,8 @@ contains
     f%isqe = .false.
     f%iswan = .false.
     f%mode = mode_default
-    call init_geometry(f,x2c,x0,x2cl,n,cptr)
+    call init_geometry(f,x2c,x0,x2cl,n,cptr,geook)
+    if (.not.geook) goto 999
     allocate(f%f(n(1),n(2),n(3)),stat=istat)
     if (istat /= 0) then
        errmsg = "Error allocating grid"
@@ -593,6 +595,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc
     integer :: nat
     integer :: istat, n(3), i, iz
@@ -628,7 +631,8 @@ contains
     f%isqe = .false.
     f%iswan = .false.
     f%mode = mode_default
-    call init_geometry(f,x2c,x0,x2cl,n,cptr)
+    call init_geometry(f,x2c,x0,x2cl,n,cptr,geook)
+    if (.not.geook) goto 999
     allocate(f%f(n(1),n(2),n(3)),stat=istat)
     if (istat /= 0) then
        errmsg = "Error allocating grid"
@@ -656,6 +660,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc, nspin, istat
     integer :: i, iy, iz, n(3)
     real*8 :: r(3,3)
@@ -679,7 +684,8 @@ contains
     read (luc,err=999,end=999) n, nspin
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr,geook)
+    if (.not.geook) goto 999
 
     allocate(f%f(n(1),n(2),n(3)),stat=istat)
     if (istat /= 0) then
@@ -722,6 +728,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     logical :: ok
     integer :: luc, istat
     integer :: ix, iy, iz, n(3), ll, lp
@@ -766,7 +773,8 @@ contains
     end if
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr,geook)
+    if (.not.geook) goto 999
 
     ! read the field and close
     allocate(f%f(n(1),n(2),n(3)),stat=istat)
@@ -803,6 +811,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc
     integer :: fform0, istat, n(3)
     type(hdr_type) :: hdr
@@ -827,7 +836,8 @@ contains
     n = hdr%ngfft(:)
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr,geook)
+    if (.not.geook) goto 999
 
     allocate(f%f(n(1),n(2),n(3)),stat=istat)
     if (istat /= 0) goto 999
@@ -863,6 +873,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc
     integer :: istat, n(3), i, j, k, ibcur, nnew(3)
     character(len=:), allocatable :: line
@@ -887,7 +898,8 @@ contains
     f%mode = mode_default
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr,geook)
+    if (.not.geook) goto 999
 
     allocate(f%f(n(1),n(2),n(3)),stat=istat)
     if (istat /= 0) then
@@ -938,6 +950,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc
     integer :: istat, n(3), i, j, k
 
@@ -954,7 +967,8 @@ contains
     f%mode = mode_default
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr,geook)
+    if (.not.geook) goto 999
 
     allocate(f%f(n(1),n(2),n(3)),stat=istat)
     if (istat /= 0) then
@@ -983,6 +997,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc
     integer :: istat, n(3), lp, i, j, k
     character(len=:), allocatable :: line, word
@@ -1041,7 +1056,8 @@ contains
     f%n = n-1
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,f%n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,f%n,cptr,geook)
+    if (.not.geook) goto 999
 
     ! origin and edge vectors
     read (luc,*,err=999,end=999) x0, x1, x2, x3
@@ -1081,6 +1097,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc
     integer :: istat, n, idx(3)
     logical :: scalevol
@@ -1139,14 +1156,15 @@ contains
     if (scalevol) f%f = f%f / abs(det3(x2c))
 
     ! wrap up
-    call fclose(luc)
     f%isinit = .true.
     f%isqe = .false.
     f%iswan = .false.
     f%mode = mode_default
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,f%n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,f%n,cptr,geook)
+    if (.not.geook) goto 999
+    call fclose(luc)
 
     errmsg = ""
     return
@@ -1167,6 +1185,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc
     character(len=:), allocatable :: line
     integer :: istat, i, j, k, n(3)
@@ -1240,14 +1259,15 @@ contains
     deallocate(ggloc)
 
     ! wrap up
-    call fclose(luc)
     f%isinit = .true.
     f%isqe = .false.
     f%iswan = .false.
     f%mode = mode_default
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,f%n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,f%n,cptr,geook)
+    if (.not.geook) goto 999
+    call fclose(luc)
 
     errmsg = ""
     return
@@ -1268,6 +1288,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc
     integer :: istat, i, j, k, n(3)
     real*8, allocatable :: ggloc(:,:,:)
@@ -1302,14 +1323,15 @@ contains
     deallocate(ggloc)
 
     ! wrap up
-    call fclose(luc)
     f%isinit = .true.
     f%isqe = .false.
     f%iswan = .false.
     f%mode = mode_default
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,f%n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,f%n,cptr,geook)
+    if (.not.geook) goto 999
+    call fclose(luc)
 
     errmsg = ""
     return
@@ -1338,6 +1360,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: i, is, ik, ib, iver, n(3)
     integer :: luc
     integer :: npwx, ngms, nkstot, nsp, nat
@@ -1385,7 +1408,8 @@ contains
     nkstot = f%qe%nspin * f%qe%nks
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr,geook)
+    if (.not.geook) goto 999
 
     ! read k-point info
     if (allocated(f%qe%kpt)) deallocate(f%qe%kpt)
@@ -1506,6 +1530,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
+    logical :: geook
     integer :: luc, ios
     integer :: n(3), i, j, k
     real*8 :: dum(3)
@@ -1521,7 +1546,8 @@ contains
     read (luc,*,err=999,end=999) n
 
     ! in this format, assume the grid spans the cell always
-    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr)
+    call init_geometry(f,x2c,(/0d0,0d0,0d0/),x2c,n,cptr,geook)
+    if (.not.geook) goto 999
 
     allocate(f%f(n(1),n(2),n(3)),stat=ios)
     if (ios /= 0) goto 999
@@ -3668,19 +3694,35 @@ contains
 
   !> Initialize the geometry variables and the environment for the
   !> calculation of distances from the x2c matrix of the crystal and
-  !> the number of points in each direction. Sets the variables...
-  subroutine init_geometry(f,x2c,x0,x2cl,n,cptr)
+  !> the number of points in each direction. If ok is given, a grid
+  !> with no points in a direction or with voxel vectors that do not
+  !> span the space (too short, coplanar) returns ok = .false. instead
+  !> of stopping the program.
+  subroutine init_geometry(f,x2c,x0,x2cl,n,cptr,ok)
     use tools, only: wscell
     use tools_math, only: matinv
+    use tools_io, only: ferror, faterr
     class(grid3), intent(inout) :: f
     real*8, intent(in) :: x2c(3,3), x0(3), x2cl(3,3)
     integer, intent(in) :: n(3)
     type(c_ptr), intent(in) :: cptr
+    logical, intent(out), optional :: ok
 
     integer :: i
     real*8 :: xx(3)
+    character(len=:), allocatable :: errmsg
 
     real*8, parameter :: eps_partial = 1d-2
+
+    ! a grid has at least one point in each direction
+    if (present(ok)) ok = .true.
+    if (any(n <= 0)) then
+       if (present(ok)) then
+          ok = .false.
+          return
+       end if
+       call ferror("init_geometry","the number of grid points must be positive",faterr)
+    end if
 
     ! number of point and crystal matrices
     f%n(:) = n
@@ -3699,7 +3741,15 @@ contains
     end do
 
     ! voronoi relevant vectors and areas
-    call wscell(f%x2cg,.true.,nf=f%nvec,ineighx=f%vec,area=f%area)
+    errmsg = ""
+    call wscell(f%x2cg,.true.,nf=f%nvec,ineighx=f%vec,area=f%area,errmsg=errmsg)
+    if (len_trim(errmsg) > 0) then
+       if (present(ok)) then
+          ok = .false.
+          return
+       end if
+       call ferror("init_geometry",errmsg,faterr)
+    end if
 
     ! dmax of the grid
     f%dmax = 0d0

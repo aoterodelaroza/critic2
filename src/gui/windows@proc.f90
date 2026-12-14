@@ -1290,7 +1290,7 @@ contains
              isysd = w%rattle_sys%get(sys_init)
              w%rattle_running = .false.
              if (isysd > 0) then
-                if (sysc(isysd)%md%ready) call sysc(isysd)%md%reset(sys(isysd)%c)
+                call sysc(isysd)%md_reset()
                 call sysc(isysd)%md_stop(errmsg)
                 if (len_trim(errmsg) > 0) &
                    call ferror('window_end','could not rebuild the structure after the '//&

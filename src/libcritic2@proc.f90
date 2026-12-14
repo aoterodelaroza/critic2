@@ -255,6 +255,7 @@ contains
   !> Write the crystal structure to a file. The format of the file is
   !> detected from the extension.
   module subroutine c2_write_crystal(cr,file) bind(c,name="c2_write_crystal")
+    use iso_fortran_env, only: error_unit
     use crystalmod, only: crystal
     use c_interface_module, only: c_f_string_alloc
     type(c_ptr), value, intent(in) :: cr
@@ -269,9 +270,11 @@ contains
     call c_f_pointer(cr,crf)
     if (.not.associated(crf)) return
 
-    ! write the file
+    ! write the file; the interface has no way to return an error
     call c_f_string_alloc(file,fname)
     call crf%write_any_file(fname,errmsg)
+    if (len_trim(errmsg) > 0) &
+       write (error_unit,'("critic2: could not write the file ",A,": ",A)') trim(fname), trim(errmsg)
 
   end subroutine c2_write_crystal
 

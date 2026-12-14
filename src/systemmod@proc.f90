@@ -1672,7 +1672,8 @@ contains
     do i = 1, nitem
        write (uout,'(A)') item(i)%line()
     end do
-    if (len_trim(errmsg) > 0) call ferror("propty",errmsg,faterr)
+    ! an interactive session carries on without the rest of the report
+    if (len_trim(errmsg) > 0) call ferror("propty",errmsg,faterr,syntax=.true.)
 
   end subroutine propty
 

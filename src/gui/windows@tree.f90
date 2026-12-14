@@ -1741,9 +1741,11 @@ contains
             if (iw_beginmenu("Load Resampled Grid")) then
                ldum = iw_inputint3("New Size##resamplefieldmenunewsize",iresample,width=4*3)
 
-               if (iw_menuitem("OK##resamplefieldmenuok")) then
+               if (iw_menuitem("OK##resamplefieldmenuok",enabled=all(iresample > 0))) then
                   call request_fftgrid(i,k,ifformat_as_resample,iresample)
                end if
+               if (any(iresample <= 0)) &
+                  call iw_tooltip("The grid size must be positive",ttshown,whendisabled=.true.)
                call igEndMenu()
             else
                iresample = sys(i)%f(k)%grid%n

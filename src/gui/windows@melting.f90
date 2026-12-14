@@ -213,10 +213,13 @@ contains
              call iw_tooltip("Resume the simulation",ttshown)
           end if
           if (iw_button("Reset",sameline=.true.,disabled=.not.sysc(isys)%md%ready)) then
-             call sysc(isys)%md%reset(sys(isys)%c)
-             sysc(isys)%md%temperature = mt_t0
-             sysc(isys)%sc%nextbuildlists_fixcam = .true.
-             call sysc(isys)%post_event(lastchange_geometry)
+             ! (the run is dropped instead if atoms were added or removed)
+             call sysc(isys)%md_reset()
+             if (sysc(isys)%md%ready) then
+                sysc(isys)%md%temperature = mt_t0
+                sysc(isys)%sc%nextbuildlists_fixcam = .true.
+                call sysc(isys)%post_event(lastchange_geometry)
+             end if
              win(iview)%forcerender = .true.
              w%mt%dirty = .true.
           end if

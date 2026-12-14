@@ -1954,12 +1954,13 @@ module crystalmod
        logical, intent(in) :: usesym0
        type(thread_info), intent(in), optional :: ti
      end subroutine write_cif
-     module subroutine write_d12(c,file,dosym,doexternal,ti)
+     module subroutine write_d12(c,file,dosym,doexternal,ti,errmsg)
        class(crystal), intent(in) :: c
        character*(*), intent(in) :: file
        logical, intent(in) :: dosym
        logical, intent(in) :: doexternal
        type(thread_info), intent(in), optional :: ti
+       character(len=:), allocatable, intent(inout), optional :: errmsg
      end subroutine write_d12
      module subroutine write_res(c,file,dosym,ti)
        class(crystal), intent(in) :: c
@@ -1982,10 +1983,11 @@ module crystalmod
        character*(*), intent(in) :: file
        type(thread_info), intent(in), optional :: ti
      end subroutine write_gulp
-     module subroutine write_lammps(c,file,ti)
+     module subroutine write_lammps(c,file,ti,errmsg)
        class(crystal), intent(in) :: c
        character*(*), intent(in) :: file
        type(thread_info), intent(in), optional :: ti
+       character(len=:), allocatable, intent(inout), optional :: errmsg
      end subroutine write_lammps
      module subroutine write_siesta_fdf(c,file,ti)
        class(crystal), intent(in) :: c
@@ -2013,17 +2015,19 @@ module crystalmod
        character*(*), intent(in) :: file
        type(thread_info), intent(in), optional :: ti
      end subroutine write_pyscf
-     module subroutine write_fhi(c,file,frac,rklength,ti)
+     module subroutine write_fhi(c,file,frac,rklength,ti,errmsg)
        class(crystal), intent(in) :: c
        character*(*), intent(in) :: file
        logical, intent(in) :: frac
        real*8, intent(in), optional :: rklength
        type(thread_info), intent(in), optional :: ti
+       character(len=:), allocatable, intent(inout), optional :: errmsg
      end subroutine write_fhi
-     module subroutine write_tinkerfrac(c,file,ti)
+     module subroutine write_tinkerfrac(c,file,ti,errmsg)
        class(crystal), intent(in) :: c
        character*(*), intent(in) :: file
        type(thread_info), intent(in), optional :: ti
+       character(len=:), allocatable, intent(inout), optional :: errmsg
      end subroutine write_tinkerfrac
      module subroutine write_pdb(c,corig,file,cp,cpcel,ixzassign,pdbstrong,ti)
        class(crystal), intent(in) :: c

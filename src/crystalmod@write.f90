@@ -1001,7 +1001,7 @@ contains
   !> model (obj, ply, off).
   module subroutine write_any_file(c,file,errmsg,iwformat,rklength,nosym,cartesian,&
      docell,ti,forces,verbose,external)
-    use tools_io, only: lower, equal, fopen_write, fclose
+    use tools_io, only: lower, equal, file_writable
     use param, only: &
        isformat_w_unknown, isformat_w_xyz, isformat_w_gjf, isformat_w_cml, isformat_w_obj,&
        isformat_w_ply, isformat_w_off, isformat_w_gaussian_periodic, isformat_w_qein,&
@@ -1025,7 +1025,7 @@ contains
     logical, intent(in), optional :: verbose
     logical, intent(in), optional :: external
 
-    integer :: isformat, lu
+    integer :: isformat, idx
     logical :: dosym, frac, verbose_, external_
 
     ! process the optional arguments
@@ -1052,12 +1052,24 @@ contains
 
     ! Check that the destination can be written before handing over to
     ! the format writers
-    lu = fopen_write(file,errstop=.false.,ti=ti)
-    if (lu < 0) then
+    if (.not.file_writable(file,ti=ti)) then
        errmsg = "Could not open file for writing: " // file
        return
     end if
-    call fclose(lu)
+
+    ! the materials of an obj file go to a second file, with the same
+    ! name and the mtl extension
+    if (isformat == isformat_w_obj) then
+       idx = index(file,'.',.true.)
+       if (idx == 0) then
+          errmsg = "The name of an obj file needs an extension: " // file
+          return
+       end if
+       if (.not.file_writable(file(1:idx-1) // ".mtl",ti=ti)) then
+          errmsg = "Could not open file for writing: " // file(1:idx-1) // ".mtl"
+          return
+       end if
+    end if
 
     if (isformat == isformat_w_xyz) then
        call c%write_mol(file,isformat_w_xyz,ti=ti)
@@ -1076,7 +1088,7 @@ contains
     elseif (isformat == isformat_w_qein) then
        call c%write_espresso(file,rklength=rklength,ti=ti,forces=forces)
     elseif (isformat == isformat_w_aimsin) then
-       call c%write_fhi(file,frac,rklength=rklength,ti=ti)
+       call c%write_fhi(file,frac,rklength=rklength,ti=ti,errmsg=errmsg)
     elseif (isformat == isformat_w_vasp) then
        call c%write_vasp(file,verbose_,ti=ti)
     elseif (isformat == isformat_w_abinit) then
@@ -1090,7 +1102,7 @@ contains
     elseif (isformat == isformat_w_cif) then
        call c%write_cif(file,dosym,ti=ti)
     elseif (isformat == isformat_w_crystal) then
-       call c%write_d12(file,dosym,external_,ti=ti)
+       call c%write_d12(file,dosym,external_,ti=ti,errmsg=errmsg)
     elseif (isformat == isformat_w_shelx) then
        if (dosym) then
           ! 1 = use symmetry and warn if the centering is not found; -1 = quiet
@@ -1105,7 +1117,7 @@ contains
     elseif (isformat == isformat_w_gulp) then
        call c%write_gulp(file,ti=ti)
     elseif (isformat == isformat_w_lammps) then
-       call c%write_lammps(file,ti=ti)
+       call c%write_lammps(file,ti=ti,errmsg=errmsg)
     elseif (isformat == isformat_w_siesta_fdf) then
        call c%write_siesta_fdf(file,ti=ti)
     elseif (isformat == isformat_w_siesta_struct) then
@@ -1117,7 +1129,7 @@ contains
     elseif (isformat == isformat_w_pyscf) then
        call c%write_pyscf(file,ti=ti)
     elseif (isformat == isformat_w_tinkerfrac) then
-       call c%write_tinkerfrac(file,ti=ti)
+       call c%write_tinkerfrac(file,ti=ti,errmsg=errmsg)
     elseif (isformat == isformat_w_pdb) then
        call c%write_pdb(c,file,ti=ti)
     elseif (isformat == isformat_w_castepcell) then
@@ -2238,7 +2250,7 @@ contains
   end subroutine write_cif
 
   !> Write a simple d12 file
-  module subroutine write_d12(c,file,dosym,doexternal,ti)
+  module subroutine write_d12(c,file,dosym,doexternal,ti,errmsg)
     use tools_io, only: fopen_write, fclose, string, ferror, faterr
     use param, only: bohrtoa
     class(crystal), intent(in) :: c
@@ -2246,8 +2258,9 @@ contains
     logical, intent(in) :: dosym
     logical, intent(in) :: doexternal
     type(thread_info), intent(in), optional :: ti
+    character(len=:), allocatable, intent(inout), optional :: errmsg
 
-    character(len=:), allocatable :: file34, errmsg
+    character(len=:), allocatable :: file34, errstd
     character(len=3) :: schpg
     integer :: lu, holo, laue
     integer :: i, j, k, l, num, idang
@@ -2255,6 +2268,19 @@ contains
     real*8 :: dum(3,3)
     logical :: need34
     type(crystal) :: caux
+
+    ! the standard cell, if the symmetry is written
+    if (.not.c%ismolecule .and. .not.doexternal .and. dosym) then
+       caux = c
+       dum = caux%cell_standard(.false.,.false.,.true.,errmsg=errstd)
+       if (len_trim(errstd) > 0) then
+          if (present(errmsg)) then
+             errmsg = errstd
+             return
+          end if
+          call ferror('write_d12',errstd,faterr)
+       end if
+    end if
 
     need34 = .false.
     lu = fopen_write(file,ti=ti)
@@ -2280,10 +2306,6 @@ contains
           write (lu,'(4(A," "))') string(c%spc(c%atcel(i)%is)%z), (string(c%atcel(i)%x(j),'f',15,8),j=1,3)
        end do
     else
-       caux = c
-       dum = caux%cell_standard(.false.,.false.,.true.,errmsg=errmsg)
-       if (len_trim(errmsg) > 0) call ferror('write_d12',errmsg,faterr)
-
        write (lu,'("CRYSTAL")')
        write (lu,'("0 0 0")')
        num = caux%spg%spacegroup_number
@@ -2317,7 +2339,11 @@ contains
 
     if (need34) then
        file34 = file(:index(file,'.',.true.)-1) // ".fort.34"
-       lu = fopen_write(file34,ti=ti)
+       lu = fopen_write(file34,errstop=.not.present(errmsg),ti=ti)
+       if (lu < 0) then
+          errmsg = "Could not open file for writing: " // file34
+          return
+       end if
 
        ! for a crystal, if symmetry is available
        ! header: dimensionality, centring type, and crystal holohedry
@@ -2641,17 +2667,28 @@ contains
   end subroutine write_gulp
 
   !> Write a lammps data file
-  module subroutine write_lammps(c,file,ti)
+  module subroutine write_lammps(c,file,ti,errmsg)
     use tools_io, only: fopen_write, ferror, faterr, fclose
     use tools_math, only: m_x2c_from_cellpar
     use param, only: bohrtoa, atmass
     class(crystal), intent(in) :: c
     character*(*), intent(in) :: file
     type(thread_info), intent(in), optional :: ti
+    character(len=:), allocatable, intent(inout), optional :: errmsg
 
     integer :: i, j, l
     integer :: lu
     real*8 :: rnew(3,3)
+
+    ! only orthogonal cells
+    if (abs(c%m_x2c(1,2)) > 1d-12 .or. abs(c%m_x2c(1,3)) > 1d-12 .or.&
+       abs(c%m_x2c(2,3)) > 1d-12) then
+       if (present(errmsg)) then
+          errmsg = "Cannot write a LAMMPS data file for a non-orthogonal cell"
+          return
+       end if
+       call ferror ('write_lammps','non-orthogonal cells not implemented',faterr)
+    end if
 
     lu = fopen_write(file,ti=ti)
 
@@ -2663,10 +2700,6 @@ contains
 
     ! metrics of the cell --> this needs more testing
     rnew = m_x2c_from_cellpar(c%aa,c%bb)
-    if (abs(c%m_x2c(1,2)) > 1d-12 .or. abs(c%m_x2c(1,3)) > 1d-12 .or.&
-       abs(c%m_x2c(2,3)) > 1d-12) then
-       call ferror ('write_lammps','non-orthogonal cells not implemented',faterr)
-    end if
     write (lu,'(2(F18.10," ")," xlo xhi")') 0d0, c%m_x2c(1,1)*bohrtoa
     write (lu,'(2(F18.10," ")," ylo yhi")') 0d0, c%m_x2c(2,2)*bohrtoa
     write (lu,'(2(F18.10," ")," zlo zhi")') 0d0, c%m_x2c(3,3)*bohrtoa
@@ -3046,7 +3079,7 @@ contains
   !> Write the crystal or molecualr structure in FHIaims geometry.in
   !> format. If frac = .true., use atom_frac instead of atom if c is
   !> a crystal.
-  module subroutine write_fhi(c,file,frac,rklength,ti)
+  module subroutine write_fhi(c,file,frac,rklength,ti,errmsg)
     use tools_io, only: fopen_write, fclose, string, nameguess
     use param, only: bohrtoa
     class(crystal), intent(in) :: c
@@ -3054,6 +3087,7 @@ contains
     logical, intent(in) :: frac
     real*8, intent(in), optional :: rklength
     type(thread_info), intent(in), optional :: ti
+    character(len=:), allocatable, intent(inout), optional :: errmsg
 
     integer :: lu, i, j, nk(3)
     character*2 :: name
@@ -3083,7 +3117,11 @@ contains
 
     ! control.in template; a molecule has no k-point grid or cell relaxation
     if (present(rklength) .and. (c%ismolecule .or. all(nk > 0))) then
-       lu = fopen_write(trim(file) // "_control",ti=ti)
+       lu = fopen_write(trim(file) // "_control",errstop=.not.present(errmsg),ti=ti)
+       if (lu < 0) then
+          errmsg = "Could not open file for writing: " // trim(file) // "_control"
+          return
+       end if
        write (lu,'("xc b86bpbe")')
        write (lu,'("spin none")')
        write (lu,'("charge 0")')
@@ -3107,7 +3145,7 @@ contains
   end subroutine write_fhi
 
   !> Write a TINKER frac file with tiny FF parametrization.
-  module subroutine write_tinkerfrac(c,file,ti)
+  module subroutine write_tinkerfrac(c,file,ti,errmsg)
     use tools_io, only: fopen_write, string, fclose, nameguess, ioj_right, ioj_left, ferror, faterr,&
        warning
     use tools, only: tiny_atom_type
@@ -3117,22 +3155,13 @@ contains
     class(crystal), intent(in) :: c
     character*(*), intent(in) :: file
     type(thread_info), intent(in), optional :: ti
+    character(len=:), allocatable, intent(inout), optional :: errmsg
 
     integer :: i, j, nn, lu
     integer :: iz, nneig, ityp
     type(fragment) :: fr
     integer, allocatable :: imap(:), ineig(:)
     logical :: dowarn
-
-    ! open file
-    lu = fopen_write(file,ti=ti)
-
-    ! line 1: number of atoms and title (the spaces at the end are there for the USPEX reader)
-    write (lu,'(A,"          ")') string(c%ncel)
-
-    ! line 2: cell parameters (the spaces at the end are there for the USPEX reader)
-    write (lu,'(6(A," "),"          ")') (string(c%aa(i)*bohrtoa,'f',decimal=8),i=1,3), &
-       (string(c%bb(i),'f',decimal=8),i=1,3)
 
     ! merge all molecules into the onemotif
     call fr%merge_array(c%mol(1:c%nmol),.false.)
@@ -3144,9 +3173,25 @@ contains
     do i = 1, fr%nat
        imap(fr%at(i)%cidx) = i
     end do
-    if (any(imap == 0)) &
+    if (any(imap == 0)) then
+       if (present(errmsg)) then
+          errmsg = "Cannot write a TINKER frac file: some atoms are not in any molecule&
+             & (not a molecular crystal?)"
+          return
+       end if
        call ferror ('write_tinkerfrac',&
-       'some atoms are not mapped into molecular fragments; perhaps not a molecular crystal?',faterr)
+          'some atoms are not mapped into molecular fragments; perhaps not a molecular crystal?',faterr)
+    end if
+
+    ! open file
+    lu = fopen_write(file,ti=ti)
+
+    ! line 1: number of atoms and title (the spaces at the end are there for the USPEX reader)
+    write (lu,'(A,"          ")') string(c%ncel)
+
+    ! line 2: cell parameters (the spaces at the end are there for the USPEX reader)
+    write (lu,'(6(A," "),"          ")') (string(c%aa(i)*bohrtoa,'f',decimal=8),i=1,3), &
+       (string(c%bb(i),'f',decimal=8),i=1,3)
 
     ! do the atom typing and write the atom list
     dowarn = .false.
