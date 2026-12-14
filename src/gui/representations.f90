@@ -21,7 +21,7 @@ module representations
   use types, only: neighstar
   use shapes, only: dl_sphere, dl_cylinder, dl_cylinder_over, dl_string, dl_string_over,&
      dl_plane, dl_triangle, dl_mesh, scene_objects, dl_append, legend_label_len
-  use param, only: bohrtoa, maxzat0, atmcov0, mlen, pi
+  use param, only: bohrtoa, maxzat0, atmcov0, mlen, pi, eye
   use grid3mod, only: hscale_num, hscale_linear, hscale_log, hscale_asinh
   use utils, only: iw_cmap_viridis, iw_cmap_rdbu, iw_colormap_lut
   use display, only: scene_display, rep_display
@@ -72,6 +72,8 @@ module representations
   real*8, parameter, public :: latvec_rad_def = 0.3d0 / bohrtoa ! sphere radius
   real(c_float), parameter, public :: latvec_rgb_def(3) = (/0._c_float,1._c_float,168._c_float/255._c_float/) ! sphere color (#00FFA8)
   real(c_float), parameter, public :: latvec_cenrgb_def(3) = (/0.15_c_float,0.35_c_float,0.85_c_float/) ! centering points
+  !--> guest system
+  real(c_float), parameter, public :: guest_rgb_def(3) = (/0.20_c_float,0.55_c_float,0.95_c_float/) ! color mixed with its own
   !--> special k-points
   real*8, parameter, public :: skp_rad_def = 1.2d0 * latvec_rad_def ! sphere radius (larger than the lattice points, so Gamma shows over the origin)
   real(c_float), parameter, public :: skp_rgb_def(3) = (/1._c_float,0.55_c_float,0.1_c_float/) ! sphere color (#FF8C1A)
@@ -461,7 +463,9 @@ module representations
   integer, parameter, public :: reptype_recaxes = 24 ! reciprocal axes gizmo (a*, b*, c*)
   integer, parameter, public :: reptype_skpoints = 25 ! special k-points of the Brillouin zone (HPKOT)
   integer, parameter, public :: reptype_kpath = 26 ! path through k-points (band structure path)
-  integer, parameter, public :: reptype_NUM = 26
+  ! (a real-space kind)
+  integer, parameter, public :: reptype_guest = 27 ! atoms and bonds of another system (the guest)
+  integer, parameter, public :: reptype_NUM = 27
 
   ! representation flavors
   integer, parameter, public :: repflavor_unknown = 0
@@ -496,7 +500,8 @@ module representations
   integer, parameter, public :: repflavor_recaxes = 29
   integer, parameter, public :: repflavor_skpoints = 30
   integer, parameter, public :: repflavor_kpath = 31
-  integer, parameter, public :: repflavor_NUM = 31
+  integer, parameter, public :: repflavor_guest = 32
+  integer, parameter, public :: repflavor_NUM = 32
 
   ! predefined drawing styles: the atoms object and the bonds object that
   ! each style is made of, which together give the structure a familiar
@@ -517,7 +522,7 @@ module representations
      reptype_symelem, reptype_text, reptype_measure, reptype_shapes, reptype_isosurface,&
      reptype_cps, reptype_gpaths, reptype_planar, reptype_legend, reptype_scalebar,&
      reptype_colorbar, reptype_slice, reptype_wscell, reptype_latvec, reptype_bz, reptype_reclat,&
-     reptype_reccell, reptype_recaxes, reptype_skpoints, reptype_kpath/)
+     reptype_reccell, reptype_recaxes, reptype_skpoints, reptype_kpath, reptype_guest/)
 
   ! default name of an object, by flavor (each flavor belongs to exactly
   ! one kind, so this is also the name of the kind for its basic flavor)
@@ -553,7 +558,8 @@ module representations
      "Reciprocal Cell   ",& ! repflavor_reccell
      "Reciprocal Axes   ",& ! repflavor_recaxes
      "Special Points    ",& ! repflavor_skpoints
-     "K-Path            "/) ! repflavor_kpath
+     "K-Path            ",& ! repflavor_kpath
+     "Other System      "/) ! repflavor_guest
 
   !> Atom display options (all atom-based kinds; drawn by reptype_atoms,
   !> and the colors/radii used by the other kinds; accessed as r%atoms%...)
@@ -656,6 +662,41 @@ module representations
      real*8, allocatable :: hide(:,:) ! points not drawn (fractional; reciprocal: hkl)
   end type rep_latvec
   public :: rep_latvec
+
+  !> Guest system options (reptype_guest; accessed as r%guest%...). The
+  !> object draws the atoms and the bonds of another system (the guest)
+  !> in the view of the system that owns the object (the host). The
+  !> system of the object (r%id) is the guest, so its atom, bond and
+  !> molecule options and styles (r%atoms, r%bonds, r%mols) are those
+  !> of the guest, and so is the Display here. The guest is placed at
+  !> x' = rot x + trans, where x and x' are Cartesian coordinates (bohr)
+  !> as the structures of the guest and of the host give them (in a
+  !> molecule, from the origin of the molecule, not of its cell). Its
+  !> atoms and bonds cannot be picked.
+  type rep_guest
+     integer*8 :: sysuid = 0 ! unique identifier of the guest system, the one in slot r%id (0 = none)
+     real*8 :: rot(3,3) = eye ! rotation that places the guest in the host
+     real*8 :: trans(3) = 0d0 ! translation that places the guest in the host (bohr)
+     logical :: atoms = .true. ! draw the atoms
+     logical :: bonds = .true. ! draw the bonds
+     logical :: hideh = .false. ! do not draw the hydrogens
+     real(c_float) :: rgb(3) = guest_rgb_def ! color mixed with the colors of the atoms and bonds
+     real(c_float) :: mix = 0._c_float ! how much of it (0 = their own colors, 1 = this color only)
+     real(c_float) :: alpha = 1._c_float ! opacity of the atoms (1 = opaque; the bonds are opaque)
+     real*8 :: radscale = 1d0 ! scale of the atomic radii
+     real*8 :: bondscale = 1d0 ! scale of the bond radii
+     ! two crystals whose lattices the placement takes onto each other:
+     ! the atoms of the guest are those that go with the atoms of the
+     ! host that are shown (not allocated: the guest in its own cells)
+     integer, allocatable :: pairs(:,:) ! (4,atom of the cell of the host): atom of the cell of the guest and lattice vector of its image (0 = none)
+     real*8 :: pairtol = 0d0 ! another image of the host atom: its guest atom is the one nearest to where the pair moves, if closer than this (bohr)
+     integer :: revh = -1 ! geometry revision of the host when the pairs were made (sysconf%rev_geometry; -1 = not known)
+     integer :: revg = -1 ! geometry revision of the guest when the pairs were made (-1 = not known)
+     character(len=:), allocatable :: placed ! how the placement was made, for the editor (not allocated: the guest in its own coordinates)
+     logical :: drawn = .false. ! the guest is in the draw lists of the last build (they need a rebuild when it goes)
+     type(scene_display) :: disp ! the Display of the guest: the part of it that is drawn
+  end type rep_guest
+  public :: rep_guest
 
   !> Special k-points options (reptype_skpoints; accessed as r%skp%...).
   !> The points come from the system (sysc%skp, calculated once per
@@ -1571,12 +1612,17 @@ module representations
      type(rep_latvec) :: lv ! lattice vectors options
      type(rep_skpoints) :: skp ! special k-points options
      type(rep_kpath) :: kpath ! k-path options
+     type(rep_guest) :: guest ! guest system options
    contains
      procedure :: init => representation_init
      procedure :: set_defaults => representation_set_defaults
      procedure :: end => representation_end
      procedure :: update => update_styles
      procedure :: add_draw_elements
+     procedure :: add_guest_elements
+     procedure :: guest_ok => representation_guest_ok ! the guest system of a guest object is there
+     procedure :: guest_set_system => representation_guest_set_system ! another guest system, in its own coordinates
+     procedure :: guest_paired => representation_guest_paired ! the guest crystal is drawn by the pairs of its atoms
      procedure :: reset_all_styles
      procedure :: uses_periodicity => representation_uses_periodicity
      procedure :: xfer_json => representation_xfer_json ! options or style rows to/from a JSON object (scene files)
@@ -2213,7 +2259,7 @@ module representations
      module subroutine update_styles(r)
        class(representation), intent(inout) :: r
      end subroutine update_styles
-     module subroutine add_draw_elements(r,disp,obj,doanim,iqpt,ifreq,noghost,ratoms,riso,fullcell)
+     module subroutine add_draw_elements(r,disp,obj,doanim,iqpt,ifreq,noghost,ratoms,riso,fullcell,novacwrap)
        class(representation), intent(inout) :: r
        type(scene_display), intent(in) :: disp
        type(scene_objects), intent(inout) :: obj
@@ -2223,7 +2269,27 @@ module representations
        type(representation), intent(in), optional :: ratoms
        type(representation), intent(in), optional :: riso
        logical, intent(in), optional :: fullcell
+       logical, intent(in), optional :: novacwrap
      end subroutine add_draw_elements
+     module subroutine add_guest_elements(r,ihost,disph,obj)
+       class(representation), intent(inout) :: r
+       integer, intent(in) :: ihost
+       type(scene_display), intent(in) :: disph
+       type(scene_objects), intent(inout) :: obj
+     end subroutine add_guest_elements
+     module function representation_guest_ok(r) result(ok)
+       class(representation), intent(in) :: r
+       logical :: ok
+     end function representation_guest_ok
+     module subroutine representation_guest_set_system(r,isys)
+       class(representation), intent(inout) :: r
+       integer, intent(in) :: isys
+     end subroutine representation_guest_set_system
+     module function representation_guest_paired(r,ihost) result(ok)
+       class(representation), intent(in) :: r
+       integer, intent(in) :: ihost
+       logical :: ok
+     end function representation_guest_paired
      module function quant_chem(nti) result(j)
        integer, intent(in) :: nti
        integer :: j

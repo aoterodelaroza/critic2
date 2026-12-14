@@ -91,7 +91,8 @@ contains
        reptype_colorbar, repflavor_colorbar, reptype_slice, repflavor_slice, reptype_wscell,&
        repflavor_wscell, reptype_latvec, repflavor_latvec, reptype_bz, repflavor_bz, reptype_reclat,&
        repflavor_reclat, reptype_reccell, repflavor_reccell, reptype_recaxes, repflavor_recaxes,&
-       reptype_skpoints, repflavor_skpoints, reptype_kpath, repflavor_kpath
+       reptype_skpoints, repflavor_skpoints, reptype_kpath, repflavor_kpath, reptype_guest,&
+       repflavor_guest
     use utils, only: iw_table_headers_row, iw_calcheight, iw_calcwidth, iw_setposx_fromend, iw_coloredit, iw_menuitem,&
        iw_dragfloat_realc, iw_text, iw_button, iw_tooltip, iw_intstepper, iw_radiobutton,&
        iw_icon_togglebutton, iw_table_column, iw_beginmenu, iw_periodicity_widget,&
@@ -102,7 +103,7 @@ contains
        icon_ui_tools, icon_ui_newview, icon_ui_display, icon_ui_annotate
     use crystalmod, only: iperiod_vacthr
     use systems, only: sysc, sys, sys_init, nsys, ok_system, group_is_scf, group_master, main_scene,&
-       cp_anchor_make
+       cp_anchor_make, sys_ready
     use gui_main, only: g, io, fontsize, lockbehavior, tree_select_updates_view,&
        ColorBlack, ColorWhite, ColorClearTransparent, show_tools_menu
     use tools_io, only: string
@@ -657,6 +658,17 @@ contains
              call igEndMenu()
           end if
 
+          ! another system drawn in this view
+          ldum = .false.
+          do i = 1, nsys
+             ldum = (i /= w%isys .and. ok_system(i,sys_ready))
+             if (ldum) exit
+          end do
+          if (iw_menuitem("Other System",enabled=ldum)) &
+             call w%add_rep_and_edit(reptype_guest,repflavor_guest)
+          call iw_tooltip("Draw another loaded system in this view, in its own coordinates or as placed&
+             & by the Compare Structures window",ttshown)
+
           ! fields submenu
           if (iw_beginmenu("Fields")) then
              if (iw_menuitem("Isosurface")) &
@@ -879,6 +891,8 @@ contains
        ! rebuild when the system changed, or when fields were loaded,
        ! removed or copied (the field set generation, bumped by the core)
        if (w%sc%fieldgen_built /= sys(w%isys)%fieldgen) w%sc%forcebuildlists = .true.
+       ! (or when a system drawn in this scene as a guest changed)
+       if (w%sc%guests_stale()) w%sc%forcebuildlists = .true.
        if (w%sc%timelastbuild < sysc(w%isys)%timelastchange_buildlists) then
           w%sc%forcebuildlists = .true.
           ! during interactive dynamics the geometry changes every frame but the

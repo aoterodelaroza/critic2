@@ -272,15 +272,43 @@ compared. Drag in the plot to move it, use the wheel to zoom, double-click to fi
 curves again, and click a name in the legend to hide that structure. "Save Plot..." writes
 the plot, with its axes as shown, to a PNG image (with all the structures).
 
+Two crystals can also be seen one on the other (Show overlay), whatever the method:
+
+- The main view changes to the first crystal (the one of the "Against" table) and the
+  second one is drawn on it with translucent atoms. The lattice of the second crystal is
+  taken onto the lattice of the first, with some strain if the two cells differ, and its
+  atoms are moved to match those of the first as well as possible. The two crystals can be
+  given in different cells of the same lattice, and one can be a supercell of the other
+  (a distorted superstructure, up to 8 primitive cells; a line under the box says which).
+- Each atom the view shows of the first crystal has its atom of the second next to it, so
+  the overlay follows the cells, the borders and the whole molecules of the view. The
+  hydrogens are not drawn if they were ignored.
+- The line under the box gives the RMS and the largest of the distances between the atoms
+  that match, with the second crystal in the lattice of the first, and says whether the
+  second crystal matches the first only as its mirror image.
+- "Show" changes the plot for the table of the atoms of the cell of the first crystal, each
+  with the atom of the second that matches it and their distance.
+- There is no overlay if the cells of the two crystals do not have the same atoms (or a
+  whole number of times them), if their lattices or their atoms are too different to be
+  matched, or if one of the two was closed or changed after the comparison.
+  The line says which.
+- "Keep as Object" adds the overlay to the objects of the view of the first crystal, where
+  it stays when this window is closed. Its editor (Objects in the view) changes its look,
+  moves it, or chooses another system.
+
 The three methods that give the RMS of the atomic positions show how the atoms of the two
 molecules match:
 
-- The main view changes to the first molecule and the second one is drawn on it in a single
-  color, moved and rotated to match it as well as possible (Show overlay).
+- The main view changes to the first molecule and the second one is drawn on it with
+  translucent atoms, moved and rotated to match it as well as possible (Show overlay). Its
+  hydrogens are not drawn if they were ignored. The overlay is not drawn if one of the two
+  molecules was closed or changed after the comparison.
 - The table has one row for each atom of the first molecule, with the atom of the second
   molecule that matches it and the distance between the two after the second molecule is
   moved. The atoms are numbered without the hydrogens if they were ignored.
 - Swap exchanges the two molecules: the second becomes the first.
+- "Keep as Object" adds the overlay to the objects of the view of the first molecule, where
+  it stays when this window is closed, with its own editor.
 - Create System adds a new system with the second molecule and its atoms in the order of
   the first, in the same place or, with Move new system, moved onto the first molecule. It
   is not available if the hydrogens were ignored.

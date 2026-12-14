@@ -604,15 +604,17 @@ contains
   subroutine write_objects(json,p,sc)
     use json_module, only: json_value, json_core
     use jsonxfer, only: json_xfer
-    use representations, only: reptype_colorbar, reptype_isosurface, rep_slot_of, iso_slot_index
+    use representations, only: reptype_colorbar, reptype_isosurface, rep_slot_of, iso_slot_index,&
+       reptype_guest
     use tools, only: mergesort
+    use tools_io, only: uout, string
     type(json_core), intent(inout), target :: json
     type(json_value), pointer, intent(in) :: p
     type(scene), intent(inout) :: sc
 
     type(json_xfer) :: io
     type(json_value), pointer :: a, q, r
-    integer :: i, k, n, irep, iobj, islot
+    integer :: i, k, n, irep, iobj, islot, nguest
     logical :: found
     integer, allocatable :: iord(:), perm(:), ifile(:)
 
@@ -630,12 +632,21 @@ contains
     allocate(ifile(sc%nrep))
     ifile = 0
     n = 0
+    nguest = 0
     do k = 1, sc%nrep
        i = perm(k)
        if (.not.sc%rep(i)%isinit .or. sc%rep(i)%owner /= 0) cycle
+       ! (a scene file has one system: an object that draws another
+       ! is left out)
+       if (sc%rep(i)%type == reptype_guest) then
+          nguest = nguest + 1
+          cycle
+       end if
        n = n + 1
        ifile(i) = n
     end do
+    if (nguest > 0) write (uout,'("+ Objects that draw another system are not saved in scene files: ",A,&
+       &" left out")') string(nguest)
 
     call json%create_array(a,'objects')
     call json%add(p,a)
@@ -681,7 +692,7 @@ contains
     use jsonxfer, only: json_xfer
     use tools_io, only: uout
     use representations, only: representation, reptype_NUM, repflavor_NUM, repflavor_type,&
-       reptype_colorbar, reptype_isosurface
+       reptype_colorbar, reptype_isosurface, reptype_guest
     type(scene), intent(inout) :: sc
     character*(*), intent(in) :: str
     logical, allocatable, intent(in) :: autoadded(:)
@@ -738,6 +749,8 @@ contains
        call io%x(q,'flavor',iflavor,0,repflavor_NUM)
        if (itype == 0 .or. iflavor < 0) cycle
        if (repflavor_type(iflavor) /= itype) cycle
+       ! (a scene file has one system: no object draws another)
+       if (itype == reptype_guest) cycle
        call sc%add_representation(itype,iflavor,id)
        if (id <= 0) cycle
        if (.not.sc%rep(id)%isinit) cycle

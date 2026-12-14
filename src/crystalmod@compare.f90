@@ -25,6 +25,7 @@ submodule (crystalmod) compare
   ! subroutine compare_check_discard(cmp,i,ndis,nleft,errmsg)
   ! subroutine common_value(have,val,x,ok)
   ! subroutine merge_equal_peaks(p)
+  ! subroutine crystal_match_atoms(c,noh,bas,dvec,n,u,iz,imap,errmsg)
 
   integer, parameter :: compare_npts = 10001 ! number of points in the powder and rdf profiles
   real*8, parameter :: compare_rend0 = 25d0 ! default final distance in the rdf (bohr)
@@ -33,6 +34,11 @@ submodule (crystalmod) compare
   real*8, parameter :: compare_triangle_alpha = 1d0 ! width of the triangle in powder and rdf
   integer, parameter :: compare_msg_counter = 50 ! write a progress message every this many structures
   character(len=*), parameter :: compare_cancelmsg = "the comparison was cancelled"
+  real*8, parameter :: crystal_match_exact = 1d-3 ! match of two crystals: an rms (bohr) that is not improved on
+  real*8, parameter :: crystal_match_mirror = 0.9d0 ! a mirror image is taken if its rms is below this fraction of the other
+  real*8, parameter :: crystal_match_same = 1d-3 ! atoms of a cell closer than this (bohr) are the same atom of the lattice
+  integer, parameter :: crystal_match_maxsuper = 8 ! a supercell has at most this many primitive cells
+  integer, parameter :: crystal_match_maxgrid = 32 ! the grid of the search for the nearest atoms has at most this many cells along each vector
 
 contains
 
@@ -1787,6 +1793,744 @@ contains
 
   end subroutine compare_molecule_pair
 
+  !> Find how crystal c2 lies on crystal c1 (the reference): the
+  !> correspondence between their lattices, the shift of the origin
+  !> and the pairing of their atoms for which the atoms of c2, taken
+  !> into the lattice of c1, are closest to the atoms of c1.
+  !>
+  !> The two crystals are compared in primitive cells of their
+  !> lattices (centering vectors of the crystals), which must have the
+  !> same atoms (number and elements), without the hydrogens if noh.
+  !> The bases of the lattice of c2 whose vectors have the lengths of
+  !> a reduced basis of c1 within the relative tolerance ltol, with
+  !> the same angles between them within atol (degrees), are found.
+  !> Each of them takes the lattice of c2 onto that of c1, with some
+  !> strain if the two cells are not the same.
+  !>
+  !> If one primitive cell has a whole number of times the atoms of
+  !> the other (up to crystal_match_maxsuper times: one crystal is a
+  !> distorted supercell of the other, or has a centering that is not
+  !> known), the crystal with fewer atoms is compared in the cells of
+  !> that many of its primitive cells (supercells) that have the shape
+  !> of the cell of the other: the bases looked for are those of the
+  !> sublattices of that index of its lattice, and a sublattice is
+  !> what the map takes onto the lattice of the other crystal. The
+  !> match is then between the atoms of a primitive cell of the larger
+  !> crystal and those of the supercell.
+  !>
+  !> For each correspondence between the lattices, the shift
+  !> that puts an atom of the least abundant element of c2 on each of
+  !> the atoms of that element of c1 is tried: the atoms of the same
+  !> element are paired (the nearest ones, or the assignment with the
+  !> least sum of squared distances if two atoms have the same nearest
+  !> one), the shift becomes the one with the least rms for that
+  !> pairing, and the match is good if no pair is farther than stol
+  !> times the cubic root of the volume per atom of c1. The distances
+  !> are those in the lattice of c1 (bohr). The match with the lowest
+  !> rms is returned. A match that takes c2 to its mirror image is
+  !> looked for only if the others give no rms under
+  !> crystal_match_exact, and it is the result only if its rms is
+  !> clearly lower (crystal_match_mirror).
+  !>
+  !> If a match is found, ok is true and the routine returns: rms and
+  !> dmax, the root mean square and the largest of the distances
+  !> between paired atoms (bohr); fmat and tvec, the map that takes
+  !> the Cartesian coordinates of c2 (x2, bohr, as c2%atcel(:)%r) to
+  !> those of c1, x1 = fmat x2 + tvec, and its lattice onto the lattice
+  !> of c1; and mirror, whether that map has a reflection. If perm is
+  !> present, perm(i) is the atom of the cell of c2 that is paired
+  !> with atom i of the cell of c1 (0 for a hydrogen that was left
+  !> out); lvec(:,i), if present, is the lattice vector of its image
+  !> that the map takes next to that atom (in the cell of c2: the
+  !> image is at c2%atcel(perm(i))%x + lvec(:,i)); and dist(i), if
+  !> present, is the distance between the two (bohr). With a supercell
+  !> of c1, the atoms of its cell are a part of those matched: the
+  !> rms and dmax are those of all of them. nsuper, if present, is
+  !> zero if the two primitive cells have the same atoms, the number
+  !> of primitive cells of c2 in its supercell (positive), or minus the
+  !> number of those of c1 in its supercell. If no match is found (or
+  !> the search is cancelled, see abort_poll in global), ok is false,
+  !> the map is the identity, and errmsg, if present, has the reason.
+  module subroutine compare_crystal_pair(c1,c2,ok,rms,dmax,fmat,tvec,mirror,perm,lvec,dist,errmsg,noh,&
+     ltol,atol,stol,nsuper)
+    use global, only: abort_poll
+    use tools, only: mergesort, delaunay_reduction
+    use tools_math, only: matinv, det3, munkres, idet3
+    use param, only: eye, pi
+    type(crystal), intent(in) :: c1, c2
+    logical, intent(out) :: ok
+    real*8, intent(out) :: rms, dmax
+    real*8, intent(out) :: fmat(3,3), tvec(3)
+    logical, intent(out) :: mirror
+    integer, allocatable, intent(inout), optional :: perm(:)
+    integer, allocatable, intent(inout), optional :: lvec(:,:)
+    real*8, allocatable, intent(inout), optional :: dist(:)
+    character(len=:), allocatable, intent(out), optional :: errmsg
+    logical, intent(in), optional :: noh
+    real*8, intent(in), optional :: ltol, atol, stol
+    integer, intent(out), optional :: nsuper
+
+    logical :: noh_, cancelled, okc, f(3), rep1, rep2
+    integer :: jbest, iq, m, nsup, npass
+    real*8 :: finv(3,3), y(3), dbest
+    real*8 :: ltol_, atol_, stol_
+    integer :: i, j, k, n, n1, n2, i1, i2, i3, ia, ib, ic, ipass, ncand, nlv, nblk, irare, nmax(3)
+    integer :: idet, nm(3,3), ibest(2)
+    real*8 :: b1(3,3), b2(3,3), dv1(3,7), dv2(3,7), bt(3,3), bs(3,3), bsi(3,3), lt(3), angt(3)
+    real*8 :: bref(3,3), brefi(3,3), dvr(3,7), dvh(7), tc(3,crystal_match_maxsuper)
+    real*8 :: stola, stol2, rin2, rmax, v(3), va(3), vb(3), vc(3), vlen, la, lb, lc, ang, sc
+    real*8 :: xn(3,3), tau(3), rmsc, dmaxc, brms(2), bdmax(2), btau(3,2)
+    integer, allocatable :: iz1(:), iz2(:), imap1(:), imap2(:), blk(:,:), izb(:)
+    integer, allocatable :: lv(:,:), cmat(:,:,:), iord(:), near(:), bnear(:,:), iaux3(:,:,:)
+    logical, allocatable :: lvf(:,:), cimp(:), laux1(:), used(:)
+    real*8, allocatable :: u1(:,:), u2(:,:), ur(:,:), w(:,:), cscore(:), raux1(:)
+    character(len=:), allocatable :: msg
+
+    ! no match until one is found
+    ok = .false.
+    rms = huge(1d0)
+    dmax = huge(1d0)
+    fmat = eye
+    tvec = 0d0
+    mirror = .false.
+    if (present(perm)) then
+       if (allocated(perm)) deallocate(perm)
+       allocate(perm(c1%ncel))
+       perm = 0
+    end if
+    if (present(lvec)) then
+       if (allocated(lvec)) deallocate(lvec)
+       allocate(lvec(3,c1%ncel))
+       lvec = 0
+    end if
+    if (present(dist)) then
+       if (allocated(dist)) deallocate(dist)
+       allocate(dist(c1%ncel))
+       dist = 0d0
+    end if
+    if (present(errmsg)) errmsg = ""
+    if (present(nsuper)) nsuper = 0
+
+    ! the options
+    noh_ = .false.
+    if (present(noh)) noh_ = noh
+    ltol_ = crystal_match_ltol_def
+    if (present(ltol)) ltol_ = ltol
+    atol_ = crystal_match_atol_def
+    if (present(atol)) atol_ = atol
+    stol_ = crystal_match_stol_def
+    if (present(stol)) stol_ = stol
+
+    if (c1%ismolecule .or. c2%ismolecule) then
+       call nomatch("the two structures must be crystals")
+       return
+    end if
+
+    ! the atoms in a primitive cell of each crystal, sorted by element,
+    ! in a reduced basis of its lattice
+    call crystal_match_atoms(c1,noh_,b1,dv1,n1,u1,iz1,imap1,msg)
+    if (len(msg) == 0) call crystal_match_atoms(c2,noh_,b2,dv2,n2,u2,iz2,imap2,msg)
+    if (len(msg) > 0) then
+       call nomatch(msg)
+       return
+    end if
+    if (n1 == 0 .or. n2 == 0) then
+       call nomatch("a crystal has no atoms to compare")
+       return
+    end if
+
+    ! the same atoms in both, or in a whole number (nsup) of cells of the
+    ! crystal that has fewer: c1 (rep1) or c2 (rep2) is repeated
+    rep1 = (n1 < n2)
+    rep2 = (n2 < n1)
+    n = max(n1,n2)
+    nsup = n / min(n1,n2)
+    if (nsup * min(n1,n2) /= n .or. nsup > crystal_match_maxsuper) then
+       call nomatch("the cells of the two crystals have different numbers of atoms")
+       return
+    end if
+    allocate(izb(n))
+    if (rep1) then
+       izb = iz2(1:n)
+    else
+       izb = iz1(1:n)
+    end if
+    do k = 1, n
+       j = (k - 1) / nsup + 1
+       if (rep1) then
+          okc = (iz1(j) == izb(k))
+       else
+          okc = (iz2(j) == izb(k))
+       end if
+       if (.not.okc) then
+          call nomatch("the two crystals have different composition")
+          return
+       end if
+    end do
+
+    ! the blocks of atoms of the same element, and the smallest one
+    allocate(blk(2,n))
+    nblk = 0
+    do k = 1, n
+       if (k > 1) then
+          if (izb(k) == izb(k-1)) then
+             blk(2,nblk) = k
+             cycle
+          end if
+       end if
+       nblk = nblk + 1
+       blk(:,nblk) = k
+    end do
+    irare = minloc(blk(2,1:nblk) - blk(1,1:nblk),1)
+
+    ! the basis whose shape is looked for (bt: that of the crystal with
+    ! more atoms, c1 unless it is the one repeated) among the vectors
+    ! of the lattice of the other crystal (basis bs); and the tolerance
+    ! for the atoms
+    if (rep1) then
+       bt = b2
+       bs = b1
+    else
+       bt = b1
+       bs = b2
+    end if
+    bsi = bs
+    call matinv(bsi,3)
+    do i = 1, 3
+       lt(i) = norm2(bt(:,i))
+    end do
+    angt(1) = angle(bt(:,2),bt(:,3))
+    angt(2) = angle(bt(:,1),bt(:,3))
+    angt(3) = angle(bt(:,1),bt(:,2))
+    stola = stol_ * (abs(det3(b1)) / real(n1,8))**(1d0/3d0)
+    stol2 = stola * stola
+
+    ! the lattice in which the atoms are matched (basis bref, with its
+    ! Delaunay vectors) and the atoms of c1 in it (ur): the lattice of
+    ! c1, or a sublattice of it for each of its supercells (set_candidate)
+    allocate(ur(3,n),w(3,n))
+    if (.not.rep1) then
+       bref = b1
+       dvr = dv1
+       call set_frame()
+       ur = u1(:,1:n)
+    else
+       w = u2(:,1:n)
+    end if
+
+    ! the lattice vectors (basis bs) that have the length of a vector
+    ! of the basis bt
+    rmax = maxval(lt) * (1d0 + ltol_)
+    do i = 1, 3
+       nmax(i) = ceiling(rmax * norm2(bsi(i,:)))
+    end do
+    nlv = 0
+    allocate(lv(3,product(2*nmax+1)),lvf(3,product(2*nmax+1)))
+    do i1 = -nmax(1), nmax(1)
+       do i2 = -nmax(2), nmax(2)
+          do i3 = -nmax(3), nmax(3)
+             if (i1 == 0 .and. i2 == 0 .and. i3 == 0) cycle
+             v = matmul(bs,real((/i1,i2,i3/),8))
+             vlen = norm2(v)
+             f = (abs(vlen - lt) <= ltol_ * lt)
+             if (.not.any(f)) cycle
+             nlv = nlv + 1
+             lv(:,nlv) = (/i1,i2,i3/)
+             lvf(:,nlv) = f
+          end do
+       end do
+    end do
+
+    ! the triples of those vectors with the angles of the basis bt that
+    ! are a basis of the lattice, or of a sublattice of index nsup (a
+    ! supercell): each is a correspondence between the two lattices
+    ncand = 0
+    allocate(cmat(3,3,50),cscore(50),cimp(50))
+    do ia = 1, nlv
+       if (.not.lvf(1,ia)) cycle
+       va = matmul(bs,real(lv(:,ia),8))
+       la = (norm2(va) - lt(1)) / lt(1)
+       do ib = 1, nlv
+          if (.not.lvf(2,ib) .or. ib == ia) cycle
+          vb = matmul(bs,real(lv(:,ib),8))
+          ang = angle(va,vb) - angt(3)
+          if (abs(ang) > atol_ * pi / 180d0) cycle
+          lb = (norm2(vb) - lt(2)) / lt(2)
+          sc = la*la + lb*lb + ang*ang
+          do ic = 1, nlv
+             if (.not.lvf(3,ic) .or. ic == ia .or. ic == ib) cycle
+             nm(:,1) = lv(:,ia)
+             nm(:,2) = lv(:,ib)
+             nm(:,3) = lv(:,ic)
+             idet = idet3(nm)
+             if (abs(idet) /= nsup) cycle
+             vc = matmul(bs,real(lv(:,ic),8))
+             ang = angle(va,vc) - angt(2)
+             if (abs(ang) > atol_ * pi / 180d0) cycle
+             lc = ang*ang
+             ang = angle(vb,vc) - angt(1)
+             if (abs(ang) > atol_ * pi / 180d0) cycle
+             lc = lc + ang*ang + ((norm2(vc) - lt(3)) / lt(3))**2
+
+             ncand = ncand + 1
+             if (ncand > size(cscore,1)) then
+                allocate(iaux3(3,3,2*ncand),raux1(2*ncand),laux1(2*ncand))
+                iaux3(:,:,1:ncand-1) = cmat(:,:,1:ncand-1)
+                raux1(1:ncand-1) = cscore(1:ncand-1)
+                laux1(1:ncand-1) = cimp(1:ncand-1)
+                call move_alloc(iaux3,cmat)
+                call move_alloc(raux1,cscore)
+                call move_alloc(laux1,cimp)
+             end if
+             cmat(:,:,ncand) = nm
+             cscore(ncand) = sc + lc
+             ! (the two bases are right-handed: crystal_match_atoms)
+             cimp(ncand) = (idet < 0)
+          end do
+       end do
+    end do
+    if (ncand == 0) then
+       call nomatch("the lattices of the two crystals do not match")
+       return
+    end if
+
+    ! try them from the closest in shape to the farthest: first those
+    ! without a reflection, then the others
+    allocate(iord(ncand))
+    do i = 1, ncand
+       iord(i) = i
+    end do
+    call mergesort(cscore,iord,1,ncand)
+    allocate(near(n),bnear(n,2),used(n))
+    brms = huge(1d0)
+    bdmax = huge(1d0)
+    btau = 0d0
+    ibest = 0
+    cancelled = .false.
+    ! (if either crystal has an improper symmetry operation, it is its
+    ! own mirror image, and the correspondences with a reflection find
+    ! nothing new)
+    npass = 2
+    if (has_improper(c1) .or. has_improper(c2)) npass = 1
+    passes: do ipass = 1, npass
+       do ic = 1, ncand
+          k = iord(ic)
+          if (cimp(k) .neqv. (ipass == 2)) cycle
+
+          ! the atoms of the two crystals in the lattice of the match
+          call set_candidate(k,okc)
+          if (.not.okc) cycle
+
+          ! the shifts that put the first atom of the least abundant
+          ! element on each of the atoms of that element of the reference
+          do j = blk(1,irare), blk(2,irare)
+             cancelled = abort_poll()
+             if (cancelled) exit passes
+             tau = ur(:,j) - w(:,blk(1,irare))
+             call try_shift(tau,okc,rmsc,dmaxc)
+             if (.not.okc .or. rmsc >= brms(ipass)) cycle
+             brms(ipass) = rmsc
+             bdmax(ipass) = dmaxc
+             btau(:,ipass) = tau
+             bnear(:,ipass) = near
+             ibest(ipass) = k
+             if (rmsc < crystal_match_exact) exit passes
+          end do
+       end do
+    end do passes
+    if (cancelled) then
+       call nomatch(compare_cancelmsg)
+       return
+    end if
+
+    ! the match: the one without a reflection, unless the one with it
+    ! is clearly better
+    ipass = 1
+    if (ibest(1) == 0 .or. brms(2) < crystal_match_mirror * brms(1)) ipass = 2
+    if (ibest(ipass) == 0) then
+       call nomatch("the atoms of the two crystals do not match")
+       return
+    end if
+    call set_candidate(ibest(ipass),okc)
+    if (.not.okc) then
+       call nomatch("the atoms of the two crystals do not match")
+       return
+    end if
+    ok = .true.
+    rms = brms(ipass)
+    dmax = bdmax(ipass)
+    mirror = (ipass == 2)
+    if (present(nsuper)) then
+       if (rep2) nsuper = nsup
+       if (rep1) nsuper = -nsup
+    end if
+
+    ! the map between the Cartesian coordinates of the two crystals: the
+    ! basis of c2 (of its supercell) goes to the basis of the lattice of
+    ! the match, then the shift
+    xn = b2
+    if (.not.rep1) xn = matmul(b2,real(cmat(:,:,ibest(ipass)),8))
+    call matinv(xn,3)
+    fmat = matmul(bref,xn)
+    tvec = matmul(bref,btau(:,ipass))
+
+    ! the pairs, for the atoms of the cell of c1: the atom of the cell
+    ! of c2 that is the one paired or a lattice translation of it, and
+    ! its image, that the map takes nearest
+    if (present(perm) .or. present(lvec) .or. present(dist)) then
+       finv = fmat
+       call matinv(finv,3)
+       do i = 1, c1%ncel
+          if (imap1(i) == 0) cycle
+          ! (the atom in the list of c1: in a supercell, the copy that
+          ! is at the position of this one)
+          iq = imap1(i)
+          if (rep1) then
+             y = matmul(brefi,c1%atcel(i)%r)
+             iq = 0
+             do m = (imap1(i) - 1) * nsup + 1, imap1(i) * nsup
+                v = y - ur(:,m)
+                v = matmul(bref,v - nint(v))
+                if (dot_product(v,v) < crystal_match_same * crystal_match_same) then
+                   iq = m
+                   exit
+                end if
+             end do
+             if (iq == 0) cycle
+          end if
+          k = bnear(iq,ipass)
+          if (rep2) k = (k - 1) / nsup + 1
+          y = matmul(c2%m_c2x,matmul(finv,c1%atcel(i)%r - tvec))
+          dbest = huge(1d0)
+          jbest = 0
+          do j = 1, c2%ncel
+             if (imap2(j) /= k) cycle
+             v = y - c2%atcel(j)%x
+             v = matmul(fmat,matmul(c2%m_x2c,v - nint(v)))
+             if (dot_product(v,v) < dbest) then
+                dbest = dot_product(v,v)
+                jbest = j
+             end if
+          end do
+          if (present(perm)) perm(i) = jbest
+          if (present(lvec)) lvec(:,i) = nint(y - c2%atcel(jbest)%x)
+          if (present(dist)) dist(i) = norm2(minimage(ur(:,iq) - w(:,bnear(iq,ipass)) - btau(:,ipass)))
+       end do
+    end if
+
+  contains
+
+    !> Whether crystal c has a symmetry operation with a reflection
+    !> (inversion, mirror plane, rotoinversion).
+    function has_improper(c)
+      type(crystal), intent(in) :: c
+      logical :: has_improper
+
+      integer :: io
+
+      has_improper = .false.
+      if (c%neqv < 1 .or. c%neqv > size(c%rotm,3)) return
+      do io = 1, c%neqv
+         if (det3(c%rotm(1:3,1:3,io)) < 0d0) then
+            has_improper = .true.
+            return
+         end if
+      end do
+
+    end function has_improper
+
+    !> No match: the reason, for the caller.
+    subroutine nomatch(str)
+      character*(*), intent(in) :: str
+
+      if (present(errmsg)) errmsg = str
+
+    end subroutine nomatch
+
+    !> Angle between two vectors (radians).
+    function angle(x1,x2)
+      real*8, intent(in) :: x1(3), x2(3)
+      real*8 :: angle
+
+      angle = acos(max(min(dot_product(x1,x2) / (norm2(x1) * norm2(x2)),1d0),-1d0))
+
+    end function angle
+
+    !> For the lattice in which the atoms are matched (basis bref and
+    !> Delaunay vectors dvr): the inverse of its basis and the half
+    !> squared lengths of its Delaunay vectors (a vector shorter than
+    !> half the shortest of them is the shortest of its lattice
+    !> translations).
+    subroutine set_frame()
+      integer :: mm
+
+      brefi = bref
+      call matinv(brefi,3)
+      do mm = 1, 7
+         dvh(mm) = 0.5d0 * dot_product(dvr(:,mm),dvr(:,mm))
+      end do
+      rin2 = 0.5d0 * minval(dvh)
+
+    end subroutine set_frame
+
+    !> Set the atoms of the two crystals for the correspondence kc
+    !> between their lattices (cmat(:,:,kc)): the atoms of c2 (w) in
+    !> the basis of its lattice that corresponds to the basis of c1,
+    !> with those of all the cells of its supercell, if it has one; or,
+    !> if the supercell is of c1, the lattice of the match (the
+    !> sublattice of c1 with the basis of the supercell) and the atoms
+    !> of c1 in it (ur). okk is false if this cannot be done.
+    subroutine set_candidate(kc,okk)
+      integer, intent(in) :: kc
+      logical, intent(out) :: okk
+
+      integer :: jj, mm, nt, t1, t2, t3, lo(3), hi(3)
+      real*8 :: xi(3,3), ft(3), rmat(3,4)
+      character(len=:), allocatable :: emsg
+
+      okk = .true.
+      xi = real(cmat(:,:,kc),8)
+      call matinv(xi,3)
+      if (nsup == 1) then
+         do jj = 1, n
+            w(:,jj) = matmul(xi,u2(:,jj))
+         end do
+         return
+      end if
+
+      ! the lattice vectors inside the supercell, one for each of its cells
+      do jj = 1, 3
+         lo(jj) = sum(min(cmat(jj,:,kc),0))
+         hi(jj) = sum(max(cmat(jj,:,kc),0))
+      end do
+      nt = 0
+      do t1 = lo(1), hi(1)
+         do t2 = lo(2), hi(2)
+            do t3 = lo(3), hi(3)
+               ft = matmul(xi,real((/t1,t2,t3/),8))
+               if (any(ft < -1d-6) .or. any(ft > 1d0 - 1d-6)) cycle
+               nt = nt + 1
+               if (nt <= nsup) tc(:,nt) = real((/t1,t2,t3/),8)
+            end do
+         end do
+      end do
+      okk = (nt == nsup)
+      if (.not.okk) return
+
+      if (rep2) then
+         do jj = 1, n2
+            do mm = 1, nsup
+               w(:,(jj-1)*nsup+mm) = matmul(xi,u2(:,jj) + tc(:,mm))
+            end do
+         end do
+      else
+         bref = matmul(b1,real(cmat(:,:,kc),8))
+         call delaunay_reduction(bref,rmat,errmsg=emsg)
+         okk = (len(emsg) == 0)
+         if (.not.okk) return
+         do mm = 1, 4
+            dvr(:,mm) = matmul(bref,rmat(:,mm))
+         end do
+         dvr(:,5) = dvr(:,1) + dvr(:,2)
+         dvr(:,6) = dvr(:,1) + dvr(:,3)
+         dvr(:,7) = dvr(:,2) + dvr(:,3)
+         call set_frame()
+         do jj = 1, n1
+            do mm = 1, nsup
+               ur(:,(jj-1)*nsup+mm) = matmul(xi,u1(:,jj) + tc(:,mm))
+            end do
+         end do
+      end if
+
+    end subroutine set_candidate
+
+    !> The shortest of the lattice translations (lattice of the match)
+    !> of the vector with coordinates x in the basis bref, in Cartesian
+    !> coordinates (bohr). The vector to the nearest integers is moved
+    !> into the Voronoi cell of the lattice with the Delaunay vectors,
+    !> which are the ones that bound it.
+    function minimage(x) result(y)
+      real*8, intent(in) :: x(3)
+      real*8 :: y(3)
+
+      integer :: m
+      real*8 :: p
+      logical :: again
+
+      y = matmul(bref,x - nint(x))
+      if (dot_product(y,y) <= rin2) return
+      again = .true.
+      do while (again)
+         again = .false.
+         do m = 1, 7
+            p = dot_product(y,dvr(:,m))
+            if (p > dvh(m) * (1d0 + 1d-12)) then
+               y = y - dvr(:,m)
+               again = .true.
+            elseif (p < -dvh(m) * (1d0 + 1d-12)) then
+               y = y + dvr(:,m)
+               again = .true.
+            end if
+         end do
+      end do
+
+    end function minimage
+
+    !> Pair the atoms of the two crystals with c2 shifted by ts (basis
+    !> bref; the atoms of c1 and c2 in that basis are in ur and w) and
+    !> find the shift with the least rms for those pairs, which
+    !> replaces ts. Returns the pairs in near (the atom of c2 for each
+    !> atom of the reference), the rms and the largest distance (bohr),
+    !> and whether this is a match (okt): every atom has its pair, no
+    !> farther than the tolerance.
+    !>
+    !> The nearest atoms are looked for in a grid of the cell of the
+    !> lattice of the match, with cells no thinner than the tolerance:
+    !> an atom closer than the tolerance is in the grid cell of the atom
+    !> of the reference or in one of the 26 around it. A farther one is
+    !> not a match either way. Without room for a grid of at least
+    !> 3x3x3 cells, all the atoms of the same element are tried.
+    subroutine try_shift(ts,okt,rmst,dmaxt)
+      real*8, intent(inout) :: ts(3)
+      logical, intent(out) :: okt
+      real*8, intent(out) :: rmst, dmaxt
+
+      integer :: ibl, kk, jj, jbest, nb, k0, ng(3), ig(3), jg(3), idc, ncell, l1, l2, l3
+      real*8 :: d2, dbest, y(3), ym(3), p(3)
+      logical :: bij, grid
+      real*8, allocatable :: cost(:,:)
+      integer, allocatable :: as(:), head(:,:), nxt(:)
+
+      okt = .false.
+      rmst = huge(1d0)
+      dmaxt = huge(1d0)
+
+      ! the grid: the atoms of c2, shifted, in its cells (about two
+      ! atoms per cell at most)
+      nb = min(crystal_match_maxgrid,max(3,nint((0.5d0 * n)**(1d0/3d0))))
+      do jj = 1, 3
+         ng(jj) = int(min(1d0 / (norm2(brefi(jj,:)) * stola),real(nb,8)))
+      end do
+      grid = all(ng >= 3)
+      if (grid) then
+         ncell = product(ng)
+         allocate(head(0:ncell-1,nblk),nxt(n))
+         head = 0
+         do ibl = 1, nblk
+            do jj = blk(1,ibl), blk(2,ibl)
+               idc = gridcell(w(:,jj) + ts,ng)
+               nxt(jj) = head(idc,ibl)
+               head(idc,ibl) = jj
+            end do
+         end do
+      end if
+
+      ! the nearest atom of the same element to each atom of the
+      ! reference: not a match if it is too far
+      used = .false.
+      bij = .true.
+      do ibl = 1, nblk
+         do kk = blk(1,ibl), blk(2,ibl)
+            dbest = huge(1d0)
+            jbest = 0
+            if (grid) then
+               p = ur(:,kk) - floor(ur(:,kk))
+               ig = min(int(p * ng),ng-1)
+               do l1 = -1, 1
+                  do l2 = -1, 1
+                     do l3 = -1, 1
+                        jg = modulo(ig + (/l1,l2,l3/),ng)
+                        jj = head(jg(1) + ng(1) * (jg(2) + ng(2) * jg(3)),ibl)
+                        do while (jj > 0)
+                           y = minimage(ur(:,kk) - w(:,jj) - ts)
+                           d2 = dot_product(y,y)
+                           if (d2 < dbest) then
+                              dbest = d2
+                              jbest = jj
+                           end if
+                           jj = nxt(jj)
+                        end do
+                     end do
+                  end do
+               end do
+            else
+               do jj = blk(1,ibl), blk(2,ibl)
+                  y = minimage(ur(:,kk) - w(:,jj) - ts)
+                  d2 = dot_product(y,y)
+                  if (d2 < dbest) then
+                     dbest = d2
+                     jbest = jj
+                  end if
+               end do
+            end if
+            if (dbest > stol2) return
+            near(kk) = jbest
+            if (used(jbest)) bij = .false.
+            used(jbest) = .true.
+         end do
+      end do
+
+      ! two atoms have the same nearest atom: the pairs with the least
+      ! sum of squared distances, by element
+      if (.not.bij) then
+         do ibl = 1, nblk
+            k0 = blk(1,ibl) - 1
+            nb = blk(2,ibl) - k0
+            allocate(cost(nb,nb),as(nb))
+            do kk = 1, nb
+               do jj = 1, nb
+                  y = minimage(ur(:,k0+kk) - w(:,k0+jj) - ts)
+                  cost(jj,kk) = dot_product(y,y)
+               end do
+            end do
+            call munkres(nb,cost,as)
+            do kk = 1, nb
+               if (cost(as(kk),kk) > stol2) return
+               near(k0+kk) = k0 + as(kk)
+            end do
+            deallocate(cost,as)
+         end do
+      end if
+
+      ! the shift with the least rms for these pairs: the mean of the
+      ! vectors between them
+      ym = 0d0
+      do kk = 1, n
+         ym = ym + minimage(ur(:,kk) - w(:,near(kk)) - ts)
+      end do
+      ts = ts + matmul(brefi,ym) / real(n,8)
+      rmst = 0d0
+      dmaxt = 0d0
+      do kk = 1, n
+         y = minimage(ur(:,kk) - w(:,near(kk)) - ts)
+         d2 = dot_product(y,y)
+         rmst = rmst + d2
+         dmaxt = max(dmaxt,d2)
+      end do
+      rmst = sqrt(rmst / real(n,8))
+      dmaxt = sqrt(dmaxt)
+      okt = (dmaxt <= stola)
+
+    end subroutine try_shift
+
+    !> The cell of the grid of try_shift (ngr cells along each vector of
+    !> the basis bref) that has the point x (coordinates in that basis).
+    function gridcell(x,ngr) result(idc)
+      real*8, intent(in) :: x(3)
+      integer, intent(in) :: ngr(3)
+      integer :: idc
+
+      real*8 :: pp(3)
+      integer :: ic(3)
+
+      pp = x - floor(x)
+      ic = min(int(pp * ngr),ngr-1)
+      idc = ic(1) + ngr(1) * (ic(2) + ngr(2) * ic(3))
+
+    end function gridcell
+
+  end subroutine compare_crystal_pair
+
   !> Match the atoms of molecules c1 and c2 with Ullmann's graph
   !> matching (the bonds must be the same) and return the sequence with
   !> a low rms of the atomic positions: atom k of c1 corresponds
@@ -2399,5 +3143,109 @@ contains
     if (allocated(p%cgau)) deallocate(p%cgau)
 
   end subroutine merge_equal_peaks
+
+  !> For the match of two crystals (compare_crystal_pair): the atoms
+  !> of crystal c in a primitive cell of its lattice (the lattice of
+  !> its cell and its centering vectors), without the hydrogens if
+  !> noh. Returns a right-handed reduced basis of the lattice as the
+  !> columns of bas (Cartesian, bohr); the seven Delaunay vectors of
+  !> the lattice in dvec (Cartesian); the number of atoms n; their
+  !> coordinates in the basis (u) and their atomic numbers (iz),
+  !> sorted by atomic number; and, for each atom of the cell of c,
+  !> the atom of the list it is or is a lattice translation of (imap;
+  !> 0 for a hydrogen left out). errmsg is not empty if the lattice
+  !> cannot be reduced.
+  subroutine crystal_match_atoms(c,noh,bas,dvec,n,u,iz,imap,errmsg)
+    use tools, only: primitive_lattice, delaunay_reduction, mergesort
+    use tools_math, only: matinv, det3
+    type(crystal), intent(in) :: c
+    logical, intent(in) :: noh
+    real*8, intent(out) :: bas(3,3)
+    real*8, intent(out) :: dvec(3,7)
+    integer, intent(out) :: n
+    real*8, allocatable, intent(inout) :: u(:,:)
+    integer, allocatable, intent(inout) :: iz(:), imap(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: i, k, izi
+    logical :: okp, found
+    real*8 :: pm(3,3), rmat(3,4), rbas(3,3), basi(3,3), x(3), d(3)
+    integer, allocatable :: iord(:), irev(:)
+
+    errmsg = ""
+    n = 0
+    if (allocated(u)) deallocate(u)
+    if (allocated(iz)) deallocate(iz)
+    if (allocated(imap)) deallocate(imap)
+    allocate(u(3,c%ncel),iz(c%ncel),imap(c%ncel))
+    imap = 0
+
+    ! a primitive basis of the lattice (the cell, if none is found),
+    ! its Delaunay vectors, and the reduced basis made of the shortest
+    ! of them (the first basis, if they do not give one)
+    okp = .false.
+    pm = c%m_x2c
+    if (c%ncv > 1) call primitive_lattice(c%m_x2c,c%ncv,c%cen,pm,okp)
+    call delaunay_reduction(pm,rmat,rbas,errmsg)
+    if (len(errmsg) > 0) then
+       errmsg = "the lattice of a crystal could not be reduced"
+       return
+    end if
+    do i = 1, 4
+       dvec(:,i) = matmul(pm,rmat(:,i))
+    end do
+    dvec(:,5) = dvec(:,1) + dvec(:,2)
+    dvec(:,6) = dvec(:,1) + dvec(:,3)
+    dvec(:,7) = dvec(:,2) + dvec(:,3)
+    bas = pm
+    if (abs(abs(det3(rbas)) - 1d0) < 1d-6) bas = matmul(pm,rbas)
+    if (det3(bas) < 0d0) bas = -bas
+    basi = bas
+    call matinv(basi,3)
+
+    ! the atoms of the cell that are not a lattice translation of
+    ! another one
+    do i = 1, c%ncel
+       izi = c%spc(c%atcel(i)%is)%z
+       if (noh .and. izi == 1) cycle
+       x = matmul(basi,c%atcel(i)%r)
+       x = x - floor(x)
+       found = .false.
+       if (okp) then
+          do k = 1, n
+             if (iz(k) /= izi) cycle
+             d = x - u(:,k)
+             d = matmul(bas,d - nint(d))
+             found = (dot_product(d,d) < crystal_match_same * crystal_match_same)
+             if (found) then
+                imap(i) = k
+                exit
+             end if
+          end do
+       end if
+       if (found) cycle
+       n = n + 1
+       u(:,n) = x
+       iz(n) = izi
+       imap(i) = n
+    end do
+    if (n == 0) return
+
+    ! sort them by atomic number
+    allocate(iord(n),irev(n))
+    do i = 1, n
+       iord(i) = i
+    end do
+    call mergesort(iz,iord,1,n)
+    u(:,1:n) = u(:,iord)
+    iz(1:n) = iz(iord)
+    do i = 1, n
+       irev(iord(i)) = i
+    end do
+    do i = 1, c%ncel
+       if (imap(i) > 0) imap(i) = irev(imap(i))
+    end do
+
+  end subroutine crystal_match_atoms
 
 end submodule compare

@@ -70,7 +70,7 @@ contains
        reptype_measure, reptype_isosurface, reptype_shapes, reptype_cps, reptype_gpaths, iso_map_color,&
        reptype_planar, reptype_legend, reptype_scalebar, reptype_colorbar, reptype_slice, field_has_cps,&
        reptype_wscell, reptype_latvec, reptype_bz, reptype_reclat, reptype_reccell, reptype_recaxes,&
-       reptype_skpoints, reptype_kpath
+       reptype_skpoints, reptype_kpath, reptype_guest
     use windows, only: win
     use keybindings, only: is_bind_event, BIND_OK_FOCUSED_DIALOG
     use systems, only: sysc, sys_init, ok_system
@@ -119,8 +119,10 @@ contains
 
        ! periodicity override (gradient paths: after their field, in
        ! draw_editrep_gpaths; isosurfaces: in their Region section, in
-       ! draw_editrep_isosurface)
-       if (w%rep%type /= reptype_gpaths .and. w%rep%type /= reptype_isosurface) then
+       ! draw_editrep_isosurface; a guest system: the cells of the
+       ! guest, in draw_editrep_guest)
+       if (w%rep%type /= reptype_gpaths .and. w%rep%type /= reptype_isosurface .and.&
+          w%rep%type /= reptype_guest) then
           ch = periodicity_widget(w,ttshown)
           changed = changed .or. ch
        end if
@@ -187,6 +189,9 @@ contains
           changed = changed .or. ch
        elseif (w%rep%type == reptype_scalebar) then
           ch = w%draw_editrep_scalebar(ttshown)
+          changed = changed .or. ch
+       elseif (w%rep%type == reptype_guest) then
+          ch = w%draw_editrep_guest(ttshown)
           changed = changed .or. ch
        elseif (w%rep%type == reptype_colorbar) then
           ch = w%draw_editrep_colorbar(ttshown)
@@ -2093,6 +2098,154 @@ contains
     end if
 
   end function draw_editrep_legend
+
+  !> Draw the editor of a guest system object (another system drawn
+  !> in the view): which system, its placement, and its look. Return
+  !> true if the object changed.
+  module function draw_editrep_guest(w,ttshown) result(changed)
+    use utils, only: iw_text, iw_tooltip, iw_checkbox, iw_coloredit, iw_dragfloat_real8,&
+       iw_dragfloat_realc, iw_combo_simple, iw_button, iw_separatortext, iw_periodicity_widget
+    use systems, only: sys, sysc, nsys, sys_ready, ok_system
+    use tools_io, only: string
+    use param, only: bohrtoa, eye
+    class(window), intent(inout), target :: w
+    logical, intent(inout) :: ttshown
+    logical :: changed
+
+    logical :: ch, gok, paired, placed
+    integer :: j, nl, ival, ibase
+    integer, allocatable :: ilist(:)
+    character(len=:), allocatable :: str
+
+    ! initialize
+    changed = .false.
+    gok = w%rep%guest_ok()
+
+    ! each widget is evaluated into ch first: .or. is allowed to short-circuit,
+    ! and a widget skipped because changed is already true is a widget not drawn
+    call iw_separatortext("Guest",w%editrep_sec(1))
+    if (w%editrep_sec(1)%open) then
+       ! the other systems that are ready (and none, if the guest is gone)
+       allocate(ilist(nsys))
+       nl = 0
+       ibase = 0
+       ival = 0
+       str = ""
+       if (.not.gok) then
+          str = "(none)" // c_null_char
+          ibase = 1
+       end if
+       do j = 1, nsys
+          if (j == w%isys .or. .not.ok_system(j,sys_ready)) cycle
+          nl = nl + 1
+          ilist(nl) = j
+          str = str // "(" // string(j) // ") " // trim(sysc(j)%seed%name) // c_null_char
+          if (gok .and. j == w%rep%id) ival = ibase + nl - 1
+       end do
+       if (nl == 0) then
+          call iw_text("The system drawn here was closed, and there is no other system to draw",&
+             danger=.true.,wrap=.true.)
+       else
+          call iw_text("Guest system",alignframe=.true.)
+          call iw_combo_simple("##guestsystem",str,ival,sameline=.true.,changed=ch)
+          call iw_tooltip("The system drawn in this view. Choosing another one places it in its&
+             & own coordinates",ttshown)
+          if (ch) then
+             j = ival - ibase + 1
+             if (j >= 1 .and. j <= nl) then
+                call w%rep%guest_set_system(ilist(j))
+                gok = w%rep%guest_ok()
+                changed = .true.
+             end if
+          end if
+          if (.not.gok) call iw_text("The system drawn here was closed: choose another",danger=.true.)
+       end if
+
+       if (gok) then
+          ! how the guest is placed
+          paired = w%rep%guest_paired(w%isys)
+          call iw_text("Placement:")
+          if (allocated(w%rep%guest%placed)) then
+             str = w%rep%guest%placed
+          else
+             str = "own coordinates"
+          end if
+          if (any(w%rep%guest%trans /= 0d0) .and. .not.allocated(w%rep%guest%placed)) str = str // ", translated"
+          call iw_text(str,sameline=.true.)
+          call iw_tooltip("How the guest is placed in the view: in its own Cartesian coordinates,&
+             & or rotated and moved onto this system by the Compare Structures window",ttshown)
+          if (allocated(w%rep%guest%pairs) .and. .not.paired) &
+             call iw_text("The atoms matched by the fit no longer apply: one of the structures changed. The guest&
+             & is drawn in its own cells",disabled=.true.,wrap=.true.)
+
+          call iw_text("Translation (Å)",alignframe=.true.)
+          ch = iw_dragfloat_real8("##guesttrans",x3=w%rep%guest%trans,speed=0.01d0,scale=bohrtoa,&
+             decimal=3,sameline=.true.)
+          call iw_tooltip("Move the guest by this vector, in Cartesian coordinates, after it is&
+             & rotated",ttshown)
+          changed = changed .or. ch
+
+          placed = allocated(w%rep%guest%placed) .or. allocated(w%rep%guest%pairs) .or.&
+             any(w%rep%guest%rot /= eye) .or. any(w%rep%guest%trans /= 0d0)
+          if (iw_button("Clear Placement##guestclear",disabled=.not.placed)) then
+             call w%rep%guest_set_system(w%rep%id)
+             changed = .true.
+             paired = .false.
+          end if
+          call iw_tooltip("Draw the guest in its own coordinates, without the rotation, the&
+             & translation and the matched atoms of the fit",ttshown)
+
+          ! the cells of a crystal drawn in its own cells
+          if (.not.sys(w%rep%id)%c%ismolecule .and. .not.paired) then
+             ch = iw_periodicity_widget(w%rep%guest%disp%ncell,ttshown)
+             changed = changed .or. ch
+          end if
+       end if
+    end if
+
+    ! the look of the guest
+    call iw_separatortext("Style",w%editrep_sec(2))
+    if (w%editrep_sec(2)%open) then
+       ch = iw_checkbox("Atoms##guestatoms",w%rep%guest%atoms,labelleft=.true.)
+       call iw_tooltip("Draw the atoms of the guest",ttshown)
+       changed = changed .or. ch
+       ch = iw_checkbox("Bonds##guestbonds",w%rep%guest%bonds,labelleft=.true.,gap=.true.)
+       call iw_tooltip("Draw the bonds of the guest",ttshown)
+       changed = changed .or. ch
+       ch = iw_checkbox("Hide hydrogens##guesthideh",w%rep%guest%hideh,labelleft=.true.,gap=.true.)
+       call iw_tooltip("Do not draw the hydrogen atoms of the guest",ttshown)
+       changed = changed .or. ch
+
+       call iw_text("Color",alignframe=.true.)
+       ch = iw_coloredit("##guestrgb",rgb=w%rep%guest%rgb,sameline=.true.)
+       call iw_tooltip("Color mixed with the colors of the atoms and bonds of the guest",ttshown)
+       changed = changed .or. ch
+       call iw_text("Mix",alignframe=.true.,gap=.true.)
+       ch = iw_dragfloat_realc("##guestmix",x1=w%rep%guest%mix,speed=0.01_c_float,min=0._c_float,&
+          max=1._c_float,decimal=2,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+       call iw_tooltip("How much of the color is mixed in (0 = the colors of the guest, 1 = this&
+          & color only)",ttshown)
+       changed = changed .or. ch
+       call iw_text("Opacity",alignframe=.true.,gap=.true.)
+       ch = iw_dragfloat_realc("##guestalpha",x1=w%rep%guest%alpha,speed=0.01_c_float,min=0._c_float,&
+          max=1._c_float,decimal=2,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+       call iw_tooltip("Opacity of the atoms of the guest (1 = opaque). The bonds are always&
+          & opaque",ttshown)
+       changed = changed .or. ch
+
+       call iw_text("Atom radii",alignframe=.true.)
+       ch = iw_dragfloat_real8("##guestradscale",x1=w%rep%guest%radscale,speed=0.01d0,min=0d0,&
+          max=5d0,decimal=2,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+       call iw_tooltip("Scale of the radii of the atoms of the guest (1 = as in their style)",ttshown)
+       changed = changed .or. ch
+       call iw_text("Bond radii",alignframe=.true.,gap=.true.)
+       ch = iw_dragfloat_real8("##guestbondscale",x1=w%rep%guest%bondscale,speed=0.01d0,min=0d0,&
+          max=5d0,decimal=2,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+       call iw_tooltip("Scale of the radii of the bonds of the guest (1 = as in their style)",ttshown)
+       changed = changed .or. ch
+    end if
+
+  end function draw_editrep_guest
 
   !> Draw the editrep window, scale bar class. Returns true if the
   !> scene needs rebuilding.

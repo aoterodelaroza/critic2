@@ -24,6 +24,9 @@ submodule (representations) proc
   ! extension of unit cell in the vacuum direction
   real*8, parameter :: vacextension = 2d0 / bohrtoa
 
+  ! a guest crystal drawn by the pairs of its atoms with those of the
+  ! host: two positions (fractional coordinates) this close are the same
+  real*8, parameter :: guest_pair_eps = 1d-3
 
   ! what add_cp_items appends for each critical point (its images)
   integer, parameter :: cpitem_sphere = 1 ! a sphere (critical points object)
@@ -108,6 +111,19 @@ contains
     if (itype == 0) then
        ! the view of the scene Display: follow its periodicity
        r%disp = rep_display()
+    end if
+
+    !--> guest system: the look (the system and its placement stay)
+    if (itype == 0 .and. r%type == reptype_guest) then
+       r%guest%atoms = .true.
+       r%guest%bonds = .true.
+       r%guest%hideh = .false.
+       r%guest%rgb = guest_rgb_def
+       r%guest%mix = 0._c_float
+       r%guest%alpha = 1._c_float
+       r%guest%radscale = 1d0
+       r%guest%bondscale = 1d0
+       call r%guest%disp%init(isys)
     end if
 
     !--> atoms
@@ -1352,6 +1368,7 @@ contains
     r%slice = rep_slice()
     r%ws = rep_wscell()
     r%lv = rep_latvec()
+    r%guest = rep_guest()
 
     call r%atoms%style%end()
     call r%bonds%style%end()
@@ -1369,7 +1386,7 @@ contains
     use tools_io, only: uout, string
     class(representation), intent(inout) :: r
 
-    logical :: doreset
+    logical :: doreset, isguest, atombased
     integer :: i
     character(len=:), allocatable :: errmsg
     type(gpaths_trace) :: t
@@ -1378,11 +1395,18 @@ contains
     if (.not.r%isinit .or. r%id == 0) return
     if (.not.ok_system(r%id,sys_ready)) return
 
+    ! a guest object has the atom, molecule and bond styles of its
+    ! system (the guest), which follow its geometry even if the object
+    ! is transient; nothing to do if the guest is gone
+    isguest = (r%type == reptype_guest)
+    if (isguest .and. .not.r%guest_ok()) return
+    atombased = reptype_is_atombased(r%type) .or. isguest
+
     ! atom colors and radii: the atom-based kinds, and the gradient
     ! paths (the atoms at the bond path ends)
-    if (reptype_is_atombased(r%type) .or. r%type == reptype_gpaths) then
+    if (atombased .or. r%type == reptype_gpaths) then
        doreset = .not.r%atoms%style%isinit
-       if (r%owner == 0) then
+       if (r%owner == 0 .or. isguest) then
           doreset = doreset .or. (r%atoms%style%rev /= sysc(r%id)%rev_geometry)
        else
           doreset = doreset .or. (r%atoms%style%ntype /= sysc(r%id)%attype_number(r%atoms%style%type))
@@ -1393,14 +1417,14 @@ contains
     ! legend: one row per species, reset if the species changed
     if (r%type == reptype_legend) call legend_sync()
 
-    if (reptype_is_atombased(r%type)) then
+    if (atombased) then
        ! molecules: if the geometry or the bonds changed
        doreset = .not.r%mols%style%isinit
        doreset = doreset .or. (r%mols%style%rev /= sysc(r%id)%rev_rebond)
        if (doreset) call r%mols%style%reset(r)
 
        ! styles of a single kind
-       if (r%type == reptype_bonds) then
+       if (r%type == reptype_bonds .or. isguest) then
           ! bonds: if the geometry changed, the neighbor stars again (the
           ! bonds shown by species stay, unless the species changed)
           doreset = .not.r%bonds%style%isinit
@@ -1612,13 +1636,283 @@ contains
 
   end subroutine update_styles
 
+  !> True if r is a guest object and its guest system (the one in slot
+  !> r%id, with unique identifier r%guest%sysuid) is still there and
+  !> ready to be drawn.
+  module function representation_guest_ok(r) result(ok)
+    use systems, only: sys_ready, ok_system
+    class(representation), intent(in) :: r
+    logical :: ok
+
+    ok = .false.
+    if (.not.r%isinit .or. r%type /= reptype_guest) return
+    if (r%guest%sysuid == 0) return
+    ok = ok_system(r%id,sys_ready,uid=r%guest%sysuid)
+
+  end function representation_guest_ok
+
+  !> Make system isys the guest of guest object r, in its own
+  !> coordinates (no placement, no pairs): its styles are made again
+  !> for it at the next update, and its Display is the default one.
+  !> Nothing is done if isys is not ready.
+  module subroutine representation_guest_set_system(r,isys)
+    use systems, only: sysc, sys_ready, ok_system
+    class(representation), intent(inout) :: r
+    integer, intent(in) :: isys
+
+    if (r%type /= reptype_guest) return
+    if (.not.ok_system(isys,sys_ready)) return
+    r%id = isys
+    r%guest%sysuid = sysc(isys)%uid
+    call r%atoms%style%end()
+    call r%bonds%style%end()
+    call r%mols%style%end()
+    call r%guest%disp%init(isys)
+    r%guest%rot = eye
+    r%guest%trans = 0d0
+    if (allocated(r%guest%pairs)) deallocate(r%guest%pairs)
+    r%guest%pairtol = 0d0
+    r%guest%revh = -1
+    r%guest%revg = -1
+    if (allocated(r%guest%placed)) deallocate(r%guest%placed)
+
+  end subroutine representation_guest_set_system
+
+  !> True if guest object r is drawn by the pairs of its atoms with
+  !> those of host system ihost (see add_guest_elements): the two are
+  !> crystals, and the pairs were made for the structures they have
+  !> now (their geometry revisions, when known).
+  module function representation_guest_paired(r,ihost) result(ok)
+    use systems, only: sys, sysc, sys_ready, ok_system
+    class(representation), intent(in) :: r
+    integer, intent(in) :: ihost
+    logical :: ok
+
+    ok = r%guest_ok() .and. allocated(r%guest%pairs)
+    if (ok) ok = ok_system(ihost,sys_ready)
+    if (ok) ok = .not.sys(r%id)%c%ismolecule .and. .not.sys(ihost)%c%ismolecule
+    if (ok) ok = (size(r%guest%pairs,1) == 4 .and. size(r%guest%pairs,2) == sys(ihost)%c%ncel)
+    if (ok .and. r%guest%revh >= 0) ok = (r%guest%revh == sysc(ihost)%rev_geometry)
+    if (ok .and. r%guest%revg >= 0) ok = (r%guest%revg == sysc(r%id)%rev_geometry)
+
+  end function representation_guest_paired
+
+  !> Add the atoms and the bonds of the guest object r to the draw
+  !> lists obj of a scene of system ihost (the host). They are built
+  !> as the atoms and the bonds of any other object, with the styles
+  !> of the object and the Display of the guest (r%guest%disp), then
+  !> placed in the host (r%guest%rot and trans), given the look of the
+  !> guest (mixed color, opacity of the atoms, radii scales) and added
+  !> to the lists as elements that cannot be picked and do not move in
+  !> the animations. The bonds stay opaque: the scene draws all the
+  !> cylinders in one pass that writes depth, so a translucent one
+  !> would cut out the translucent atoms behind it. Nothing is added
+  !> if the guest system is gone. The styles are up to date
+  !> (update_styles).
+  !>
+  !> If the two systems are crystals and the object has the pairs of
+  !> atoms of host and guest (r%guest%pairs), the guest is drawn where
+  !> the host is shown instead of in the cells of its own Display: the
+  !> atoms of the guest are the ones paired with the atoms of the host
+  !> that the Display of the host (disph) shows, image by image, and
+  !> its bonds are those between them. The pairs give the atom of the
+  !> guest for each atom of the cell of the host; the placement, which
+  !> has to take the lattice of the guest onto that of the host
+  !> (whichever the cells the two are given in), gives it for the
+  !> other cells.
+  module subroutine add_guest_elements(r,ihost,disph,obj)
+    use systems, only: sys, sysc, sys_ready, ok_system
+    use tools_math, only: matinv
+    class(representation), intent(inout) :: r
+    integer, intent(in) :: ihost
+    type(scene_display), intent(in) :: disph
+    type(scene_objects), intent(inout) :: obj
+
+    integer :: i, j, ier, ih, jg, nw, lv(3), lmin(3), lmax(3), nn(3,3)
+    integer :: icount(0:repflavor_NUM)
+    real(c_float) :: rot(3,3), tr(3), mix, rgb(3)
+    real*8 :: x0g(3), x0h(3), trd(3), roti(3,3), xn(3,3), y(3), d(3), dbest
+    logical :: bypairs, intn
+    integer, allocatable :: want(:,:)
+    logical, allocatable :: lwant(:,:,:,:)
+    type(representation), allocatable :: rh
+    type(scene_objects) :: oh
+    type(scene_display) :: dispg
+    type(scene_objects) :: og
+
+    r%guest%drawn = .false.
+    if (.not.r%isinit .or. .not.r%shown) return
+    if (.not.r%guest_ok()) return
+    if (.not.ok_system(ihost,sys_ready)) return
+    r%guest%drawn = .true.
+
+    ! the Display of the guest, without the hydrogens if asked to (in a
+    ! copy: the masks of the object are the user's)
+    call r%guest%disp%update(r%id)
+    dispg = r%guest%disp
+    if (r%guest%hideh .and. allocated(dispg%ashown)) then
+       do i = 1, size(dispg%ashown,1)
+          if (sys(r%id)%c%spc(sysc(r%id)%attype_species(dispg%atype,i))%z == 1) dispg%ashown(i) = .false.
+       end do
+    end if
+
+    ! from the frame of the scene of the guest to that of the host: the
+    ! scene of a molecule has its origin at the origin of its cell
+    x0g = 0d0
+    if (sys(r%id)%c%ismolecule) x0g = sys(r%id)%c%molx0
+    x0h = 0d0
+    if (sys(ihost)%c%ismolecule) x0h = sys(ihost)%c%molx0
+    trd = matmul(r%guest%rot,x0g) + r%guest%trans - x0h
+    rot = real(r%guest%rot,c_float)
+    tr = real(trd,c_float)
+    mix = min(max(r%guest%mix,0._c_float),1._c_float)
+    rgb = mix * r%guest%rgb
+
+    ! the guest where the host is shown: the atoms of the guest that
+    ! are paired with the atoms the host shows
+    bypairs = r%guest_paired(ihost)
+    if (bypairs) then
+       roti = r%guest%rot
+       call matinv(roti,3,ier)
+       bypairs = (ier == 0)
+    end if
+    if (bypairs) then
+       associate(ch => sys(ihost)%c, cg => sys(r%id)%c)
+         ! the atoms that the Display of the host shows, as an atoms
+         ! object of the host draws them
+         allocate(rh)
+         icount = 0
+         call rh%init(ihost,reptype_atoms,repflavor_atoms_basic,icount)
+         call rh%update()
+         call oh%reset()
+         call rh%add_draw_elements(disph,oh,.false.,0,0,noghost=.true.)
+         call rh%end()
+         deallocate(rh)
+
+         ! the lattice vectors of the cell of the host, in the cell of
+         ! the guest: whole numbers, unless the guest is a supercell of
+         ! the host or one of them is a centering vector of the guest
+         xn = matmul(cg%m_c2x,matmul(roti,ch%m_x2c))
+         nn = nint(xn)
+         intn = all(abs(xn - nn) < guest_pair_eps)
+
+         ! the images of the atoms of the guest that go with them
+         allocate(want(4,max(oh%nsph,1)))
+         nw = 0
+         do i = 1, oh%nsph
+            ih = oh%sph(i)%idx(1)
+            if (ih < 1 .or. ih > ch%ncel) cycle
+            jg = r%guest%pairs(1,ih)
+            if (jg < 1 .or. jg > cg%ncel) cycle
+            if (intn) then
+               lv = r%guest%pairs(2:4,ih) + matmul(nn,oh%sph(i)%idx(2:4))
+            else
+               ! (the image of the atom of the guest, of the same element,
+               ! that is nearest to that position, the pair moved by the
+               ! lattice vector of the host, if close enough)
+               y = cg%atcel(jg)%x + real(r%guest%pairs(2:4,ih),8) + matmul(xn,real(oh%sph(i)%idx(2:4),8))
+               ier = 0
+               dbest = r%guest%pairtol**2
+               do j = 1, cg%ncel
+                  if (cg%spc(cg%atcel(j)%is)%z /= cg%spc(cg%atcel(jg)%is)%z) cycle
+                  d = y - cg%atcel(j)%x
+                  d = matmul(cg%m_x2c,d - nint(d))
+                  if (dot_product(d,d) < dbest) then
+                     dbest = dot_product(d,d)
+                     ier = j
+                  end if
+               end do
+               if (ier == 0) cycle
+               jg = ier
+               lv = nint(y - cg%atcel(jg)%x)
+            end if
+            nw = nw + 1
+            want(1,nw) = jg
+            want(2:4,nw) = lv
+         end do
+         call oh%end()
+         ! (none of the atoms shown has a pair)
+         if (nw == 0) return
+
+         ! the cells of the guest that have them, which are the ones built
+         lmin = minval(want(2:4,1:nw),2)
+         lmax = maxval(want(2:4,1:nw),2)
+         allocate(lwant(cg%ncel,lmin(1):lmax(1),lmin(2):lmax(2),lmin(3):lmax(3)))
+         lwant = .false.
+         do i = 1, nw
+            lwant(want(1,i),want(2,i),want(3,i),want(4,i)) = .true.
+         end do
+         dispg%tshift = real(lmin,8)
+         dispg%ncell = lmax - lmin + 1
+         dispg%border = .false.
+         dispg%onemotif = .false.
+         if (allocated(dispg%ashift)) dispg%ashift = 0
+       end associate
+    end if
+
+    ! the atoms and the bonds, in the frame of the scene of the guest
+    call og%reset()
+    call r%add_draw_elements(dispg,og,.false.,0,0,noghost=.true.,novacwrap=bypairs)
+
+    do i = 1, og%nsph
+       if (bypairs) then
+          if (.not.wanted(og%sph(i)%idx)) cycle
+       end if
+       associate(s => og%sph(i))
+         s%x = matmul(rot,s%x) + tr
+         s%r = s%r * real(r%guest%radscale,c_float)
+         s%rgb = (1._c_float - mix) * s%rgb + rgb
+         s%pie_rgb = (1._c_float - mix) * s%pie_rgb + spread(rgb,2,size(s%pie_rgb,2))
+         s%alpha = s%alpha * r%guest%alpha
+         s%idx = 0
+         s%xdelta = (0._c_float,0._c_float)
+         s%ghost = .false.
+         s%fitpoly = .false.
+       end associate
+       call dl_append(obj%sph,obj%nsph,og%sph(i))
+    end do
+    do i = 1, og%ncyl
+       if (bypairs) then
+          if (.not.wanted(og%cyl(i)%bidx(1:4)) .or. .not.wanted(og%cyl(i)%bidx(5:8))) cycle
+       end if
+       associate(s => og%cyl(i))
+         s%x1 = matmul(rot,s%x1) + tr
+         s%x2 = matmul(rot,s%x2) + tr
+         s%arvec = matmul(rot,s%arvec)
+         s%r = s%r * real(r%guest%bondscale,c_float)
+         s%rgb = (1._c_float - mix) * s%rgb + rgb
+         s%bidx = 0
+         s%x1delta = (0._c_float,0._c_float)
+         s%x2delta = (0._c_float,0._c_float)
+       end associate
+       call dl_append(obj%cyl,obj%ncyl,og%cyl(i))
+    end do
+
+  contains
+
+    !> Whether an image of an atom of the guest (cell atom and
+    !> lattice vector) is one of those that go with the atoms the host
+    !> shows.
+    function wanted(idx)
+      integer(c_int), intent(in) :: idx(4)
+      logical :: wanted
+
+      wanted = .false.
+      if (idx(1) < lbound(lwant,1) .or. idx(1) > ubound(lwant,1)) return
+      if (any(idx(2:4) < lmin) .or. any(idx(2:4) > lmax)) return
+      wanted = lwant(idx(1),idx(2),idx(3),idx(4))
+
+    end function wanted
+
+  end subroutine add_guest_elements
+
   !> Add the spheres, cylinder, etc. to the draw lists. Use nc number
   !> of cells and the data from representation r. If doanim, use qpt
   !> iqpt and frequency ifreq to animate the representation. A legend
   !> takes the atom colors from the atoms object ratoms (the element
   !> colors if not given). With fullcell, a unit cell object draws the
   !> whole cell in the vacuum directions, whatever its own setting.
-  module subroutine add_draw_elements(r,disp,obj,doanim,iqpt,ifreq,noghost,ratoms,riso,fullcell)
+  module subroutine add_draw_elements(r,disp,obj,doanim,iqpt,ifreq,noghost,ratoms,riso,fullcell,novacwrap)
     use systems, only: sys, sysc
     use crystalmod, only: crystal, iperiod_vacthr, symop_kind_plane, symop_kind_axis,&
        symop_kind_point, symelem_list, elem_box, elem_maxpt, clip_point_box,&
@@ -1640,6 +1934,7 @@ contains
     type(representation), intent(in), optional :: ratoms
     type(representation), intent(in), optional :: riso
     logical, intent(in), optional :: fullcell
+    logical, intent(in), optional :: novacwrap
 
     logical, allocatable :: lshown(:,:,:,:)
     logical :: step, isedge(3), usetshift, doanim_, dobonds, isvac(3), cutvac
@@ -1744,8 +2039,10 @@ contains
     ! lattice translation L is vibbase(:,iat) * exp(i 2 pi q.L) (see vibdelta)
     if (doanim_) call vib_phasors(c,iqpt,ifreq,vibbase)
 
-    if (reptype_is_atombased(r%type)) then
+    if (reptype_is_atombased(r%type) .or. r%type == reptype_guest) then
        !!! atoms and bonds representation !!!
+       ! (and the guest system: its atoms and its bonds in one object, in
+       ! the frame of the guest; add_guest_elements places them)
 
        !! first, the atoms
        border = disp%border
@@ -1768,6 +2065,10 @@ contains
        doatoms = (r%type == reptype_atoms)
        dolabels = (r%type == reptype_labels) .and. r%labels%style%isinit
        dobonds = (r%type == reptype_bonds) .and. r%bonds%style%isinit
+       if (r%type == reptype_guest) then
+          doatoms = r%guest%atoms
+          dobonds = r%guest%bonds .and. r%bonds%style%isinit
+       end if
        dopolyhedra = (r%type == reptype_polyhedra) .and. r%poly%style%isinit
        atomsdrawn = .false.
        if (present(noghost)) atomsdrawn = noghost
@@ -1840,6 +2141,10 @@ contains
 
        ! whether there is vacuum in any direction
        call atom_image_vacuum(c,r%id,dovac,ucini,ucend)
+       ! (the images asked for exactly, not wrapped across the vacuum)
+       if (present(novacwrap)) then
+          if (novacwrap) dovac = .false.
+       end if
 
        ! run over atoms, either directly or per-molecule
        i = 0

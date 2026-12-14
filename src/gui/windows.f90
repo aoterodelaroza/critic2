@@ -1103,6 +1103,25 @@ module windows
   end type compare_pattern
   public :: compare_pattern
 
+  !> The second crystal of a pair on the first one, for the overlay
+  !> of the compare structures window: how the two were matched
+  !> (compare_crystal_pair in crystalmod).
+  type compare_xmatch
+     integer :: key(2) = 0 ! the pair it was made for, as positions in the comparison (0 = none)
+     logical :: ok = .false. ! the two crystals were matched
+     logical :: cancelled = .false. ! the matching was cancelled (a job of its own: it was slow)
+     logical :: mirror = .false. ! the second crystal is on the first as its mirror image
+     integer :: nsuper = 0 ! the cells have the same atoms (0), a cell of the first has this many of the second (>0) or the opposite (<0)
+     real*8 :: rms = 0d0 ! root mean square of the distances between matched atoms (bohr)
+     real*8 :: dmax = 0d0 ! the largest of them (bohr)
+     real*8 :: rot(3,3) = 0d0 ! the map that takes the second crystal onto the first and its lattice
+     real*8 :: trans(3) = 0d0 ! onto the lattice of the first: x' = rot x + trans (bohr, Cartesian)
+     integer, allocatable :: pairs(:,:) ! (1,i): atom of the second crystal that matches atom i of the cell of the first (0 = none); (2:4,i): the lattice vector of its image
+     real*8, allocatable :: dev(:) ! distance between the two (bohr)
+     character(len=:), allocatable :: msg ! why the crystals were not matched
+  end type compare_xmatch
+  public :: compare_xmatch
+
   !> Per-window state of the compare structures window (COMPARE): the
   !> form, the systems of the calculation that is about to run, and
   !> the results of the last one, which do not follow the systems
@@ -1164,6 +1183,7 @@ module windows
      integer, allocatable :: id(:) ! the system each one came from, or minus the id of its pattern (powder diffraction window)
      type(vstring), allocatable :: name(:) ! and its name at the time
      type(sys_ref), allocatable :: sref(:) ! the systems themselves, to find them in the view (a pattern has none)
+     integer, allocatable :: rev(:) ! geometry revision of each system when it was compared (sysconf%rev_geometry)
      type(compare_pattern), allocatable :: pat(:) ! the patterns, which are the first structures, as they were compared (not allocated: none)
      type(crystal), allocatable :: mol(:) ! the molecules as they were compared (rms of the atomic positions only)
      integer :: nmsg = 0 ! number of warnings from the comparison
@@ -1210,14 +1230,20 @@ module windows
      ! the pair of molecules, for the rms of the atomic positions: the
      ! second is moved onto the first (a cache: made again if moldev is
      ! not allocated)
-     logical :: overlay = .true. ! draw the second molecule on the first one in the view
+     logical :: overlay = .true. ! draw the second molecule (or crystal) on the first one in the view
+     logical :: keepguest = .false. ! the overlay becomes an object of the view at the end of the frame
      logical :: movenew = .false. ! the new system is the second molecule moved onto the first
      logical :: molok = .false. ! the atoms of the two molecules were matched
      logical :: molcancel = .false. ! the matching was cancelled (a job of its own: it was slow)
      integer, allocatable :: molperm(:) ! atom of the second molecule that matches each atom of the first
      real*8, allocatable :: molx(:,:) ! atoms of the second molecule, moved onto the first (bohr)
      real*8, allocatable :: moldev(:) ! distance from each atom of the first to its match (bohr)
-     type(rep_shape), allocatable :: ghost(:) ! the second molecule moved onto the first, as shapes
+     real*8 :: molrot(3,3) = 0d0 ! rotation and translation that move the second molecule onto the
+     real*8 :: moltrans(3) = 0d0 ! first: x' = molrot x + moltrans (bohr, coordinates of the molecules)
+     ! the pair of crystals: the second is drawn on the first (overlay),
+     ! in the lattice of the first (a cache: made again for another pair)
+     type(compare_xmatch) :: xm ! how the two were matched
+     integer(c_int) :: pairview = 0 ! what the pair section shows for them (0 = the plot, 1 = the matched atoms)
   end type compare_state
   public :: compare_state
 
@@ -2315,6 +2341,7 @@ module windows
      procedure :: draw_editrep_planar
      procedure :: draw_editrep_legend
      procedure :: draw_editrep_scalebar
+     procedure :: draw_editrep_guest
      procedure :: draw_editrep_colorbar
      procedure :: editrep_toolbar
      procedure :: objedit_hit
@@ -3279,6 +3306,11 @@ module windows
        logical, intent(inout) :: ttshown
        logical :: changed
      end function draw_editrep_legend
+     module function draw_editrep_guest(w,ttshown) result(changed)
+       class(window), intent(inout), target :: w
+       logical, intent(inout) :: ttshown
+       logical :: changed
+     end function draw_editrep_guest
      module function draw_editrep_scalebar(w,ttshown) result(changed)
        class(window), intent(inout), target :: w
        logical, intent(inout) :: ttshown

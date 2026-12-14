@@ -217,6 +217,9 @@ module scenes
      procedure :: show_transient_polyhedra => scene_show_transient_polyhedra
      procedure :: show_transient_spacefill => scene_show_transient_spacefill
      procedure :: show_transient_latvec => scene_show_transient_latvec
+     procedure :: show_transient_guest => scene_show_transient_guest
+     procedure :: guests_stale => scene_guests_stale
+     procedure :: keep_transient_guest => scene_keep_transient_guest ! a transient guest becomes an object of the scene
      procedure :: overlay_zoom_factor => scene_overlay_zoom_factor
      procedure :: text_box => scene_text_box
      procedure :: overlay_map => scene_overlay_map
@@ -472,6 +475,30 @@ module scenes
        integer, intent(in) :: lattice
        integer, intent(in) :: margin
      end subroutine scene_show_transient_latvec
+     module subroutine scene_show_transient_guest(s,owner,tag,isys,rot,trans,rgb,mix,alpha,radscale,&
+        bondscale,hideh,pairs,pairtol)
+       class(scene), intent(inout), target :: s
+       integer*8, intent(in) :: owner
+       integer, intent(in) :: tag
+       integer, intent(in) :: isys
+       real*8, intent(in) :: rot(3,3), trans(3)
+       real(c_float), intent(in), optional :: rgb(3), mix, alpha
+       real*8, intent(in), optional :: radscale, bondscale
+       logical, intent(in), optional :: hideh
+       integer, intent(in), optional :: pairs(:,:)
+       real*8, intent(in), optional :: pairtol
+     end subroutine scene_show_transient_guest
+     module subroutine scene_keep_transient_guest(s,owner,tag,name,placed,id)
+       class(scene), intent(inout), target :: s
+       integer*8, intent(in) :: owner
+       integer, intent(in) :: tag
+       character(len=*), intent(in) :: name, placed
+       integer, intent(out) :: id
+     end subroutine scene_keep_transient_guest
+     module function scene_guests_stale(s) result(stale)
+       class(scene), intent(in) :: s
+       logical :: stale
+     end function scene_guests_stale
      ! rep_ref
      module subroutine rep_ref_set(rr,s,id)
        class(rep_ref), intent(inout) :: rr

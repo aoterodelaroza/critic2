@@ -367,7 +367,7 @@ contains
 
   !> Reset atom colors in the scene to the defaults
   module subroutine scene_reset_atom_colors(s)
-    use representations, only: reptype_cps, reptype_gpaths
+    use representations, only: reptype_cps, reptype_gpaths, reptype_guest
     use gui_main, only: ColorCP, ColorGpath
     class(scene), intent(inout), target :: s
 
@@ -376,6 +376,8 @@ contains
     if (.not.allocated(s%rep)) return
 
     do irep = 1, s%nrep
+       ! (a guest object whose system is gone has styles for another system)
+       if (s%rep(irep)%type == reptype_guest .and. .not.s%rep(irep)%guest_ok()) cycle
        call s%rep(irep)%atoms%style%reset_colors(s%rep(irep))
        if (s%rep(irep)%type == reptype_cps) s%rep(irep)%cps%rgb = ColorCP
        if (s%rep(irep)%type == reptype_gpaths) then
@@ -391,7 +393,7 @@ contains
   module subroutine scene_build_lists(s)
     use representations, only: reptype_atoms, reptype_polyhedra, reptype_axes, reptype_symelem,&
        reptype_shapes, reptype_legend, reptype_colorbar, axes_winfrac_def, axplace_window, colorbar_rep,&
-       reptype_recaxes, reptype_kpath, reptype_unitcell
+       reptype_recaxes, reptype_kpath, reptype_unitcell, reptype_guest
     use interfaces_glfw, only: glfwGetTime
     use utils, only: translate
     use systems, only: sys, sys_ready, ok_system, sysc, cp_anchor_resolve
@@ -447,6 +449,11 @@ contains
        if (s%rep(i)%type == reptype_shapes .or. s%rep(i)%type == reptype_kpath) cycle
        if (s%rep(i)%type == reptype_legend) cycle
        if (s%rep(i)%type == reptype_colorbar) cycle
+       ! a guest system: built with its own Display, then placed in this scene
+       if (s%rep(i)%type == reptype_guest) then
+          call s%rep(i)%add_guest_elements(s%id,s%disp,s%obj)
+          cycle
+       end if
        ! with the whole cell asked for (show_full_cell), the unit cell
        ! objects are drawn after the size of the scene is known, and only
        ! the cell they draw otherwise counts for it: the center of the
@@ -730,6 +737,10 @@ contains
        if (s%reptrans(i)%type == reptype_symelem) then
           s%reptrans(i)%symelem%size = real(s%scenerad,8)
           s%reptrans(i)%symelem%cen = real(s%scenecenter,8)
+       end if
+       if (s%reptrans(i)%type == reptype_guest) then
+          call s%reptrans(i)%add_guest_elements(s%id,s%disp,s%obj)
+          cycle
        end if
        call s%reptrans(i)%add_draw_elements(s%disp,s%obj,s%animation>0,s%iqpt_selected,s%ifreq_selected)
     end do
@@ -2590,7 +2601,7 @@ contains
        reptype_unitcell, reptype_axes, reptype_symelem, reptype_text, reptype_measure,&
        reptype_isosurface, reptype_shapes, reptype_cps, reptype_gpaths, reptype_planar, reptype_legend,&
        reptype_scalebar, reptype_colorbar, reptype_slice, reptype_wscell, reptype_latvec, reptype_bz,&
-       reptype_reclat, reptype_reccell, reptype_recaxes, reptype_skpoints, reptype_kpath
+       reptype_reclat, reptype_reccell, reptype_recaxes, reptype_skpoints, reptype_kpath, reptype_guest
     use utils, only: iw_text, iw_tooltip, iw_button, iw_checkbox, iw_menuitem, iw_inputtext,&
        iw_close_button, iw_beginmenu
     use windows, only: stack_create_window, wintype_editrep
@@ -2768,6 +2779,8 @@ contains
              str3 = "cps" // c_null_char
           elseif (s%rep(i)%type == reptype_gpaths) then
              str3 = "gpaths" // c_null_char
+          elseif (s%rep(i)%type == reptype_guest) then
+             str3 = "other system" // c_null_char
           else
              str3 = "???" // c_null_char
           end if
@@ -3164,7 +3177,8 @@ contains
   !> given flavor.  If id is present, it returns the new
   !> representation id.
   module subroutine add_representation(s,itype,flavor,id)
-    use representations, only: reptype_gpaths, reptype_bonds, reptype_is_recip
+    use representations, only: reptype_gpaths, reptype_bonds, reptype_is_recip, reptype_guest
+    use systems, only: nsys, sys_ready, ok_system
     class(scene), intent(inout), target :: s
     integer, intent(in) :: itype
     integer, intent(in) :: flavor
@@ -3179,6 +3193,15 @@ contains
 
     id_ = s%get_new_representation_id()
     call s%rep(id_)%init(s%id,itype,flavor,s%icount)
+
+    ! a guest object: the first other system that is ready
+    if (itype == reptype_guest) then
+       do i = 1, nsys
+          if (i == s%id .or. .not.ok_system(i,sys_ready)) cycle
+          call s%rep(id_)%guest_set_system(i)
+          exit
+       end do
+    end if
     s%forcesort = .true.
     s%forcebuildlists = .true.
     if (present(id)) id = id_
@@ -3949,6 +3972,183 @@ contains
     end associate
 
   end subroutine scene_show_transient_spacefill
+
+  !> Draw another system (the guest, in slot isys) in this scene as a
+  !> transient guest object identified by (owner,tag): its atoms and
+  !> its bonds, placed at x' = rot x + trans, with x and x' the
+  !> Cartesian coordinates (bohr) that the structures of the guest and
+  !> of the system of this scene give (in a molecule, from the origin
+  !> of the molecule, not of its cell). The look of the guest: its
+  !> colors are mixed with this much (mix, from 0 to 1) of color rgb,
+  !> the opacity of its atoms is alpha, the radii of its atoms and
+  !> bonds are scaled by radscale and bondscale, and its hydrogens are
+  !> not drawn if hideh. A look not given is the default (the guest as
+  !> it would be drawn in its own view). With pairs, a guest crystal
+  !> is drawn where this scene shows its own crystal: pairs(:,i) is
+  !> the atom of the guest (atom of its cell, lattice vector) that
+  !> goes with atom i of the cell of the host, and the guest atoms
+  !> drawn are those that go with the atoms shown; for another image of
+  !> a host atom, if the host cell is not a lattice vector of the
+  !> guest, the guest atom is the one nearest to where the pair moves,
+  !> if closer than pairtol (bohr). This is for a
+  !> placement that takes the lattice of the guest onto the lattice of
+  !> the host (rot is then any matrix: the guest is strained). Nothing
+  !> is drawn if the guest is not ready.
+  module subroutine scene_show_transient_guest(s,owner,tag,isys,rot,trans,rgb,mix,alpha,radscale,&
+     bondscale,hideh,pairs,pairtol)
+    use representations, only: reptype_guest, repflavor_guest, rep_guest
+    use systems, only: sysc, sys_ready, ok_system
+    class(scene), intent(inout), target :: s
+    integer*8, intent(in) :: owner
+    integer, intent(in) :: tag
+    integer, intent(in) :: isys
+    real*8, intent(in) :: rot(3,3), trans(3)
+    real(c_float), intent(in), optional :: rgb(3), mix, alpha
+    real*8, intent(in), optional :: radscale, bondscale
+    logical, intent(in), optional :: hideh
+    integer, intent(in), optional :: pairs(:,:)
+    real*8, intent(in), optional :: pairtol
+
+    integer :: id
+    logical :: found, changed
+    type(rep_guest) :: g0
+
+    if (s%id <= 0) return
+    if (.not.ok_system(isys,sys_ready)) return
+
+    id = transient_slot(s,owner,tag,reptype_guest,repflavor_guest,found)
+    if (id <= 0) return
+
+    ! what was asked for (g0: the placement and the look)
+    g0%rot = rot
+    g0%trans = trans
+    if (present(rgb)) g0%rgb = rgb
+    if (present(mix)) g0%mix = mix
+    if (present(alpha)) g0%alpha = alpha
+    if (present(radscale)) g0%radscale = radscale
+    if (present(bondscale)) g0%bondscale = bondscale
+    if (present(hideh)) g0%hideh = hideh
+    if (present(pairs)) g0%pairs = pairs
+    if (present(pairtol)) g0%pairtol = pairtol
+
+    associate (r => s%reptrans(id), g => s%reptrans(id)%guest)
+      ! the guest system: the styles and the Display of a fresh or
+      ! retagged item, or of an item that had another guest, are made
+      ! again for this one (the styles, by the build)
+      changed = .not.found .or. r%id /= isys .or. g%sysuid /= sysc(isys)%uid
+      if (changed) call r%guest_set_system(isys)
+
+      ! the placement and the look; a fresh or retagged item is dirty
+      ! already, an existing one only if something changed
+      if (.not.changed) changed = any(g%rot /= g0%rot) .or. any(g%trans /= g0%trans) .or.&
+         any(g%rgb /= g0%rgb) .or. g%mix /= g0%mix .or. g%alpha /= g0%alpha .or.&
+         g%radscale /= g0%radscale .or. g%bondscale /= g0%bondscale .or. (g%hideh .neqv. g0%hideh) .or.&
+         (allocated(g%pairs) .neqv. allocated(g0%pairs)) .or. g%pairtol /= g0%pairtol
+      if (.not.changed .and. allocated(g0%pairs)) then
+         changed = any(shape(g%pairs) /= shape(g0%pairs))
+         if (.not.changed) changed = any(g%pairs /= g0%pairs)
+      end if
+      g%rot = g0%rot
+      g%trans = g0%trans
+      g%rgb = g0%rgb
+      g%mix = g0%mix
+      g%alpha = g0%alpha
+      g%radscale = g0%radscale
+      g%bondscale = g0%bondscale
+      g%hideh = g0%hideh
+      g%pairtol = g0%pairtol
+      if (allocated(g%pairs)) deallocate(g%pairs)
+      if (allocated(g0%pairs)) call move_alloc(g0%pairs,g%pairs)
+      if (changed .and. found) call transient_dirty(s)
+    end associate
+
+  end subroutine scene_show_transient_guest
+
+  !> Make the transient guest object (owner,tag) of scene s an object
+  !> of the scene (in the object list), with name name, the same guest,
+  !> placement and look, and placed saying how the placement was made
+  !> (for its editor). Its pairs, if any, are for the structures the
+  !> host and the guest have now (their geometry revisions are kept
+  !> with them). Returns the slot of
+  !> the new object in id (0 = none: no such transient guest, or its
+  !> guest is gone). The transient stays: its owner stops drawing it.
+  module subroutine scene_keep_transient_guest(s,owner,tag,name,placed,id)
+    use representations, only: reptype_guest, repflavor_guest
+    use systems, only: sysc
+    class(scene), intent(inout), target :: s
+    integer*8, intent(in) :: owner
+    integer, intent(in) :: tag
+    character(len=*), intent(in) :: name, placed
+    integer, intent(out) :: id
+
+    integer :: i, it
+
+    id = 0
+    it = 0
+    do i = 1, s%nreptrans
+       if (.not.s%reptrans(i)%isinit .or. s%reptrans(i)%type /= reptype_guest) cycle
+       if (s%reptrans(i)%owner /= owner .or. s%reptrans(i)%itag /= tag) cycle
+       it = i
+       exit
+    end do
+    if (it == 0) return
+    if (.not.s%reptrans(it)%guest_ok()) return
+
+    ! (adding the object may move the lists of objects)
+    call s%add_representation(reptype_guest,repflavor_guest,id)
+    if (id <= 0) return
+    call s%rep(id)%guest_set_system(s%reptrans(it)%id)
+    s%rep(id)%guest = s%reptrans(it)%guest
+    s%rep(id)%guest%placed = placed
+    if (allocated(s%rep(id)%guest%pairs)) then
+       s%rep(id)%guest%revh = sysc(s%id)%rev_geometry
+       s%rep(id)%guest%revg = sysc(s%rep(id)%id)%rev_geometry
+    end if
+    s%rep(id)%name = name
+    call s%rep(id)%update()
+
+  end subroutine scene_keep_transient_guest
+
+  !> True if a guest system drawn in this scene changed after the draw
+  !> lists were built, in a way that needs them built again (the scene
+  !> only follows the changes of its own system otherwise).
+  module function scene_guests_stale(s) result(stale)
+    use representations, only: reptype_guest
+    use systems, only: sysc
+    class(scene), intent(in) :: s
+    logical :: stale
+
+    integer :: i
+
+    stale = .false.
+    do i = 1, s%nrep
+       stale = stale_one(s%rep(i),.true.)
+       if (stale) return
+    end do
+    do i = 1, s%nreptrans
+       stale = stale_one(s%reptrans(i),.false.)
+       if (stale) return
+    end do
+
+  contains
+    ! r is a guest that needs a new build: drawn in the last build and
+    ! its system is gone, or its system changed since (if checkshown,
+    ! only when it is shown)
+    function stale_one(r,checkshown)
+      type(representation), intent(in) :: r
+      logical, intent(in) :: checkshown
+      logical :: stale_one
+
+      stale_one = .false.
+      if (r%type /= reptype_guest) return
+      if (.not.r%guest_ok()) then
+         stale_one = r%guest%drawn
+      elseif (r%shown .or. .not.checkshown) then
+         stale_one = (s%timelastbuild < sysc(r%id)%timelastchange_buildlists)
+      end if
+
+    end function stale_one
+  end function scene_guests_stale
 
   !> The map from the local coordinates x (scene frame, bohr) of a
   !> window-anchored overlay item at the window position winpos (with

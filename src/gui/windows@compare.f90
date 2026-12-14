@@ -39,6 +39,11 @@ submodule (windows) compare
   ! subroutine pair_axes(imethod,xlabel,ylabel,legendloc)
   ! subroutine pair_update(w)
   ! function pair_slow(cs) result(slow)
+  ! function overlay_state(cs) result(iov)
+  ! function xtal_pair(cs) result(ok)
+  ! function xtal_atoms_shown(cs) result(shown)
+  ! subroutine xtal_update(w)
+  ! subroutine pair_crystals(cs)
   ! subroutine pair_clear(cs)
   ! subroutine pair_molecules(cs)
   ! subroutine pair_new_system(w)
@@ -129,6 +134,11 @@ submodule (windows) compare
   ! the blocking jobs of the window (pending_kind)
   integer, parameter :: cmpjob_compare = 1 ! compare the systems (Calculate)
   integer, parameter :: cmpjob_pair = 2 ! match the atoms of the pair of molecules chosen
+  integer, parameter :: cmpjob_xtal = 3 ! match the pair of crystals chosen, for the overlay
+  integer, parameter :: xtal_job_atoms = 32 ! with more atoms in a cell, matching two crystals is a job that can be cancelled
+  real*8, parameter :: xtal_pairtol_fac = 2d0 ! a guest atom of another image of a host atom: at most this times the largest distance
+  real*8, parameter :: xtal_pairtol_add = 0.2d0 ! ...plus this (bohr) from where its pair moves
+  real*8, parameter :: xtal_vcslack = 1.2d0 ! lattice tolerances for a variable-cell result: this times the limits of the search
   real*8, parameter :: cost_pareff = 0.6d0 ! pairs in parallel (VC, molecules): fraction of the threads that counts
   integer, parameter :: cost_nsample = 50 ! structures the sizes are taken from
   integer, parameter :: cost_maxatoms = 20000 ! or fewer, once they have this many atoms in all
@@ -168,12 +178,20 @@ submodule (windows) compare
   integer, parameter :: compare_heat_withplot = 10
   integer, parameter :: compare_heat_minlines = 12
 
-  ! the second molecule of a pair drawn on the first one in the view:
-  ! size of its atoms relative to those the view draws, their opacity,
-  ! and size of its bonds likewise
+  ! the second molecule of a pair drawn on the first one in the view
+  ! (a guest of the first): size of its atoms relative to those of its
+  ! own view, their opacity, the size of its bonds likewise, and how
+  ! much of the color of the second structure of a pair is mixed with
+  ! its own colors
   real*8, parameter :: ghost_atomscale = 1.15d0
   real(c_float), parameter :: ghost_alpha = 0.4_c_float
   real*8, parameter :: ghost_bondscale = 0.8d0
+  real(c_float), parameter :: ghost_mix = 0.5_c_float
+  ! whether it can be drawn (overlay_state): yes, or one of the two
+  ! systems was closed, or changed after the comparison
+  integer, parameter :: ioverlay_ok = 0
+  integer, parameter :: ioverlay_closed = 1
+  integer, parameter :: ioverlay_changed = 2
 
   ! colors of the two structures in the plot of a pair, and of the
   ! deformed crystal in its original cell (variable cell)
@@ -205,7 +223,7 @@ contains
   module subroutine draw_compare(w)
     use systems, only: sys, sysc, sys_init, ok_system
     use gui_main, only: g
-    use crystalmod, only: gaussian_compare_available, xrpd_max_elong_def_quick,&
+    use crystalmod, only: crystal, gaussian_compare_available, xrpd_max_elong_def_quick,&
        xrpd_max_ang_def_quick, xrpd_max_elong_def_safe, xrpd_max_ang_def_safe
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_close_event,&
        iw_setpos_bottomright, iw_table_column, iw_table_headers_row, iw_calcheight,&
@@ -219,9 +237,11 @@ contains
 
     logical :: doquit, ldum, ismol, okcalc, ok, haspair, isrms, withbox, doscroll, oknew
     logical :: isvc, ch, hasnew, isheat, isgroups, isref, usesel, isunique, isvcpair, ina, inb, hasplot, hasvalue, dlgopen
+    logical :: isxtal, showatoms
     logical, allocatable :: ua(:), ub(:)
     logical(c_bool) :: issel
     integer :: i, j, k, n, ns, nok, nloading, nhidden, nmol, ncrys, nbot, nlin, iwrite, imethod, isys, iview
+    integer :: iguest, iov
     integer :: ikind, nchar, nbutton, nmolsel, ncryssel, na, nb, nab, nu, nrow, ncol, ir, jc, krow
     integer :: ipw, npat
     logical :: withpat, lamfixed
@@ -620,7 +640,7 @@ contains
        if (isrms) then
           withbox = w%cs%secpair%open .and. w%cs%molok
        else
-          withbox = (size(w%cs%pc,1) > 0)
+          withbox = (size(w%cs%pc,1) > 0) .or. xtal_atoms_shown(w%cs)
        end if
     end if
     ! (the table is smaller with the plot: the row of a new pair is
@@ -823,6 +843,9 @@ contains
              call pair_update(w)
              hasplot = .false.
              if (.not.isrms .and. allocated(w%cs%pc)) hasplot = (size(w%cs%pc,1) > 0)
+             ! (two crystals: the table of their atoms instead)
+             showatoms = xtal_atoms_shown(w%cs)
+             if (showatoms) hasplot = .false.
 
              associate(i1 => w%cs%pair(1), i2 => w%cs%pair(2))
                ! (the legend of the plot names the structures; the
@@ -879,59 +902,95 @@ contains
                         call view_system(w%cs%sref(w%cs%pair(1)))
                      end if
                      call iw_tooltip("Exchange the two molecules",ttshown)
+                     if (iw_button("Keep as Object##comparekeepmol",sameline=.true.,&
+                        disabled=.not.w%cs%overlay .or. overlay_state(w%cs) /= ioverlay_ok)) &
+                        w%cs%keepguest = .true.
+                     call iw_tooltip("Add the overlay to the objects of the view of the first molecule,&
+                        & where it stays after this window is closed and can be edited",ttshown)
+                     ! (why there is no overlay in the view)
+                     if (w%cs%overlay) then
+                        iov = overlay_state(w%cs)
+                        if (iov == ioverlay_closed) then
+                           call iw_text("No overlay: a molecule of the pair was closed",disabled=.true.)
+                        elseif (iov == ioverlay_changed) then
+                           call iw_text("No overlay: a molecule of the pair changed after the comparison",&
+                              disabled=.true.)
+                        end if
+                     end if
 
                      ! the table fills the rest of the window
-                     tflags = ImGuiTableFlags_None
-                     tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
-                     tflags = ior(tflags,ImGuiTableFlags_RowBg)
-                     tflags = ior(tflags,ImGuiTableFlags_Borders)
-                     tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
-                     tflags = ior(tflags,ImGuiTableFlags_ScrollY)
-                     str1 = "##compareatoms" // c_null_char
-                     call igGetContentRegionAvail(sz0)
-                     sz0%x = 0._c_float
-                     hmin = iw_calcheight(compare_plot_minlines,0,.false.)
-                     sz0%y = max(sz0%y - nbot * igGetTextLineHeightWithSpacing(),hmin)
-                     ! (added to the stretch of the table of differences: in
-                     ! the frame the pair is chosen, it has filled the window)
-                     w%heightslack = w%heightslack + sz0%y - hmin
-                     if (igBeginTable(c_loc(str1),3,tflags,sz0,0._c_float)) then
-                        call igTableSetupScrollFreeze(0_c_int,1_c_int)
-                        call iw_table_column("Atom",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-                        call iw_table_column("Matched atom",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-                        call iw_table_column("Distance (Å)",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-                        call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=&
-                           "Atom of the first molecule" // c_null_char //&
-                           "Atom of the second molecule that matches it" // c_null_char //&
-                           "Distance between the two atoms with the second molecule moved onto the&
-                           & first" // c_null_char)
-                        clipper = ImGuiListClipper_ImGuiListClipper()
-                        call ImGuiListClipper_Begin(clipper,size(w%cs%moldev,1),-1._c_float)
-                        call w%table_write_begin(itable_atoms,iwrite,clipper)
-                        do while (ImGuiListClipper_Step(clipper))
-                           call c_f_pointer(clipper,clipper_f)
-                           do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
-                              call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
-                              k = w%cs%molperm(i)
-                              if (igTableSetColumnIndex(0_c_int)) &
-                                 call iw_text(string(i) // " " // trim(c1%spc(c1%atcel(i)%is)%name))
-                              if (igTableSetColumnIndex(1_c_int)) &
-                                 call iw_text(string(k) // " " // trim(c2%spc(c2%atcel(k)%is)%name))
-                              if (igTableSetColumnIndex(2_c_int)) &
-                                 call iw_cell_right(string(w%cs%moldev(i) * bohrtoa,'f',decimal=5))
-                           end do
-                        end do
-                        call ImGuiListClipper_End(clipper)
-                        call ImGuiListClipper_destroy(clipper)
-                        call w%table_write_end(itable_atoms,"Atoms of " // system_label(w%cs,w%cs%pair(1)) //&
-                           " matched to those of " // system_label(w%cs,w%cs%pair(2)) // ", " //&
-                           method_name(w%cs%cmp%imethod_used))
-                        call igEndTable()
-                     end if
+                     call atoms_table(c1,c2,w%cs%molperm,w%cs%moldev,"molecule",&
+                        method_name(w%cs%cmp%imethod_used))
                    end associate
                 end if
              else
-                if (size(w%cs%pc,1) == 0) then
+                ! two crystals: the second on the first in the view, and
+                ! the atoms that match instead of the plot
+                isxtal = xtal_pair(w%cs)
+                if (isxtal) then
+                   if (iw_checkbox("Show overlay##comparexoverlay",w%cs%overlay,labelleft=.true.)) then
+                      if (w%cs%overlay) then
+                         ! (a cancelled matching is made again)
+                         if (w%cs%xm%cancelled) w%cs%xm%key = 0
+                         call view_system(w%cs%sref(w%cs%pair(1)))
+                      end if
+                   end if
+                   call iw_tooltip("Draw the second crystal on the first one in the view with&
+                      & translucent atoms, in the lattice of the first (strained, if the two cells&
+                      & differ) and moved to match it as well as possible",ttshown)
+                   if (w%cs%overlay) then
+                      iov = overlay_state(w%cs)
+                      if (w%cs%pending_kind == cmpjob_xtal) then
+                         ! (under the overlay of the job)
+                         call iw_text("Matching the atoms...",disabled=.true.)
+                      elseif (iov == ioverlay_closed) then
+                         call iw_text("No overlay: a crystal of the pair was closed",disabled=.true.)
+                      elseif (iov == ioverlay_changed) then
+                         call iw_text("No overlay: a crystal of the pair changed after the comparison",&
+                            disabled=.true.)
+                      elseif (any(w%cs%xm%key /= w%cs%pair)) then
+                         ! (matched at the end of this frame)
+                         continue
+                      elseif (w%cs%xm%cancelled) then
+                         call iw_text("The matching was cancelled; check the box again to retry",&
+                            disabled=.true.,wrap=.true.)
+                      elseif (.not.w%cs%xm%ok) then
+                         call iw_text("No overlay: " // w%cs%xm%msg,disabled=.true.,wrap=.true.)
+                      else
+                         call iw_text("Show",alignframe=.true.,gap=.true.)
+                         call iw_combo_simple("##comparepairview","Plot" // c_null_char //&
+                            "Matched atoms" // c_null_char,w%cs%pairview,sameline=.true.,&
+                            tooltips="The curves that were compared" // c_null_char //&
+                            "The atoms of the cell of the first crystal, each with the atom of the&
+                            & second that matches it" // c_null_char,ttshown=ttshown)
+                         if (iw_button("Keep as Object##comparekeepxtal",sameline=.true.)) &
+                            w%cs%keepguest = .true.
+                         call iw_tooltip("Add the overlay to the objects of the view of the first&
+                            & crystal, where it stays after this window is closed and can be edited",ttshown)
+                         str1 = "Atoms matched: RMS " // string(w%cs%xm%rms * bohrtoa,'f',decimal=5) //&
+                            " Å, largest distance " // string(w%cs%xm%dmax * bohrtoa,'f',decimal=5) // " Å"
+                         if (w%cs%xm%mirror) str1 = str1 // " (mirror image)"
+                         call iw_text(str1)
+                         call iw_tooltip("The distances between the atoms of the first crystal and the&
+                            & atoms of the second that match them, with the second in the lattice of&
+                            & the first. Mirror image: the second crystal matches the first only after&
+                            & a reflection",ttshown)
+                         if (w%cs%xm%nsuper > 0) then
+                            call iw_text("A primitive cell of the first crystal is " // string(w%cs%xm%nsuper) //&
+                               " of the second",disabled=.true.)
+                         elseif (w%cs%xm%nsuper < 0) then
+                            call iw_text("A primitive cell of the second crystal is " // string(-w%cs%xm%nsuper) //&
+                               " of the first",disabled=.true.)
+                         end if
+                      end if
+                   end if
+                end if
+                if (showatoms) then
+                   isys = w%cs%sref(w%cs%pair(1))%get(sys_init)
+                   iguest = w%cs%sref(w%cs%pair(2))%get(sys_init)
+                   call atoms_table(sys(isys)%c,sys(iguest)%c,w%cs%xm%pairs(1,:),w%cs%xm%dev,"crystal",&
+                      "in the lattice of the first")
+                elseif (size(w%cs%pc,1) == 0) then
                    call iw_text("There is nothing to plot for these structures",disabled=.true.)
                 else
                    ! the plot fills the rest of the window
@@ -965,18 +1024,52 @@ contains
     end if
 
     ! the second molecule of the pair on the first one, in the view of
-    ! the first (every frame: the object lasts one). The fit of a pair
-    ! chosen in the table in this frame is made here with the section
-    ! closed; from here on, the fit belongs to the pair
+    ! the first, as its guest (every frame: the object lasts one), and
+    ! without its hydrogens if the comparison ignored them. The guest
+    ! is the system as it is now and the fit is that of the molecules
+    ! that were compared: no overlay if either changed since. The fit
+    ! of a pair chosen in the table in this frame is made here with
+    ! the section closed; from here on, the fit belongs to the pair
     if (isrms .and. all(w%cs%pair > 0)) then
        call pair_update(w)
        if (w%cs%overlay .and. w%cs%molok) then
-          isys = w%cs%sref(w%cs%pair(1))%get(sys_init)
-          if (isys > 0) then
-             if (sysc(isys)%sc%isinit /= 0) call sysc(isys)%sc%show_transient_shapes(w%uid,1,w%cs%ghost)
+          if (overlay_state(w%cs) == ioverlay_ok) then
+             isys = w%cs%sref(w%cs%pair(1))%get(sys_init)
+             iguest = w%cs%sref(w%cs%pair(2))%get(sys_init)
+             if (sysc(isys)%sc%isinit /= 0) call sysc(isys)%sc%show_transient_guest(w%uid,1,iguest,&
+                w%cs%molrot,w%cs%moltrans,rgb=pair_rgb(:,2),mix=ghost_mix,alpha=ghost_alpha,&
+                radscale=ghost_atomscale,bondscale=ghost_bondscale,hideh=w%cs%cmp%noh)
+             if (w%cs%keepguest) call keep_overlay(w,isys,iguest,"fitted in Compare Structures, RMS " //&
+                string(sqrt(sum(w%cs%moldev**2) / max(size(w%cs%moldev),1)) * bohrtoa,'f',decimal=5) //&
+                " Å")
           end if
        end if
     end if
+
+    ! the second crystal of the pair on the first one, likewise: in the
+    ! lattice of the first, the atoms that match those its view shows
+    if (haspair .and. .not.isrms .and. w%cs%overlay) then
+       call xtal_update(w)
+       if (w%cs%xm%ok .and. all(w%cs%xm%key == w%cs%pair)) then
+          if (overlay_state(w%cs) == ioverlay_ok) then
+             isys = w%cs%sref(w%cs%pair(1))%get(sys_init)
+             iguest = w%cs%sref(w%cs%pair(2))%get(sys_init)
+             if (sysc(isys)%sc%isinit /= 0) call sysc(isys)%sc%show_transient_guest(w%uid,1,iguest,&
+                w%cs%xm%rot,w%cs%xm%trans,rgb=pair_rgb(:,2),mix=ghost_mix,alpha=ghost_alpha,&
+                radscale=ghost_atomscale,bondscale=ghost_bondscale,hideh=w%cs%cmp%noh,&
+                pairs=w%cs%xm%pairs,pairtol=xtal_pairtol_fac*w%cs%xm%dmax+xtal_pairtol_add)
+             if (w%cs%keepguest) then
+                str1 = "fitted in Compare Structures, RMS " // string(w%cs%xm%rms * bohrtoa,'f',decimal=5) // " Å"
+                if (w%cs%xm%mirror) str1 = str1 // ", mirror image"
+                call keep_overlay(w,isys,iguest,str1)
+             end if
+          end if
+       end if
+    end if
+
+    ! (a Keep as Object click with no overlay drawn in this frame is
+    ! dropped)
+    w%cs%keepguest = .false.
 
     ! the image of a plot that the file dialog asked for
     if (w%okfile_set) then
@@ -1077,6 +1170,75 @@ contains
 
   contains
 
+    !> The table with the atoms of the first structure of the pair
+    !> (c1), each with the atom of the second (c2) that matches it
+    !> (perm; 0 = none) and the distance between the two (dev,
+    !> bohr). what names the structures (molecule, crystal) and how
+    !> ends the title of the table when it is written. The table
+    !> fills the rest of the window.
+    subroutine atoms_table(c1,c2,perm,dev,what,how)
+      type(crystal), intent(in) :: c1, c2
+      integer, intent(in) :: perm(:)
+      real*8, intent(in) :: dev(:)
+      character*(*), intent(in) :: what, how
+
+      integer :: ii, kk
+
+      tflags = ImGuiTableFlags_None
+      tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+      tflags = ior(tflags,ImGuiTableFlags_RowBg)
+      tflags = ior(tflags,ImGuiTableFlags_Borders)
+      tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+      tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+      str1 = "##compareatoms" // c_null_char
+      call igGetContentRegionAvail(sz0)
+      sz0%x = 0._c_float
+      hmin = iw_calcheight(compare_plot_minlines,0,.false.)
+      sz0%y = max(sz0%y - nbot * igGetTextLineHeightWithSpacing(),hmin)
+      ! (added to the stretch of the table of differences: in
+      ! the frame the pair is chosen, it has filled the window)
+      w%heightslack = w%heightslack + sz0%y - hmin
+      if (igBeginTable(c_loc(str1),3,tflags,sz0,0._c_float)) then
+         call igTableSetupScrollFreeze(0_c_int,1_c_int)
+         call iw_table_column("Atom",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Matched atom",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Distance (Å)",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown,tooltips=&
+            "Atom of the first " // what // c_null_char //&
+            "Atom of the second " // what // " that matches it" // c_null_char //&
+            "Distance between the two atoms with the second " // what // " moved onto the&
+            & first" // c_null_char)
+         clipper = ImGuiListClipper_ImGuiListClipper()
+         call ImGuiListClipper_Begin(clipper,size(dev,1),-1._c_float)
+         call w%table_write_begin(itable_atoms,iwrite,clipper)
+         do while (ImGuiListClipper_Step(clipper))
+            call c_f_pointer(clipper,clipper_f)
+            do ii = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
+               call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+               kk = perm(ii)
+               if (igTableSetColumnIndex(0_c_int)) &
+                  call iw_text(string(ii) // " " // trim(c1%spc(c1%atcel(ii)%is)%name))
+               if (kk < 1 .or. kk > c2%ncel) then
+                  ! (an atom left out of the match)
+                  if (igTableSetColumnIndex(1_c_int)) call iw_text("-")
+                  if (igTableSetColumnIndex(2_c_int)) call iw_cell_right("-")
+               else
+                  if (igTableSetColumnIndex(1_c_int)) &
+                     call iw_text(string(kk) // " " // trim(c2%spc(c2%atcel(kk)%is)%name))
+                  if (igTableSetColumnIndex(2_c_int)) &
+                     call iw_cell_right(string(dev(ii) * bohrtoa,'f',decimal=5))
+               end if
+            end do
+         end do
+         call ImGuiListClipper_End(clipper)
+         call ImGuiListClipper_destroy(clipper)
+         call w%table_write_end(itable_atoms,"Atoms of " // system_label(w%cs,w%cs%pair(1)) //&
+            " matched to those of " // system_label(w%cs,w%cs%pair(2)) // ", " // how)
+         call igEndTable()
+      end if
+
+    end subroutine atoms_table
+
     !> Ask for the PNG file of plot ipl (iplot_*), at its size in the
     !> window.
     subroutine ask_png(ipl)
@@ -1110,6 +1272,10 @@ contains
        info = "Molecules: " // system_label(w%cs,w%cs%pair(1)) // " and " //&
           system_label(w%cs,w%cs%pair(2)) // newline //&
           "Method:    " // method_name(w%cs%cmp%imethod_used)
+    elseif (w%cs%pending_kind == cmpjob_xtal) then
+       title = "Matching the atoms..."
+       info = "Crystals: " // system_label(w%cs,w%cs%pair(1)) // " and " //&
+          system_label(w%cs,w%cs%pair(2))
     else
        title = "Comparing the structures..."
        info = ""
@@ -1160,7 +1326,7 @@ contains
     integer :: i, k, ns, nsy, npk, nc, nmsg, imode, maxfeval, iop, ikind, iref, na, nb, ka, kb
     integer*8 :: tick(2), tickrate
     real*8 :: telap
-    integer, allocatable :: isys(:)
+    integer, allocatable :: isys(:), rev(:)
     logical :: cancelled, samesys, isvc
     logical, allocatable :: seta(:), setb(:)
     real*8 :: vcdiff, besteps, vclim(2), opeps, lamvc
@@ -1183,6 +1349,15 @@ contains
        call begin_cancellable()
        call pair_molecules(w%cs)
        w%cs%molcancel = end_cancellable()
+       return
+    end if
+
+    ! the pair of crystals chosen, for the overlay (xtal_update)
+    if (w%cs%pending_kind == cmpjob_xtal) then
+       w%cs%pending_kind = 0
+       call begin_cancellable()
+       call pair_crystals(w%cs)
+       w%cs%xm%cancelled = end_cancellable()
        return
     end if
 
@@ -1291,11 +1466,18 @@ contains
     ! second crystal, for now in its own cell
     nc = ns
     if (isvc) nc = 3
-    allocate(c(nc),msg(10))
+    allocate(c(nc),msg(10),rev(nc))
+    rev = -1
     do i = 1, ns
-       if (isys(i) > 0) c(i) = sys(isys(i))%c
+       if (isys(i) > 0) then
+          c(i) = sys(isys(i))%c
+          rev(i) = sysc(isys(i))%rev_geometry
+       end if
     end do
-    if (isvc) c(3) = c(2)
+    if (isvc) then
+       c(3) = c(2)
+       rev(3) = rev(2)
+    end if
     nmsg = 0
     call begin_cancellable()
     call system_clock(tick(1),tickrate)
@@ -1417,6 +1599,9 @@ contains
           w%cs%name(i)%s = pat(i)%name
        end if
     end do
+    ! (the geometry of the systems that was compared, to know if they
+    ! changed afterwards)
+    call move_alloc(rev,w%cs%rev)
     ! (the patterns, for the profile in the plot of a pair)
     call move_alloc(pat,w%cs%pat)
     ! (variable cell: the difference found by the search, the two
@@ -1484,10 +1669,10 @@ contains
        end if
     end if
     if (ns == 2 .and. any(w%cs%pair == 0)) w%cs%pair = pair_ordered(w%cs,1,2)
-    ! (two molecules: the one of the Against table first, also in a
-    ! pair kept from the last comparison)
-    if (method_isrms(cmp%imethod_used) .and. all(w%cs%pair > 0)) &
-       w%cs%pair = pair_ordered(w%cs,w%cs%pair(1),w%cs%pair(2))
+    ! (the one of the Against table first, also in a pair kept from
+    ! the last comparison: two molecules or two crystals, the second
+    ! is drawn on the first)
+    if (all(w%cs%pair > 0)) w%cs%pair = pair_ordered(w%cs,w%cs%pair(1),w%cs%pair(2))
     ! (unique structures: only a repeat and its unique structure, which
     ! is the first of two molecules, or a structure alone; two
     ! structures are the pair whatever they are)
@@ -1497,6 +1682,7 @@ contains
     end if
     if (isvc) w%cs%pair = (/1,3/)
     w%cs%pairkey = 0
+    w%cs%xm%key = 0
     if (allocated(w%cs%pc)) deallocate(w%cs%pc)
     if (allocated(w%cs%moldev)) deallocate(w%cs%moldev)
     ! (the atoms of a pair of molecules are matched here, or in a job
@@ -1505,6 +1691,9 @@ contains
     if (method_isrms(cmp%imethod_used)) then
        call pair_update(w)
        if (ns == 2 .and. all(w%cs%pair > 0)) call view_system(w%cs%sref(w%cs%pair(1)))
+    elseif (w%cs%overlay .and. xtal_pair(w%cs)) then
+       ! (two crystals: likewise, matched in the next frame)
+       if (ns == 2) call view_system(w%cs%sref(w%cs%pair(1)))
     end if
 
   contains
@@ -1994,6 +2183,137 @@ contains
 
   end function pair_slow
 
+  !> Whether the second molecule of the pair chosen in cs can be drawn
+  !> on the first one in the view (ioverlay_*): the overlay draws the
+  !> second system as it is now with the fit of the molecules that
+  !> were compared, so both systems have to be there with the geometry
+  !> they had then.
+  function overlay_state(cs) result(iov)
+    use systems, only: sysc, sys_init
+    type(compare_state), intent(in) :: cs
+    integer :: iov
+
+    integer :: k, isys
+
+    iov = ioverlay_closed
+    if (.not.allocated(cs%sref) .or. .not.allocated(cs%rev)) return
+    if (any(cs%pair < 1) .or. any(cs%pair > size(cs%sref,1)) .or. any(cs%pair > size(cs%rev,1))) return
+    do k = 1, 2
+       isys = cs%sref(cs%pair(k))%get(sys_init)
+       if (isys <= 0) return
+    end do
+    iov = ioverlay_changed
+    do k = 1, 2
+       isys = cs%sref(cs%pair(k))%get(sys_init)
+       if (sysc(isys)%rev_geometry /= cs%rev(cs%pair(k))) return
+    end do
+    iov = ioverlay_ok
+
+  end function overlay_state
+
+  !> Whether the pair chosen in cs is a pair of crystals for which the
+  !> second can be drawn on the first: two different systems (not
+  !> patterns) that were compared as crystals. Systems that are gone
+  !> count (overlay_state tells).
+  function xtal_pair(cs) result(ok)
+    type(compare_state), intent(in) :: cs
+    logical :: ok
+
+    ok = .false.
+    if (.not.cs%done .or. cs%cmp%ismol .or. method_isrms(cs%cmp%imethod_used)) return
+    if (.not.allocated(cs%id) .or. any(cs%pair < 1)) return
+    if (any(cs%pair > size(cs%id,1))) return
+    if (any(cs%id(cs%pair) <= 0)) return
+    ok = (cs%id(cs%pair(1)) /= cs%id(cs%pair(2)))
+
+  end function xtal_pair
+
+  !> Whether the pair section of cs shows the table of the atoms of
+  !> two crystals that match, instead of the plot: it was asked for
+  !> and the two crystals are matched and drawn one on the other.
+  function xtal_atoms_shown(cs) result(shown)
+    type(compare_state), intent(in) :: cs
+    logical :: shown
+
+    shown = .false.
+    if (cs%pairview /= 1 .or. .not.cs%overlay .or. cs%pending_kind == cmpjob_xtal) return
+    if (.not.xtal_pair(cs)) return
+    if (.not.cs%xm%ok .or. any(cs%xm%key /= cs%pair)) return
+    shown = (overlay_state(cs) == ioverlay_ok)
+
+  end function xtal_atoms_shown
+
+  !> Match the pair of crystals chosen in window w for the overlay
+  !> (pair_crystals), if it was not matched yet and the two systems are
+  !> there as they were compared. Large crystals are left to a
+  !> blocking job (run_compare), which can be cancelled.
+  subroutine xtal_update(w)
+    use systems, only: sys, sys_init
+    class(window), intent(inout), target :: w
+
+    integer :: i1, i2
+
+    if (.not.xtal_pair(w%cs)) return
+    if (all(w%cs%xm%key == w%cs%pair)) return
+    if (w%cs%pending_kind /= 0) return
+    if (overlay_state(w%cs) /= ioverlay_ok) return
+    i1 = w%cs%sref(w%cs%pair(1))%get(sys_init)
+    i2 = w%cs%sref(w%cs%pair(2))%get(sys_init)
+    if (max(sys(i1)%c%ncel,sys(i2)%c%ncel) > xtal_job_atoms) then
+       ! (the request is made again in the next frame if it fails)
+       if (w%request_block()) w%cs%pending_kind = cmpjob_xtal
+    else
+       call pair_crystals(w%cs)
+    end if
+
+  end subroutine xtal_update
+
+  !> Match the pair of crystals chosen in cs (compare_crystal_pair),
+  !> for the overlay: how the second system, as it is now, lies on the
+  !> first (cs%xm), without the hydrogens if the comparison left them
+  !> out. The lattices may differ as much as a search for the cell was
+  !> allowed to change them, if there was one. If the crystals cannot
+  !> be matched, cs%xm%ok is false and cs%xm%msg says why.
+  subroutine pair_crystals(cs)
+    use systems, only: sys, sys_init
+    use crystalmod, only: compare_crystal_pair, crystal_match_ltol_def, crystal_match_atol_def
+    type(compare_state), intent(inout) :: cs
+
+    integer :: i1, i2
+    real*8 :: ltol, atol
+    integer, allocatable :: perm(:), lvec(:,:)
+    character(len=:), allocatable :: errmsg
+
+    cs%xm = compare_xmatch()
+    cs%xm%key = cs%pair
+    cs%xm%msg = "the two crystals are not there"
+    allocate(cs%xm%dev(0),cs%xm%pairs(4,0))
+    if (.not.xtal_pair(cs)) return
+    if (overlay_state(cs) /= ioverlay_ok) return
+    i1 = cs%sref(cs%pair(1))%get(sys_init)
+    i2 = cs%sref(cs%pair(2))%get(sys_init)
+    cs%xm%msg = "the two structures must be crystals"
+    if (sys(i1)%c%ismolecule .or. sys(i2)%c%ismolecule) return
+
+    ltol = crystal_match_ltol_def
+    atol = crystal_match_atol_def
+    if (cs%isvc) then
+       ltol = max(ltol,xtal_vcslack * cs%vclim(1))
+       atol = max(atol,xtal_vcslack * cs%vclim(2))
+    elseif (cs%cmp%vcmode /= xrpd_vcmode_sp) then
+       ltol = max(ltol,xtal_vcslack * cs%cmp%vc_max_elong)
+       atol = max(atol,xtal_vcslack * cs%cmp%vc_max_ang)
+    end if
+    call compare_crystal_pair(sys(i1)%c,sys(i2)%c,cs%xm%ok,cs%xm%rms,cs%xm%dmax,cs%xm%rot,cs%xm%trans,&
+       cs%xm%mirror,perm,lvec,cs%xm%dev,errmsg,noh=cs%cmp%noh,ltol=ltol,atol=atol,nsuper=cs%xm%nsuper)
+    cs%xm%msg = errmsg
+    deallocate(cs%xm%pairs)
+    allocate(cs%xm%pairs(4,size(perm,1)))
+    cs%xm%pairs(1,:) = perm
+    cs%xm%pairs(2:4,:) = lvec
+
+  end subroutine pair_crystals
+
   !> Clear the match of the pair of molecules in cs: it is made for
   !> the pair chosen now, and the atoms are not matched.
   subroutine pair_clear(cs)
@@ -2005,8 +2325,7 @@ contains
     if (allocated(cs%molperm)) deallocate(cs%molperm)
     if (allocated(cs%molx)) deallocate(cs%molx)
     if (allocated(cs%moldev)) deallocate(cs%moldev)
-    if (allocated(cs%ghost)) deallocate(cs%ghost)
-    allocate(cs%molperm(0),cs%molx(3,0),cs%moldev(0),cs%ghost(0))
+    allocate(cs%molperm(0),cs%molx(3,0),cs%moldev(0))
 
   end subroutine pair_clear
 
@@ -2014,17 +2333,16 @@ contains
   !> rms of the atomic positions, as the last comparison did: the atom
   !> of the second molecule that corresponds to each atom of the first
   !> (cs%molperm), the atoms of the second molecule moved onto the
-  !> first (cs%molx, and cs%ghost for the view) and the distance from
+  !> first (cs%molx), the rotation and translation that move them
+  !> (cs%molrot and cs%moltrans, for the view) and the distance from
   !> each atom of the first to its match (cs%moldev). If the atoms
   !> cannot be matched, cs%molok is false and the lists are empty.
   subroutine pair_molecules(cs)
     use crystalmod, only: compare_molecule_pair
-    use representations, only: shapekind_sphere, shapekind_cylinder, atomcovradscale_def, bondrad_def
-    use param, only: atmcov
     type(compare_state), intent(inout) :: cs
 
-    integer :: i1, i2, j, k, l, n, nsh
-    real*8 :: rms
+    integer :: i1, i2, k, n
+    real*8 :: rms, mrot(3,3), xcm(3), xcmfit(3)
     integer, allocatable :: perm(:)
 
     call pair_clear(cs)
@@ -2039,9 +2357,13 @@ contains
     ! pair (i2) moved onto the first, in its own atom order (no atoms
     ! if they could not be matched)
     if (i1 < i2) then
-       call compare_molecule_pair(cs%mol(i1),cs%mol(i2),cs%cmp%imethod_used,rms,perm,xfit2=cs%molx)
+       call compare_molecule_pair(cs%mol(i1),cs%mol(i2),cs%cmp%imethod_used,rms,perm,mrot=mrot,&
+          xfit2=cs%molx)
+       ! (the rotation takes the first argument onto the second)
+       mrot = transpose(mrot)
     else
-       call compare_molecule_pair(cs%mol(i2),cs%mol(i1),cs%cmp%imethod_used,rms,perm,xfit1=cs%molx)
+       call compare_molecule_pair(cs%mol(i2),cs%mol(i1),cs%cmp%imethod_used,rms,perm,mrot=mrot,&
+          xfit1=cs%molx)
     end if
     n = size(cs%molx,2)
     if (n == 0) return
@@ -2060,37 +2382,17 @@ contains
          cs%moldev(k) = norm2(cs%molx(:,cs%molperm(k)) - (c1%atcel(k)%r + c1%molx0))
       end do
 
-      ! the second molecule moved onto the first: its atoms and bonds
-      ! (an atom without bonds may have no list of them)
-      nsh = n
+      ! the rotation and the translation that move the second molecule
+      ! onto the first, for the view: the rotation of the match, about
+      ! the centers of the matched atoms
+      xcm = 0d0
       do k = 1, n
-         do l = 1, c2%nstar(k)%ncon
-            if (c2%nstar(k)%idcon(l) > k) nsh = nsh + 1
-         end do
+         xcm = xcm + c2%atcel(k)%r + c2%molx0
       end do
-      deallocate(cs%ghost)
-      allocate(cs%ghost(nsh))
-      do k = 1, n
-         cs%ghost(k)%kind = shapekind_sphere
-         cs%ghost(k)%x1 = cs%molx(:,k)
-         cs%ghost(k)%rad = ghost_atomscale * atomcovradscale_def * atmcov(c2%spc(c2%atcel(k)%is)%z)
-         cs%ghost(k)%rgb = pair_rgb(:,2)
-         cs%ghost(k)%alpha = ghost_alpha
-      end do
-      nsh = n
-      do k = 1, n
-         do l = 1, c2%nstar(k)%ncon
-            j = c2%nstar(k)%idcon(l)
-            if (j <= k) cycle
-            nsh = nsh + 1
-            cs%ghost(nsh)%kind = shapekind_cylinder
-            cs%ghost(nsh)%x1 = cs%molx(:,k)
-            cs%ghost(nsh)%v(:,1) = cs%molx(:,j) - cs%molx(:,k)
-            cs%ghost(nsh)%rad = ghost_bondscale * bondrad_def
-            ! (opaque: the cylinders have no opacity)
-            cs%ghost(nsh)%rgb = pair_rgb(:,2)
-         end do
-      end do
+      xcm = xcm / real(n,8)
+      xcmfit = sum(cs%molx,2) / real(n,8)
+      cs%molrot = mrot
+      cs%moltrans = xcmfit - matmul(mrot,xcm)
     end associate
     cs%molok = .true.
 
@@ -2167,6 +2469,28 @@ contains
     end if
 
   end subroutine add_new_system
+
+  !> The overlay of the pair (the transient guest of window w, iguest
+  !> drawn in the scene of isys) becomes an object of that scene, with
+  !> placed saying how it was placed. The overlay is then turned off,
+  !> and the editor of the object opens if the main view shows isys.
+  subroutine keep_overlay(w,isys,iguest,placed)
+    use systems, only: sysc
+    type(window), intent(inout) :: w
+    integer, intent(in) :: isys, iguest
+    character(len=*), intent(in) :: placed
+
+    integer :: id, idum
+
+    call sysc(isys)%sc%keep_transient_guest(w%uid,1,"Overlay of " // trim(sysc(iguest)%seed%name),&
+       placed,id)
+    if (id <= 0) return
+    w%cs%overlay = .false.
+    call sysc(isys)%sc%undo_note("Add " // trim(sysc(isys)%sc%rep(id)%name))
+    if (win(iwin_view)%isopen .and. win(iwin_view)%isys == isys) &
+       idum = stack_create_window(wintype_editrep,.true.,isys=isys,irep=id,idparent=iwin_view,orraise=-1)
+
+  end subroutine keep_overlay
 
   !> Show the system sref in the main view, if it is still there, and
   !> make it the current system of the tree.
@@ -3539,8 +3863,9 @@ contains
   !> Choose structures i and j of the last comparison of window w for
   !> the pair section, in their order (pair_ordered), or structure i
   !> alone if they are the same. The tables bring the row of the pair
-  !> into view. Two molecules (isrms): the main view changes to the
-  !> first, and the second is drawn on it.
+  !> into view. Two molecules (isrms), or two crystals with the
+  !> overlay: the main view changes to the first, and the second is
+  !> drawn on it.
   subroutine pair_choose(w,i,j,isrms)
     class(window), intent(inout), target :: w
     integer, intent(in) :: i, j
@@ -3550,7 +3875,12 @@ contains
     w%cs%pairscroll = .true.
     ! (a cancelled matching is made again)
     if (w%cs%molcancel) w%cs%pairkey = 0
-    if (isrms .and. i /= j) call view_system(w%cs%sref(w%cs%pair(1)))
+    if (w%cs%xm%cancelled) w%cs%xm%key = 0
+    if (isrms .and. i /= j) then
+       call view_system(w%cs%sref(w%cs%pair(1)))
+    elseif (w%cs%overlay .and. xtal_pair(w%cs)) then
+       call view_system(w%cs%sref(w%cs%pair(1)))
+    end if
 
   end subroutine pair_choose
 

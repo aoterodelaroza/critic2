@@ -653,6 +653,10 @@ module crystalmod
   integer, parameter, public :: icompare_amd = 7 ! crystals: average minimum distances
   integer, parameter, public :: icompare_emd = 8 ! crystals: powder patterns, earth mover's distance
   integer, parameter, public :: compare_ullmann_maxlist = 100000 ! Ullmann: at most this many atomic sequences for a pair
+  ! Default tolerances for the match of two crystals (compare_crystal_pair)
+  real*8, parameter, public :: crystal_match_ltol_def = 0.2d0 ! lengths of the lattice vectors (relative)
+  real*8, parameter, public :: crystal_match_atol_def = 5d0 ! angles between the lattice vectors (degrees)
+  real*8, parameter, public :: crystal_match_stol_def = 0.3d0 ! atomic positions, in units of (volume per atom)^(1/3)
   integer, parameter, public :: compare_emd_maxpeaks = 5000 ! emd: most peaks in a pattern (MAX_SIG_SIZE in emd/emd.h)
 
   !> Comparison of two or more structures (COMPARE keyword). The
@@ -747,6 +751,7 @@ module crystalmod
   public :: gaussian_compare
   public :: gaussian_compare_available
   public :: compare_molecule_pair
+  public :: compare_crystal_pair
   public :: compare_molecule_ullmann
   public :: molecule_leaves
   public :: david_sivia_calculate_background
@@ -2435,6 +2440,21 @@ module crystalmod
        real*8, intent(in), optional :: ug(:,:), uh(:,:)
        logical, intent(out), optional :: toomany
      end subroutine compare_molecule_pair
+     module subroutine compare_crystal_pair(c1,c2,ok,rms,dmax,fmat,tvec,mirror,perm,lvec,dist,errmsg,noh,&
+        ltol,atol,stol,nsuper)
+       type(crystal), intent(in) :: c1, c2
+       logical, intent(out) :: ok
+       real*8, intent(out) :: rms, dmax
+       real*8, intent(out) :: fmat(3,3), tvec(3)
+       logical, intent(out) :: mirror
+       integer, allocatable, intent(inout), optional :: perm(:)
+       integer, allocatable, intent(inout), optional :: lvec(:,:)
+       real*8, allocatable, intent(inout), optional :: dist(:)
+       character(len=:), allocatable, intent(out), optional :: errmsg
+       logical, intent(in), optional :: noh
+       real*8, intent(in), optional :: ltol, atol, stol
+       integer, intent(out), optional :: nsuper
+     end subroutine compare_crystal_pair
      module subroutine compare_molecule_ullmann(c1,c2,perm,rms,perminv,rmsinv,toomany)
        type(crystal), intent(in) :: c1, c2
        integer, intent(out) :: perm(:)
