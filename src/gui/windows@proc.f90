@@ -351,7 +351,8 @@ contains
              ! these save dialogs belong to the window that opened them
              if (ok.and.type == wintype_dialog.and.present(purpose).and.present(idparent)) then
                 if (purpose == wpurp_dialog_savegridfile .or. purpose == wpurp_dialog_savencifiles .or.&
-                   purpose == wpurp_dialog_savemapfile .or. purpose == wpurp_dialog_savetextfile) &
+                   purpose == wpurp_dialog_savemapfile .or. purpose == wpurp_dialog_savetextfile .or.&
+                   purpose == wpurp_dialog_savestmfiles) &
                    ok = (win(i)%parent() == idparent)
              end if
              if (ok.and.type == wintype_editrep.and.present(isys).and.present(irep).and.present(idparent)) then
@@ -382,6 +383,7 @@ contains
              if (ok.and.type == wintype_line.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_cube.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_nci.and.present(idparent)) ok = (win(i)%parent() == idparent)
+             if (ok.and.type == wintype_stm.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_display.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_water_cluster.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_melting.and.present(idparent)) ok = (win(i)%parent() == idparent)
@@ -1005,6 +1007,10 @@ contains
        ! NCI plot window
        if (.not.present(idparent)) &
           call ferror('window_init','nci window requires idparent',faterr)
+    elseif (type == wintype_stm) then
+       ! STM image window
+       if (.not.present(idparent)) &
+          call ferror('window_init','STM image window requires idparent',faterr)
     elseif (type == wintype_display) then
        ! selection window
        if (.not.present(idparent)) &
@@ -1159,6 +1165,8 @@ contains
        call w%block_cube()
     elseif (w%type == wintype_nci) then
        call w%block_nci()
+    elseif (w%type == wintype_stm) then
+       call w%block_stm()
     end if
 
   end subroutine window_block_draw
@@ -1188,6 +1196,8 @@ contains
        call w%run_cube()
     elseif (w%type == wintype_nci) then
        call w%run_nci()
+    elseif (w%type == wintype_stm) then
+       call w%run_stm()
     end if
 
   end subroutine window_block_run
@@ -1230,6 +1240,9 @@ contains
        elseif (w%type == wintype_compare) then
           ! the texture of the heat map
           call w%compare_free_texture()
+       elseif (w%type == wintype_stm) then
+          ! the texture of the image
+          call w%plane_free_texture()
        elseif (w%type == wintype_editrep) then
           ! the texture of the plot of a plane map
           call w%plane_free_texture()
@@ -1434,6 +1447,7 @@ contains
     w%vd = voids_state() ! the sampled grid and its labels, one per point of it
     w%cs = compare_state() ! the comparison, with the patterns of the structures
     w%pw = powder_state() ! the patterns, with their reflections
+    w%stm = stm_state() ! the image
     w%cp = cp_state() ! the seed list and the pending job
     w%env = environ_state() ! the neighbour lists
     w%mt = melting_state() ! the per-atom order and the history of the run
@@ -1923,6 +1937,15 @@ contains
              call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
                 1_c_int,c_null_ptr,ior(ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite),&
                 ImGuiFileDialogFlags_SyncFilterExtension))
+          elseif (w%purpose == wpurp_dialog_savestmfiles) then
+             ! the files of the STM image window: the data file, and
+             ! the gnuplot script with the same name and its extension
+             w%name = "Write STM Files##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
+             str1 = "STM image data (*.dat) {.dat}" // c_null_char
+             idp = w%parent()
+             call dialog_initial_file(idp,"stm.dat",str2,str3)
+             call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
+                1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
           elseif (w%purpose == wpurp_dialog_savencifiles) then
              ! the files of the NCI plot window: the root of their names
              ! is the chosen name without its extension
@@ -2041,6 +2064,8 @@ contains
           call init_window("Calculate Grid",72,20,grow=.true.)
        elseif (w%type == wintype_nci) then
           call init_window("NCI Plot",72,40,grow=.true.)
+       elseif (w%type == wintype_stm) then
+          call init_window("STM Image",64,36,grow=.true.)
        elseif (w%type == wintype_display) then
           call init_window("Display Selection",62)
        elseif (w%type == wintype_vibrations) then
@@ -2285,6 +2310,8 @@ contains
                 call w%draw_cube()
              elseif (w%type == wintype_nci) then
                 call w%draw_nci()
+             elseif (w%type == wintype_stm) then
+                call w%draw_stm()
              elseif (w%type == wintype_display) then
                 call w%draw_display()
              elseif (w%type == wintype_vibrations) then

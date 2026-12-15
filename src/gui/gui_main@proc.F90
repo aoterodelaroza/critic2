@@ -951,7 +951,7 @@ contains
        wintype_vibrations, wintype_dynamics, wintype_builder, wintype_extract,&
        wintype_rattle, wintype_mo, wintype_voids, wintype_kpoints, wintype_environ, wintype_cp,&
        wintype_gpaths, wintype_point, wintype_line, wintype_cube, wintype_nci, wintype_compare, win,&
-       wintype_powder
+       wintype_powder, wintype_stm
     use utils, only: iw_tooltip, iw_menuitem, iw_beginmenu
     use representations, only: reptype_slice, repflavor_slice, reptype_isosurface,&
        repflavor_isosurface, reptype_kpath, repflavor_kpath
@@ -1065,6 +1065,11 @@ contains
           idum = stack_create_window(wintype_powder,.true.,orraise=-1)
        call iw_tooltip("Plot the powder diffraction patterns of the crystals in the tree&
           & and of patterns read from files",ttshown)
+       ! the scanning tunneling microscopy image of a slab (STM)
+       if (iw_menuitem("STM Image...",enabled=enabled)) &
+          idum = stack_create_window(wintype_stm,.true.,idparent=idparent,orraise=-1)
+       call iw_tooltip("Simulate the scanning tunneling microscopy image of a slab from its local&
+          & density of states, at constant current or constant height",ttshown)
        call igEndMenu()
     end if
 

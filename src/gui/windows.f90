@@ -28,9 +28,10 @@ module windows
   use scenes, only: scene, rep_ref
   use systems, only: sys_ref
   use nci, only: nci_options, nci_result
+  use stm, only: stm_frame
   use fragmentmod, only: fragment
   use interfaces_cimgui, only: ImVec2
-  use utils, only: iw_section, iw_plotcurve
+  use utils, only: iw_section, iw_plotcurve, iw_cmap_hot
   use global, only: rborder_def
   use meshmod, only: mesh_level_small
   use crystalseedmod, only: crystalseed
@@ -788,6 +789,65 @@ module windows
      real*8 :: jxd(3,3) = 0d0
   end type cube_state
   public :: cube_state
+
+  !> Per-window state of the STM image window (Tools > Simulated
+  !> Experiments > STM Image, the STM keyword): the field, the mode
+  !> and the face of the slab, how the image is drawn, the image
+  !> itself with the mode and the frame it was calculated for, and
+  !> the pending job. The texture, the size and the axes of the plot
+  !> are in the smap of the window.
+  ! the sections of the STM image window
+  integer, parameter :: stm_sec_field = 1
+  integer, parameter :: stm_sec_mode = 2
+  integer, parameter :: stm_sec_image = 3
+  integer, parameter :: stm_nsec = 3
+
+  type stm_state
+     type(sys_ref) :: sys ! system the form is set up for
+     type(iw_section) :: sec(stm_nsec) ! the sections: open, showing more
+     type(field_ref) :: fref ! the field (the local density of states)
+     ! the mode: constant current (0; the image is the height where
+     ! the field takes the value rcur) or constant height (1; the
+     ! image is the field on the plane at hei over the surface, bohr)
+     integer :: imode = 0
+     real*8 :: rcur = 1d-3
+     real*8 :: hei = 1d0
+     integer :: iface = 0 ! the face of the slab: 0 = upper, 1 = lower
+     ! constant current: the heights are measured from the last atom
+     ! of the face, or from this coordinate along the vacuum axis
+     ! (cryst.)
+     logical :: autotop = .true.
+     real*8 :: rtop = 0d0
+     ! the points along the in-plane axes: the nodes of a grid field
+     ! (or 51), or these
+     logical :: autonp = .true.
+     integer(c_int) :: np(2) = 51
+     ! how the image is drawn: the cells along the in-plane axes, the
+     ! colormap, and a fixed range of values for the colors
+     integer(c_int) :: nx(2) = 1
+     integer :: icmap = iw_cmap_hot
+     logical :: crange = .false.
+     real*8 :: cmin = 0d0, cmax = 1d0
+     ! the image (ff, from stm_map), its mode (constant current or
+     ! not) and the frame it was calculated for, the points where the
+     ! constant-current value was not found (NaN in ff), the range of
+     ! the other values, and what the image depends on
+     real*8, allocatable :: ff(:,:)
+     logical :: iscur = .true.
+     type(stm_frame) :: fr
+     integer :: nfail = 0
+     real*8 :: fmin = 0d0, fmax = 1d0
+     integer*8 :: key(15) = 0
+     ! what the texture was made from (unallocated: a new image), and
+     ! the region last plotted (the corners of the image in plot
+     ! coordinates), to fit the axes again when it changes
+     integer*8, allocatable :: keytex(:)
+     real*8 :: region(2,4) = 0d0
+     ! the system and the field of the job requested (run_stm)
+     integer :: jsys = 0
+     integer :: jfield = -1
+  end type stm_state
+  public :: stm_state
 
   ! Grid spacing the crystal voids window starts from (Å)
   real*8, parameter, public :: voids_spacing_def = 0.15d0
@@ -2227,8 +2287,9 @@ module windows
      ! point properties window
      type(point_state) :: pt ! the form, pick, and the report at the point
      type(line_state) :: ln ! the endpoints, curves, pick, and values of the line profile
-     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments, compare structures and powder diffraction windows
+     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments, compare structures and powder diffraction windows; tex, tmin, tmax, szmap, lims: the image of the STM image window
      type(cube_state) :: cu ! the quantity, region, and grid of the cube window
+     type(stm_state) :: stm ! the form and the image of the STM image window
      type(nci_state) :: nc ! the form, fragments, and results of the NCI plot window
      ! help window
      type(help_state) :: hp ! the topics and the selected topic
@@ -2402,6 +2463,10 @@ module windows
      procedure :: draw_cube
      procedure :: block_cube
      procedure :: run_cube
+     ! STM image
+     procedure :: draw_stm
+     procedure :: block_stm
+     procedure :: run_stm
      ! NCI plot
      procedure :: draw_nci
      procedure :: block_nci
@@ -2489,6 +2554,7 @@ module windows
   integer, parameter, public :: wintype_environ = 37
   integer, parameter, public :: wintype_compare = 38
   integer, parameter, public :: wintype_powder = 39
+  integer, parameter, public :: wintype_stm = 40
 
   ! window purposes
   integer, parameter, public :: wpurp_unknown = 0
@@ -2511,6 +2577,7 @@ module windows
   integer, parameter, public :: wpurp_dialog_savemapfile = 17
   integer, parameter, public :: wpurp_dialog_savegridfile = 18
   integer, parameter, public :: wpurp_dialog_savencifiles = 19
+  integer, parameter, public :: wpurp_dialog_savestmfiles = 20
   ! largest size of the font atlas glyphs of an image for print (pixels; ipPrintContextCreate)
   real(c_float), parameter :: print_bakemax = 128._c_float
 
@@ -3582,6 +3649,16 @@ module windows
      module subroutine run_cube(w)
        class(window), intent(inout), target :: w
      end subroutine run_cube
+     !xx! stm submodule !xx!
+     module subroutine draw_stm(w)
+       class(window), intent(inout), target :: w
+     end subroutine draw_stm
+     module subroutine block_stm(w)
+       class(window), intent(inout), target :: w
+     end subroutine block_stm
+     module subroutine run_stm(w)
+       class(window), intent(inout), target :: w
+     end subroutine run_stm
      !xx! nci submodule !xx!
      module subroutine draw_nci(w)
        class(window), intent(inout), target :: w
