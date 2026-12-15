@@ -27,6 +27,11 @@ of c, b and a with an empty region longer than 15 bohr).
   the "Reference (frac)" coordinate of the surface along the vacuum axis.
 - "Cells": the number of cells drawn, and written to the files, along each in-plane axis.
 - "Colormap", and a "Fixed range" of values for the colors (More).
+- "Atoms": draw the atoms of the face over the image, as circles in the colors of the
+  elements. The atoms drawn are those at most "Atom depth (Å)" under the last atom of the
+  face along the vacuum axis, the deepest under the others, and "Atom size" is the radius
+  of the circles relative to the covalent radii (both in More). If there are too many atoms
+  to draw, the deepest are left out.
 - "Points" (More): the number of points along each in-plane axis. With "Automatic", the
   image is calculated on the nodes of the grid of the field (on 51 points along each axis
   if the field is not on a grid).
@@ -35,7 +40,8 @@ of c, b and a with an empty region longer than 15 bohr).
 
 The image is drawn as the tip sees it, from the vacuum of the face. The axes are distances
 in Å, with the first axis along the first in-plane lattice vector. Move the mouse over the
-image to read the coordinates along the in-plane axes and the value at the nearest point.
+image to read the coordinates along the in-plane axes, the value at the nearest point and,
+with "Atoms", the atom under the mouse (its number in the list of atoms of the cell).
 
 The image of a field on a grid follows the options as they change. For any other field, or
 if the tip has to be found by interpolation on many points, press "Calculate"; the

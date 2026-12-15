@@ -844,6 +844,12 @@ module windows
      ! coordinates), to fit the axes again when it changes
      integer*8, allocatable :: keytex(:)
      real*8 :: region(2,4) = 0d0
+     ! the atoms of the face over the image: whether they are drawn,
+     ! how far under the last atom of the face they go (bohr), and
+     ! the radius of their circles (times the covalent radius)
+     logical :: atoms = .false.
+     real*8 :: adepth = 1.5d0 / bohrtoa
+     real(c_float) :: ascale = 0.4_c_float
      ! the line scan: whether there is one, its ends (coordinates
      ! along the two in-plane axes, cryst.) and its number of points
      logical :: line = .false.

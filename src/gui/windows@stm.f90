@@ -19,8 +19,9 @@
 ! microscopy image of a slab in the Tersoff-Hamann approximation,
 ! at constant current or constant height, from a field of the system
 ! (the local density of states), drawn as seen from the vacuum and
-! written to the files of the keyword, with the profile of the image
-! along a line whose ends are dragged on it.
+! written to the files of the keyword, with the atoms of the face
+! over it and the profile of the image along a line whose ends are
+! dragged on it.
 submodule (windows) stm
   use interfaces_cimgui
   use param, only: bohrtoa
@@ -73,6 +74,20 @@ submodule (windows) stm
   ! minimum height of the image (lines)
   integer, parameter :: img_minlines = 10
 
+  ! the atoms over the image: the largest depth under the last atom
+  ! of the face (bohr), the range of the size of their circles (times
+  ! the covalent radius), and the radius under which a circle has no
+  ! outline, and under and over which it is not drawn at all (pixels;
+  ! the plot can be zoomed without limit)
+  real*8, parameter :: adepth_max = 1d3
+  real(c_float), parameter :: ascale_min = 0.05_c_float
+  real(c_float), parameter :: ascale_max = 2._c_float
+  real(c_float), parameter :: atom_rline = 2._c_float
+  real(c_float), parameter :: atom_rmin = 0.5_c_float
+  real(c_float), parameter :: atom_rmax = 1e5_c_float
+  ! the most circles drawn in a frame
+  integer, parameter :: ncirc_max = 20000
+
   ! the line scan: height of the plot of the profile (lines), color
   ! of its curve, and size of the ends of the line on the image
   integer, parameter :: prof_lines = 7
@@ -93,8 +108,9 @@ contains
     use stm, only: stm_map, stm_line
     use gui_main, only: g
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
-       iw_separatortext, iw_combo_simple, iw_inputint, iw_dragfloat_real8, iw_checkbox,&
-       iw_field_combo, iw_calcwidth, iw_calcheight, iw_cmap_optstr, iw_separatortext_height
+       iw_separatortext, iw_combo_simple, iw_inputint, iw_dragfloat_real8, iw_dragfloat_realc,&
+       iw_checkbox, iw_field_combo, iw_calcwidth, iw_calcheight, iw_cmap_optstr,&
+       iw_separatortext_height
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
@@ -356,9 +372,10 @@ contains
 
     end subroutine draw_mode
 
-    !> The options of the Image section: the cells drawn and the
-    !> colormap. More: the number of points and a fixed range of
-    !> values for the colors.
+    !> The options of the Image section: the cells drawn, the
+    !> colormap, and whether the atoms of the face are drawn over the
+    !> image. More: the number of points, which atoms are drawn and
+    !> their size, and a fixed range of values for the colors.
     subroutine draw_image_options()
       logical :: was
       real*8 :: smin, smax
@@ -375,6 +392,9 @@ contains
       call iw_text("Colormap",alignframe=.true.,gap=.true.)
       call iw_combo_simple("##stmcmap",iw_cmap_optstr,w%stm%icmap,startsatone=.true.,sameline=.true.)
       call iw_tooltip("Colormap of the image",ttshown)
+      ch = iw_checkbox("Atoms##stmatoms",w%stm%atoms,gap=.true.,labelleft=.true.)
+      call iw_tooltip("Draw the atoms of the face over the image, as circles in the colors of the&
+         & elements. The atom under the mouse is named in the line after the image",ttshown)
       if (.not.w%stm%sec(stm_sec_image)%more) return
 
       ! more: the points (those of the last image, if they are not given)
@@ -393,6 +413,21 @@ contains
       ch = iw_checkbox("Automatic##stmautonp",w%stm%autonp,gap=.true.,labelleft=.true.)
       call iw_tooltip("Use the nodes of the grid of the field (51 points along each axis if the field&
          & is not on a grid)",ttshown)
+
+      ! more: the atoms drawn over the image
+      if (w%stm%atoms) then
+         call iw_text("Atom depth (Å)",alignframe=.true.)
+         ch = iw_dragfloat_real8("##stmadepth",x1=w%stm%adepth,speed=0.01d0,min=0d0,&
+            max=adepth_max*bohrtoa,scale=bohrtoa,decimal=2,sameline=.true.,&
+            flags=ImGuiSliderFlags_AlwaysClamp)
+         w%stm%adepth = max(min(w%stm%adepth,adepth_max),0d0)
+         call iw_tooltip("Draw the atoms that are at most this far under the last atom of the face,&
+            & along the vacuum axis",ttshown)
+         call iw_text("Atom size",alignframe=.true.,gap=.true.)
+         ch = iw_dragfloat_realc("##stmascale",x1=w%stm%ascale,speed=0.01_c_float,min=ascale_min,&
+            max=ascale_max,decimal=2,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+         call iw_tooltip("Radius of the circles of the atoms, relative to their covalent radii",ttshown)
+      end if
 
       ! more: the range of the colors; general format, and a drag
       ! proportional to the value (the field in the vacuum is small)
@@ -538,9 +573,10 @@ contains
 
     end subroutine update_texture
 
-    !> The image (size sz), with the color bar on its right, and the
-    !> value under the mouse in the line after it. If refit, fit the
-    !> axes to the image.
+    !> The image (size sz), with the atoms of the face and the line of
+    !> the scan over it and the color bar on its right, and the value
+    !> and the atom under the mouse in the line after it. If refit,
+    !> fit the axes to the image.
     subroutine draw_image(sz,refit)
       use utils, only: iw_colormap_id
       use ieee_arithmetic, only: ieee_is_finite
@@ -549,7 +585,7 @@ contains
 
       character(kind=c_char,len=:), allocatable, target :: str1, str2, str3
       character(len=:), allocatable :: sval
-      integer :: j, i1, i2, n1, n2
+      integer :: j, i1, i2, n1, n2, hatom
       integer(c_int) :: flags
       real(c_double) :: xmin, xmax, ymin, ymax, mu, mv
       real(c_float) :: px(4), py(4), wbar, o1, o2, u1, u2
@@ -561,6 +597,7 @@ contains
       n1 = size(w%stm%ff,1)
       n2 = size(w%stm%ff,2)
       hover = .false.
+      hatom = 0
 
       ! the plot leaves room for the color bar on its right
       wbar = iw_calcwidth(10,0)
@@ -609,7 +646,8 @@ contains
             call ImDrawList_PopClipRect(dl)
          end if
 
-         ! the line of the scan
+         ! the atoms of the face, and the line of the scan over them
+         if (w%stm%atoms) call draw_atoms(pmin,pmax,hatom)
          if (w%stm%line) call draw_scan_line(pmin,pmax)
 
          ! the point under the mouse: its coordinates along the
@@ -652,6 +690,9 @@ contains
          else
             sval = "field = " // string(val,'e',decimal=4)
          end if
+         if (hatom > 0) &
+            sval = sval // ", atom " // string(hatom) // " (" //&
+            trim(sys(isys)%c%spc(sys(isys)%c%atcel(hatom)%is)%name) // ")"
          call iw_text(laxis(w%stm%fr%ip(1)) // " = " // string(xf(1),'f',decimal=4) // ", " //&
             laxis(w%stm%fr%ip(2)) // " = " // string(xf(2),'f',decimal=4) // ", " // sval)
       else
@@ -659,6 +700,119 @@ contains
       end if
 
     end subroutine draw_image
+
+    !> The atoms of the face over the image, inside the plot (whose
+    !> area is from pmin to pmax, pixels): those at most adepth under
+    !> the last atom of the face, in each of the cells of the image,
+    !> as circles in the color of the element with the radius of the
+    !> form, the deepest under the others. If there are more than
+    !> ncirc_max circles on the plot, the deepest are left out. Returns
+    !> the atom under the mouse (its index in the complete list) in
+    !> hatom, or zero.
+    subroutine draw_atoms(pmin,pmax,hatom)
+      use gui_main, only: ColorElement, ColorBlack, ColorWhite, lumweights
+      use tools, only: mergesort
+      use param, only: atmcov, maxzat0
+      type(ImVec2), intent(in) :: pmin, pmax
+      integer, intent(out) :: hatom
+
+      integer :: i, j, k, m, n, nc, ncmax, iz
+      integer, allocatable :: idx(:)
+      integer(c_int), allocatable :: ccol(:,:)
+      real*8, allocatable :: dep(:)
+      real(c_float), allocatable :: cpos(:,:)
+      real*8 :: d, xf(2), xp(2), p0(2), pp(2), q(2), rad
+      real(c_float) :: px(3), py(3), rgb(3)
+      integer(c_int) :: cfill, cline
+      logical :: hov
+      type(ImVec2) :: mouse
+      type(c_ptr) :: dl
+
+      ! an atom this close to a side of the cell (cryst.) is on it
+      real*8, parameter :: eps = 1d-5
+
+      hatom = 0
+      nc = 0
+      associate(c => sys(isys)%c, sfr => w%stm%fr)
+        ! the atoms: their depth under the last atom of the face (zero
+        ! for that atom and its lattice images), the last ones first
+        n = 0
+        allocate(idx(c%ncel),dep(c%ncel))
+        do i = 1, c%ncel
+           d = sfr%dir * (sfr%rsurf - c%atcel(i)%x(sfr%ix))
+           dep(i) = (d - floor(d + eps)) * sfr%axlen
+           if (dep(i) <= w%stm%adepth + eps) then
+              n = n + 1
+              idx(n) = i
+           end if
+        end do
+        if (n == 0) return
+        call mergesort(dep,idx,1,n)
+
+        ! from the coordinates of the plot (Å) to pixels: the origin,
+        ! and the pixels per Å along each axis (the same but for the
+        ! sign: the axes of the plot have the same scale)
+        call ipPlotToPixels(0._c_double,0._c_double,ImAxis_X1,ImAxis_Y1,px(1),py(1))
+        call ipPlotToPixels(1._c_double,0._c_double,ImAxis_X1,ImAxis_Y1,px(2),py(2))
+        call ipPlotToPixels(0._c_double,1._c_double,ImAxis_X1,ImAxis_Y1,px(3),py(3))
+        p0 = real((/px(1),py(1)/),8)
+        pp = real((/px(2) - px(1),py(3) - py(1)/),8)
+
+        ! the mouse, if it is on the plot
+        hov = ipIsPlotHovered()
+        if (hov) call igGetMousePos(mouse)
+
+        ! the circles on the plot (center, radius, colors of the disc
+        ! and its outline), in each cell and on the far sides of the
+        ! last ones: an atom on a side of the cell is on both sides
+        ncmax = min(ncirc_max,n * product(w%stm%nx + 1))
+        allocate(cpos(3,ncmax),ccol(2,ncmax))
+        atoms: do m = 1, n
+           i = idx(m)
+           iz = min(max(c%spc(c%atcel(i)%is)%z,0),maxzat0)
+           rad = w%stm%ascale * atmcov(iz) * bohrtoa * abs(pp(1))
+           if (.not.(rad >= atom_rmin .and. rad <= atom_rmax)) cycle
+           rgb = ColorElement(:,iz)
+           cfill = igGetColorU32_Vec4(ImVec4(rgb(1),rgb(2),rgb(3),1._c_float))
+           if (dot_product(lumweights,rgb) > 0.5_c_float) then
+              cline = igGetColorU32_Vec4(ColorBlack)
+           else
+              cline = igGetColorU32_Vec4(ColorWhite)
+           end if
+           xf = c%atcel(i)%x(sfr%ip)
+           xf = xf - floor(xf + eps)
+           do k = 0, w%stm%nx(2)
+              if (xf(2) + k > w%stm%nx(2) + eps) cycle
+              do j = 0, w%stm%nx(1)
+                 if (xf(1) + j > w%stm%nx(1) + eps) cycle
+                 xp = matmul(am,xf + real((/j,k/),8))
+                 q = p0 + xp * pp
+                 if (.not.(q(1) + rad >= pmin%x .and. q(1) - rad <= pmax%x)) cycle
+                 if (.not.(q(2) + rad >= pmin%y .and. q(2) - rad <= pmax%y)) cycle
+                 if (nc == ncmax) exit atoms
+                 nc = nc + 1
+                 cpos(:,nc) = real((/q(1),q(2),rad/),c_float)
+                 ccol(:,nc) = (/cfill,cline/)
+                 ! (the first circle the mouse is on is over the others)
+                 if (hov .and. hatom == 0) then
+                    if ((mouse%x - q(1))**2 + (mouse%y - q(2))**2 <= rad**2) hatom = i
+                 end if
+              end do
+           end do
+        end do atoms
+      end associate
+
+      ! the deepest first
+      dl = igGetWindowDrawList()
+      call ImDrawList_PushClipRect(dl,pmin,pmax,.true._c_bool)
+      do m = nc, 1, -1
+         call ImDrawList_AddCircleFilled(dl,ImVec2(cpos(1,m),cpos(2,m)),cpos(3,m),ccol(1,m),0_c_int)
+         if (cpos(3,m) >= atom_rline) &
+            call ImDrawList_AddCircle(dl,ImVec2(cpos(1,m),cpos(2,m)),cpos(3,m),ccol(2,m),0_c_int,1._c_float)
+      end do
+      call ImDrawList_PopClipRect(dl)
+
+    end subroutine draw_atoms
 
     !> The line of the scan on the image, inside the plot (whose area
     !> is from pmin to pmax, pixels): the line, outlined so that it
