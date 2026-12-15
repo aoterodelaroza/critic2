@@ -650,7 +650,7 @@ module utils
        logical :: iw_highlight_selectable
      end function iw_highlight_selectable
      module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc,lims,forprint,&
-        legendout,hovered,mouse,xfit,marks)
+        legendout,hovered,mouse,xfit,marks,yfit)
        character(len=*,kind=c_char), intent(in) :: strid
        type(iw_plotcurve), intent(in), target :: curves(:)
        character(len=*,kind=c_char), intent(in) :: xlabel
@@ -665,6 +665,7 @@ module utils
        real*8, intent(out), optional :: mouse(4)
        real*8, intent(in), optional :: xfit(2)
        type(iw_plotcurve), intent(in), target, optional :: marks(:)
+       real*8, intent(in), optional :: yfit(2)
      end subroutine iw_plot_curves
      module function igIsItemHovered_delayed(flags,thr,already_shown)
        integer(c_int), value :: flags

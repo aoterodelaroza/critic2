@@ -4107,13 +4107,15 @@ contains
   !> where, when it is: its position in the units of the axes (x, y)
   !> and the pixels that a unit of each axis takes (x, y), for the
   !> caller to find what is under it. If xfit is present, refit sets
-  !> the horizontal axis to that range instead of that of the curves.
+  !> the horizontal axis to that range instead of that of the curves,
+  !> and if yfit is present, the value axis to that one (for curves
+  !> whose changes are small next to their values).
   !> The curves in marks, if present, are drawn over the others with
   !> a thicker line, to mark something in them: a refit does not
   !> count them (and a label that is only a ## suffix keeps them out
   !> of the legend).
   module subroutine iw_plot_curves(strid,curves,xlabel,ylabel,width,height,refit,legendloc,lims,forprint,&
-     legendout,hovered,mouse,xfit,marks)
+     legendout,hovered,mouse,xfit,marks,yfit)
     use interfaces_cimgui
     character(len=*,kind=c_char), intent(in) :: strid
     type(iw_plotcurve), intent(in), target :: curves(:)
@@ -4129,6 +4131,7 @@ contains
     real*8, intent(out), optional :: mouse(4)
     real*8, intent(in), optional :: xfit(2)
     type(iw_plotcurve), intent(in), target, optional :: marks(:)
+    real*8, intent(in), optional :: yfit(2)
 
     integer :: i, n
     integer(c_int) :: loc, flags, lflags
@@ -4195,6 +4198,10 @@ contains
           pad = 0.05d0 * (yhi - ylo)
           if (ylo < 0d0) ylo = ylo - pad
           yhi = yhi + pad
+          if (present(yfit)) then
+             ylo = yfit(1)
+             yhi = yfit(2)
+          end if
           if (present(xfit)) then
              xlo = xfit(1)
              xhi = xfit(2)

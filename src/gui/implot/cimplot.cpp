@@ -61,6 +61,9 @@ CIMGUI_API bool ipDragLineX(int id, double* x, const ImVec4 col, float thickness
 CIMGUI_API bool ipDragLineY(int id, double* y, const ImVec4 col, float thickness, ImPlotDragToolFlags flags){
   return ImPlot::DragLineY(id,y,col,thickness,flags);
 }
+CIMGUI_API bool ipDragPoint(int id, double* x, double* y, const ImVec4 col, float size, ImPlotDragToolFlags flags){
+  return ImPlot::DragPoint(id,x,y,col,size,flags);
+}
 CIMGUI_API void ipPlotToPixels(double x, double y, ImAxis x_axis, ImAxis y_axis, float *px, float *py){
   ImVec2 p = ImPlot::PlotToPixels(x,y,x_axis,y_axis);
   *px = p.x;

@@ -800,7 +800,8 @@ module windows
   integer, parameter :: stm_sec_field = 1
   integer, parameter :: stm_sec_mode = 2
   integer, parameter :: stm_sec_image = 3
-  integer, parameter :: stm_nsec = 3
+  integer, parameter :: stm_sec_line = 4
+  integer, parameter :: stm_nsec = 4
 
   type stm_state
      type(sys_ref) :: sys ! system the form is set up for
@@ -843,6 +844,23 @@ module windows
      ! coordinates), to fit the axes again when it changes
      integer*8, allocatable :: keytex(:)
      real*8 :: region(2,4) = 0d0
+     ! the line scan: whether there is one, its ends (coordinates
+     ! along the two in-plane axes, cryst.) and its number of points
+     logical :: line = .false.
+     real*8 :: lx0(2) = 0d0
+     real*8 :: lx1(2) = 1d0
+     integer(c_int) :: lnn = 201
+     ! the points where the constant-current value of the profile was
+     ! not found (NaN in it), what the profile depends on, its curve
+     ! against the distance along the line (Å; the values in y are
+     ! the profile from stm_line, allocated when there is one), the
+     ! range of its values for the plot, and whether the plot fits its
+     ! axes to the curve again
+     integer :: lnfail = 0
+     integer*8 :: lkey(20) = 0
+     type(iw_plotcurve) :: lpc(1)
+     real*8 :: lyfit(2) = (/0d0,1d0/)
+     logical :: lrefit = .true.
      ! the system and the field of the job requested (run_stm)
      integer :: jsys = 0
      integer :: jfield = -1

@@ -46,9 +46,21 @@ field reaches the current. The points where it does not reach it before the othe
 the slab are drawn in gray: use a lower current (or a higher one, if the field is already
 over the current in the middle of the vacuum and the whole image is gray).
 
+# Profile
+
+Check "Line scan" to scan the image along a line: the plot under the image is the height of
+the tip (constant current) or the value of the field (constant height) on the points of the
+line, against the distance along it in Å. Drag the two ends of the line on the image, or
+give them in "Start" and "End" as coordinates along the two in-plane axes (crystallographic;
+1 is one cell). "Points" is the number of points of the line. The profile of a field on a
+grid follows the line as it moves, unless the line has many points; for any other field,
+press "Calculate".
+
 # Output
 
 "Write Files..." writes the data file of the image (the coordinates of each point and the
 height or the value of the field) and a gnuplot script with the same name that plots it,
 as the STM keyword does. In the files, the lower face keeps the in-plane axes of the upper
 one: it is the image seen through the slab, the mirror image of the one in the window.
+With a line scan, its profile is written too, to the data file with the same name ending
+in "_line" (the coordinates of each point, the distance along the line, and the value).

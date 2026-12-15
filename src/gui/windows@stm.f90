@@ -19,7 +19,8 @@
 ! microscopy image of a slab in the Tersoff-Hamann approximation,
 ! at constant current or constant height, from a field of the system
 ! (the local density of states), drawn as seen from the vacuum and
-! written to the files of the keyword.
+! written to the files of the keyword, with the profile of the image
+! along a line whose ends are dragged on it.
 submodule (windows) stm
   use interfaces_cimgui
   use param, only: bohrtoa
@@ -30,6 +31,9 @@ submodule (windows) stm
   ! subroutine stm_form_setup(st,isys,opts,fr,errmsg)
   ! function stm_image_key(st,isys,opts,fr) result(key)
   ! subroutine stm_store_image(st,opts,fr,ff,nfail,key)
+  ! function stm_cheap(isys,id,neval,nmax)
+  ! function stm_line_key(st,key) result(lkey)
+  ! subroutine stm_store_line(st,isys,fr,fl,nfail,lkey)
 
   ! names of the crystallographic axes
   character*1, parameter :: laxis(3) = (/"a","b","c"/)
@@ -45,6 +49,19 @@ submodule (windows) stm
   ! field on at most this many points
   integer, parameter :: nlive_max = 250000
 
+  ! the profile follows the line as it moves (no Calculate) if the
+  ! field is on a grid and it takes at most this many interpolations
+  ! in it: one per point at constant height, about nbisect per point
+  ! at constant current (the tip comes down to the surface over each)
+  integer, parameter :: nlive_line = 50000
+  integer, parameter :: nbisect = 100
+
+  ! an interpolation with smoothrho counts as this many
+  integer, parameter :: smr_weight = 50
+
+  ! the ends of the line stay within this many cells of the origin
+  real*8, parameter :: line_max = 1d3
+
   ! the smallest constant-current value
   real*8, parameter :: rcur_min = 1d-12
 
@@ -56,34 +73,42 @@ submodule (windows) stm
   ! minimum height of the image (lines)
   integer, parameter :: img_minlines = 10
 
+  ! the line scan: height of the plot of the profile (lines), color
+  ! of its curve, and size of the ends of the line on the image
+  integer, parameter :: prof_lines = 7
+  real(c_float), parameter :: rgb_profile(3) = (/0.95_c_float,0.75_c_float,0.2_c_float/)
+  real(c_float), parameter :: scan_endsize = 5._c_float
+
 contains
 
   !> Draw the STM image window: the image of the slab shown by the
   !> anchor view, from one of its fields, at constant current or
   !> constant height, over its upper or lower face, as STM calculates
   !> it. The image of a grid field follows the form; that of any other
-  !> field is calculated on request, in a blocking job (run_stm).
+  !> field is calculated on request, in a blocking job (run_stm), and
+  !> so is the profile of the image along the line of the scan.
   module subroutine draw_stm(w)
     use systems, only: sys, sysc, sys_init, ok_system, are_threads_running
     use fieldmod, only: type_grid
-    use stm, only: stm_map
+    use stm, only: stm_map, stm_line
     use gui_main, only: g
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
        iw_separatortext, iw_combo_simple, iw_inputint, iw_dragfloat_real8, iw_checkbox,&
-       iw_field_combo, iw_calcwidth, iw_calcheight, iw_cmap_optstr
+       iw_field_combo, iw_calcwidth, iw_calcheight, iw_cmap_optstr, iw_separatortext_height
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
     logical :: doquit, goodsys, syschanged, ch, okset, stale, live, hasimg, okwrite, refit
-    integer :: isys, iview, idum, ifield, nfail, nline
+    logical :: lstale, haslin
+    integer :: isys, iview, idum, ifield, nfail, nline, npad, neval
     type(stm_options) :: opts
     type(stm_frame) :: fr
     character(len=:), allocatable :: errset
-    integer*8 :: key(15)
-    real*8, allocatable :: ff(:,:)
+    integer*8 :: key(15), lkey(20)
+    real*8, allocatable :: ff(:,:), fl(:)
     real*8 :: am(2,2)
     type(ImVec2) :: sz0
-    real(c_float) :: hres, himg
+    real(c_float) :: hres, himg, hprof
 
     logical, save :: ttshown = .false. ! tooltip flag
 
@@ -111,6 +136,7 @@ contains
           call w%stm%fref%set(sys(isys),sys(isys)%iref)
           w%stm%autotop = .true.
           if (allocated(w%stm%ff)) deallocate(w%stm%ff)
+          if (allocated(w%stm%lpc(1)%y)) deallocate(w%stm%lpc(1)%y)
           w%okfile = okfile_default(isys,"slab","dat")
           w%okfile = w%okfile(1:len(w%okfile)-4) // "_stm.dat"
        end if
@@ -121,6 +147,8 @@ contains
     okset = .false.
     stale = .false.
     hasimg = .false.
+    lstale = .false.
+    haslin = .false.
     if (goodsys) then
        ! the system
        call iw_text("System",highlight=.true.)
@@ -157,7 +185,7 @@ contains
           if (live .and. opts%iscur) then
              live = fr%isgrid
           elseif (live) then
-             live = (product(fr%np) <= nlive_max)
+             live = stm_cheap(isys,opts%ifield,product(fr%np),nlive_max)
           end if
           if (stale .and. live .and. .not.are_threads_running()) then
              call stm_map(sys(isys),opts,fr,ff,nfail)
@@ -167,25 +195,49 @@ contains
              stale = .false.
           end if
           hasimg = allocated(w%stm%ff)
-          ! (what was said about the last image is not about this form)
-          if (stale) w%okmsg = ""
-       end if
 
-       ! the image takes the rest of the window, leaving room for the
-       ! lines after it: the value under the mouse, the notes, and the
-       ! messages. The window grows to fit its content: the stretch
-       ! of the image beyond its minimum height is elastic, not
-       ! content to fit
+          ! the profile along the line, if it is not that of this
+          ! image and this line: with the image, if it is cheap
+          if (w%stm%line) then
+             lkey = stm_line_key(w%stm,key)
+             lstale = .not.allocated(w%stm%lpc(1)%y)
+             if (.not.lstale) lstale = any(lkey /= w%stm%lkey)
+             neval = w%stm%lnn
+             if (opts%iscur) neval = neval * nbisect
+             live = stm_cheap(isys,opts%ifield,neval,nlive_line)
+             if (lstale .and. live .and. .not.stale .and. .not.are_threads_running()) then
+                call stm_line(sys(isys),opts,fr,w%stm%lx0,w%stm%lx1,int(w%stm%lnn),fl,nfail)
+                call stm_store_line(w%stm,isys,fr,fl,nfail,lkey)
+                w%errmsg = ""
+                w%okmsg = ""
+                lstale = .false.
+             end if
+             haslin = allocated(w%stm%lpc(1)%y)
+          end if
+          ! (what was said about the last image is not about this form)
+          if (stale .or. lstale) w%okmsg = ""
+       end if
+       hprof = iw_calcheight(prof_lines,0,.false.)
+
+       ! the image takes the rest of the window, leaving room for
+       ! what comes after it: the value under the mouse, the section
+       ! of the profile, the notes, and the messages. The window grows
+       ! to fit its content: the stretch of the image beyond its
+       ! minimum height is elastic, not content to fit
        if (w%stm%sec(stm_sec_image)%open) then
           if (okset) call iw_text("Vacuum along " // laxis(fr%ix) // ", surface at " // laxis(fr%ix) //&
              " = " // string(fr%rsurf - floor(fr%rsurf),'f',decimal=4) // ", " // string(fr%np(1)) //&
              " x " // string(fr%np(2)) // " points",disabled=.true.)
           if (hasimg) then
              nline = 1
-             if (stale) nline = nline + 1
+             if (stale .or. lstale) nline = nline + 1
              if (w%stm%nfail > 0) nline = nline + 1
+             if (haslin .and. w%stm%lnfail > 0) nline = nline + 1
              if (len_trim(w%errmsg) > 0 .or. len_trim(w%okmsg) > 0) nline = nline + 1
-             hres = iw_calcheight(0,nline,.true.) + g%Style%ItemSpacing%y
+             npad = 0
+             if (w%stm%sec(stm_sec_line)%open) npad = merge(2,1,w%stm%line)
+             hres = iw_calcheight(npad,nline,.true.) + g%Style%ItemSpacing%y + iw_separatortext_height()
+             if (w%stm%sec(stm_sec_line)%open .and. haslin) hres = hres + hprof + g%Style%ItemSpacing%y
              himg = iw_calcheight(img_minlines,0,.false.)
              call igGetContentRegionAvail(sz0)
              sz0%y = max(sz0%y - hres,himg)
@@ -200,12 +252,22 @@ contains
           end if
        end if
 
+       ! the line scan
+       call iw_separatortext("Profile",w%stm%sec(stm_sec_line))
+       if (w%stm%sec(stm_sec_line)%open) call draw_profile()
+
        ! the notes, what is wrong with the system, and the messages
-       if (hasimg .and. stale) &
+       if (hasimg .and. stale) then
           call iw_text("Press Calculate to update the image",wrap=.true.)
+       elseif (hasimg .and. lstale) then
+          call iw_text("Press Calculate to update the profile",wrap=.true.)
+       end if
        if (hasimg .and. w%stm%nfail > 0) &
           call iw_text("Current not reached over " // string(w%stm%nfail) // " of the " //&
              string(size(w%stm%ff)) // " points (gray)",danger=.true.,wrap=.true.)
+       if (haslin .and. w%stm%lnfail > 0) &
+          call iw_text("Current not reached over " // string(w%stm%lnfail) // " of the " //&
+             string(size(w%stm%lpc(1)%y)) // " points of the line",danger=.true.,wrap=.true.)
        if (.not.okset) call iw_text(errset,danger=.true.,wrap=.true.)
        if (len_trim(w%errmsg) > 0) then
           call iw_text(w%errmsg,danger=.true.,wrap=.true.)
@@ -219,16 +281,18 @@ contains
     w%okfile_set = .false.
 
     ! bottom row: calculate, write the files, close
-    okwrite = hasimg .and..not.stale
+    okwrite = hasimg .and..not.stale .and..not.lstale
     call iw_setpos_bottomright(len("Calculate") + len("Write Files...") + len("Close"),3)
-    if (iw_button("Calculate##stmcalc",danger=.true.,disabled=.not.(okset .and. stale))) call request_job()
-    call iw_tooltip("Calculate the image. The image of a field on a grid follows the form as it&
-       & changes; that of any other field is calculated here (Esc cancels the calculation)",ttshown,&
-       whendisabled=.true.)
+    if (iw_button("Calculate##stmcalc",danger=.true.,disabled=.not.(okset .and. (stale .or. lstale)))) &
+       call request_job()
+    call iw_tooltip("Calculate the image and the profile along the line. Those of a field on a grid&
+       & follow the form as it changes; those of any other field are calculated here (Esc cancels&
+       & the calculation)",ttshown,whendisabled=.true.)
     if (iw_button("Write Files...##stmwrite",sameline=.true.,disabled=.not.okwrite)) &
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savestmfiles,idparent=w%id,orraise=-1)
-    call iw_tooltip("Write the image to a data file, with a gnuplot script that plots it (the files&
-       & of the STM keyword)",ttshown,whendisabled=.true.)
+    call iw_tooltip("Write the image to a data file, with a gnuplot script that plots it, and the&
+       & profile along the line to another data file (the files of the STM keyword)",ttshown,&
+       whendisabled=.true.)
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding
@@ -545,6 +609,9 @@ contains
             call ImDrawList_PopClipRect(dl)
          end if
 
+         ! the line of the scan
+         if (w%stm%line) call draw_scan_line(pmin,pmax)
+
          ! the point under the mouse: its coordinates along the
          ! in-plane axes, and the value at the nearest point of the
          ! image
@@ -593,8 +660,105 @@ contains
 
     end subroutine draw_image
 
+    !> The line of the scan on the image, inside the plot (whose area
+    !> is from pmin to pmax, pixels): the line, outlined so that it
+    !> shows on any color, and its two ends, which can be dragged.
+    subroutine draw_scan_line(pmin,pmax)
+      type(ImVec2), intent(in) :: pmin, pmax
+
+      integer :: k
+      integer(c_int) :: cin, cout
+      real(c_double) :: u(2), v(2)
+      real(c_float) :: px(2), py(2)
+      real*8 :: det, xp(2)
+      type(c_ptr) :: dl
+
+      det = am(1,1) * am(2,2) - am(1,2) * am(2,1)
+      if (abs(det) < 1d-12) return
+
+      ! the ends, in the coordinates of the plot
+      xp = matmul(am,w%stm%lx0)
+      u(1) = xp(1)
+      v(1) = xp(2)
+      xp = matmul(am,w%stm%lx1)
+      u(2) = xp(1)
+      v(2) = xp(2)
+
+      ! the line
+      cin = igGetColorU32_Vec4(ImVec4(1._c_float,1._c_float,1._c_float,1._c_float))
+      cout = igGetColorU32_Vec4(ImVec4(0._c_float,0._c_float,0._c_float,1._c_float))
+      do k = 1, 2
+         call ipPlotToPixels(u(k),v(k),ImAxis_X1,ImAxis_Y1,px(k),py(k))
+      end do
+      dl = igGetWindowDrawList()
+      call ImDrawList_PushClipRect(dl,pmin,pmax,.true._c_bool)
+      call ImDrawList_AddLine(dl,ImVec2(px(1),py(1)),ImVec2(px(2),py(2)),cout,4._c_float)
+      call ImDrawList_AddLine(dl,ImVec2(px(1),py(1)),ImVec2(px(2),py(2)),cin,2._c_float)
+      do k = 1, 2
+         call ImDrawList_AddCircleFilled(dl,ImVec2(px(k),py(k)),scan_endsize + 1.5_c_float,cout,0_c_int)
+      end do
+      call ImDrawList_PopClipRect(dl)
+
+      ! the ends: a drag moves them
+      do k = 1, 2
+         if (logical(ipDragPoint(int(k,c_int),u(k),v(k),ImVec4(1._c_float,1._c_float,1._c_float,1._c_float),&
+            scan_endsize,ImPlotDragToolFlags_NoFit))) then
+            xp(1) = (am(2,2) * u(k) - am(1,2) * v(k)) / det
+            xp(2) = (am(1,1) * v(k) - am(2,1) * u(k)) / det
+            xp = max(min(xp,line_max),-line_max)
+            if (k == 1) then
+               w%stm%lx0 = xp
+            else
+               w%stm%lx1 = xp
+            end if
+         end if
+      end do
+
+    end subroutine draw_scan_line
+
+    !> The Profile section: whether the image is scanned along a line,
+    !> the ends and the points of the line, and the plot of the
+    !> profile along it.
+    subroutine draw_profile()
+      use utils, only: iw_plot_curves
+      character(len=:), allocatable :: ylab
+
+      ch = iw_checkbox("Line scan##stmline",w%stm%line,labelleft=.true.)
+      call iw_tooltip("Scan the image along a line: the height of the tip (constant current) or the&
+         & value of the field (constant height) on the points of the line, against the distance&
+         & along it. The ends of the line can be dragged on the image",ttshown)
+      if (.not.w%stm%line) return
+      call iw_text("Points",alignframe=.true.,gap=.true.)
+      ch = iw_inputint("##stmlnn",w%stm%lnn,width=6,sameline=.true.,notlive=.true.)
+      call iw_tooltip("Number of points of the line (" // string(npts_min) // " to " //&
+         string(npts_max) // ")",ttshown)
+      w%stm%lnn = max(min(w%stm%lnn,npts_max),npts_min)
+
+      call iw_text("Start",alignframe=.true.)
+      ch = iw_dragfloat_real8("##stmlx0",x2=w%stm%lx0,speed=0.002d0,decimal=4,sameline=.true.)
+      call iw_tooltip("First point of the line: its coordinates along the two in-plane axes&
+         & (crystallographic)",ttshown)
+      call iw_text("End",alignframe=.true.,gap=.true.)
+      ch = iw_dragfloat_real8("##stmlx1",x2=w%stm%lx1,speed=0.002d0,decimal=4,sameline=.true.)
+      call iw_tooltip("Last point of the line: its coordinates along the two in-plane axes&
+         & (crystallographic)",ttshown)
+      w%stm%lx0 = max(min(w%stm%lx0,line_max),-line_max)
+      w%stm%lx1 = max(min(w%stm%lx1,line_max),-line_max)
+
+      ! the profile
+      if (.not.haslin) return
+      if (w%stm%iscur) then
+         ylab = "Height (Å)"
+      else
+         ylab = "Field (a.u.)"
+      end if
+      call iw_plot_curves("##stmprofile",w%stm%lpc,"Distance (Å)",ylab,-1._c_float,hprof,&
+         w%stm%lrefit,yfit=w%stm%lyfit)
+
+    end subroutine draw_profile
+
     !> Request the blocking job that calculates the image of this form
-    !> (run_stm).
+    !> and the profile along its line (run_stm).
     subroutine request_job()
 
       w%errmsg = ""
@@ -607,12 +771,14 @@ contains
 
     !> Write the image to the data file chosen in the dialog
     !> (w%okfile), with the cells of the form, and the gnuplot script
-    !> that plots it, with the same name and the gnu extension.
+    !> that plots it, with the same name and the gnu extension. If
+    !> there is a line scan, write its profile too, to the data file
+    !> with the same name ending in _line.
     subroutine write_files()
-      use stm, only: stm_write_map, stm_write_gnu
+      use stm, only: stm_write_map, stm_write_gnu, stm_write_line
       use utils, only: file_name_root, file_name_base
       use tools_io, only: uout, lower
-      character(len=:), allocatable :: file, root, errmsg
+      character(len=:), allocatable :: file, root, errmsg, lfile
 
       w%errmsg = ""
       w%okmsg = ""
@@ -620,9 +786,21 @@ contains
          w%errmsg = "There is no image of this form to write"
          return
       end if
+      ! (the line may have moved in this frame, after its profile was
+      ! found to be that of the line)
+      if (haslin) lstale = lstale .or. any(stm_line_key(w%stm,key) /= w%stm%lkey)
+      if (lstale) then
+         w%errmsg = "The profile is not that of this line (press Calculate): no file was written"
+         return
+      end if
       if (w%stm%nfail > 0) then
          w%errmsg = "The field does not reach the current over " // string(w%stm%nfail) // " of the " //&
             string(size(w%stm%ff)) // " points: no file was written"
+         return
+      end if
+      if (haslin .and. w%stm%lnfail > 0) then
+         w%errmsg = "The field does not reach the current over " // string(w%stm%lnfail) // " of the " //&
+            string(size(w%stm%lpc(1)%y)) // " points of the line: no file was written"
          return
       end if
       file = trim(w%okfile)
@@ -639,12 +817,22 @@ contains
       if (len_trim(errmsg) == 0) &
          call stm_write_gnu(sys(isys),opts,w%stm%fr,root // ".gnu",file_name_base(file),&
             file_name_base(root) // ".eps",errmsg)
+      lfile = ""
+      if (haslin .and. len_trim(errmsg) == 0) then
+         lfile = root // "_line.dat"
+         call stm_write_line(sys(isys),opts,w%stm%fr,w%stm%lx0,w%stm%lx1,w%stm%lpc(1)%y,lfile,errmsg)
+      end if
       if (len_trim(errmsg) > 0) then
          w%errmsg = errmsg
          return
       end if
       w%okmsg = "Files written: " // file_name_base(file) // ", " // file_name_base(root) // ".gnu"
-      write (uout,'("* STM image written to files: ",A,", ",A/)') file, root // ".gnu"
+      write (uout,'("* STM image written to files: ",A,", ",A)') file, root // ".gnu"
+      if (len(lfile) > 0) then
+         w%okmsg = w%okmsg // ", " // file_name_base(lfile)
+         write (uout,'("  Profile along the line written to file: ",A)') lfile
+      end if
+      write (uout,*)
       call okfile_save_dir(w%okfile)
 
     end subroutine write_files
@@ -676,19 +864,22 @@ contains
 
   !> Run the pending job of the STM image window, called by the main
   !> loop after the frame with the overlay: calculate the image of
-  !> the form. The calculation can be cancelled with Esc, and then
-  !> the image stays as it was.
+  !> the form, if the one it has is not, and the profile along the
+  !> line of the scan, if there is one. The calculation can be
+  !> cancelled with Esc, and then the two stay as they were.
   module subroutine run_stm(w)
     use systems, only: sys, ok_system, sys_init
-    use stm, only: stm_map
+    use stm, only: stm_map, stm_line
     use gui_main, only: begin_cancellable, end_cancellable
     class(window), intent(inout), target :: w
 
-    integer :: isys, nfail
+    integer :: isys, nfail, lnfail
+    logical :: doimg
     type(stm_options) :: opts
     type(stm_frame) :: fr
     character(len=:), allocatable :: errmsg
-    real*8, allocatable :: ff(:,:)
+    integer*8 :: key(15)
+    real*8, allocatable :: ff(:,:), fl(:)
 
     isys = w%stm%jsys
     if (.not.ok_system(isys,sys_init)) return
@@ -702,13 +893,19 @@ contains
        return
     end if
 
+    key = stm_image_key(w%stm,isys,opts,fr)
+    doimg = .not.allocated(w%stm%ff)
+    if (.not.doimg) doimg = any(key /= w%stm%key)
+
     call begin_cancellable()
-    call stm_map(sys(isys),opts,fr,ff,nfail)
+    if (doimg) call stm_map(sys(isys),opts,fr,ff,nfail)
+    if (w%stm%line) call stm_line(sys(isys),opts,fr,w%stm%lx0,w%stm%lx1,int(w%stm%lnn),fl,lnfail)
     if (end_cancellable()) then
-       w%errmsg = "The calculation was cancelled: the image was not updated"
+       w%errmsg = "The calculation was cancelled: nothing was updated"
        return
     end if
-    call stm_store_image(w%stm,opts,fr,ff,nfail,stm_image_key(w%stm,isys,opts,fr))
+    if (doimg) call stm_store_image(w%stm,opts,fr,ff,nfail,key)
+    if (w%stm%line) call stm_store_line(w%stm,isys,fr,fl,lnfail,stm_line_key(w%stm,key))
     w%errmsg = ""
 
   end subroutine run_stm
@@ -817,5 +1014,94 @@ contains
     end if
 
   end subroutine stm_store_image
+
+  !> Whether neval interpolations in field id of system isys can be
+  !> done in the draw routine: the field is on a grid, and they are
+  !> at most nmax (counting the cost of its interpolation method).
+  function stm_cheap(isys,id,neval,nmax)
+    use systems, only: sys
+    use fieldmod, only: type_grid
+    use grid3mod, only: mode_smr
+    integer, intent(in) :: isys, id, neval, nmax
+    logical :: stm_cheap
+
+    integer :: wei
+
+    stm_cheap = .false.
+    if (sys(isys)%f(id)%type /= type_grid) return
+    if (.not.allocated(sys(isys)%f(id)%grid)) return
+    wei = 1
+    if (sys(isys)%f(id)%grid%mode == mode_smr) wei = smr_weight
+    stm_cheap = (neval <= nmax / wei)
+
+  end function stm_cheap
+
+  !> What the profile along the line of the form of the window (st)
+  !> depends on: the image it is a section of (key, stm_image_key),
+  !> the ends of the line, and its number of points.
+  function stm_line_key(st,key) result(lkey)
+    type(stm_state), intent(in) :: st
+    integer*8, intent(in) :: key(15)
+    integer*8 :: lkey(20)
+
+    lkey(1:15) = key
+    lkey(16:17) = transfer(st%lx0,lkey(16:17))
+    lkey(18:19) = transfer(st%lx1,lkey(18:19))
+    lkey(20) = st%lnn
+
+  end function stm_line_key
+
+  !> Store in the state of the window (st) the profile along the line
+  !> of its form (fl, from stm_line, moved to the values of its curve;
+  !> nfail points where the constant-current value was not found) for
+  !> system isys with the frame fr, what it depends on (lkey), the
+  !> distance along the line (Å) of its points, and the range of its
+  !> values. The plot fits its axes again.
+  subroutine stm_store_line(st,isys,fr,fl,nfail,lkey)
+    use systems, only: sys
+    use ieee_arithmetic, only: ieee_is_finite
+    type(stm_state), intent(inout) :: st
+    integer, intent(in) :: isys
+    type(stm_frame), intent(in) :: fr
+    real*8, allocatable, intent(inout) :: fl(:)
+    integer, intent(in) :: nfail
+    integer*8, intent(in) :: lkey(20)
+
+    integer :: i, nn
+    real*8 :: xx(3), dist, fmin, fmax, pad
+
+    call move_alloc(fl,st%lpc(1)%y)
+    st%lnfail = nfail
+    st%lkey = lkey
+    st%lrefit = .true.
+    nn = size(st%lpc(1)%y,1)
+
+    ! the length of the line, in the plane of the surface
+    xx = 0d0
+    xx(fr%ip) = st%lx1 - st%lx0
+    xx = sys(isys)%c%x2c(xx)
+    dist = sqrt(dot_product(xx,fr%e(:,1))**2 + dot_product(xx,fr%e(:,2))**2) * bohrtoa
+
+    ! the curve
+    st%lpc(1)%label = "##stmprofile"
+    st%lpc(1)%rgb = rgb_profile
+    if (allocated(st%lpc(1)%x)) deallocate(st%lpc(1)%x)
+    allocate(st%lpc(1)%x(nn))
+    do i = 1, nn
+       st%lpc(1)%x(i) = dist * real(i-1,8) / real(max(nn-1,1),8)
+    end do
+
+    ! the range of the values, with some room above and below
+    fmin = minval(st%lpc(1)%y,mask=ieee_is_finite(st%lpc(1)%y))
+    fmax = maxval(st%lpc(1)%y,mask=ieee_is_finite(st%lpc(1)%y))
+    if (fmax < fmin) then
+       fmin = 0d0
+       fmax = 1d0
+    end if
+    pad = 0.05d0 * (fmax - fmin)
+    if (.not.(pad > 0d0)) pad = max(1d-6 * abs(fmin),1d-12)
+    st%lyfit = (/fmin - pad,fmax + pad/)
+
+  end subroutine stm_store_line
 
 end submodule stm
