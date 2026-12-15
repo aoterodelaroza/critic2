@@ -4,7 +4,7 @@
 ## check: 010_stm_axis_c_stm.dat -a1e-10
 ## delete: 010_stm_axis_a_stm.gnu
 ## delete: 010_stm_axis_c_stm.gnu
-## labels: regression quick
+## labels: regression quick nodata
 
 # a slab with the vacuum along the a axis; promolecular density
 crystal

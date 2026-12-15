@@ -1,0 +1,88 @@
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the c axis; surface (lower face of the slab) at c-axis coord. = 0.9500
+  Mode: constant current, 1.000E-03 density.
+  In-plane points: 4, 4
++ Name of the STM data file: 012_stm_lower_a_stm.dat
++ Name of the STM gnuplot script: 012_stm_lower_a_stm.gnu
+
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the c axis; surface (lower face of the slab) at c-axis coord. = 0.9500
+  Mode: constant height, c-axis coord. = 0.9235
+  In-plane points: 4, 4
++ Name of the STM data file: 012_stm_lower_b_stm.dat
++ Name of the STM gnuplot script: 012_stm_lower_b_stm.gnu
+
++ Field number 1
+  Name: <generated>, grid: $0
+  Source: <generated>
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 8  8  80  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.94486  
+  First elements... 4.925313626786E-02  1.251369999554E-01  4.184091891911E-01  
+  Last elements... 5.821977742330E-02  3.174712682065E-02  2.175286909735E-02  
+  Sum of elements... 2.613239624787E+03
+  Sum of squares of elements... 2.621297702916E+06
+  Grid domain/cell volume = 0.0000/2159.4671
+  Grid domain integral (1) = 0.00000000
+  Cell integral (1) = 1102.18845837
+  Min: 0.00000000E+00
+  Average: 5.10398364E-01
+  Max: 1.12272290E+03
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 3
+  Number of critical points in the unit cell: 3
+  Alias for this field (1): $1
+
+* Field number 1 is now REFERENCE.
+
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the c axis; surface (lower face of the slab) at c-axis coord. = 0.9500
+  Mode: constant current, 1.000E-03 density.
+  In-plane points: 8, 8
++ Name of the STM data file: 012_stm_lower_c_stm.dat
++ Name of the STM gnuplot script: 012_stm_lower_c_stm.gnu
+
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the c axis; surface (lower face of the slab) at c-axis coord. = 0.9500
++ Name of the STM data file (line): 012_stm_lower_d_stm_line.dat
+
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the c axis; surface (lower face of the slab) at c-axis coord. = 0.4500
+  Mode: constant current, 1.000E-03 density.
+  In-plane points: 4, 4
++ Name of the STM data file: 012_stm_lower_e_stm.dat
++ Name of the STM gnuplot script: 012_stm_lower_e_stm.gnu
+
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the c axis; surface (lower face of the slab) at c-axis coord. = 0.4500
+  Mode: constant height, c-axis coord. = 0.4235
+  In-plane points: 4, 4
++ Name of the STM data file: 012_stm_lower_f_stm.dat
++ Name of the STM gnuplot script: 012_stm_lower_f_stm.gnu
+
+* Scanning tunneling microscopy plots 
+  Please cite:
+    J. Tersoff and D. R. Hamann, Phys. Rev. B 31 (1985) 805-813. (doi:10.1103/PhysRevB.31.805)
+  Vacuum along the c axis; surface (lower face of the slab) at c-axis coord. = 0.9500
+  Mode: constant current, 1.000E-03 density.
+  In-plane points: 4, 4
++ Name of the STM data file: 012_stm_lower_g_stm.dat
++ Name of the STM gnuplot script: 012_stm_lower_g_stm.gnu
+

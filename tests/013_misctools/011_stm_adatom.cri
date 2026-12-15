@@ -3,7 +3,7 @@
 ## check: 011_stm_adatom_b_stm.dat -a1e-10
 ## delete: 011_stm_adatom_a_stm.gnu
 ## delete: 011_stm_adatom_b_stm.gnu
-## labels: regression quick
+## labels: regression quick nodata
 
 # a slab across the cell face with an adsorbed atom: over the atom
 # the tip stays on it, elsewhere it comes down to the layer under it

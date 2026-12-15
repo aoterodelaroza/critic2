@@ -32,8 +32,11 @@ module stm
      integer :: ifield = 0 !< the field (the local density of states)
      logical :: iscur = .true. !< constant current (true) or constant height (false)
      real*8 :: rcur = 1d-3 !< constant current: the value of the field the tip follows
-     real*8 :: rhei = -1d0 !< constant height: coordinate of the plane along the vacuum axis (cryst.; < 0 = one bohr above the surface)
-     real*8 :: rtop = -1d0 !< coordinate along the vacuum axis the heights are referred to (cryst.; < 0 = the surface)
+     logical :: lower = .false. !< scan the lower face of the slab (the one with the vacuum below it) instead of the upper one
+     logical :: autohei = .true. !< constant height: the plane is one bohr into the vacuum from the surface (rhei is not used)
+     real*8 :: rhei = 0d0 !< constant height: coordinate of the plane along the vacuum axis (cryst.)
+     logical :: autotop = .true. !< the heights are referred to the surface (rtop is not used)
+     real*8 :: rtop = 0d0 !< coordinate along the vacuum axis the heights are referred to (cryst.)
      integer :: np(2) = -1 !< points along each in-plane axis (<= 0: those of the grid, or 51 if the field is not a grid)
      integer :: nx(2) = 1 !< number of cells written along each in-plane axis
   end type stm_options
@@ -45,10 +48,11 @@ module stm
      integer :: ix = 0 !< the vacuum axis (1, 2, 3)
      integer :: ip(2) = 0 !< the two in-plane axes
      real*8 :: axlen = 0d0 !< length of the vacuum axis (bohr)
-     real*8 :: rsurf = 0d0 !< the surface: coordinate of the last atom before the vacuum (cryst.)
-     real*8 :: rvac = 0d0 !< coordinate of the middle of the vacuum (cryst., >= rsurf)
-     real*8 :: rbot = 0d0 !< the other face of the slab: coordinate of its first atom (cryst., <= rsurf)
-     real*8 :: rtop = 0d0 !< coordinate the heights are referred to (cryst.)
+     integer :: dir = 1 !< where the vacuum is from the surface along the axis: +1 (upper face) or -1 (lower face)
+     real*8 :: rsurf = 0d0 !< the surface: coordinate of the atom of the slab next to the vacuum (cryst.)
+     real*8 :: rvac = 0d0 !< coordinate of the middle of the vacuum (cryst.; from rsurf towards dir)
+     real*8 :: rbot = 0d0 !< the other face of the slab: coordinate of its last atom (cryst.; from rsurf against dir)
+     real*8 :: rtop = 0d0 !< coordinate the heights are referred to (cryst.; the lattice image on the slab side of rvac)
      real*8 :: rhei = 0d0 !< coordinate of the constant-height plane (cryst.)
      integer :: np(2) = 0 !< points along each in-plane axis
      logical :: isgrid = .false. !< the points are the nodes of the grid of the field
