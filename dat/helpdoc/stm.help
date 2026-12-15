@@ -70,3 +70,8 @@ as the STM keyword does. In the files, the lower face keeps the in-plane axes of
 one: it is the image seen through the slab, the mirror image of the one in the window.
 With a line scan, its profile is written too, to the data file with the same name ending
 in "_line" (the coordinates of each point, the distance along the line, and the value).
+
+"Save Image..." saves the image as it is drawn in the window, with its axes and color bar,
+and with the atoms and the line of the scan if they are shown, to a PNG file, on a white
+background. The "Scale" in the dialog is the number of pixels of the file per pixel of the
+window.

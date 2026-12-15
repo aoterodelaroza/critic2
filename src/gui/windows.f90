@@ -870,6 +870,16 @@ module windows
      ! the system and the field of the job requested (run_stm)
      integer :: jsys = 0
      integer :: jfield = -1
+     ! the file of the picture of the image (Save Image), and whether
+     ! the dialog has just chosen it
+     character(kind=c_char,len=:), allocatable :: pngfile
+     logical :: pngset = .false.
+     ! whether the profile was out of date in the last frame (the
+     ! note of the last files is removed when it becomes so)
+     logical :: lstale0 = .false.
+     ! whether the axes of the plot are still to be fitted to the
+     ! region (the plot was not drawn when the region changed)
+     logical :: refit = .false.
   end type stm_state
   public :: stm_state
 
@@ -1982,8 +1992,8 @@ module windows
      integer(c_int) :: purpose ! the purpose of the dialog
      logical :: molcubic = .false. ! whether to read the cell as cubic in a molecule
      real(c_float) :: rborder = real(rborder_def,c_float) ! border for the cell in a molecule
-     real(c_float) :: imgscale = 4._c_float ! scale of the exported image (plane map, NCI plot, radial distribution, compare)
-     real(c_float) :: szmap(2) = 0._c_float ! size of the plot in its window (plane map, NCI plot, radial distribution, compare)
+     real(c_float) :: imgscale = 4._c_float ! scale of the exported image (plane map, NCI plot, radial distribution, compare, STM image)
+     real(c_float) :: szmap(2) = 0._c_float ! size of the plot in its window (plane map, NCI plot, radial distribution, compare, STM image)
   end type dialog_userdata
 
   ! Wrapper class to handle ImGui windows
@@ -2311,7 +2321,7 @@ module windows
      ! point properties window
      type(point_state) :: pt ! the form, pick, and the report at the point
      type(line_state) :: ln ! the endpoints, curves, pick, and values of the line profile
-     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments, compare structures and powder diffraction windows; tex, tmin, tmax, szmap, lims: the image of the STM image window
+     type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments, compare structures and powder diffraction windows; tex, tmin, tmax, szmap, lims, imgscale: the image of the STM image window
      type(cube_state) :: cu ! the quantity, region, and grid of the cube window
      type(stm_state) :: stm ! the form and the image of the STM image window
      type(nci_state) :: nc ! the form, fragments, and results of the NCI plot window

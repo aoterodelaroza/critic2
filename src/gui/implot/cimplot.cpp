@@ -164,6 +164,8 @@ CIMGUI_API void* ipPrintContextCreate(float fontsize, float scale, float bakemax
   ImGui::StyleColorsLight();
   ImGuiStyle& st = ImGui::GetStyle();
   st.WindowBorderSize = 0.f;
+  // the error of the circles is in pixels of the image, not of the window
+  st.CircleTessellationMaxError /= ImMax(scale, 1.f);
   st.Colors[ImGuiCol_WindowBg] = white;
   st.Colors[ImGuiCol_FrameBg] = white;
   st.Colors[ImGuiCol_Text] = black;

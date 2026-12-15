@@ -230,6 +230,11 @@ contains
                 ! (its okfile is the root of the files it writes)
                 win(idp)%nc%pngset = .true.
                 win(idp)%nc%pngfile = trim(name)
+             elseif (w%purpose == wpurp_dialog_savemapfile .and. win(idp)%type == wintype_stm) then
+                ! the picture of the image of the STM image window (its
+                ! okfile is the data file it writes)
+                win(idp)%stm%pngset = .true.
+                win(idp)%stm%pngfile = trim(name)
              elseif (w%purpose == wpurp_dialog_savetextfile) then
                 ! a text file that the parent writes (its okfile can be
                 ! in use, for instance for the image of a plot)

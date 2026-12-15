@@ -1899,10 +1899,10 @@ contains
                 1_c_int,c_null_ptr,ior(ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite),&
                 ImGuiFileDialogFlags_SyncFilterExtension))
           elseif (w%purpose == wpurp_dialog_savemapfile) then
-             ! a plot (a plane map, the plot of the NCI plot window or
+             ! a plot (a plane map, the plot of the NCI plot window,
              ! the radial distribution of the atomic environments
-             ! window), as shown in its window, as a PNG image; the
-             ! pane has its scale
+             ! window or the image of the STM image window), as shown
+             ! in its window, as a PNG image; the pane has its scale
              w%name = "Export to Image##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
              str1 = "PNG (*.png) {.png}" // c_null_char
              idp = w%parent()
@@ -1911,6 +1911,8 @@ contains
                 w%dialog_data%szmap = win(idp)%smap%szmap
                 ! (the plot of the NCI plot window has its own file)
                 if (win(idp)%type == wintype_nci .and. allocated(win(idp)%nc%pngfile)) str4 = win(idp)%nc%pngfile
+                ! (and so does the image of the STM image window)
+                if (win(idp)%type == wintype_stm .and. allocated(win(idp)%stm%pngfile)) str4 = win(idp)%stm%pngfile
              end if
              if (allocated(str4)) then
                 call dialog_initial_file(idp,"plot.png",str2,str3,ref=str4)

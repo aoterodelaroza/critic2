@@ -19,9 +19,9 @@
 ! microscopy image of a slab in the Tersoff-Hamann approximation,
 ! at constant current or constant height, from a field of the system
 ! (the local density of states), drawn as seen from the vacuum and
-! written to the files of the keyword, with the atoms of the face
-! over it and the profile of the image along a line whose ends are
-! dragged on it.
+! written to the files of the keyword or saved as a picture, with
+! the atoms of the face over it and the profile of the image along a
+! line whose ends are dragged on it.
 submodule (windows) stm
   use interfaces_cimgui
   use param, only: bohrtoa
@@ -114,8 +114,8 @@ contains
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
-    logical :: doquit, goodsys, syschanged, ch, okset, stale, live, hasimg, okwrite, refit
-    logical :: lstale, haslin
+    logical :: doquit, goodsys, syschanged, ch, okset, stale, live, hasimg, okwrite, refit, okimg
+    logical :: lstale, haslin, drawn
     integer :: isys, iview, idum, ifield, nfail, nline, npad, neval
     type(stm_options) :: opts
     type(stm_frame) :: fr
@@ -155,6 +155,10 @@ contains
           if (allocated(w%stm%lpc(1)%y)) deallocate(w%stm%lpc(1)%y)
           w%okfile = okfile_default(isys,"slab","dat")
           w%okfile = w%okfile(1:len(w%okfile)-4) // "_stm.dat"
+          w%stm%pngfile = w%okfile(1:len(w%okfile)-4) // ".png"
+          ! (a file chosen for the system before is not for this one)
+          w%okfile_set = .false.
+          w%stm%pngset = .false.
        end if
        ! the reference field, if the field is gone
        if (.not.w%stm%fref%ok(sys(isys))) call w%stm%fref%set(sys(isys),sys(isys)%iref)
@@ -165,6 +169,7 @@ contains
     hasimg = .false.
     lstale = .false.
     haslin = .false.
+    okimg = .false.
     if (goodsys) then
        ! the system
        call iw_text("System",highlight=.true.)
@@ -230,8 +235,9 @@ contains
              end if
              haslin = allocated(w%stm%lpc(1)%y)
           end if
-          ! (what was said about the last image is not about this form)
-          if (stale .or. lstale) w%okmsg = ""
+          ! (what was said about the last image is not about this form;
+          ! the note of a picture saved with the profile out of date stays)
+          if (stale .or. (lstale .and. .not.w%stm%lstale0)) w%okmsg = ""
        end if
        hprof = iw_calcheight(prof_lines,0,.false.)
 
@@ -260,7 +266,11 @@ contains
              w%heightslack = sz0%y - himg
              call update_frame(refit)
              call update_texture()
-             call draw_image(sz0,refit)
+             call draw_image(sz0,refit,.false.,drawn)
+             ! (a plot scrolled out of view is not drawn: the fit waits for it)
+             w%stm%refit = refit .and. .not.drawn
+             ! (the picture is that of an image of this form, as drawn here)
+             okimg = drawn .and. .not.stale .and. w%smap%tex /= 0 .and. all(w%smap%szmap > 0._c_float)
           elseif (okset .and. are_threads_running()) then
              call iw_text("Waiting for the initialization threads to finish",disabled=.true.)
           elseif (okset) then
@@ -293,12 +303,17 @@ contains
 
        ! the files, with the name chosen in the dialog
        if (w%okfile_set) call write_files()
+
+       ! the picture of the image, in the file chosen in the dialog
+       if (w%stm%pngset) call export_image()
     end if
     w%okfile_set = .false.
+    w%stm%pngset = .false.
+    w%stm%lstale0 = lstale
 
-    ! bottom row: calculate, write the files, close
+    ! bottom row: calculate, write the files, save the picture, close
     okwrite = hasimg .and..not.stale .and..not.lstale
-    call iw_setpos_bottomright(len("Calculate") + len("Write Files...") + len("Close"),3)
+    call iw_setpos_bottomright(len("Calculate") + len("Write Files...") + len("Save Image...") + len("Close"),4)
     if (iw_button("Calculate##stmcalc",danger=.true.,disabled=.not.(okset .and. (stale .or. lstale)))) &
        call request_job()
     call iw_tooltip("Calculate the image and the profile along the line. Those of a field on a grid&
@@ -309,6 +324,10 @@ contains
     call iw_tooltip("Write the image to a data file, with a gnuplot script that plots it, and the&
        & profile along the line to another data file (the files of the STM keyword)",ttshown,&
        whendisabled=.true.)
+    if (iw_button("Save Image...##stmsave",sameline=.true.,disabled=.not.okimg)) &
+       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
+    call iw_tooltip("Save the image as it is drawn in the window, with the atoms and the line of the&
+       & scan if they are shown, to a PNG image file",ttshown,whendisabled=.true.)
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding
@@ -460,7 +479,8 @@ contains
     !> axis is along the first in-plane lattice vector, and the second
     !> one is turned so that the two and the direction to the vacuum
     !> are right-handed. refit = the region drawn is not the one last
-    !> plotted (the plot fits its axes to it again).
+    !> plotted, or the plot has not been drawn since it changed (the
+    !> plot fits its axes to it again).
     subroutine update_frame(refit)
       use tools_math, only: cross
       logical, intent(out) :: refit
@@ -486,6 +506,7 @@ contains
       region(:,4) = am(:,2) * w%stm%nx(2)
       refit = any(abs(region - w%stm%region) > 1d-10)
       if (refit) w%stm%region = region
+      refit = refit .or. w%stm%refit
 
     end subroutine update_frame
 
@@ -576,12 +597,16 @@ contains
     !> The image (size sz), with the atoms of the face and the line of
     !> the scan over it and the color bar on its right, and the value
     !> and the atom under the mouse in the line after it. If refit,
-    !> fit the axes to the image.
-    subroutine draw_image(sz,refit)
+    !> fit the axes to the image. If forprint, draw it for
+    !> export_image: with the axes as last shown in the window, and
+    !> nothing that answers to the mouse. drawn = the plot was drawn
+    !> (it is not if it is out of view).
+    subroutine draw_image(sz,refit,forprint,drawn)
       use utils, only: iw_colormap_id
       use ieee_arithmetic, only: ieee_is_finite
       type(ImVec2), intent(in) :: sz
-      logical, intent(in) :: refit
+      logical, intent(in) :: refit, forprint
+      logical, intent(out), optional :: drawn
 
       character(kind=c_char,len=:), allocatable, target :: str1, str2, str3
       character(len=:), allocatable :: sval
@@ -607,13 +632,23 @@ contains
       str1 = "##stmimage" // c_null_char
       flags = ior(ImPlotFlags_NoTitle,ImPlotFlags_Equal)
       flags = ior(flags,ImPlotFlags_NoLegend)
-      flags = ior(flags,ImPlotFlags_Crosshairs)
-      w%smap%szmap = (/sz%x,sz%y/)
+      if (forprint) then
+         flags = ior(flags,ImPlotFlags_NoInputs)
+      else
+         flags = ior(flags,ImPlotFlags_Crosshairs)
+      end if
+      ! (the size of what is drawn: the plot has a minimum width)
+      w%smap%szmap = (/szp%x + wbar,sz%y/)
+      if (present(drawn)) drawn = .false.
       if (ipBeginPlot(c_loc(str1),szp,flags)) then
+         if (present(drawn)) drawn = .true.
          str2 = "x (Å)" // c_null_char
          str3 = "y (Å)" // c_null_char
          call ipSetupAxes(c_loc(str2),c_loc(str3),ImPlotAxisFlags_None,ImPlotAxisFlags_None)
-         if (refit) then
+         if (forprint) then
+            call ipSetupAxisLimits(ImAxis_X1,w%smap%lims(1),w%smap%lims(2),ImPlotCond_Always)
+            call ipSetupAxisLimits(ImAxis_Y1,w%smap%lims(3),w%smap%lims(4),ImPlotCond_Always)
+         elseif (refit) then
             call ipSetupAxisLimits(ImAxis_X1,minval(w%stm%region(1,:)),maxval(w%stm%region(1,:)),&
                ImPlotCond_Always)
             call ipSetupAxisLimits(ImAxis_Y1,minval(w%stm%region(2,:)),maxval(w%stm%region(2,:)),&
@@ -623,7 +658,7 @@ contains
          ! the texture on the cells, inside the plot; the texels are
          ! centered on the points, and the texture repeats with the cell
          call ipGetPlotCurrentLimits(xmin,xmax,ymin,ymax)
-         w%smap%lims = (/xmin,xmax,ymin,ymax/)
+         if (.not.forprint) w%smap%lims = (/xmin,xmax,ymin,ymax/)
          call ipPlotToPixels(xmin,ymin,ImAxis_X1,ImAxis_Y1,px(1),py(1))
          call ipPlotToPixels(xmax,ymax,ImAxis_X1,ImAxis_Y1,px(2),py(2))
          pmin%x = min(px(1),px(2))
@@ -648,12 +683,12 @@ contains
 
          ! the atoms of the face, and the line of the scan over them
          if (w%stm%atoms) call draw_atoms(pmin,pmax,hatom)
-         if (w%stm%line) call draw_scan_line(pmin,pmax)
+         if (w%stm%line) call draw_scan_line(pmin,pmax,forprint)
 
          ! the point under the mouse: its coordinates along the
          ! in-plane axes, and the value at the nearest point of the
          ! image
-         if (ipIsPlotHovered()) then
+         if (.not.forprint .and. ipIsPlotHovered()) then
             call ipGetPlotMousePos(mu,mv)
             det = am(1,1) * am(2,2) - am(1,2) * am(2,1)
             if (abs(det) > 1d-12) then
@@ -671,6 +706,7 @@ contains
       str2 = "%.3g" // c_null_char
       call ipColormapScale(c_loc(str1),w%smap%tmin,w%smap%tmax,ImVec2(wbar,szp%y),c_loc(str2),&
          iw_colormap_id(w%stm%icmap))
+      if (forprint) return
       if (w%stm%iscur) then
          call iw_tooltip("Colors of the image: the height of the tip (Å)",ttshown)
       else
@@ -706,9 +742,9 @@ contains
     !> the last atom of the face, in each of the cells of the image,
     !> as circles in the color of the element with the radius of the
     !> form, the deepest under the others. If there are more than
-    !> ncirc_max circles on the plot, the deepest are left out. Returns
-    !> the atom under the mouse (its index in the complete list) in
-    !> hatom, or zero.
+    !> ncirc_max circles on the plot, the deepest are left out.
+    !> Returns the atom under the mouse (its index in the complete
+    !> list) in hatom, or zero.
     subroutine draw_atoms(pmin,pmax,hatom)
       use gui_main, only: ColorElement, ColorBlack, ColorWhite, lumweights
       use tools, only: mergesort
@@ -816,9 +852,11 @@ contains
 
     !> The line of the scan on the image, inside the plot (whose area
     !> is from pmin to pmax, pixels): the line, outlined so that it
-    !> shows on any color, and its two ends, which can be dragged.
-    subroutine draw_scan_line(pmin,pmax)
+    !> shows on any color, and its two ends, which can be dragged
+    !> (not if forprint: they are only drawn).
+    subroutine draw_scan_line(pmin,pmax,forprint)
       type(ImVec2), intent(in) :: pmin, pmax
+      logical, intent(in) :: forprint
 
       integer :: k
       integer(c_int) :: cin, cout
@@ -850,8 +888,10 @@ contains
       call ImDrawList_AddLine(dl,ImVec2(px(1),py(1)),ImVec2(px(2),py(2)),cin,2._c_float)
       do k = 1, 2
          call ImDrawList_AddCircleFilled(dl,ImVec2(px(k),py(k)),scan_endsize + 1.5_c_float,cout,0_c_int)
+         if (forprint) call ImDrawList_AddCircleFilled(dl,ImVec2(px(k),py(k)),scan_endsize,cin,0_c_int)
       end do
       call ImDrawList_PopClipRect(dl)
+      if (forprint) return
 
       ! the ends: a drag moves them
       do k = 1, 2
@@ -990,6 +1030,31 @@ contains
       call okfile_save_dir(w%okfile)
 
     end subroutine write_files
+
+    !> Save the image, as drawn in the window in this frame, to the PNG
+    !> file chosen in the dialog (w%stm%pngfile), for a publication:
+    !> drawn again in a separate ImGui context, black on white, at its
+    !> size and with its axes in the window, and rendered into a
+    !> framebuffer w%smap%imgscale times larger (print_image_start).
+    subroutine export_image()
+      use utils, only: file_name_base
+      type(print_job) :: pj
+
+      w%errmsg = ""
+      w%okmsg = ""
+      if (.not.okimg) then
+         w%errmsg = "There is no image of this form to save"
+         return
+      end if
+      call print_image_start(pj,w%smap%szmap,w%smap%imgscale)
+      do while (print_image_next(pj))
+         call draw_image(ImVec2(w%smap%szmap(1),w%smap%szmap(2)),.false.,.true.)
+      end do
+      call print_image_finish(pj,w%stm%pngfile,"STM",w%errmsg)
+      ! (the name only, as for the other files: the note is one line)
+      if (len_trim(w%errmsg) == 0) w%okmsg = "Image written: " // file_name_base(w%stm%pngfile)
+
+    end subroutine export_image
 
   end subroutine draw_stm
 
