@@ -1471,9 +1471,8 @@ contains
                    end do
                 end do
                 !$omp end parallel do
-                res(k)%outmode = out_mpoles
              else
-                ! calcualate the multipoles, with bader and isosurface
+                ! calculate the multipoles, with bader and isosurface
                 !$omp parallel do private(p,ix,dv,r,tp) firstprivate(rrlm)
                 do i1 = 1, bas%n(1)
                    p(1) = real(i1-1,8)
@@ -1496,6 +1495,7 @@ contains
                 end do
                 !$omp end parallel do
              endif
+             res(k)%outmode = out_mpoles
              res(k)%mpole = res(k)%mpole * s%c%omega / real(ntot,8)
              deallocate(rrlm)
           end if
