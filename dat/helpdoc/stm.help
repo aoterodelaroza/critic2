@@ -43,9 +43,10 @@ in Å, with the first axis along the first in-plane lattice vector. Move the mou
 image to read the coordinates along the in-plane axes, the value at the nearest point and,
 with "Atoms", the atom under the mouse (its number in the list of atoms of the cell).
 
-The image of a field on a grid follows the options as they change. For any other field, or
-if the tip has to be found by interpolation on many points, press "Calculate"; the
-calculation can be cancelled with Esc.
+The image follows the options as they change when it is quick to calculate: the cost of the
+field is measured once, and the image is made again by itself if it is estimated to take a
+fraction of a second. When it is not, a note next to the name of the system says that the
+image is out of date: press "Calculate" (the calculation can be cancelled with Esc).
 
 In the constant-current mode the tip comes down from the middle of the vacuum until the
 field reaches the current. The points where it does not reach it before the other face of
@@ -58,9 +59,12 @@ Check "Line scan" to scan the image along a line: the plot under the image is th
 the tip (constant current) or the value of the field (constant height) on the points of the
 line, against the distance along it in Å. Drag the two ends of the line on the image, or
 give them in "Start" and "End" as coordinates along the two in-plane axes (crystallographic;
-1 is one cell). "Points" is the number of points of the line. The profile of a field on a
-grid follows the line as it moves, unless the line has many points; for any other field,
-press "Calculate".
+1 is one cell). "Points" is the number of points of the line. The profile follows the line
+and the options as they change when it is quick to calculate, as the image does, once there
+is an image and also while the image waits for "Calculate". While the line is moved with
+the mouse, the profile is that of the line before the move: it changes when the button is
+released. When it is not quick, the note next to the name of the system says that the
+profile is out of date: press "Calculate".
 
 # Output
 

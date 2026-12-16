@@ -32,9 +32,9 @@ submodule (windows) stm
   ! subroutine stm_form_setup(st,isys,opts,fr,errmsg)
   ! function stm_image_key(st,isys,opts,fr) result(key)
   ! subroutine stm_store_image(st,opts,fr,ff,nfail,key)
-  ! function stm_cheap(isys,id,neval,nmax)
+  ! function stm_cheap(isys,opts,npts,measure)
   ! function stm_line_key(st,key) result(lkey)
-  ! subroutine stm_store_line(st,isys,fr,fl,nfail,lkey)
+  ! subroutine stm_store_line(st,isys,opts,fr,fl,nfail,lkey,cheap)
 
   ! names of the crystallographic axes
   character*1, parameter :: laxis(3) = (/"a","b","c"/)
@@ -45,20 +45,15 @@ submodule (windows) stm
   integer(c_int), parameter :: npts_max = 2000
   integer(c_int), parameter :: ncell_max = 20
 
-  ! the image follows the form as it changes (no Calculate) if it is
-  ! made from the nodes of a grid field, or by interpolation in a grid
-  ! field on at most this many points
-  integer, parameter :: nlive_max = 250000
-
-  ! the profile follows the line as it moves (no Calculate) if the
-  ! field is on a grid and it takes at most this many interpolations
-  ! in it: one per point at constant height, about nbisect per point
-  ! at constant current (the tip comes down to the surface over each)
-  integer, parameter :: nlive_line = 50000
+  ! the image and the profile follow the form and the line as they
+  ! change (no Calculate) if each is estimated to take at most this
+  ! long (s), from the measured cost of an evaluation of the field
+  ! (field_cost): one evaluation per point at constant height, about
+  ! nbisect per point at constant current (the tip comes down to the
+  ! surface over each). A constant-current image made from the nodes
+  ! of a grid field always does
+  real*8, parameter :: tlive = 0.3d0
   integer, parameter :: nbisect = 100
-
-  ! an interpolation with smoothrho counts as this many
-  integer, parameter :: smr_weight = 50
 
   ! the ends of the line stay within this many cells of the origin
   real*8, parameter :: line_max = 1d3
@@ -99,12 +94,12 @@ contains
   !> Draw the STM image window: the image of the slab shown by the
   !> anchor view, from one of its fields, at constant current or
   !> constant height, over its upper or lower face, as STM calculates
-  !> it. The image of a grid field follows the form; that of any other
-  !> field is calculated on request, in a blocking job (run_stm), and
-  !> so is the profile of the image along the line of the scan.
+  !> it. The image follows the form when it is quick to calculate
+  !> (stm_cheap); when it is not, it is calculated on request, in a
+  !> blocking job (run_stm), and so is the profile of the image along
+  !> the line of the scan.
   module subroutine draw_stm(w)
     use systems, only: sys, sysc, sys_init, ok_system, are_threads_running
-    use fieldmod, only: type_grid
     use stm, only: stm_map, stm_line
     use gui_main, only: g
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
@@ -115,8 +110,8 @@ contains
     class(window), intent(inout), target :: w
 
     logical :: doquit, goodsys, syschanged, ch, okset, stale, live, hasimg, okwrite, refit, okimg
-    logical :: lstale, haslin, drawn
-    integer :: isys, iview, idum, ifield, nfail, nline, npad, neval
+    logical :: lstale, haslin, drawn, mdown
+    integer :: isys, iview, idum, ifield, nfail, nline, npad
     type(stm_options) :: opts
     type(stm_frame) :: fr
     character(len=:), allocatable :: errset
@@ -127,6 +122,12 @@ contains
     real(c_float) :: hres, himg, hprof
 
     logical, save :: ttshown = .false. ! tooltip flag
+
+    ! with the left button of the mouse down, the line that is being
+    ! moved keeps its profile, and the cost of a field is not measured
+    ! (a drag may change the form or the system in every frame)
+    mdown = igIsMouseDown(ImGuiMouseButton_Left)
+    w%stm%ldrag = w%stm%ldrag .and. mdown
 
     ! this window operates on the system shown by its anchor view
     doquit = .not.w%anchor(iview,isys,syschanged)
@@ -150,6 +151,7 @@ contains
           w%errmsg = ""
           w%okmsg = ""
           call w%stm%fref%set(sys(isys),sys(isys)%iref)
+          w%stm%inote = 0
           w%stm%autotop = .true.
           if (allocated(w%stm%ff)) deallocate(w%stm%ff)
           if (allocated(w%stm%lpc(1)%y)) deallocate(w%stm%lpc(1)%y)
@@ -171,9 +173,8 @@ contains
     haslin = .false.
     okimg = .false.
     if (goodsys) then
-       ! the system
-       call iw_text("System",highlight=.true.)
-       call iw_text(string(isys) // ": " // trim(sysc(isys)%seed%name),sameline=.true.)
+       ! the system, and what waits for Calculate
+       call draw_system()
 
        ! the field
        call iw_separatortext("Field",w%stm%sec(stm_sec_field))
@@ -202,13 +203,12 @@ contains
           key = stm_image_key(w%stm,isys,opts,fr)
           stale = .not.allocated(w%stm%ff)
           if (.not.stale) stale = any(key /= w%stm%key)
-          live = (sys(isys)%f(opts%ifield)%type == type_grid)
-          if (live .and. opts%iscur) then
-             live = fr%isgrid
-          elseif (live) then
-             live = stm_cheap(isys,opts%ifield,product(fr%np),nlive_max)
+          live = .false.
+          if (stale .and. .not.are_threads_running()) then
+             live = (opts%iscur .and. fr%isgrid)
+             if (.not.live) live = stm_cheap(isys,opts,product(fr%np),.not.mdown)
           end if
-          if (stale .and. live .and. .not.are_threads_running()) then
+          if (live) then
              call stm_map(sys(isys),opts,fr,ff,nfail)
              call stm_store_image(w%stm,opts,fr,ff,nfail,key)
              w%errmsg = ""
@@ -218,17 +218,25 @@ contains
           hasimg = allocated(w%stm%ff)
 
           ! the profile along the line, if it is not that of this
-          ! image and this line: with the image, if it is cheap
+          ! form and this line and it is cheap: also when the image
+          ! waits for Calculate (the profile is not made from it, but
+          ! there is no profile before there is an image). A profile
+          ! that took a calculation stays while the image waits: it
+          ! is that of the image, and the form may come back to it.
+          ! While the line is moved with the mouse, the profile waits
+          ! for the release of the button
           if (w%stm%line) then
              lkey = stm_line_key(w%stm,key)
              lstale = .not.allocated(w%stm%lpc(1)%y)
              if (.not.lstale) lstale = any(lkey /= w%stm%lkey)
-             neval = w%stm%lnn
-             if (opts%iscur) neval = neval * nbisect
-             live = stm_cheap(isys,opts%ifield,neval,nlive_line)
-             if (lstale .and. live .and. .not.stale .and. .not.are_threads_running()) then
+             live = .false.
+             if (lstale .and. hasimg .and. .not.w%stm%ldrag .and. .not.are_threads_running()) then
+                live = stm_cheap(isys,opts,int(w%stm%lnn),.not.mdown)
+                if (stale .and. allocated(w%stm%lpc(1)%y)) live = live .and. w%stm%lcheap
+             end if
+             if (live) then
                 call stm_line(sys(isys),opts,fr,w%stm%lx0,w%stm%lx1,int(w%stm%lnn),fl,nfail)
-                call stm_store_line(w%stm,isys,fr,fl,nfail,lkey)
+                call stm_store_line(w%stm,isys,opts,fr,fl,nfail,lkey,.true.)
                 w%errmsg = ""
                 w%okmsg = ""
                 lstale = .false.
@@ -252,7 +260,6 @@ contains
              " x " // string(fr%np(2)) // " points",disabled=.true.)
           if (hasimg) then
              nline = 1
-             if (stale .or. lstale) nline = nline + 1
              if (w%stm%nfail > 0) nline = nline + 1
              if (haslin .and. w%stm%lnfail > 0) nline = nline + 1
              if (len_trim(w%errmsg) > 0 .or. len_trim(w%okmsg) > 0) nline = nline + 1
@@ -283,11 +290,6 @@ contains
        if (w%stm%sec(stm_sec_line)%open) call draw_profile()
 
        ! the notes, what is wrong with the system, and the messages
-       if (hasimg .and. stale) then
-          call iw_text("Press Calculate to update the image",wrap=.true.)
-       elseif (hasimg .and. lstale) then
-          call iw_text("Press Calculate to update the profile",wrap=.true.)
-       end if
        if (hasimg .and. w%stm%nfail > 0) &
           call iw_text("Current not reached over " // string(w%stm%nfail) // " of the " //&
              string(size(w%stm%ff)) // " points (gray)",danger=.true.,wrap=.true.)
@@ -310,15 +312,25 @@ contains
     w%okfile_set = .false.
     w%stm%pngset = .false.
     w%stm%lstale0 = lstale
+    ! (not with a button of the mouse down: what is out of date may
+    ! be so only until the button is released)
+    w%stm%inote = 0
+    if (hasimg .and. .not.mdown) then
+       if (stale) then
+          w%stm%inote = 1
+       elseif (lstale) then
+          w%stm%inote = 2
+       end if
+    end if
 
     ! bottom row: calculate, write the files, save the picture, close
     okwrite = hasimg .and..not.stale .and..not.lstale
     call iw_setpos_bottomright(len("Calculate") + len("Write Files...") + len("Save Image...") + len("Close"),4)
-    if (iw_button("Calculate##stmcalc",danger=.true.,disabled=.not.(okset .and. (stale .or. lstale)))) &
+    if (iw_button("Calculate##stmcalc",danger=.true.,disabled=.not.(okset .and. (stale .or. (lstale .and. .not.w%stm%ldrag))))) &
        call request_job()
-    call iw_tooltip("Calculate the image and the profile along the line. Those of a field on a grid&
-       & follow the form as it changes; those of any other field are calculated here (Esc cancels&
-       & the calculation)",ttshown,whendisabled=.true.)
+    call iw_tooltip("Calculate the image and the profile along the line. They follow the form as it&
+       & changes when that is quick; when it is not, they are calculated here (Esc cancels the&
+       & calculation)",ttshown,whendisabled=.true.)
     if (iw_button("Write Files...##stmwrite",sameline=.true.,disabled=.not.okwrite)) &
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savestmfiles,idparent=w%id,orraise=-1)
     call iw_tooltip("Write the image to a data file, with a gnuplot script that plots it, and the&
@@ -337,6 +349,49 @@ contains
     if (doquit) call w%end()
 
   contains
+
+    !> The line of the system, with the note of what waits for
+    !> Calculate (as the last frame left it) after its name: at the
+    !> top, where it is seen, and in a line that is always there, so
+    !> that nothing moves when the note comes and goes. The name is cut
+    !> short if the two do not fit in the line.
+    subroutine draw_system()
+      use utils, only: iw_textwidth, pair_gap
+      character(len=:), allocatable :: name, note
+      real(c_float) :: wfree
+      type(ImVec2) :: sz
+      integer :: n, n0
+
+      ! (the number of the system is not cut)
+      n0 = len(string(isys)) + 2
+      name = string(isys) // ": " // trim(sysc(isys)%seed%name)
+      note = ""
+      if (w%stm%inote == 1) then
+         note = "Press Calculate to update the image"
+      elseif (w%stm%inote == 2) then
+         note = "Press Calculate to update the profile"
+      end if
+      if (len(note) > 0) then
+         call igGetContentRegionAvail(sz)
+         wfree = sz%x - iw_textwidth("System") - g%Style%ItemSpacing%x - iw_calcwidth(pair_gap,0) -&
+            iw_textwidth(note)
+         if (iw_textwidth(name) > wfree) then
+            n = len(name) - 1
+            do while (n > n0)
+               ! (not in the middle of a UTF-8 character)
+               if (iand(ichar(name(n+1:n+1)),192) /= 128) then
+                  if (iw_textwidth(name(1:n) // "...") <= wfree) exit
+               end if
+               n = n - 1
+            end do
+            if (n + 3 < len(name)) name = name(1:n) // "..."
+         end if
+      end if
+      call iw_text("System",highlight=.true.)
+      call iw_text(name,sameline=.true.)
+      if (len(note) > 0) call iw_text(note,danger=.true.,gap=.true.)
+
+    end subroutine draw_system
 
     !> The Mode section: constant current or constant height, the
     !> value of each, and the face of the slab. More: the reference of
@@ -905,6 +960,7 @@ contains
             else
                w%stm%lx1 = xp
             end if
+            w%stm%ldrag = .true.
          end if
       end do
 
@@ -930,10 +986,12 @@ contains
 
       call iw_text("Start",alignframe=.true.)
       ch = iw_dragfloat_real8("##stmlx0",x2=w%stm%lx0,speed=0.002d0,decimal=4,sameline=.true.)
+      if (ch) w%stm%ldrag = .true.
       call iw_tooltip("First point of the line: its coordinates along the two in-plane axes&
          & (crystallographic)",ttshown)
       call iw_text("End",alignframe=.true.,gap=.true.)
       ch = iw_dragfloat_real8("##stmlx1",x2=w%stm%lx1,speed=0.002d0,decimal=4,sameline=.true.)
+      if (ch) w%stm%ldrag = .true.
       call iw_tooltip("Last point of the line: its coordinates along the two in-plane axes&
          & (crystallographic)",ttshown)
       w%stm%lx0 = max(min(w%stm%lx0,line_max),-line_max)
@@ -941,7 +999,7 @@ contains
 
       ! the profile
       if (.not.haslin) return
-      if (w%stm%iscur) then
+      if (w%stm%liscur) then
          ylab = "Height (Å)"
       else
          ylab = "Field (a.u.)"
@@ -1124,8 +1182,12 @@ contains
        return
     end if
     if (doimg) call stm_store_image(w%stm,opts,fr,ff,nfail,key)
-    if (w%stm%line) call stm_store_line(w%stm,isys,fr,fl,lnfail,stm_line_key(w%stm,key))
+    ! (the cost of the field is not measured here: the threads that
+    ! the job stopped may be running again)
+    if (w%stm%line) call stm_store_line(w%stm,isys,opts,fr,fl,lnfail,stm_line_key(w%stm,key),&
+       stm_cheap(isys,opts,int(w%stm%lnn),.false.))
     w%errmsg = ""
+    w%stm%inote = 0
 
   end subroutine run_stm
 
@@ -1234,24 +1296,30 @@ contains
 
   end subroutine stm_store_image
 
-  !> Whether neval interpolations in field id of system isys can be
-  !> done in the draw routine: the field is on a grid, and they are
-  !> at most nmax (counting the cost of its interpolation method).
-  function stm_cheap(isys,id,neval,nmax)
-    use systems, only: sys
-    use fieldmod, only: type_grid
-    use grid3mod, only: mode_smr
-    integer, intent(in) :: isys, id, neval, nmax
+  !> Whether an image or a profile of npts points of system isys
+  !> with the options opts can be made in the draw routine: by the
+  !> cost of an evaluation of the field (measured once for the field
+  !> and kept, field_cost), it takes at most tlive, with one
+  !> evaluation per point at constant height and about nbisect at
+  !> constant current. If measure, a cost that is not known is
+  !> measured now (never while a dynamics run changes the fields at
+  !> every step, which would measure it again each time); otherwise,
+  !> or if it cannot be measured, the answer is no.
+  function stm_cheap(isys,opts,npts,measure)
+    use systems, only: sysc, field_cost
+    use types, only: field_evaluation_avail
+    integer, intent(in) :: isys
+    type(stm_options), intent(in) :: opts
+    integer, intent(in) :: npts
+    logical, intent(in) :: measure
     logical :: stm_cheap
 
-    integer :: wei
+    type(field_evaluation_avail) :: req
+    real*8 :: secs
 
-    stm_cheap = .false.
-    if (sys(isys)%f(id)%type /= type_grid) return
-    if (.not.allocated(sys(isys)%f(id)%grid)) return
-    wei = 1
-    if (sys(isys)%f(id)%grid%mode == mode_smr) wei = smr_weight
-    stm_cheap = (neval <= nmax / wei)
+    call req%field_only()
+    secs = field_cost(isys,opts%ifield,measure .and. .not.sysc(isys)%md_run,req)
+    stm_cheap = (secs >= 0d0 .and. real(npts,8) * merge(nbisect,1,opts%iscur) * secs <= tlive)
 
   end function stm_cheap
 
@@ -1273,18 +1341,22 @@ contains
   !> Store in the state of the window (st) the profile along the line
   !> of its form (fl, from stm_line, moved to the values of its curve;
   !> nfail points where the constant-current value was not found) for
-  !> system isys with the frame fr, what it depends on (lkey), the
-  !> distance along the line (Å) of its points, and the range of its
-  !> values. The plot fits its axes again.
-  subroutine stm_store_line(st,isys,fr,fl,nfail,lkey)
+  !> system isys with the options opts and the frame fr, what it
+  !> depends on (lkey), its mode, whether the draw routine can make
+  !> it (cheap), the distance along the line (Å) of its points, and
+  !> the range of its values.
+  !> The plot fits its axes again.
+  subroutine stm_store_line(st,isys,opts,fr,fl,nfail,lkey,cheap)
     use systems, only: sys
     use ieee_arithmetic, only: ieee_is_finite
     type(stm_state), intent(inout) :: st
     integer, intent(in) :: isys
+    type(stm_options), intent(in) :: opts
     type(stm_frame), intent(in) :: fr
     real*8, allocatable, intent(inout) :: fl(:)
     integer, intent(in) :: nfail
     integer*8, intent(in) :: lkey(20)
+    logical, intent(in) :: cheap
 
     integer :: i, nn
     real*8 :: xx(3), dist, fmin, fmax, pad
@@ -1292,6 +1364,8 @@ contains
     call move_alloc(fl,st%lpc(1)%y)
     st%lnfail = nfail
     st%lkey = lkey
+    st%liscur = opts%iscur
+    st%lcheap = cheap
     st%lrefit = .true.
     nn = size(st%lpc(1)%y,1)
 

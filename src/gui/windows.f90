@@ -864,6 +864,8 @@ module windows
      ! axes to the curve again
      integer :: lnfail = 0
      integer*8 :: lkey(20) = 0
+     logical :: liscur = .true. ! the profile is of heights (constant current), not of values of the field
+     logical :: lcheap = .true. ! the profile is one that the draw routine can make (it did not need Calculate)
      type(iw_plotcurve) :: lpc(1)
      real*8 :: lyfit(2) = (/0d0,1d0/)
      logical :: lrefit = .true.
@@ -877,6 +879,12 @@ module windows
      ! whether the profile was out of date in the last frame (the
      ! note of the last files is removed when it becomes so)
      logical :: lstale0 = .false.
+     ! whether the line is being moved with the mouse (its profile
+     ! waits for the release of the button)
+     logical :: ldrag = .false.
+     ! what waited for Calculate in the last frame, for the note at the
+     ! top of the window (0 = nothing, 1 = the image, 2 = the profile)
+     integer :: inote = 0
      ! whether the axes of the plot are still to be fitted to the
      ! region (the plot was not drawn when the region changed)
      logical :: refit = .false.
