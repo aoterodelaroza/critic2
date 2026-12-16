@@ -45,11 +45,12 @@ module bader
   public :: bader_remap
 
   interface
-     module subroutine bader_integrate(s,bas,iref)
+     module subroutine bader_integrate(s,bas,iref,errmsg)
        use types, only: basindat
        type(system), intent(inout) :: s
        type(basindat), intent(inout) :: bas
        integer, intent(in) :: iref
+       character(len=:), allocatable, intent(out) :: errmsg
      end subroutine bader_integrate
      module subroutine bader_remap(s,bas,nattn,idg1,ilvec,iatt)
        use types, only: basindat

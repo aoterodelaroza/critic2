@@ -45,15 +45,17 @@ module yt
   end type ytdata
 
   interface
-     module subroutine yt_integrate(s,bas)
+     module subroutine yt_integrate(s,bas,errmsg)
        use types, only: basindat
        type(system), intent(inout) :: s
        type(basindat), intent(inout) :: bas
+       character(len=:), allocatable, intent(out) :: errmsg
      end subroutine yt_integrate
-     module subroutine yt_isosurface(s,bas)
+     module subroutine yt_isosurface(s,bas,errmsg)
        use types, only: basindat
        type(system), intent(inout) :: s
        type(basindat), intent(inout) :: bas
+       character(len=:), allocatable, intent(out) :: errmsg
      end subroutine yt_isosurface
      module subroutine yt_weights(luw,din,idb,w,dout)
        integer, intent(in), optional :: luw

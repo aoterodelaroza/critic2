@@ -76,8 +76,9 @@ contains
   !> non-zero, discard the attractor. If atexist is true, then the
   !> code is aware of the presence of atoms, which are added as
   !> attractors at the beginning of the run. Two attractors are
-  !> considered equal if they are within a ditsance of ratom (bohr).
-  module subroutine bader_integrate(s,bas,iref)
+  !> considered equal if they are within a distance of ratom (bohr).
+  !> An invalid discard expression returns a non-empty errmsg.
+  module subroutine bader_integrate(s,bas,iref,errmsg)
     use systemmod, only: system
     use global, only: abort_poll, progress_start, progress_set
     use tools_io, only: faterr, ferror
@@ -88,14 +89,15 @@ contains
     type(system), intent(inout) :: s
     type(basindat), intent(inout) :: bas
     integer, intent(in) :: iref
+    character(len=:), allocatable, intent(out) :: errmsg
 
     integer :: i, j, k, l, path_volnum, p(3)
     integer :: ptemp(3), ref_itrs, irefine_edge, nid
     real*8 :: dlat(3), dcar(3), dv(3), x(3), fval
     integer :: bat(s%c%ncel)
     logical :: isassigned, ok
-    character(len=:), allocatable :: errmsg
 
+    errmsg = ""
     if (.not.s%isinit) &
        call ferror("bader_integrate","system not initialized",faterr)
     if (.not.allocated(s%c)) &
@@ -194,8 +196,12 @@ contains
                       if (len_trim(bas%expr) > 0) then
                          x = s%c%x2c(dv)
                          fval = s%eval(bas%expr,errmsg,x)
-                         if (len_trim(errmsg) > 0) &
-                            call ferror("yt","invalid DISCARD expression: " // trim(errmsg),faterr)
+                         if (len_trim(errmsg) > 0) then
+                            errmsg = "Invalid DISCARD expression: " // trim(errmsg)
+                            deallocate(volnum,known,path)
+                            bas%nattr = 0
+                            return
+                         end if
                          ok = (abs(fval) < 1d-30)
                       end if
                       if (ok) then

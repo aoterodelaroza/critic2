@@ -23,11 +23,12 @@ submodule (integration) proc
   !xx! private procedures
   ! subroutine int_output_header(bas,res)
   ! subroutine int_output_fields(bas,res)
+  ! subroutine intgrid_check(s,errmsg)
   ! subroutine int_reorder_gridout(ff,bas)
-  ! subroutine intgrid_fields(bas,res)
-  ! subroutine intgrid_hirshfeld_fields(bas,res)
-  ! subroutine intgrid_hirshfeld_overlap(bas,res)
-  ! subroutine intgrid_deloc(bas,res)
+  ! subroutine intgrid_fields(s,bas,res)
+  ! subroutine intgrid_hirshfeld_fields(s,bas,res)
+  ! subroutine intgrid_hirshfeld_overlap(s,bas,res)
+  ! subroutine intgrid_deloc(s,bas,res)
   ! subroutine write_sijchk(sijfname,nbnd,nbndw,nlat,nmo,nlattot,nspin,nattr,sijtype,kpt,occ,sij)
   ! subroutine write_sijrestart(sijfname,nbnd,nbndw,nwan,nmo,nspin,nattr,sijtype,is,ibnd1,ibnd2,sij)
   ! function read_sijrestart(sijfname,nbnd,nbndw,nwan,nmo,nspin,nattr,sijtype,is,ibnd1,ibnd2,sij) result(valid)
@@ -35,8 +36,8 @@ submodule (integration) proc
   ! function read_chk_header(fname,nbnd,nbndw,nlat,nmo,nlattot,nspin,nattr,sijtype) result(haschk)
   ! subroutine read_sijchk_body(sijfname,kpt,occ,sij)
   ! subroutine read_fachk_body(fafname,fa)
-  ! subroutine calc_sij_wannier(fid,wancut,useu,restart,imtype,natt1,iatt,ilvec,idg1,xattr,dat,luevc,luevc_ibnd,sij)
-  ! subroutine calc_sij_psink(fid,imtype,natt1,iatt,ilvec,idg1,xattr,dat,sij)
+  ! subroutine calc_sij_wannier(s,fid,wancut,useu,restart,imtype,natt1,iatt,doatcel,ilvec,idg1,xattr,dat,luevc,luevc_ibnd,sij)
+  ! subroutine calc_sij_psink(s,fid,restart,imtype,natt1,iatt,doatcel,ilvec,idg1,xattr,dat,sij)
   ! subroutine calc_fa_wannier(res,nmo,nbnd,nlat,nattr,nspin,di3)
   ! subroutine calc_di3_wannier(res,nmo,nbnd,nlat,nattr,nspin,atom1,atom2)
   ! subroutine calc_fa_psink(res,nmo,nbnd,nlat,nattr,nspin,kpt,occ)
@@ -49,8 +50,8 @@ submodule (integration) proc
   ! subroutine int_output_hirshfeld_overlap(bas,res)
   ! subroutine int_output_json(jsonfile,bas,res)
   ! subroutine assign_strings(i,icp,usesym,scp,sncp,sname,smult,sz)
-  ! subroutine int_gridbasins(bas)
-  ! subroutine int_cubew(bas)
+  ! subroutine int_gridbasins(s,bas)
+  ! subroutine int_cubew(s,bas)
   ! subroutine unpackidx(idx,io,jo,ko,bo,nmo,nbnd,nlat)
   ! subroutine packidx(io,jo,ko,bo,idx,nmo,nbnd,nlat)
 
@@ -58,64 +59,51 @@ contains
 
   !> Driver for the integration in grids
   module subroutine intgrid_driver(line)
-    use citations, only: cite_print, cite_bader_2006, cite_bader_2007, cite_bader_2009, cite_yt_2011
-    use hirshfeld, only: hirsh_grid, voronoi_grid, hirsh_option, hirsh_tol_def, hirsh_maxit_def
-    use bader, only: bader_integrate
-    use yt, only: yt_integrate, yt_isosurface, yt_weights, ytdata, ytdata_clean
+    use hirshfeld, only: hirsh_option
     use systemmod, only: sy
-    use fieldmod, only: type_grid
-    use global, only: eval_next, dunit0, iunit, iunitname0, abort_requested
+    use global, only: eval_next, dunit0, iunit, abort_requested
     use tools_io, only: ferror, faterr, lgetword, equal, isexpression_or_word, uout,&
-       string, fclose, isinteger, getword
+       isinteger, getword
     use types, only: basindat, int_result
 
     character*(*), intent(in) :: line
 
     real*8, parameter :: ratom_def0 = 1d0
 
-    character(len=:), allocatable :: word, jsonfile
-    integer :: i, n(3), ntot, idum, idum2
+    character(len=:), allocatable :: word, jsonfile, errmsg
+    integer :: i, idum, idum2, imtype
     integer :: lp, lp2
     logical :: ok, nonnm, noatoms, setdocelatom
     real*8 :: ratom_def
-    real*8, allocatable :: faux(:,:,:)
     type(int_result), allocatable :: res(:)
     type(basindat) :: bas
 
     ! only grids
-    if (.not.sy%isinit) then
-       call ferror("intgrid_integrate","system not initialized",faterr)
-       return
-    end if
-    if (.not.allocated(sy%c)) then
-       call ferror("intgrid_integrate","system does not have crystal",faterr)
-       return
-    end if
-    if (.not.sy%goodfield(sy%iref)) then
-       call ferror("intgrid_integrate","reference field not initalized",faterr)
-       return
-    end if
-    if (sy%f(sy%iref)%type /= type_grid) then
-       call ferror("intgrid_driver","BADER/YT/ISOSURFACE/HIRSHFELD/VORONOI can only be used with grids",faterr,line,syntax=.true.)
-       return
-    end if
-    if (sy%npropi <= 0) then
-       call ferror("intgrid_driver","no integrable properties",faterr,line,syntax=.true.)
+    call intgrid_check(sy,errmsg)
+    if (len(errmsg) > 0) then
+       call ferror("intgrid_driver",errmsg,faterr,line,syntax=.true.)
        return
     end if
 
     ! method and header
     lp = 1
     word = lgetword(line,lp)
-    bas%higher = .true.
-    allocate(bas%docelatom(0:sy%f(sy%iref)%ncpcel))
-    bas%docelatom = .true.
     if (equal(word,"yt")) then
-       bas%imtype = imtype_yt
+       imtype = imtype_yt
     elseif (equal(word,"bader")) then
-       bas%imtype = imtype_bader
+       imtype = imtype_bader
     elseif (equal(word,"isosurface")) then
-       bas%imtype = imtype_isosurface
+       imtype = imtype_isosurface
+    elseif (equal(word,"hirshfeld")) then
+       imtype = imtype_hirshfeld
+    elseif (equal(word,"voronoi")) then
+       imtype = imtype_voronoi
+    else
+       call ferror("intgrid_driver","wrong method",faterr,line,syntax=.true.)
+       return
+    endif
+    call intgrid_init(sy,bas,imtype)
+    if (bas%imtype == imtype_isosurface) then
        word = lgetword(line,lp)
        if (equal(word,'higher')) then
           bas%higher = .true.
@@ -130,29 +118,15 @@ contains
           call ferror("intgrid_driver","ISOSURFACE HIGHER/LOWER must be followed by the contour value",faterr,line,syntax=.true.)
           return
        end if
-    elseif (equal(word,"hirshfeld")) then
-       bas%imtype = imtype_hirshfeld
-    elseif (equal(word,"voronoi")) then
-       bas%imtype = imtype_voronoi
-    else
-       call ferror("intgrid_driver","wrong method",faterr,line,syntax=.true.)
-       return
-    endif
+    end if
 
     ! parse the input
     jsonfile = ""
     ratom_def = ratom_def0
     nonnm = .true.
     noatoms = .false.
-    bas%wcube = .false.
-    bas%ndrawbasin = -1
-    bas%basinfmt = "obj"
-    bas%expr = ""
     setdocelatom = .false.
     bas%docelatom = .false.
-    bas%hirsh_iter = .false.
-    bas%hirsh_tol = hirsh_tol_def
-    bas%hirsh_maxit = hirsh_maxit_def
     do while(.true.)
        word = lgetword(line,lp)
        if (bas%imtype == imtype_hirshfeld) then
@@ -243,10 +217,6 @@ contains
        bas%docelatom = .true.
     end if
 
-    ! field number of grid points
-    bas%n = sy%f(sy%iref)%grid%n
-    ntot = n(1)*n(2)*n(3)
-
     ! distance for atom assignment
     if (noatoms) then
        bas%atexist = .false.
@@ -259,103 +229,13 @@ contains
        bas%ratom = ratom_def
     end if
 
-    ! prepare the array for the basin field
-    allocate(bas%f(bas%n(1),bas%n(2),bas%n(3)))
-    if (sy%f(sy%iref)%usecore .and. (bas%imtype == imtype_yt .or. bas%imtype == imtype_bader)) then
-       ! yt,bader with usecore -> augment with core
-       call sy%c%promolecular_array3(faux,sy%f(sy%iref)%grid%n,sy%f(sy%iref)%zpsp)
-       bas%f = sy%f(sy%iref)%grid%f + faux
-    elseif (bas%imtype == imtype_isosurface .and..not.bas%higher) then
-       ! isosurface lower -> minus the reference field
-       bas%f = -sy%f(sy%iref)%grid%f
-       bas%isov = -bas%isov
-    elseif (bas%imtype == imtype_hirshfeld) then
-       ! hirshfeld -> the promolecular density, calculated in hirsh_grid
-       continue
-    else
-       ! rest -> reference field
-       bas%f = sy%f(sy%iref)%grid%f
-    end if
-
-    ! call the integration method
-    bas%luw = 0
-    if (bas%imtype == imtype_bader) then
-       write (uout,'("* Henkelman et al. integration ")')
-       call cite_print((/cite_bader_2006,cite_bader_2007,cite_bader_2009/))
-       write (uout,'("+ Distance for atomic assignment (",A,"): ",A)') iunitname0(iunit),&
-          string(max(bas%ratom,0d0),'e',decimal=4)
-       if (len_trim(bas%expr) > 0) &
-          write (uout,'("+ Discard attractor expression: ",A)') trim(bas%expr)
-       call bader_integrate(sy,bas,sy%iref)
-       write (uout,'("+ Attractors in BADER: ",A)') string(bas%nattr)
-    elseif (bas%imtype == imtype_yt) then
-       write (uout,'("* Yu-Trinkle integration ")')
-       call cite_print((/cite_yt_2011/))
-       write (uout,'("+ Distance for atomic assignment (",A,"): ",A)') iunitname0(iunit),&
-          string(max(bas%ratom,0d0),'e',decimal=4)
-       if (len_trim(bas%expr) > 0) &
-          write (uout,'("+ Discard attractor expression: ",A)') trim(bas%expr)
-       call yt_integrate(sy,bas)
-       write (uout,'("+ Attractors in YT: ",A)') string(bas%nattr)
-    elseif (bas%imtype == imtype_isosurface) then
-       write (uout,'("* Isosurface integration ")')
-       if (bas%higher) then
-          write (uout,'("+ Integrated regions with reference field HIGHER than ",A)') string(bas%isov,'e',8,4)
-       else
-          write (uout,'("+ Integrated regions with reference field LOWER than ",A)') string(-bas%isov,'e',8,4)
-       end if
-       if (len_trim(bas%expr) > 0) &
-          write (uout,'("+ Discard expression: ",A)') trim(bas%expr)
-       call yt_isosurface(sy,bas)
-    elseif (bas%imtype == imtype_hirshfeld) then
-       write (uout,'("* Hirshfeld integration ")')
-       call hirsh_grid(sy,bas)
-    elseif (bas%imtype == imtype_voronoi) then
-       write (uout,'("* Voronoi integration ")')
-       call voronoi_grid(sy,bas)
-    endif
-    if (abort_requested) then
-       call cancel_cleanup()
+    ! run the integration
+    call intgrid_compute(sy,bas,res,errmsg)
+    if (abort_requested) return
+    if (len(errmsg) > 0) then
+       call ferror("intgrid_driver",errmsg,faterr,line,syntax=.true.)
        return
     end if
-
-    ! Reorder the attractors
-    call int_reorder_gridout(sy%f(sy%iref),bas)
-    if (bas%imtype == imtype_yt .or. bas%imtype == imtype_bader) then
-       write (uout,'("+ Attractors after reordering: ",A)') string(bas%nattr)
-       write (uout,*)
-    end if
-
-    ! Write weight cubes
-    call int_cubew(bas)
-
-    ! Bains plotting
-    call int_gridbasins(bas)
-
-    ! Prepare for the calculation of properties
-    allocate(res(sy%npropi))
-    write (uout,'("+ Integrating atomic properties"/)')
-
-    ! Integrate scalar fields and multipoles
-    if (bas%imtype == imtype_hirshfeld) then
-       call intgrid_hirshfeld_fields(bas,res)
-    else
-       call intgrid_fields(bas,res)
-    end if
-    if (abort_requested) then
-       call cancel_cleanup()
-       return
-    end if
-
-    ! localization and delocalization indices
-    if (bas%imtype == imtype_bader .or. bas%imtype == imtype_yt) then
-       call intgrid_deloc(bas,res)
-    elseif (bas%imtype == imtype_hirshfeld) then
-       call intgrid_hirshfeld_overlap(bas,res)
-    end if
-
-    ! deallocate the basin field
-    deallocate(bas%f)
 
     ! header for integration output
     write (uout,*)
@@ -379,19 +259,250 @@ contains
     end if
 
     ! clean up
-    if (bas%imtype == imtype_yt .and. bas%luw /= 0) then
-       call fclose(bas%luw)
-    endif
     deallocate(res)
 
-  contains
-    !> The calculation was cancelled (the GUI): close the weights file.
-    subroutine cancel_cleanup()
-
-      if (bas%imtype == imtype_yt .and. bas%luw /= 0) call fclose(bas%luw)
-
-    end subroutine cancel_cleanup
   end subroutine intgrid_driver
+
+  !> Set the options in bas to the defaults of a grid integration of
+  !> type imtype (imtype_*) in system s: all the atoms are integrated,
+  !> the maxima are assigned to the nearest atom, and no files are
+  !> written. The reference field of s must be a valid field.
+  module subroutine intgrid_init(s,bas,imtype)
+    use hirshfeld, only: hirsh_tol_def, hirsh_maxit_def
+    use systemmod, only: system
+    use types, only: basindat
+    type(system), intent(in) :: s
+    type(basindat), intent(out) :: bas
+    integer, intent(in) :: imtype
+
+    bas%imtype = imtype
+    bas%atexist = .true.
+    bas%ratom = 1d40
+    bas%ndrawbasin = -1
+    bas%basinfmt = "obj"
+    bas%expr = ""
+    bas%wcube = .false.
+    allocate(bas%docelatom(0:s%f(s%iref)%ncpcel))
+    bas%docelatom = .true.
+    bas%hirsh_iter = .false.
+    bas%hirsh_tol = hirsh_tol_def
+    bas%hirsh_maxit = hirsh_maxit_def
+    bas%higher = .true.
+    bas%isov = 0d0
+    bas%n = 0
+    bas%nattr = 0
+    bas%luw = 0
+
+  end subroutine intgrid_init
+
+  !> Run a grid integration (YT, BADER, isosurface, Hirshfeld or
+  !> Voronoi) in system s. The basins are those of the reference field
+  !> of s, which must be a grid, and the integrated properties are
+  !> those in its list of integrable properties. On input, bas has the
+  !> method and its options (see intgrid_init for the defaults). On
+  !> output, bas has the attractors and the assignment of the grid
+  !> nodes to them, and res(1:npropi) the integrated properties; the
+  !> results of a previous run in bas are discarded. The progress of
+  !> the calculation is written to uout. If the calculation cannot be
+  !> run or fails, return a non-empty errmsg. If it is cancelled
+  !> (abort_requested), return with incomplete results. The weight
+  !> cubes (bas%wcube) and the basin plots (bas%ndrawbasin) are
+  !> written to files named after the root and stop the program if
+  !> they cannot be written.
+  module subroutine intgrid_compute(s,bas,res,errmsg)
+    use citations, only: cite_print, cite_bader_2006, cite_bader_2007, cite_bader_2009, cite_yt_2011
+    use hirshfeld, only: hirsh_grid, voronoi_grid
+    use bader, only: bader_integrate
+    use yt, only: yt_integrate, yt_isosurface
+    use systemmod, only: system, itype_mpoles
+    use global, only: iunit, iunitname0, abort_requested
+    use tools_io, only: uout, string, fclose
+    use types, only: basindat, int_result
+    type(system), intent(inout) :: s
+    type(basindat), intent(inout) :: bas
+    type(int_result), allocatable, intent(out) :: res(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    real*8, allocatable :: faux(:,:,:)
+
+    ! discard the results of a previous run
+    bas%luw = 0
+    bas%nattr = 0
+    if (allocated(bas%f)) deallocate(bas%f)
+    if (allocated(bas%xattr)) deallocate(bas%xattr)
+    if (allocated(bas%idg)) deallocate(bas%idg)
+    if (allocated(bas%icp)) deallocate(bas%icp)
+
+    ! check the system and the options
+    if (.not.allocated(bas%expr)) bas%expr = ""
+    call intgrid_check(s,errmsg)
+    if (len(errmsg) > 0) return
+    if (bas%imtype /= imtype_bader .and. bas%imtype /= imtype_yt .and.&
+       bas%imtype /= imtype_isosurface .and. bas%imtype /= imtype_hirshfeld .and.&
+       bas%imtype /= imtype_voronoi) then
+       errmsg = "unknown grid integration method"
+       return
+    end if
+    if (.not.allocated(bas%docelatom)) then
+       errmsg = "the list of atoms to integrate is not set"
+       return
+    end if
+    if (lbound(bas%docelatom,1) /= 0 .or. ubound(bas%docelatom,1) < s%f(s%iref)%ncpcel) then
+       errmsg = "the list of atoms to integrate is not consistent with the reference field"
+       return
+    end if
+    if (.not.bas%atexist .and. (bas%imtype == imtype_hirshfeld .or. bas%imtype == imtype_voronoi)) then
+       errmsg = "the attractors of a Hirshfeld or Voronoi integration are the atoms"
+       return
+    end if
+    if (bas%imtype == imtype_hirshfeld) then
+       if (any(s%propi(1:s%npropi)%used .and. s%propi(1:s%npropi)%itype == itype_mpoles)) then
+          errmsg = "multipoles not implemented with hirshfeld"
+          return
+       end if
+    end if
+
+    ! number of grid points
+    bas%n = s%f(s%iref)%grid%n
+
+    ! prepare the array for the basin field
+    allocate(bas%f(bas%n(1),bas%n(2),bas%n(3)))
+    if (s%f(s%iref)%usecore .and. (bas%imtype == imtype_yt .or. bas%imtype == imtype_bader)) then
+       ! yt,bader with usecore -> augment with core
+       call s%c%promolecular_array3(faux,s%f(s%iref)%grid%n,s%f(s%iref)%zpsp)
+       bas%f = s%f(s%iref)%grid%f + faux
+    elseif (bas%imtype == imtype_isosurface .and..not.bas%higher) then
+       ! isosurface lower -> minus the reference field and minus the
+       ! contour value, which is restored after the integration
+       bas%f = -s%f(s%iref)%grid%f
+       bas%isov = -bas%isov
+    elseif (bas%imtype == imtype_hirshfeld) then
+       ! hirshfeld -> the promolecular density, calculated in hirsh_grid
+       continue
+    else
+       ! rest -> reference field
+       bas%f = s%f(s%iref)%grid%f
+    end if
+
+    ! call the integration method
+    if (bas%imtype == imtype_bader) then
+       write (uout,'("* Henkelman et al. integration ")')
+       call cite_print((/cite_bader_2006,cite_bader_2007,cite_bader_2009/))
+       write (uout,'("+ Distance for atomic assignment (",A,"): ",A)') iunitname0(iunit),&
+          string(max(bas%ratom,0d0),'e',decimal=4)
+       if (len_trim(bas%expr) > 0) &
+          write (uout,'("+ Discard attractor expression: ",A)') trim(bas%expr)
+       call bader_integrate(s,bas,s%iref,errmsg)
+    elseif (bas%imtype == imtype_yt) then
+       write (uout,'("* Yu-Trinkle integration ")')
+       call cite_print((/cite_yt_2011/))
+       write (uout,'("+ Distance for atomic assignment (",A,"): ",A)') iunitname0(iunit),&
+          string(max(bas%ratom,0d0),'e',decimal=4)
+       if (len_trim(bas%expr) > 0) &
+          write (uout,'("+ Discard attractor expression: ",A)') trim(bas%expr)
+       call yt_integrate(s,bas,errmsg)
+    elseif (bas%imtype == imtype_isosurface) then
+       write (uout,'("* Isosurface integration ")')
+       if (bas%higher) then
+          write (uout,'("+ Integrated regions with reference field HIGHER than ",A)') string(bas%isov,'e',8,4)
+       else
+          write (uout,'("+ Integrated regions with reference field LOWER than ",A)') string(-bas%isov,'e',8,4)
+       end if
+       if (len_trim(bas%expr) > 0) &
+          write (uout,'("+ Discard expression: ",A)') trim(bas%expr)
+       call yt_isosurface(s,bas,errmsg)
+       if (.not.bas%higher) bas%isov = -bas%isov
+    elseif (bas%imtype == imtype_hirshfeld) then
+       write (uout,'("* Hirshfeld integration ")')
+       call hirsh_grid(s,bas)
+    elseif (bas%imtype == imtype_voronoi) then
+       write (uout,'("* Voronoi integration ")')
+       call voronoi_grid(s,bas)
+    endif
+    if (abort_requested .or. len(errmsg) > 0) then
+       call cleanup()
+       return
+    end if
+    if (bas%imtype == imtype_bader) then
+       write (uout,'("+ Attractors in BADER: ",A)') string(bas%nattr)
+    elseif (bas%imtype == imtype_yt) then
+       write (uout,'("+ Attractors in YT: ",A)') string(bas%nattr)
+    end if
+
+    ! Reorder the attractors
+    call int_reorder_gridout(s%f(s%iref),bas)
+    if (bas%imtype == imtype_yt .or. bas%imtype == imtype_bader) then
+       write (uout,'("+ Attractors after reordering: ",A)') string(bas%nattr)
+       write (uout,*)
+    end if
+
+    ! Write weight cubes
+    call int_cubew(s,bas)
+
+    ! Basins plotting
+    call int_gridbasins(s,bas)
+
+    ! Prepare for the calculation of properties
+    allocate(res(s%npropi))
+    write (uout,'("+ Integrating atomic properties"/)')
+
+    ! Integrate scalar fields and multipoles
+    if (bas%imtype == imtype_hirshfeld) then
+       call intgrid_hirshfeld_fields(s,bas,res)
+    else
+       call intgrid_fields(s,bas,res)
+    end if
+    if (abort_requested) then
+       call cleanup()
+       return
+    end if
+
+    ! localization and delocalization indices
+    if (bas%imtype == imtype_bader .or. bas%imtype == imtype_yt) then
+       call intgrid_deloc(s,bas,res)
+    elseif (bas%imtype == imtype_hirshfeld) then
+       call intgrid_hirshfeld_overlap(s,bas,res)
+    end if
+
+    ! clean up
+    call cleanup()
+
+  contains
+    !> Close the YT weights file and free the basin field.
+    subroutine cleanup()
+
+      if (bas%luw /= 0) then
+         call fclose(bas%luw)
+         bas%luw = 0
+      end if
+      if (allocated(bas%f)) deallocate(bas%f)
+
+    end subroutine cleanup
+  end subroutine intgrid_compute
+
+  !> Check whether a grid integration can be run in system s: its
+  !> reference field must be a grid and there must be at least one
+  !> integrable property. If it cannot, return a non-empty errmsg.
+  subroutine intgrid_check(s,errmsg)
+    use systemmod, only: system
+    use fieldmod, only: type_grid
+    type(system), intent(in) :: s
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    errmsg = ""
+    if (.not.s%isinit) then
+       errmsg = "system not initialized"
+    elseif (.not.allocated(s%c)) then
+       errmsg = "system does not have crystal"
+    elseif (.not.s%goodfield(s%iref)) then
+       errmsg = "reference field not initialized"
+    elseif (s%f(s%iref)%type /= type_grid) then
+       errmsg = "BADER/YT/ISOSURFACE/HIRSHFELD/VORONOI can only be used with grids"
+    elseif (s%npropi <= 0) then
+       errmsg = "no integrable properties"
+    end if
+
+  end subroutine intgrid_check
 
   !> Do a radial numerical quadrature on the given ray, between the
   !> selected radii and return the properties. The r^2 factor is
@@ -1188,10 +1299,10 @@ contains
 
   !> Integrate scalar fields in atomic basins. bas = integration driver
   !> data, res(1:npropi) = results.
-  subroutine intgrid_fields(bas,res)
+  subroutine intgrid_fields(s,bas,res)
     use global, only: abort_poll, progress_start, progress_set
     use yt, only: ytdata, ytdata_clean, yt_weights
-    use systemmod, only: sy, itype_v, itype_f, itype_fval, itype_gmod, &
+    use systemmod, only: system, itype_v, itype_f, itype_fval, itype_gmod, &
        itype_lap, itype_lapval, itype_mpoles, itype_expr
     use grid3mod, only: grid3
     use fieldmod, only: type_grid
@@ -1199,6 +1310,7 @@ contains
     use tools_io, only: uout, string
     use types, only: basindat, int_result, out_mpoles, out_field
     use param, only: ifformat_as_ft_lap, ifformat_as_ft_grad
+    type(system), intent(inout) :: s
     type(basindat), intent(in) :: bas
     type(int_result), intent(inout) :: res(:)
 
@@ -1207,26 +1319,26 @@ contains
     real*8, allocatable :: fint(:,:,:), w(:,:,:), rrlm(:)
     type(grid3) :: faux
     logical :: ok, fillgrd
-    logical :: plmask(sy%npropi), first
-    real*8 :: lprop(sy%npropi), x(3), x2(3), padd, p(3), dv(3), r
+    logical :: plmask(s%npropi), first
+    real*8 :: lprop(s%npropi), x(3), x2(3), padd, p(3), dv(3), r
     real*8 :: tp(2)
     type(ytdata) :: dat
 
     first = .true.
     ntot = bas%n(1)*bas%n(2)*bas%n(3)
-    call progress_start(sy%npropi,"properties")
-    do k = 1, sy%npropi
+    call progress_start(s%npropi,"properties")
+    do k = 1, s%npropi
        ! a cancelled calculation (the GUI): the caller stops
        if (abort_poll()) return
        call progress_set(k - 1)
        if (res(k)%done) cycle
-       if (.not.sy%propi(k)%used) cycle
-       if (sy%propi(k)%itype == itype_v) then
+       if (.not.s%propi(k)%used) cycle
+       if (s%propi(k)%itype == itype_v) then
           ! integrate the basin volume
           if (allocated(res(k)%psum)) deallocate(res(k)%psum)
           allocate(res(k)%psum(bas%nattr))
           res(k)%psum = 0d0
-          write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(sy%propi(k)%prop_name)
+          write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(s%propi(k)%prop_name)
 
           if (first) call run_first_pass()
 
@@ -1236,25 +1348,25 @@ contains
              if (.not.bas%docelatom(bas%icp(i))) cycle
              if (bas%imtype == imtype_yt) then
                 call yt_weights(din=dat,idb=i,w=w)
-                padd = sum(w) * sy%c%omega / real(ntot,8)
+                padd = sum(w) * s%c%omega / real(ntot,8)
              else
-                padd = count(bas%idg == i) * sy%c%omega / real(ntot,8)
+                padd = count(bas%idg == i) * s%c%omega / real(ntot,8)
              endif
              res(k)%psum(i) = res(k)%psum(i) + padd
           end do
           !$omp end parallel do
           res(k)%outmode = out_field
-       elseif (sy%propi(k)%itype == itype_f.or.sy%propi(k)%itype == itype_fval.or.&
-          sy%propi(k)%itype == itype_gmod.or.sy%propi(k)%itype == itype_lap .or.&
-          sy%propi(k)%itype == itype_lapval.or.sy%propi(k)%itype == itype_expr.or.&
-          sy%propi(k)%itype == itype_mpoles) then
+       elseif (s%propi(k)%itype == itype_f.or.s%propi(k)%itype == itype_fval.or.&
+          s%propi(k)%itype == itype_gmod.or.s%propi(k)%itype == itype_lap .or.&
+          s%propi(k)%itype == itype_lapval.or.s%propi(k)%itype == itype_expr.or.&
+          s%propi(k)%itype == itype_mpoles) then
           ! integrate scalar fields other than volume
-          fid = sy%propi_field(k)
-          if (.not.sy%goodfield(fid)) then
+          fid = s%propi_field(k)
+          if (.not.s%goodfield(fid)) then
              res(k)%reason = "unknown or invalid field"
              cycle
           end if
-          write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(sy%propi(k)%prop_name)
+          write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(s%propi(k)%prop_name)
 
           if (first) call run_first_pass()
 
@@ -1263,19 +1375,19 @@ contains
 
           ! copy the grid if it is available
           fillgrd = .false.
-          ok = (sy%f(fid)%type == type_grid)
-          if (ok) ok = all(sy%f(fid)%grid%n == bas%n)
+          ok = (s%f(fid)%type == type_grid)
+          if (ok) ok = all(s%f(fid)%grid%n == bas%n)
           if (ok) then
-             if (sy%propi(k)%itype == itype_fval .or.&
-                sy%propi(k)%itype == itype_f.and..not.sy%f(fid)%usecore.or.&
-                sy%propi(k)%itype == itype_mpoles.and..not.sy%f(fid)%usecore) then
-                fint = sy%f(fid)%grid%f
-             elseif (sy%propi(k)%itype == itype_lapval .or.&
-                sy%propi(k)%itype == itype_lap.and..not.sy%f(fid)%usecore) then
-                call faux%fft(sy%f(fid)%grid,ifformat_as_ft_lap)
+             if (s%propi(k)%itype == itype_fval .or.&
+                s%propi(k)%itype == itype_f.and..not.s%f(fid)%usecore.or.&
+                s%propi(k)%itype == itype_mpoles.and..not.s%f(fid)%usecore) then
+                fint = s%f(fid)%grid%f
+             elseif (s%propi(k)%itype == itype_lapval .or.&
+                s%propi(k)%itype == itype_lap.and..not.s%f(fid)%usecore) then
+                call faux%fft(s%f(fid)%grid,ifformat_as_ft_lap)
                 fint = faux%f
-             elseif (sy%propi(k)%itype == itype_gmod.and..not.sy%f(fid)%usecore) then
-                call faux%fft(sy%f(fid)%grid,ifformat_as_ft_grad)
+             elseif (s%propi(k)%itype == itype_gmod.and..not.s%f(fid)%usecore) then
+                call faux%fft(s%f(fid)%grid,ifformat_as_ft_grad)
                 fint = faux%f
              else
                 fillgrd = .true.
@@ -1296,8 +1408,8 @@ contains
                    x(2) = real(i2-1,8) / bas%n(2)
                    do i3 = 1, bas%n(3)
                       x(3) = real(i3-1,8) / bas%n(3)
-                      x2 = sy%c%x2c(x)
-                      call sy%grdall(x2,lprop,plmask)
+                      x2 = s%c%x2c(x)
+                      call s%grdall(x2,lprop,plmask)
                       fint(i1,i2,i3) = lprop(k)
                    end do
                 end do
@@ -1305,7 +1417,7 @@ contains
              !$omp end parallel do
           end if
 
-          if (.not.sy%propi(k)%itype == itype_mpoles) then
+          if (.not.s%propi(k)%itype == itype_mpoles) then
              ! all types of integration except for multipoles
              if (allocated(res(k)%psum)) deallocate(res(k)%psum)
              allocate(res(k)%psum(bas%nattr))
@@ -1317,9 +1429,9 @@ contains
                 if (.not.bas%docelatom(bas%icp(i))) cycle
                 if (bas%imtype == imtype_yt) then
                    call yt_weights(din=dat,idb=i,w=w)
-                   padd = sum(w * fint) * sy%c%omega / real(ntot,8)
+                   padd = sum(w * fint) * s%c%omega / real(ntot,8)
                 else
-                   padd = sum(fint,bas%idg==i) * sy%c%omega / real(ntot,8)
+                   padd = sum(fint,bas%idg==i) * s%c%omega / real(ntot,8)
                 endif
                 res(k)%psum(i) = res(k)%psum(i) + padd
              end do
@@ -1328,7 +1440,7 @@ contains
           else
              ! multipoles
              ! allocate temporary space
-             lmax = sy%propi(k)%lmax
+             lmax = s%propi(k)%lmax
              allocate(rrlm((lmax+1)*(lmax+1)))
              rrlm = 0d0
 
@@ -1349,7 +1461,7 @@ contains
                             if (abs(w(i1,i2,i3)) < 1d-15) cycle
                             p = real((/i1-1,i2-1,i3-1/),8)
                             dv = p/real(bas%n,8) - bas%xattr(:,m)
-                            call sy%c%shortest(dv,r)
+                            call s%c%shortest(dv,r)
                             call tosphere(dv,r,tp)
                             call genrlm_real(lmax,r,tp,rrlm)
 
@@ -1370,8 +1482,9 @@ contains
                       do i3 = 1, bas%n(3)
                          p(3) = real(i3-1,8)
                          ix = bas%idg(i1,i2,i3)
+                         if (ix < 1) cycle
                          dv = p/real(bas%n,8) - bas%xattr(:,ix)
-                         call sy%c%shortest(dv,r)
+                         call s%c%shortest(dv,r)
                          call tosphere(dv,r,tp)
                          call genrlm_real(lmax,r,tp,rrlm)
 
@@ -1383,7 +1496,7 @@ contains
                 end do
                 !$omp end parallel do
              endif
-             res(k)%mpole = res(k)%mpole * sy%c%omega / real(ntot,8)
+             res(k)%mpole = res(k)%mpole * s%c%omega / real(ntot,8)
              deallocate(rrlm)
           end if
        else
@@ -1420,15 +1533,16 @@ contains
   !> over atoms instead of integrable properties, for hirshfeld
   !> integration only. bas = integration driver data, res(1:npropi) =
   !> results.
-  subroutine intgrid_hirshfeld_fields(bas,res)
+  subroutine intgrid_hirshfeld_fields(s,bas,res)
     use hirshfeld, only: hirsh_cutoffs, hirsh_rho
-    use systemmod, only: sy, itype_v, itype_f, itype_fval, itype_gmod, &
+    use systemmod, only: system, itype_v, itype_f, itype_fval, itype_gmod, &
        itype_lap, itype_lapval, itype_mpoles, itype_expr
     use grid3mod, only: grid3
     use fieldmod, only: type_grid
     use tools_io, only: uout, string, ferror, faterr
     use types, only: basindat, int_result, out_field, realloc
     use param, only: ifformat_as_ft_lap, ifformat_as_ft_grad, icrd_crys, VSMALL
+    type(system), intent(inout) :: s
     type(basindat), intent(in) :: bas
     type(int_result), intent(inout) :: res(:)
 
@@ -1436,8 +1550,8 @@ contains
     integer :: i1, i2, i3
     type(grid3) :: faux
     logical :: ok, fillgrd
-    logical :: plmask(sy%npropi)
-    real*8 :: lprop(sy%npropi), x(3), x2(3), x0(3), xdelta(3,3)
+    logical :: plmask(s%npropi)
+    real*8 :: lprop(s%npropi), x(3), x2(3), x0(3), xdelta(3,3)
     real*8 :: rhoa, fac, tosum
     integer :: nmap
     integer, allocatable :: idmap(:)
@@ -1451,30 +1565,30 @@ contains
 
     ! prepare results of integrable properties
     nmap = 0
-    allocate(idmap(sy%npropi))
+    allocate(idmap(s%npropi))
     idmap = 0
-    do k = 1, sy%npropi
-       if (res(k)%done.or..not.sy%propi(k)%used) cycle
-       if (sy%propi(k)%itype == itype_v) then
+    do k = 1, s%npropi
+       if (res(k)%done.or..not.s%propi(k)%used) cycle
+       if (s%propi(k)%itype == itype_v) then
           ! volume
           if (allocated(res(k)%psum)) deallocate(res(k)%psum)
           allocate(res(k)%psum(bas%nattr))
           res(k)%psum = 0d0
           res(k)%outmode = out_field
-          write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(sy%propi(k)%prop_name)
+          write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(s%propi(k)%prop_name)
 
-       elseif (sy%propi(k)%itype == itype_mpoles) then
+       elseif (s%propi(k)%itype == itype_mpoles) then
           ! multipoles (not implemented) yet
           call ferror('intgrid_hirshfeld_fields','multipoles not implemented with hirshfeld',faterr)
 
-       elseif (sy%propi(k)%itype == itype_f.or.sy%propi(k)%itype == itype_fval.or.&
-          sy%propi(k)%itype == itype_gmod.or.sy%propi(k)%itype == itype_lap .or.&
-          sy%propi(k)%itype == itype_lapval.or.sy%propi(k)%itype == itype_expr) then
+       elseif (s%propi(k)%itype == itype_f.or.s%propi(k)%itype == itype_fval.or.&
+          s%propi(k)%itype == itype_gmod.or.s%propi(k)%itype == itype_lap .or.&
+          s%propi(k)%itype == itype_lapval.or.s%propi(k)%itype == itype_expr) then
           ! other scalar fields
 
           ! check it is a good field
-          fid = sy%propi_field(k)
-          if (.not.sy%goodfield(fid)) then
+          fid = s%propi_field(k)
+          if (.not.s%goodfield(fid)) then
              res(k)%reason = "unknown or invalid field"
              cycle
           end if
@@ -1490,19 +1604,19 @@ contains
 
           ! copy the grid if it is available
           fillgrd = .false.
-          ok = (sy%f(fid)%type == type_grid)
-          if (ok) ok = all(sy%f(fid)%grid%n == bas%n)
+          ok = (s%f(fid)%type == type_grid)
+          if (ok) ok = all(s%f(fid)%grid%n == bas%n)
           if (ok) then
-             if (sy%propi(k)%itype == itype_fval .or.&
-                sy%propi(k)%itype == itype_f.and..not.sy%f(fid)%usecore.or.&
-                sy%propi(k)%itype == itype_mpoles.and..not.sy%f(fid)%usecore) then
-                fmap(:,:,:,nmap) = sy%f(fid)%grid%f
-             elseif (sy%propi(k)%itype == itype_lapval .or.&
-                sy%propi(k)%itype == itype_lap.and..not.sy%f(fid)%usecore) then
-                call faux%fft(sy%f(fid)%grid,ifformat_as_ft_lap)
+             if (s%propi(k)%itype == itype_fval .or.&
+                s%propi(k)%itype == itype_f.and..not.s%f(fid)%usecore.or.&
+                s%propi(k)%itype == itype_mpoles.and..not.s%f(fid)%usecore) then
+                fmap(:,:,:,nmap) = s%f(fid)%grid%f
+             elseif (s%propi(k)%itype == itype_lapval .or.&
+                s%propi(k)%itype == itype_lap.and..not.s%f(fid)%usecore) then
+                call faux%fft(s%f(fid)%grid,ifformat_as_ft_lap)
                 fmap(:,:,:,nmap) = faux%f
-             elseif (sy%propi(k)%itype == itype_gmod.and..not.sy%f(fid)%usecore) then
-                call faux%fft(sy%f(fid)%grid,ifformat_as_ft_grad)
+             elseif (s%propi(k)%itype == itype_gmod.and..not.s%f(fid)%usecore) then
+                call faux%fft(s%f(fid)%grid,ifformat_as_ft_grad)
                 fmap(:,:,:,nmap) = faux%f
              else
                 fillgrd = .true.
@@ -1523,8 +1637,8 @@ contains
                    x(2) = real(i2-1,8) / bas%n(2)
                    do i3 = 1, bas%n(3)
                       x(3) = real(i3-1,8) / bas%n(3)
-                      x2 = sy%c%x2c(x)
-                      call sy%grdall(x2,lprop,plmask)
+                      x2 = s%c%x2c(x)
+                      call s%grdall(x2,lprop,plmask)
                       !$omp critical (write)
                       fmap(i1,i2,i3,nmap) = lprop(k)
                       !$omp end critical (write)
@@ -1539,7 +1653,7 @@ contains
           allocate(res(k)%psum(bas%nattr))
           res(k)%psum = 0d0
           res(k)%outmode = out_field
-          write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(sy%propi(k)%prop_name)
+          write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(s%propi(k)%prop_name)
        else
           cycle
        end if
@@ -1552,10 +1666,10 @@ contains
     end do
 
     ! calculate the cutoffs
-    call hirsh_cutoffs(sy%c,bas%hirsh_n,rcutmax)
+    call hirsh_cutoffs(s%c,bas%hirsh_n,rcutmax)
 
     ! per-thread accumulator
-    allocate(psuml(bas%nattr,sy%npropi))
+    allocate(psuml(bas%nattr,s%npropi))
     psuml = 0d0
 
     ! run over grid points
@@ -1565,7 +1679,7 @@ contains
        do i2 = 1, bas%n(2)
           do i1 = 1, bas%n(1)
              x0 = (i1-1) * xdelta(:,1) + (i2-1) * xdelta(:,2) + (i3-1) * xdelta(:,3)
-             call sy%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
+             call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
 
              fac = 1d0 / max(bas%f(i1,i2,i3),VSMALL)
 
@@ -1573,13 +1687,13 @@ contains
              do i = 1, nat
                 if (.not.bas%docelatom(bas%icp(nid(i)))) cycle
                 ! calculate density and accumulate
-                rhoa = hirsh_rho(sy%c,bas%hirsh_n,nid(i),dist(i))
+                rhoa = hirsh_rho(s%c,bas%hirsh_n,nid(i),dist(i))
                 tosum = fac * rhoa
 
                 ! add result
-                do l = 1, sy%npropi
-                   if (res(l)%done.or..not.sy%propi(l)%used) cycle
-                   if (sy%propi(l)%itype == itype_v) then
+                do l = 1, s%npropi
+                   if (res(l)%done.or..not.s%propi(l)%used) cycle
+                   if (s%propi(l)%itype == itype_v) then
                       ! volume
                       psuml(nid(i),l) = psuml(nid(i),l) + tosum
                    elseif (idmap(l) > 0) then
@@ -1593,10 +1707,10 @@ contains
     !$omp end parallel do
 
     ! wrap up
-    do l = 1, sy%npropi
-       if (res(l)%done.or..not.sy%propi(l)%used) cycle
+    do l = 1, s%npropi
+       if (res(l)%done.or..not.s%propi(l)%used) cycle
        if (.not.allocated(res(l)%psum)) cycle
-       res(l)%psum = (res(l)%psum + psuml(:,l)) * sy%c%omega / product(bas%n)
+       res(l)%psum = (res(l)%psum + psuml(:,l)) * s%c%omega / product(bas%n)
 
        res(l)%done = .true.
        res(l)%reason = ""
@@ -1608,13 +1722,14 @@ contains
   !> Calculate Hirshfeld overlap populations (bond orders):
   !>   B_AB = int wA * wB * rho(r) dr
   !> Only for grids. bas = integration driver data, res(1:npropi) = results.
-  subroutine intgrid_hirshfeld_overlap(bas,res)
+  subroutine intgrid_hirshfeld_overlap(s,bas,res)
     use hirshfeld, only: hirsh_cutoffs, hirsh_rho
-    use systemmod, only: sy, itype_hirshfeld_ovpop
+    use systemmod, only: system, itype_hirshfeld_ovpop
     use fieldmod, only: type_grid
     use tools_io, only: uout, string
     use types, only: basindat, int_result, realloc, out_hirsh_ovpop
     use param, only: icrd_crys, VSMALL
+    type(system), intent(inout) :: s
     type(basindat), intent(in) :: bas
     type(int_result), intent(inout) :: res(:)
 
@@ -1623,9 +1738,9 @@ contains
     integer, allocatable :: idmap(:)
     real*8, allocatable :: fmap(:,:,:,:)
     real*8 :: x(3), x2(3), x0(3), xdelta(3,3), tosum
-    real*8 :: lprop(sy%npropi), fac
+    real*8 :: lprop(s%npropi), fac
     integer :: lb(3), ub(3), nat, lt(3), nmap
-    logical :: plmask(sy%npropi)
+    logical :: plmask(s%npropi)
     integer, allocatable :: nid(:), lvec(:,:)
     real*8, allocatable :: dist(:), rcutmax(:,:), rhoat(:)
 
@@ -1634,16 +1749,16 @@ contains
 
     ! prepare results of integrable properties
     nmap = 0
-    allocate(idmap(sy%npropi))
+    allocate(idmap(s%npropi))
     idmap = 0
-    do l = 1, sy%npropi
+    do l = 1, s%npropi
        if (res(l)%done) cycle
-       if (.not.sy%propi(l)%used) cycle
-       if (sy%propi(l)%itype /= itype_hirshfeld_ovpop) cycle
+       if (.not.s%propi(l)%used) cycle
+       if (s%propi(l)%itype /= itype_hirshfeld_ovpop) cycle
 
        ! check it is a good field
-       fid = sy%propi_field(l)
-       if (.not.sy%goodfield(fid)) then
+       fid = s%propi_field(l)
+       if (.not.s%goodfield(fid)) then
           res(l)%reason = "unknown or invalid field"
           cycle
        end if
@@ -1659,11 +1774,11 @@ contains
 
        ! copy the grid if it is available
        fillgrd = .false.
-       ok = (sy%f(fid)%type == type_grid)
-       if (ok) ok = all(sy%f(fid)%grid%n == bas%n)
+       ok = (s%f(fid)%type == type_grid)
+       if (ok) ok = all(s%f(fid)%grid%n == bas%n)
        if (ok) then
-          if (.not.sy%f(fid)%usecore) then
-             fmap(:,:,:,nmap) = sy%f(fid)%grid%f
+          if (.not.s%f(fid)%usecore) then
+             fmap(:,:,:,nmap) = s%f(fid)%grid%f
           else
              fillgrd = .true.
           end if
@@ -1682,8 +1797,8 @@ contains
                 x(2) = real(i2-1,8) / bas%n(2)
                 do i3 = 1, bas%n(3)
                    x(3) = real(i3-1,8) / bas%n(3)
-                   x2 = sy%c%x2c(x)
-                   call sy%grdall(x2,lprop,plmask)
+                   x2 = s%c%x2c(x)
+                   call s%grdall(x2,lprop,plmask)
                    fmap(i1,i2,i3,nmap) = lprop(l)
                 end do
              end do
@@ -1695,7 +1810,7 @@ contains
        if (allocated(res(l)%hirsh_op)) deallocate(res(l)%hirsh_op)
        allocate(res(l)%hirsh_op(bas%nattr,bas%nattr,0:0,0:0,0:0))
        res(l)%hirsh_op = 0d0
-       write (uout,'("+ Integrated property (number ",A,"): ",A)') string(l), string(sy%propi(l)%prop_name)
+       write (uout,'("+ Integrated property (number ",A,"): ",A)') string(l), string(s%propi(l)%prop_name)
     end do
 
     ! grid dimensions
@@ -1705,7 +1820,7 @@ contains
     end do
 
     ! calculate the cutoffs
-    call hirsh_cutoffs(sy%c,bas%hirsh_n,rcutmax)
+    call hirsh_cutoffs(s%c,bas%hirsh_n,rcutmax)
 
     ! Pre-pass: determine the lattice-translation bounds so the accumulators can
     ! be preallocated once and the main loop needs no lock-protected
@@ -1719,7 +1834,7 @@ contains
        do i2 = 1, bas%n(2)
           do i1 = 1, bas%n(1)
              x0 = (i1-1) * xdelta(:,1) + (i2-1) * xdelta(:,2) + (i3-1) * xdelta(:,3)
-             call sy%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
+             call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
              if (nat <= 0) cycle
              ub(1) = max(ub(1), maxval(lvec(1,1:nat)) - minval(lvec(1,1:nat)))
              ub(2) = max(ub(2), maxval(lvec(2,1:nat)) - minval(lvec(2,1:nat)))
@@ -1731,7 +1846,7 @@ contains
     lb = -ub
 
     ! preallocate the overlap accumulators at the final (fixed) bounds
-    do l = 1, sy%npropi
+    do l = 1, s%npropi
        if (idmap(l) == 0) cycle
        if (allocated(res(l)%hirsh_op)) deallocate(res(l)%hirsh_op)
        allocate(res(l)%hirsh_op(bas%nattr,bas%nattr,lb(1):ub(1),lb(2):ub(2),lb(3):ub(3)))
@@ -1745,7 +1860,7 @@ contains
        do i2 = 1, bas%n(2)
           do i1 = 1, bas%n(1)
              x0 = (i1-1) * xdelta(:,1) + (i2-1) * xdelta(:,2) + (i3-1) * xdelta(:,3)
-             call sy%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
+             call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
 
              fac = 1d0 / max(bas%f(i1,i2,i3) * bas%f(i1,i2,i3),VSMALL)
 
@@ -1757,7 +1872,7 @@ contains
                 call realloc(rhoat,nat)
              end if
              do i = 1, nat
-                rhoat(i) = hirsh_rho(sy%c,bas%hirsh_n,nid(i),dist(i))
+                rhoat(i) = hirsh_rho(s%c,bas%hirsh_n,nid(i),dist(i))
              end do
 
              ! run over pairs of atoms in the environment
@@ -1771,7 +1886,7 @@ contains
 
                    ! add result. Bounds are fixed (preallocated above), so only
                    ! per-element atomic updates are needed, not a lock.
-                   do l = 1, sy%npropi
+                   do l = 1, s%npropi
                       if (idmap(l) == 0) cycle
                       !$omp atomic
                       res(l)%hirsh_op(nid(i),nid(j),lt(1),lt(2),lt(3)) = &
@@ -1790,9 +1905,9 @@ contains
     !$omp end parallel do
 
     ! wrap up
-    do l = 1, sy%npropi
+    do l = 1, s%npropi
        if (idmap(l) == 0) cycle
-       res(l)%hirsh_op(:,:,:,:,:) = res(l)%hirsh_op(:,:,:,:,:) * sy%c%omega / product(bas%n)
+       res(l)%hirsh_op(:,:,:,:,:) = res(l)%hirsh_op(:,:,:,:,:) * s%c%omega / product(bas%n)
 
        res(l)%done = .true.
        res(l)%reason = ""
@@ -1803,10 +1918,10 @@ contains
 
   !> Calculate localization and delocalization indices using
   !> grids. bas = integration driver data, res(1:npropi) = results.
-  subroutine intgrid_deloc(bas,res)
+  subroutine intgrid_deloc(s,bas,res)
     use bader, only: bader_remap
     use yt, only: yt_weights, ytdata, ytdata_clean, yt_remap
-    use systemmod, only: sy, itype_deloc_wnr, itype_deloc_psink, itype_deloc_sijchk, itype_deloc_fachk
+    use systemmod, only: system, itype_deloc_wnr, itype_deloc_psink, itype_deloc_sijchk, itype_deloc_fachk
     use fieldmod, only: type_grid, type_wfn
     use crystalmod, only: crystal
     use global, only: fileroot
@@ -1814,6 +1929,7 @@ contains
     use tools_math, only: matinv
     use types, only: basindat, realloc, int_result, out_deloc, sijtype_wnr, sijtype_psink,&
        sijtype_unknown
+    type(system), intent(inout) :: s
     type(basindat), intent(in) :: bas
     type(int_result), intent(inout) :: res(:)
 
@@ -1833,45 +1949,45 @@ contains
 
     ! run over all integrable properties
     first = .true.
-    do l = 1, sy%npropi
+    do l = 1, s%npropi
        if (res(l)%done) cycle
-       if (.not.sy%propi(l)%used) cycle
-       if (sy%propi(l)%itype /= itype_deloc_wnr.and.sy%propi(l)%itype /= itype_deloc_psink.and.&
-          sy%propi(l)%itype /= itype_deloc_sijchk.and.sy%propi(l)%itype /= itype_deloc_fachk) cycle
-       write (uout,'("+ Integrated property (number ",A,"): ",A)') string(l), string(sy%propi(l)%prop_name)
+       if (.not.s%propi(l)%used) cycle
+       if (s%propi(l)%itype /= itype_deloc_wnr.and.s%propi(l)%itype /= itype_deloc_psink.and.&
+          s%propi(l)%itype /= itype_deloc_sijchk.and.s%propi(l)%itype /= itype_deloc_fachk) cycle
+       write (uout,'("+ Integrated property (number ",A,"): ",A)') string(l), string(s%propi(l)%prop_name)
 
        ! check consistency of the field, if applicable
        ! assign checkpoints
-       if (sy%propi(l)%itype == itype_deloc_wnr .or. sy%propi(l)%itype == itype_deloc_psink) then
-          fid = sy%propi_field(l)
-          if (.not.sy%goodfield(fid)) then
+       if (s%propi(l)%itype == itype_deloc_wnr .or. s%propi(l)%itype == itype_deloc_psink) then
+          fid = s%propi_field(l)
+          if (.not.s%goodfield(fid)) then
              res(l)%reason = "unknown or invalid field"
              cycle
           end if
-          sijfname = trim(sy%f(fid)%file) // "-sij"
-          fafname = trim(sy%f(fid)%file) // "-fa"
+          sijfname = trim(s%f(fid)%file) // "-sij"
+          fafname = trim(s%f(fid)%file) // "-fa"
        else
           sijfname = trim(fileroot) // ".chk-sij"
           fafname = trim(fileroot) // ".chk-fa"
        end if
 
        ! set the type of the sij matrix
-       if (sy%propi(l)%itype == itype_deloc_wnr) then
+       if (s%propi(l)%itype == itype_deloc_wnr) then
           res(l)%sijtype = sijtype_wnr
-      elseif (sy%propi(l)%itype == itype_deloc_psink) then
+      elseif (s%propi(l)%itype == itype_deloc_psink) then
           res(l)%sijtype = sijtype_psink
        else
           res(l)%sijtype = sijtype_unknown
        end if
 
        ! maybe we can read the Fa information and jump to the end
-       if (sy%propi(l)%itype == itype_deloc_fachk) then
-          if (read_chk_header(sy%propi(l)%fachkfile,nbnd,nbndw,nlat,nmo,nlattot,nspin,natt1,res(l)%sijtype)) then
+       if (s%propi(l)%itype == itype_deloc_fachk) then
+          if (read_chk_header(s%propi(l)%fachkfile,nbnd,nbndw,nlat,nmo,nlattot,nspin,natt1,res(l)%sijtype)) then
              if (natt1 == bas%nattr) then
-                write (uout,'("# Reading Fa checkpoint file: ",A)') string(sy%propi(l)%fachkfile)
+                write (uout,'("# Reading Fa checkpoint file: ",A)') string(s%propi(l)%fachkfile)
                 if (allocated(res(l)%fa)) deallocate(res(l)%fa)
                 allocate(res(l)%fa(bas%nattr,bas%nattr,nlattot,nspin))
-                call read_fachk_body(sy%propi(l)%fachkfile,res(l)%fa)
+                call read_fachk_body(s%propi(l)%fachkfile,res(l)%fa)
                 goto 999
              else
                 res(l)%reason = "inconsistent number of attractors in Fa checkpoint"
@@ -1881,17 +1997,17 @@ contains
              res(l)%reason = "Fa checkpoint file not found"
              cycle
           end if
-       else if ((sy%propi(l)%itype == itype_deloc_wnr .or. sy%propi(l)%itype == itype_deloc_psink).and.&
-          sy%propi(l)%fachk .and..not.sy%propi(l)%di3) then
+       else if ((s%propi(l)%itype == itype_deloc_wnr .or. s%propi(l)%itype == itype_deloc_psink).and.&
+          s%propi(l)%fachk .and..not.s%propi(l)%di3) then
           ! If DI3 calculation is requested, we need to read/calculate the Sij anyway
           if (read_chk_header(fafname,nbnd,nbndw,nlat,nmo,nlattot,nspin,natt1,isijtype)) then
-             fid = sy%propi(l)%fid
+             fid = s%propi(l)%fid
 
-             ok = (sy%propi(l)%itype == itype_deloc_psink) .or. all(nbndw == sy%f(fid)%grid%qe%nbndw)
-             ok = ok .and. all(nlat == sy%f(fid)%grid%qe%nk)
-             ok = ok .and. (nlattot == sy%f(fid)%grid%qe%nks)
-             ok = ok .and. (nspin == sy%f(fid)%grid%qe%nspin)
-             ok = ok .and. (nbnd == sy%f(fid)%grid%qe%nbnd)
+             ok = (s%propi(l)%itype == itype_deloc_psink) .or. all(nbndw == s%f(fid)%grid%qe%nbndw)
+             ok = ok .and. all(nlat == s%f(fid)%grid%qe%nk)
+             ok = ok .and. (nlattot == s%f(fid)%grid%qe%nks)
+             ok = ok .and. (nspin == s%f(fid)%grid%qe%nspin)
+             ok = ok .and. (nbnd == s%f(fid)%grid%qe%nbnd)
              ok = ok .and. (natt1 == bas%nattr)
              ok = ok .and. (isijtype == res(l)%sijtype)
              if (ok) then
@@ -1906,14 +2022,14 @@ contains
 
        ! maybe we can read the Sij information and bypass the Sij calculation
        calcsij = .true.
-       if (sy%propi(l)%itype == itype_deloc_sijchk) then
+       if (s%propi(l)%itype == itype_deloc_sijchk) then
           ! read the sij from a checkpoint file (without the corresponding field)
-          if (read_chk_header(sy%propi(l)%sijchkfile,nbnd,nbndw,nlat,nmo,nlattot,nspin,natt1,res(l)%sijtype)) then
+          if (read_chk_header(s%propi(l)%sijchkfile,nbnd,nbndw,nlat,nmo,nlattot,nspin,natt1,res(l)%sijtype)) then
              if (natt1 == bas%nattr) then
-                write (uout,'("# Reading Sij checkpoint file: ",A)') string(sy%propi(l)%sijchkfile)
+                write (uout,'("# Reading Sij checkpoint file: ",A)') string(s%propi(l)%sijchkfile)
                 if (allocated(res(l)%sijc)) deallocate(res(l)%sijc)
                 allocate(res(l)%sijc(nmo,nmo,bas%nattr,nspin),kpt(3,nlattot),occ(nbnd,nlattot,nspin))
-                call read_sijchk_body(sy%propi(l)%sijchkfile,kpt,occ,res(l)%sijc)
+                call read_sijchk_body(s%propi(l)%sijchkfile,kpt,occ,res(l)%sijc)
                 res(l)%nlat = nlat
                 res(l)%nspin = nspin
                 calcsij = .false.
@@ -1925,16 +2041,16 @@ contains
              res(l)%reason = "Sij checkpoint file not found"
              cycle
           end if
-       elseif ((sy%propi(l)%itype == itype_deloc_wnr .or. sy%propi(l)%itype == itype_deloc_psink).and.&
-          sy%propi(l)%sijchk) then
+       elseif ((s%propi(l)%itype == itype_deloc_wnr .or. s%propi(l)%itype == itype_deloc_psink).and.&
+          s%propi(l)%sijchk) then
           if (read_chk_header(sijfname,nbnd,nbndw,nlat,nmo,nlattot,nspin,natt1,isijtype)) then
-             fid = sy%propi(l)%fid
+             fid = s%propi(l)%fid
 
-             ok = (sy%propi(l)%itype == itype_deloc_psink) .or. all(nbndw == sy%f(fid)%grid%qe%nbndw)
-             ok = ok .and. all(nlat == sy%f(fid)%grid%qe%nk)
-             ok = ok .and. (nlattot == sy%f(fid)%grid%qe%nks)
-             ok = ok .and. (nspin == sy%f(fid)%grid%qe%nspin)
-             ok = ok .and. (nbnd == sy%f(fid)%grid%qe%nbnd)
+             ok = (s%propi(l)%itype == itype_deloc_psink) .or. all(nbndw == s%f(fid)%grid%qe%nbndw)
+             ok = ok .and. all(nlat == s%f(fid)%grid%qe%nk)
+             ok = ok .and. (nlattot == s%f(fid)%grid%qe%nks)
+             ok = ok .and. (nspin == s%f(fid)%grid%qe%nspin)
+             ok = ok .and. (nbnd == s%f(fid)%grid%qe%nbnd)
              ok = ok .and. (natt1 == bas%nattr)
              ok = ok .and. (isijtype == res(l)%sijtype)
              if (ok) then
@@ -1945,55 +2061,55 @@ contains
                 allocate(res(l)%sijc(nmo,nmo,bas%nattr,nspin))
                 allocate(kpt(3,nlattot),occ(nbnd,nlattot,nspin))
                 call read_sijchk_body(sijfname,kpt,occ,res(l)%sijc)
-                ok = ok .and. all(abs(kpt - sy%f(fid)%grid%qe%kpt) < 1d-4)
-                ok = ok .and. all(abs(occ - sy%f(fid)%grid%qe%occ) < 1d-4)
+                ok = ok .and. all(abs(kpt - s%f(fid)%grid%qe%kpt) < 1d-4)
+                ok = ok .and. all(abs(occ - s%f(fid)%grid%qe%occ) < 1d-4)
                 if (ok) calcsij = .false.
              end if
           end if
-       end if ! sy%propi(l)%itype == itype_deloc, etc.
+       end if ! s%propi(l)%itype == itype_deloc, etc.
 
        ! assign values to some integers and check consistency of the input field
-       if (sy%propi(l)%itype == itype_deloc_wnr .or.sy%propi(l)%itype == itype_deloc_psink) then
+       if (s%propi(l)%itype == itype_deloc_wnr .or.s%propi(l)%itype == itype_deloc_psink) then
           ! check consistency of the input field
-          if (sy%f(fid)%type /= type_grid) then
-             if (sy%f(fid)%type /= type_wfn) &
+          if (s%f(fid)%type /= type_grid) then
+             if (s%f(fid)%type /= type_wfn) &
                 res(l)%reason = "cannot calculate delocalization indices with non-grid fields"
              cycle
           end if
-          if (.not.sy%f(fid)%grid%isqe) then
+          if (.not.s%f(fid)%grid%isqe) then
              res(l)%reason = "QE data not available for this field"
              cycle
           end if
-          if (sy%propi(l)%itype == itype_deloc_wnr.and..not.sy%f(fid)%grid%iswan.and.sy%propi(l)%useu) then
+          if (s%propi(l)%itype == itype_deloc_wnr.and..not.s%f(fid)%grid%iswan.and.s%propi(l)%useu) then
              res(l)%reason = "Wannier rotation data not available for this field"
              cycle
           end if
-          if (.not.all(sy%f(fid)%grid%n == bas%n)) then
+          if (.not.all(s%f(fid)%grid%n == bas%n)) then
              res(l)%reason = "Wannier and reference grids have different number of points"
              cycle
           end if
-          if (sy%propi(l)%itype == itype_deloc_psink.and.any(sy%f(fid)%grid%qe%nk == 0)) then
+          if (s%propi(l)%itype == itype_deloc_psink.and.any(s%f(fid)%grid%qe%nk == 0)) then
              res(l)%reason = "Cannot use a pwc from open_grid.x or gamma tricks with psink"
              cycle
           end if
-          if (product(sy%f(fid)%grid%qe%nk) /= sy%f(fid)%grid%qe%nks) then
+          if (product(s%f(fid)%grid%qe%nk) /= s%f(fid)%grid%qe%nks) then
              res(l)%reason = "Cannot use a pwc with k-point symmetry"
              cycle
           end if
-          if (allocated(sy%f(fid)%grid%qe%spread)) then
-             if (sy%propi(l)%useu .and. any(sy%f(fid)%grid%qe%spread < 0d0)) then
+          if (allocated(s%f(fid)%grid%qe%spread)) then
+             if (s%propi(l)%useu .and. any(s%f(fid)%grid%qe%spread < 0d0)) then
                 res(l)%reason = "Cannot use the U when Wannier functions have negative spread"
                 cycle
              end if
           end if
 
           ! assign integers
-          nbnd = sy%f(fid)%grid%qe%nbnd
-          nlat = sy%f(fid)%grid%qe%nk
-          nlattot = sy%f(fid)%grid%qe%nks
-          nspin = sy%f(fid)%grid%qe%nspin
+          nbnd = s%f(fid)%grid%qe%nbnd
+          nlat = s%f(fid)%grid%qe%nk
+          nlattot = s%f(fid)%grid%qe%nks
+          nspin = s%f(fid)%grid%qe%nspin
           nmo = nlattot * nbnd
-          nbndw = sy%f(fid)%grid%qe%nbndw
+          nbndw = s%f(fid)%grid%qe%nbndw
        end if
 
        !!! calculate Sij !!!
@@ -2013,9 +2129,9 @@ contains
           ! Calculate basin spreads.
           write (uout,'(99(A," "))') "  Attractors before remapping =", string(bas%nattr)
           if (bas%imtype == imtype_bader) then
-             call bader_remap(sy,bas,nattn,idg1,ilvec,iatt)
+             call bader_remap(s,bas,nattn,idg1,ilvec,iatt)
           else
-             call yt_remap(sy,bas,dat,nattn,ilvec,iatt)
+             call yt_remap(s,bas,dat,nattn,ilvec,iatt)
           end if
           write (uout,'(99(A," "))') "  Attractors after remapping =", string(nattn)
 
@@ -2029,44 +2145,44 @@ contains
           write (uout,'(99(A," "))') "  ... lattice translations (nlat) =", (string(nlat(j)),j=1,3)
           write (uout,'(99(A," "))') "  ... unique grid functions (nbnd x nlat) =", string(nlattot)
           write (uout,'(99(A," "))') "  ... spin channels =", string(nspin)
-          if (sy%propi(l)%itype == itype_deloc_wnr) then
+          if (s%propi(l)%itype == itype_deloc_wnr) then
              write (uout,'(99(A," "))') "  Calculating overlaps using Wannier functions (wan)"
-             if (sy%propi(l)%wancut > 0d0 .and. sy%propi(l)%useu) then
+             if (s%propi(l)%wancut > 0d0 .and. s%propi(l)%useu) then
                 write (uout,'(99(A," "))') "  Discarding overlaps if (spr(w1)+spr(w2)) * cutoff > d(cen(w1),cen(w2)), cutoff = ",&
-                   string(sy%propi(l)%wancut,'f',5,2)
+                   string(s%propi(l)%wancut,'f',5,2)
              else
                 write (uout,'(99(A," "))') "  Discarding no overlaps."
              end if
-          elseif (sy%propi(l)%itype == itype_deloc_psink) then
+          elseif (s%propi(l)%itype == itype_deloc_psink) then
              write (uout,'(99(A," "))') "  Calculating overlaps using Bloch states (psink)"
           end if
-          if (sy%propi(l)%di3) then
+          if (s%propi(l)%di3) then
              write (uout,'(99(A," "))') "  Calculating three-center delocalization indices"
           end if
-          if (sy%propi(l)%sijrestart) &
-             write (uout,'(99(A," "))') "  Restart file read/written: ", trim(sy%f(fid)%file) // "-sijrestart"
+          if (s%propi(l)%sijrestart) &
+             write (uout,'(99(A," "))') "  Restart file read/written: ", trim(s%f(fid)%file) // "-sijrestart"
 
-          if (sy%propi(l)%itype == itype_deloc_wnr) then
+          if (s%propi(l)%itype == itype_deloc_wnr) then
              !!! using wannier functions !!!
              ! prepare the transformed files
              luevc = -1
              luevc_ibnd = 0
              write (uout,'(99(A," "))') "  Writing temporary evc files..."
-             call sy%f(fid)%grid%rotate_qe_evc(luevc,luevc_ibnd,sy%propi(l)%useu)
+             call s%f(fid)%grid%rotate_qe_evc(luevc,luevc_ibnd,s%propi(l)%useu)
 
              ! calculate overlaps
              write (uout,'(99(A," "))') "# Calculating overlaps..."
-             call calc_sij_wannier(fid,sy%propi(l)%wancut,sy%propi(l)%useu,sy%propi(l)%sijrestart,&
+             call calc_sij_wannier(s,fid,s%propi(l)%wancut,s%propi(l)%useu,s%propi(l)%sijrestart,&
                 bas%imtype,nattn,iatt,bas%docelatom,ilvec,idg1,bas%xattr,dat,luevc,luevc_ibnd,res(l)%sijc)
 
              ! close the rotated evc scratch files
              if (luevc(1) >= 0) call fclose(luevc(1))
              if (luevc(2) >= 0) call fclose(luevc(2))
 
-          elseif (sy%propi(l)%itype == itype_deloc_psink) then
+          elseif (s%propi(l)%itype == itype_deloc_psink) then
              !!! using bloch functions !!!
              write (uout,'(99(A," "))') "# Calculating overlaps..."
-             call calc_sij_psink(fid,sy%propi(l)%sijrestart,bas%imtype,nattn,iatt,bas%docelatom,ilvec,&
+             call calc_sij_psink(s,fid,s%propi(l)%sijrestart,bas%imtype,nattn,iatt,bas%docelatom,ilvec,&
                 idg1,bas%xattr,dat,res(l)%sijc)
 
           end if
@@ -2074,23 +2190,23 @@ contains
           if (allocated(idg1)) deallocate(idg1)
 
           ! write the checkpoint
-          if (sy%propi(l)%sijchk) then
+          if (s%propi(l)%sijchk) then
              write (uout,'("# Writing Sij checkpoint file: ",A)') trim(sijfname)
              call write_sijchk(sijfname,nbnd,nbndw,nlat,nmo,nlattot,nspin,bas%nattr,res(l)%sijtype,&
-                sy%f(fid)%grid%qe%kpt,sy%f(fid)%grid%qe%occ,res(l)%sijc)
+                s%f(fid)%grid%qe%kpt,s%f(fid)%grid%qe%occ,res(l)%sijc)
           end if
        end if ! calcsij
 
        ! calculate the Sij translation mappings
-       if (sy%propi(l)%itype == itype_deloc_wnr .or. &
-          sy%propi(l)%itype == itype_deloc_sijchk .and. res(l)%sijtype == sijtype_wnr) then
+       if (s%propi(l)%itype == itype_deloc_wnr .or. &
+          s%propi(l)%itype == itype_deloc_sijchk .and. res(l)%sijtype == sijtype_wnr) then
           write (uout,'(99(A," "))') "# Calculating translation mappings..."
           call find_sij_translations(res(l),nmo,nbnd,nlat,nlattot)
        end if
 
        ! ! check the sanity of the Sij matrix
        ! write (uout,'(99(A," "))') "# Checking the sanity of the Sij matrix..."
-       ! call check_sij_sanity(res(l),sy%f(fid)%grid%qe,nspin,nmo,nbnd,nlat,nlattot)
+       ! call check_sij_sanity(res(l),s%f(fid)%grid%qe,nspin,nmo,nbnd,nlat,nlattot)
 
        !!! calculate Fa !!!
        write (uout,'("# Calculating Fa")')
@@ -2100,7 +2216,7 @@ contains
        if (res(l)%sijtype == sijtype_wnr) then
           call calc_fa_wannier(res(l),nmo,nbnd,nlat,bas%nattr,nspin)
        elseif (res(l)%sijtype == sijtype_psink) then
-          call calc_fa_psink(res(l),nmo,nbnd,nlat,bas%nattr,nspin,sy%f(fid)%grid%qe%kpt,sy%f(fid)%grid%qe%occ)
+          call calc_fa_psink(res(l),nmo,nbnd,nlat,bas%nattr,nspin,s%f(fid)%grid%qe%kpt,s%f(fid)%grid%qe%occ)
        end if
 
        ! write (*,*) "Check Fa...", sum(res(l)%fa(:,:,:,:))
@@ -2116,21 +2232,21 @@ contains
        ! end do
 
        ! write the checkpoint file
-       if (sy%propi(l)%fachk) then
+       if (s%propi(l)%fachk) then
           write (uout,'("# Writing Fa checkpoint file: ",A)') trim(fafname)
           call write_fachk(fafname,nbnd,nbndw,nlat,nmo,nlattot,nspin,bas%nattr,res(l)%sijtype,res(l)%fa)
        end if
 
        ! calculate three-body DIs, if requested
-       if (sy%propi(l)%di3) then
+       if (s%propi(l)%di3) then
           write (uout,'("# Calculating three-atom delocalization indices")')
           if (res(l)%sijtype == sijtype_wnr) then
              call calc_di3_wannier(res(l),nmo,nbnd,nlat,bas%nattr,nspin,&
-                sy%propi(l)%di3_atom1,sy%propi(l)%di3_atom2)
+                s%propi(l)%di3_atom1,s%propi(l)%di3_atom2)
           else
              call calc_di3_psink(res(l),nmo,nbnd,nlat,bas%nattr,nspin,&
-                sy%f(fid)%grid%qe%kpt,sy%f(fid)%grid%qe%occ,&
-                sy%propi(l)%di3_atom1,sy%propi(l)%di3_atom2)
+                s%f(fid)%grid%qe%kpt,s%f(fid)%grid%qe%occ,&
+                s%propi(l)%di3_atom1,s%propi(l)%di3_atom2)
           end if
        end if
 
@@ -2147,7 +2263,7 @@ contains
        res(l)%outmode = out_deloc
        res(l)%nlat = nlat
        res(l)%nspin = nspin
-   end do ! l = 1, sy%npropi
+   end do ! l = 1, s%npropi
 
     ! clean up
     if (bas%imtype == imtype_yt) then
@@ -2340,14 +2456,15 @@ contains
   !> to attractors in Bader, xattr = attractor position, dat = YT data
   !> type. luevc are the two scratch files for the rotated evc and
   !> luevc_ibnd are the band pointers in those files.
-  subroutine calc_sij_wannier(fid,wancut,useu,restart,imtype,natt1,iatt,doatcel,&
+  subroutine calc_sij_wannier(s,fid,wancut,useu,restart,imtype,natt1,iatt,doatcel,&
      ilvec,idg1,xattr,dat,luevc,luevc_ibnd,sij)
-    use systemmod, only: sy
+    use systemmod, only: system
     use yt, only: yt_weights, ytdata, ytdata_clean
     use crystalmod, only: crystal
     use crystalseedmod, only: crystalseed
     use tools_io, only: ferror, faterr, uout, string
     use types, only: sijtype_wnr
+    type(system), intent(inout) :: s
     integer, intent(in) :: fid
     real*8, intent(in) :: wancut
     logical, intent(in) :: useu
@@ -2382,25 +2499,25 @@ contains
     character(len=:), allocatable :: restartname
 
     sij = 0d0
-    n = sy%f(sy%iref)%grid%n
-    nwan = sy%f(fid)%grid%qe%nk
-    nlat = sy%f(fid)%grid%qe%nks
-    nspin = sy%f(fid)%grid%qe%nspin
-    nbnd = sy%f(fid)%grid%qe%nbnd
-    nbndw = sy%f(fid)%grid%qe%nbndw
+    n = s%f(s%iref)%grid%n
+    nwan = s%f(fid)%grid%qe%nk
+    nlat = s%f(fid)%grid%qe%nks
+    nspin = s%f(fid)%grid%qe%nspin
+    nbnd = s%f(fid)%grid%qe%nbnd
+    nbndw = s%f(fid)%grid%qe%nbndw
     nmo = nlat * nbnd
-    restartname = trim(sy%f(fid)%file) // "-sijrestart"
+    restartname = trim(s%f(fid)%file) // "-sijrestart"
 
     ! build the supercell
     ncseed%isused = .true.
     do i = 1, 3
-       ncseed%m_x2c(:,i) = sy%c%m_x2c(:,i) * nwan(i)
+       ncseed%m_x2c(:,i) = s%c%m_x2c(:,i) * nwan(i)
     end do
     ncseed%useabr = 2
     ncseed%nat = 0
     ncseed%havesym = 0
     ncseed%findsym = 0
-    ncseed%ismolecule = sy%c%ismolecule
+    ncseed%ismolecule = s%c%ismolecule
     call nc%struct_new(ncseed,errmsg_sn)
     if (len_trim(errmsg_sn) > 0) &
        call ferror('integration',errmsg_sn,faterr)
@@ -2423,7 +2540,7 @@ contains
        ibnd2_restart = -1
     end if
 
-    if (any(n /= sy%f(fid)%grid%n)) &
+    if (any(n /= s%f(fid)%grid%n)) &
        call ferror("calc_sij_wannier","inconsistent grid sizes",faterr)
     allocate(psic(n(1),n(2),n(3)))
     allocate(f1(n(1),n(2),n(3),nlat))
@@ -2438,7 +2555,7 @@ contains
        do ibnd1 = 1, nbndw(is)
           if (okrestart .and. is == is_restart .and. ibnd1 < ibnd1_restart) cycle
           ! first wannier function
-          call sy%f(fid)%grid%get_qe_wnr(sy%c%omega,ibnd1,is,luevc,luevc_ibnd,f1)
+          call s%f(fid)%grid%get_qe_wnr(s%c%omega,ibnd1,is,luevc,luevc_ibnd,f1)
 
           do ibnd2 = ibnd1, nbndw(is)
              if (okrestart .and. is == is_restart .and. ibnd1 == ibnd1_restart .and. ibnd2 <= ibnd2_restart) cycle
@@ -2446,21 +2563,21 @@ contains
              if (ibnd1 == ibnd2) then
                 f2 = f1
              else
-                call sy%f(fid)%grid%get_qe_wnr(sy%c%omega,ibnd2,is,luevc,luevc_ibnd,f2)
+                call s%f(fid)%grid%get_qe_wnr(s%c%omega,ibnd2,is,luevc,luevc_ibnd,f2)
              endif
 
              ! lovrlp
              lovrlp = .true.
              if (wancut > 0d0 .and. useu) then
-                d0 = (sy%f(fid)%grid%qe%spread(ibnd1,is)+sy%f(fid)%grid%qe%spread(ibnd2,is)) * wancut
+                d0 = (s%f(fid)%grid%qe%spread(ibnd1,is)+s%f(fid)%grid%qe%spread(ibnd2,is)) * wancut
                 do imo = 1, nmo
                    call unpackidx(imo,ia,ja,ka,iba,nmo,nbnd,nwan)
                    if (iba /= ibnd1) cycle
                    do jmo = 1, nmo
                       call unpackidx(jmo,ib,jb,kb,ibb,nmo,nbnd,nwan)
                       if (ibb /= ibnd2) cycle
-                      x = (sy%f(fid)%grid%qe%center(:,ibnd1,is) + (/ia,ja,ka/)&
-                         - (sy%f(fid)%grid%qe%center(:,ibnd2,is) + (/ib,jb,kb/))) / real(nwan,8)
+                      x = (s%f(fid)%grid%qe%center(:,ibnd1,is) + (/ia,ja,ka/)&
+                         - (s%f(fid)%grid%qe%center(:,ibnd2,is) + (/ib,jb,kb/))) / real(nwan,8)
                       call nc%shortest(x,d2)
                       if (d2 > d0) &
                          lovrlp(ia,ja,ka,ib,jb,kb) = .false.
@@ -2519,8 +2636,8 @@ contains
                             p = (/m1,m2,m3/)
                             x = real(p-1,8) / n - xattr(:,iatt(i))
                             xs = x
-                            call sy%c%shortest(xs,d2)
-                            p = nint(x - sy%c%c2x(xs))
+                            call s%c%shortest(xs,d2)
+                            p = nint(x - s%c%c2x(xs))
                             wmask(m1,m2,m3) = all(p == ilvec(:,i))
                          end do
                       end do
@@ -2576,7 +2693,7 @@ contains
        deallocate(w,wmask,psic2)
 
     ! scale
-    sij = sij * sy%c%omega / (n(1)*n(2)*n(3))
+    sij = sij * s%c%omega / (n(1)*n(2)*n(3))
 
   end subroutine calc_sij_wannier
 
@@ -2585,13 +2702,14 @@ contains
   !> with natt1 remapped attractors, iatt = attractor mapping, ilvec =
   !> attractor lattice vector, idg1 = grid assignment to attractors in
   !> Bader, xattr = attractor position, dat = YT data type.
-  subroutine calc_sij_psink(fid,restart,imtype,natt1,iatt,doatcel,ilvec,idg1,xattr,dat,sij)
-    use systemmod, only: sy
+  subroutine calc_sij_psink(s,fid,restart,imtype,natt1,iatt,doatcel,ilvec,idg1,xattr,dat,sij)
+    use systemmod, only: system
     use yt, only: yt_weights, ytdata, ytdata_clean
     use crystalmod, only: crystal
     use tools_io, only: ferror, faterr, uout, string, fopen_read, fclose
     use types, only: sijtype_psink
     use param, only: tpi, img
+    type(system), intent(inout) :: s
     integer, intent(in) :: fid
     logical, intent(in) :: restart
     integer, intent(in) :: imtype
@@ -2618,31 +2736,31 @@ contains
 
     ! initialize
     sij = 0d0
-    n = sy%f(sy%iref)%grid%n
-    nlat = sy%f(fid)%grid%qe%nk
-    nks = sy%f(fid)%grid%qe%nks
-    nspin = sy%f(fid)%grid%qe%nspin
-    nbnd = sy%f(fid)%grid%qe%nbnd
-    nbndw = sy%f(fid)%grid%qe%nbndw
+    n = s%f(s%iref)%grid%n
+    nlat = s%f(fid)%grid%qe%nk
+    nks = s%f(fid)%grid%qe%nks
+    nspin = s%f(fid)%grid%qe%nspin
+    nbnd = s%f(fid)%grid%qe%nbnd
+    nbndw = s%f(fid)%grid%qe%nbndw
     nmo = nks * nbnd
-    restartname = trim(sy%f(fid)%file) // "-sijrestart"
+    restartname = trim(s%f(fid)%file) // "-sijrestart"
 
     ! check consistency
-    if (any(n /= sy%f(fid)%grid%n)) &
+    if (any(n /= s%f(fid)%grid%n)) &
        call ferror("calc_sij_psink","inconsistent grid sizes",faterr)
 
     ! open the pwc file
-    luc = fopen_read(sy%f(fid)%grid%qe%fpwc,form="unformatted")
+    luc = fopen_read(s%f(fid)%grid%qe%fpwc,form="unformatted")
 
     ! skip the header of the pwc file
-    if (sy%f(fid)%grid%qe%gamma_only) then
+    if (s%f(fid)%grid%qe%gamma_only) then
        ireg = 18
     else
        ireg = 17
     end if
 
     ! read all the evc from the pwc file and close it
-    allocate(evcall(maxval(sy%f(fid)%grid%qe%ngk(1:nks)),nbnd,nks,nspin))
+    allocate(evcall(maxval(s%f(fid)%grid%qe%ngk(1:nks)),nbnd,nks,nspin))
     evcall = 0d0
     do i = 1, ireg
        read (luc)
@@ -2650,7 +2768,7 @@ contains
     do is = 1, nspin
        do ik = 1, nks
           do ibnd = 1, nbnd
-             read (luc) evcall(1:sy%f(fid)%grid%qe%ngk(ik),ibnd,ik,is)
+             read (luc) evcall(1:s%f(fid)%grid%qe%ngk(ik),ibnd,ik,is)
           end do
        end do
     end do
@@ -2689,8 +2807,8 @@ contains
           if (ibnd1 > nbndw(is)) cycle
 
           rseq = 0d0
-          rseq(sy%f(fid)%grid%qe%nl(sy%f(fid)%grid%qe%igk_k(1:sy%f(fid)%grid%qe%ngk(ik1),ik1))) = &
-             evcall(1:sy%f(fid)%grid%qe%ngk(ik1),ibnd1,ik1,is)
+          rseq(s%f(fid)%grid%qe%nl(s%f(fid)%grid%qe%igk_k(1:s%f(fid)%grid%qe%ngk(ik1),ik1))) = &
+             evcall(1:s%f(fid)%grid%qe%ngk(ik1),ibnd1,ik1,is)
           psi1 = reshape(rseq,shape(psi1))
           call cfftnd(3,n,+1,psi1)
 
@@ -2702,13 +2820,13 @@ contains
              if (ibnd2 > nbndw(is)) cycle
 
              rseq = 0d0
-             rseq(sy%f(fid)%grid%qe%nl(sy%f(fid)%grid%qe%igk_k(1:sy%f(fid)%grid%qe%ngk(ik2),ik2))) = &
-                evcall(1:sy%f(fid)%grid%qe%ngk(ik2),ibnd2,ik2,is)
+             rseq(s%f(fid)%grid%qe%nl(s%f(fid)%grid%qe%igk_k(1:s%f(fid)%grid%qe%ngk(ik2),ik2))) = &
+                evcall(1:s%f(fid)%grid%qe%ngk(ik2),ibnd2,ik2,is)
              psi2 = reshape(rseq,shape(psi2))
              call cfftnd(3,n,+1,psi2)
 
              psic = conjg(psi1) * psi2
-             kdif = sy%f(fid)%grid%qe%kpt(:,ik1) - sy%f(fid)%grid%qe%kpt(:,ik2)
+             kdif = s%f(fid)%grid%qe%kpt(:,ik1) - s%f(fid)%grid%qe%kpt(:,ik2)
              do m3 = 1, n(3)
                 do m2 = 1, n(2)
                    do m1 = 1, n(1)
@@ -2742,8 +2860,8 @@ contains
                             p = (/m1,m2,m3/)
                             x = real(p-1,8) / n - xattr(:,iatt(i))
                             xs = x
-                            call sy%c%shortest(xs,d2)
-                            p = nint(x - sy%c%c2x(xs))
+                            call s%c%shortest(xs,d2)
+                            p = nint(x - s%c%c2x(xs))
                             wmask(m1,m2,m3) = all(p == ilvec(:,i))
                          end do
                       end do
@@ -4268,15 +4386,16 @@ contains
 
   !> Plot the atomic basins found by YT or BADER to graphical files.
   !> bas = integration driver data.
-  subroutine int_gridbasins(bas)
+  subroutine int_gridbasins(s,bas)
     use iso_c_binding, only: c_ptr, c_int
     use yt, only: yt_weights, ytdata_clean, ytdata
-    use systemmod, only: sy
+    use systemmod, only: system
     use global, only: fileroot
     use graphics, only: grhandle
     use tools_math, only: m_x2c_from_cellpar, matinv
     use tools_io, only: string, uout, ferror, noerr, faterr, string
     use types, only: realloc, basindat
+    type(system), intent(inout) :: s
     type(basindat), intent(in) :: bas
 
     character(len=:), allocatable :: str
@@ -4324,7 +4443,7 @@ contains
 
     ! write the unit cell
     str = trim(fileroot) // "_basins-cell." // bas%basinfmt
-    call sy%c%write_3dmodel(str,bas%basinfmt,(/1,1,1/),.true.,.false.,sy%c%ismol3d,&
+    call s%c%write_3dmodel(str,bas%basinfmt,(/1,1,1/),.true.,.false.,s%c%ismol3d,&
        .true.,.true.,-1d0,(/0d0,0d0,0d0/),-1d0,(/0d0,0d0,0d0/))
 
     ! prepare the idg array
@@ -4359,14 +4478,14 @@ contains
 
                 ! is this point on the border of the basin?
                 p = (/i1,i2,i3/)
-                do j = 1, sy%f(sy%iref)%grid%nvec
-                   q = modulo(p + sy%f(sy%iref)%grid%vec(:,j) - 1,n) + 1
+                do j = 1, s%f(s%iref)%grid%nvec
+                   q = modulo(p + s%f(s%iref)%grid%vec(:,j) - 1,n) + 1
                    if (idg0(q(1),q(2),q(3)) /= i) then
                       ! move the point to the WS of the attractor and convert to Cartesian
                       x = real(p-1,8) / n
                       xd = x - bas%xattr(:,i)
-                      call sy%c%shortest(xd,d2)
-                      x = sy%c%x2c(bas%xattr(:,i)) + xd
+                      call s%c%shortest(xd,d2)
+                      x = s%c%x2c(bas%xattr(:,i)) + xd
                       xrhotmp = bas%f(q(1),q(2),q(3))
 
                       ! add to the list of basin points
@@ -4388,7 +4507,7 @@ contains
 
        if (nvert > 0) then
           ! run qhull
-          x = sy%c%x2c(bas%xattr(:,i))
+          x = s%c%x2c(bas%xattr(:,i))
           call runqhull_basintriangulate_step1(nvert,x,xvert,nf,ctx,ier)
           if (ier /= 0) &
              call ferror("int_gridbasins","qhull failed to triangulate the basin surface.",faterr)
@@ -4415,13 +4534,14 @@ contains
 
   !> Write cube files with the integration weights.  bas = integration
   !> driver data.
-  subroutine int_cubew(bas)
+  subroutine int_cubew(s,bas)
     use hirshfeld, only: hirsh_weights
-    use systemmod, only: sy
+    use systemmod, only: system
     use yt, only: ytdata, yt_weights, ytdata_clean
     use global, only: fileroot
     use tools_io, only: uout, string
     use types, only: basindat
+    type(system), intent(inout) :: s
     type(basindat), intent(in) :: bas
 
     type(ytdata) :: dat
@@ -4440,7 +4560,7 @@ contains
        if (bas%imtype == imtype_yt) then
           call yt_weights(din=dat,idb=i,w=w)
        elseif (bas%imtype == imtype_hirshfeld) then
-          call hirsh_weights(sy,bas,i,w)
+          call hirsh_weights(s,bas,i,w)
        else
           w = 0d0
           where (bas%idg == i)
@@ -4448,14 +4568,14 @@ contains
           end where
        endif
        file = trim(fileroot) // "_wcube_" // string(i,2,pad0=.true.) // ".cube"
-       call sy%c%writegrid_cube(w,file,.false.,.false.)
+       call s%c%writegrid_cube(w,file,.false.,.false.)
     end do
     write (uout,'("+ Weights written to ",A,"_wcube_*.cube"/)') trim(fileroot)
 
     if (bas%imtype /= imtype_yt .and. bas%imtype /= imtype_hirshfeld) then
        w = bas%idg
        file = trim(fileroot) // "_wcube_all.cube"
-       call sy%c%writegrid_cube(w,file,.false.,.false.)
+       call s%c%writegrid_cube(w,file,.false.,.false.)
        write (uout,'("+ All weights written to ",A,"_wcube_*.cube"/)') trim(fileroot)
     end if
 

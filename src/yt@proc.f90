@@ -34,8 +34,9 @@ contains
   !> attractor. If bas%atexist is true, then the code is aware of the
   !> presence of atoms, which are added as attractors at the beginning
   !> of the run. Two attractors are considered equal if they are
-  !> within a ditsance of bas%ratom (bohr).
-  module subroutine yt_integrate(s,bas)
+  !> within a distance of bas%ratom (bohr). An invalid discard
+  !> expression returns a non-empty errmsg.
+  module subroutine yt_integrate(s,bas,errmsg)
     use systemmod, only: system
     use global, only: abort_poll, progress_start, progress_set
     use tools_math, only: m_x2c_from_cellpar, matinv
@@ -45,6 +46,7 @@ contains
     use types, only: realloc, basindat
     type(system), intent(inout) :: s
     type(basindat), intent(inout) :: bas
+    character(len=:), allocatable, intent(out) :: errmsg
 
     real*8, allocatable :: g(:)
     integer, allocatable :: io(:), iio(:), vec(:,:)
@@ -56,10 +58,10 @@ contains
     logical :: isias, isassigned, ok
     integer :: nid
     real*8 :: dv(3), fval, x(3)
-    character(len=:), allocatable :: errmsg
 
     integer, parameter :: ypollstep = 4096 ! grid points between cancel checks
 
+    errmsg = ""
     if (.not.s%isinit) &
        call ferror("yt_integrate","system not initialized",faterr)
     if (.not.allocated(s%c)) &
@@ -165,8 +167,10 @@ contains
              if (len_trim(bas%expr) > 0) then
                 x = s%c%x2c(dv)
                 fval = s%eval(bas%expr,errmsg,x)
-                if (len_trim(errmsg) > 0) &
-                   call ferror("yt","Invalid DISCARD expression: "//trim(errmsg),faterr)
+                if (len_trim(errmsg) > 0) then
+                   errmsg = "Invalid DISCARD expression: " // trim(errmsg)
+                   return
+                end if
                 ok = (abs(fval) < vsmall)
              end if
              if (ok) then
@@ -239,8 +243,9 @@ contains
   !> maximum inside (crystallographic coordinates, bas%xattr), and the
   !> integer id that gives the region for each grid point (bas%idg) If
   !> the arithmetic expression bas%expr is not empty, then discard the
-  !> grid points where the expression is true.
-  module subroutine yt_isosurface(s,bas)
+  !> grid points where the expression is true. An invalid discard
+  !> expression returns a non-empty errmsg.
+  module subroutine yt_isosurface(s,bas,errmsg)
     use types, only: basindat
     use crystalmod, only: crystal
     use tools_math, only: m_x2c_from_cellpar, matinv
@@ -250,6 +255,7 @@ contains
     use param, only: vsmall
     type(system), intent(inout) :: s
     type(basindat), intent(inout) :: bas
+    character(len=:), allocatable, intent(out) :: errmsg
 
     real*8, allocatable :: g(:)
     integer :: nn, n(3)
@@ -260,8 +266,8 @@ contains
     real*8 :: fval, x(3), dv(3)
     logical :: interior
     integer, allocatable :: imap(:)
-    character(len=:), allocatable :: errmsg
 
+    errmsg = ""
     if (.not.s%isinit) &
        call ferror("yt_isosurface","system not initialized",faterr)
     if (.not.allocated(s%c)) &
@@ -311,8 +317,10 @@ contains
        if (len_trim(bas%expr) > 0) then
           x = s%c%x2c(dv)
           fval = s%eval(bas%expr,errmsg,x)
-          if (len_trim(errmsg) > 0) &
-             call ferror("yt","Invalid DISCARD expression: " // trim(errmsg),faterr)
+          if (len_trim(errmsg) > 0) then
+             errmsg = "Invalid DISCARD expression: " // trim(errmsg)
+             return
+          end if
           if (abs(fval) > vsmall) cycle
        end if
 

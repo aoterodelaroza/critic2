@@ -66,6 +66,8 @@ module integration
 
   ! integration properties
   public :: intgrid_driver
+  public :: intgrid_init
+  public :: intgrid_compute
   public :: int_radialquad
   public :: gauleg_mquad
   public :: lebedev_mquad
@@ -84,6 +86,21 @@ module integration
      module subroutine intgrid_driver(line)
        character*(*), intent(in) :: line
      end subroutine intgrid_driver
+     module subroutine intgrid_init(s,bas,imtype)
+       use systemmod, only: system
+       use types, only: basindat
+       type(system), intent(in) :: s
+       type(basindat), intent(out) :: bas
+       integer, intent(in) :: imtype
+     end subroutine intgrid_init
+     module subroutine intgrid_compute(s,bas,res,errmsg)
+       use systemmod, only: system
+       use types, only: basindat, int_result
+       type(system), intent(inout) :: s
+       type(basindat), intent(inout) :: bas
+       type(int_result), allocatable, intent(out) :: res(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+     end subroutine intgrid_compute
      module subroutine int_radialquad(x,theta,phi,r0,rend,lprop,abserr,neval,iaserr,ierr)
        real*8, intent(in) :: x(3)  !< The center of the basin (cartesian coords)
        real*8, intent(in) :: theta !< Polar angle of the ray
