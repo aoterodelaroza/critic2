@@ -755,7 +755,8 @@ contains
          flags = ior(flags,ImPlotFlags_NoInputs)
       else
          flags = ior(flags,ImPlotFlags_Crosshairs)
-         w%smap%szmap = (/sz%x,sz%y/)
+         ! (the size of what is drawn: the plot has a minimum width)
+         w%smap%szmap = (/szp%x + wbar,sz%y/)
       end if
       if (ipBeginPlot(c_loc(str1),szp,flags)) then
          str2 = "u (Å)" // c_null_char
