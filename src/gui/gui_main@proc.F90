@@ -951,7 +951,7 @@ contains
        wintype_vibrations, wintype_dynamics, wintype_builder, wintype_extract,&
        wintype_rattle, wintype_mo, wintype_voids, wintype_kpoints, wintype_environ, wintype_cp,&
        wintype_gpaths, wintype_point, wintype_line, wintype_cube, wintype_nci, wintype_compare, win,&
-       wintype_powder, wintype_stm
+       wintype_powder, wintype_stm, wintype_atprop
     use utils, only: iw_tooltip, iw_menuitem, iw_beginmenu
     use representations, only: reptype_slice, repflavor_slice, reptype_isosurface,&
        repflavor_isosurface, reptype_kpath, repflavor_kpath
@@ -1146,6 +1146,16 @@ contains
           idum = stack_create_window(wintype_gpaths,.true.,idparent=idparent,orraise=-1)
        call iw_tooltip("Trace gradient paths of a field of this system from points or critical points&
           & and show them in the view",ttshown)
+       call igEndMenu()
+    end if
+
+    ! Tools -> Integration
+    if (iw_beginmenu("Integration",enabled=enabled)) then
+       ! properties integrated in the atomic basins (YT, BADER)
+       if (iw_menuitem("Atomic Properties...")) &
+          idum = stack_create_window(wintype_atprop,.true.,idparent=idparent,orraise=-1)
+       call iw_tooltip("Integrate the electron population and other properties in the atomic basins&
+          & of the reference field of this system",ttshown)
        call igEndMenu()
     end if
 

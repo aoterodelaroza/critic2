@@ -7422,6 +7422,213 @@ contains
 
   end subroutine read_alat_from_qeout
 
+  !> Read the valence charges of the pseudopotentials in a file: a
+  !> VASP POTCAR (one for each of its datasets) or a Quantum ESPRESSO
+  !> UPF file (one; versions 1 and 2 and the schema format). On
+  !> output, n is the number of pseudopotentials, z(1:n) their atomic
+  !> numbers and zval(1:n) their valence charges. If the file cannot
+  !> be read or no valence charge is found in it, n = 0 and errmsg is
+  !> not empty. If n > 0 and errmsg is not empty, some datasets of the
+  !> POTCAR were skipped because their element is not known.
+  module subroutine read_valence_charges(file,n,z,zval,errmsg,ti)
+    use tools_io, only: fopen_read, fclose, getline_raw, getword, lower, zatguess, string
+    use types, only: realloc
+    character*(*), intent(in) :: file
+    integer, intent(out) :: n
+    integer, allocatable, intent(out) :: z(:)
+    real*8, allocatable, intent(out) :: zval(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    type(thread_info), intent(in), optional :: ti
+
+    integer :: lu, lp, k, k2, iz, izt, ios, nline, nskip
+    character(len=:), allocatable :: line, lline, word
+    logical :: isupf, inhead, marked, haveq
+    real*8 :: q
+
+    ! a file with none of the marks of these formats in its first
+    ! lines is not read to the end
+    integer, parameter :: maxline_nomark = 100
+
+    errmsg = ""
+    n = 0
+    allocate(z(2),zval(2))
+
+    lu = fopen_read(file,errstop=.false.,ti=ti)
+    if (lu < 0) then
+       errmsg = "error opening the file"
+       return
+    end if
+
+    ! iz and izt are the atom of the pseudopotential being read, from
+    ! two places of a POTCAR (-1 = not known yet); q is its charge
+    iz = -1
+    izt = -1
+    q = -1d0
+    haveq = .false.
+    isupf = .false.
+    inhead = .false.
+    marked = .false.
+    nline = 0
+    nskip = 0
+    do while (getline_raw(lu,line,.false.))
+       nline = nline + 1
+       lline = lower(line)
+       if (index(lline,"<upf") > 0 .or. index(lline,"<pp_info") > 0 .or. index(lline,"<qe_pp") > 0) &
+          isupf = .true.
+       if (index(lline,"<pp_header") > 0) then
+          isupf = .true.
+          inhead = .true.
+       end if
+       if (isupf) then
+          marked = .true.
+          if (inhead) then
+             ! version 2 and schema: element="Si" z_valence="4.0", <element>Si</element>
+             if (upf_value("element",word)) then
+                k = zatguess(word)
+                if (k > 0) iz = k
+             end if
+             if (upf_value("z_valence",word)) call read_charge(word)
+             ! version 1: the value, then "Element" or "Z valence"
+             lp = 1
+             word = getword(line,lp)
+             if (trim(adjustl(lline(lp:))) == "element") then
+                k = zatguess(word)
+                if (k > 0) iz = k
+             elseif (trim(adjustl(lline(lp:))) == "z valence") then
+                call read_charge(word)
+             end if
+          end if
+          ! (a UPF file has one pseudopotential, and the rest of it is long)
+          if (iz > 0 .and. haveq) exit
+          if (index(lline,"</pp_header") > 0 .or. index(lline,"<pp_mesh") > 0) exit
+       else
+          ! POTCAR: "VRHFIN =Si: s2p2", "TITEL = PAW_PBE Si_pv 05Jan2001" and
+          ! "POMASS = 28.085; ZVAL = 4.000 mass and valenz"
+          if (index(lline,"vrhfin") > 0) then
+             marked = .true.
+             k = index(line,"=")
+             k2 = index(line,":")
+             if (k > 0 .and. k2 > k + 1) iz = zatguess(line(k+1:k2-1))
+          end if
+          if (index(lline,"titel") > 0) then
+             marked = .true.
+             lp = index(line,"=") + 1
+             if (lp > 1) then
+                word = getword(line,lp)
+                word = getword(line,lp)
+                izt = zatguess(word)
+             end if
+          end if
+          k = index(lline,"zval")
+          if (k > 0 .and. index(lline,"pomass") > 0) then
+             marked = .true.
+             k2 = index(line(k:),"=")
+             if (k2 > 0) call read_charge(line(k+k2:))
+             ! the valence charge closes the dataset (the element of
+             ! VRHFIN is wrong in a few of the distributed files)
+             if (izt > 0) iz = izt
+             if (haveq .and. iz > 0) then
+                call add_entry()
+             elseif (haveq) then
+                nskip = nskip + 1
+             end if
+             iz = -1
+             izt = -1
+             haveq = .false.
+          end if
+       end if
+       if (.not.marked .and. nline >= maxline_nomark) exit
+    end do
+    call fclose(lu)
+    if (isupf .and. iz > 0 .and. haveq) call add_entry()
+
+    if (n == 0) then
+       errmsg = "no valence charges found: not a POTCAR or UPF file?"
+    elseif (nskip > 0) then
+       errmsg = "pseudopotentials of an unknown element skipped: " // string(nskip)
+    end if
+
+  contains
+    !> The value of name in the current line of a UPF file: an attribute
+    !> (name="value") or an element (<name>value</name>).
+    function upf_value(name,val) result(ok)
+      character*(*), intent(in) :: name
+      character(len=:), allocatable, intent(out) :: val
+      logical :: ok
+
+      integer :: i, j
+      character(len=1) :: qc
+
+      ok = .false.
+      val = ""
+      i = index(lline,"<" // name // ">")
+      if (i > 0) then
+         i = i + len(name) + 2
+         j = index(lline(i:),"<")
+         if (j == 0) j = len(lline) - i + 2
+         if (j > 1) then
+            val = trim(adjustl(line(i:i+j-2)))
+            ok = (len(val) > 0)
+         end if
+         return
+      end if
+      i = index(lline,name)
+      if (i == 0) return
+      if (i > 1) then
+         if (lline(i-1:i-1) /= " " .and. lline(i-1:i-1) /= achar(9)) return
+      end if
+      i = i + len(name)
+      do while (i <= len(line))
+         if (line(i:i) /= " ") exit
+         i = i + 1
+      end do
+      if (i > len(line)) return
+      if (line(i:i) /= "=") return
+      i = i + 1
+      do while (i <= len(line))
+         if (line(i:i) /= " ") exit
+         i = i + 1
+      end do
+      if (i >= len(line)) return
+      qc = line(i:i)
+      if (qc /= '"' .and. qc /= "'") return
+      j = index(line(i+1:),qc)
+      if (j <= 1) return
+      val = trim(adjustl(line(i+1:i+j-1)))
+      ok = (len(val) > 0)
+
+    end function upf_value
+
+    !> Read the valence charge from a string that begins with it.
+    subroutine read_charge(str)
+      character*(*), intent(in) :: str
+
+      real*8 :: x
+
+      x = -1d0
+      read (str,*,iostat=ios) x
+      if (ios == 0 .and. x > 0d0) then
+         q = x
+         haveq = .true.
+      end if
+
+    end subroutine read_charge
+
+    !> Add the pseudopotential being read to the list.
+    subroutine add_entry()
+
+      n = n + 1
+      if (n > size(z,1)) then
+         call realloc(z,2*n)
+         call realloc(zval,2*n)
+      end if
+      z(n) = iz
+      zval(n) = q
+
+    end subroutine add_entry
+
+  end subroutine read_valence_charges
+
   !xx! private subroutines
 
   !> Read one or all structures from a VASP POSCAR-style file

@@ -31,7 +31,7 @@ submodule (windows) help
 
   ! the topics, in the order of the list; the key is the name of the
   ! file in helpdoc/ and the key window_help_topic gives
-  integer, parameter :: nhelp = 27
+  integer, parameter :: nhelp = 28
   character(len=10), parameter :: help_key(nhelp) = (/&
      "index     ",&
      "menus     ","tree      ","console   ","view      ",&
@@ -39,14 +39,16 @@ submodule (windows) help
      "vibrations","dynamics  ","rattle    ",&
      "environ   ","voids     ","kpoints   ","kpath     ","compare   ","powder    ","stm       ",&
      "point     ","line      ","planemap  ","isosurface","cube      ","nci       ","mo        ",&
-     "cp        ","gpaths    "/)
+     "cp        ","gpaths    ",&
+     "atprop    "/)
 
   ! the group of each topic: a header in the list, as in the Tools menu
-  integer, parameter :: nhelpgroup = 8
+  integer, parameter :: nhelpgroup = 9
   character(len=21), parameter :: help_group(nhelpgroup) = (/&
      "Overview             ","Critic2 interface    ","Structure            ","Dynamics             ",&
-     "Structure analysis   ","Simulated experiments","Field plots          ","QTAIM                "/)
-  integer, parameter :: help_igroup(nhelp) = (/1, 2,2,2,2, 3,3,3, 4,4,4, 5,5,5,5,5, 6,6, 7,7,7,7,7,7,7, 8,8/)
+     "Structure analysis   ","Simulated experiments","Field plots          ","QTAIM                ",&
+     "Integration          "/)
+  integer, parameter :: help_igroup(nhelp) = (/1, 2,2,2,2, 3,3,3, 4,4,4, 5,5,5,5,5, 6,6, 7,7,7,7,7,7,7, 8,8, 9/)
 
   ! width of the topic list (characters)
   integer, parameter :: help_list_width = 27
@@ -248,6 +250,8 @@ contains
        key = "powder"
     elseif (w%type == wintype_stm) then
        key = "stm"
+    elseif (w%type == wintype_atprop) then
+       key = "atprop"
     elseif (w%type == wintype_point) then
        key = "point"
     elseif (w%type == wintype_line) then

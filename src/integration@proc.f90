@@ -45,11 +45,8 @@ submodule (integration) proc
   ! subroutine find_sij_translations(res,nmo,nbnd,nlat,nlattot)
   ! subroutine check_sij_sanity(res,nspin,nmo,nbnd,nlat,nlattot)
   ! function quadpack_f(x,unit,xnuc) result(res)
-  ! subroutine int_output_multipoles(bas,res)
   ! subroutine int_output_deloc(bas,res)
   ! subroutine int_output_hirshfeld_overlap(bas,res)
-  ! subroutine int_output_json(jsonfile,bas,res)
-  ! subroutine assign_strings(i,icp,usesym,scp,sncp,sname,smult,sz)
   ! subroutine int_gridbasins(s,bas)
   ! subroutine int_cubew(s,bas)
   ! subroutine unpackidx(idx,io,jo,ko,bo,nmo,nbnd,nlat)
@@ -255,7 +252,11 @@ contains
 
     ! write the json file
     if (len(jsonfile) > 0) then
-       call int_output_json(jsonfile,bas,res)
+       call int_output_json(jsonfile,bas,res,errmsg)
+       if (len(errmsg) > 0) then
+          call ferror("intgrid_driver",errmsg,faterr)
+          return
+       end if
     end if
 
     ! clean up
@@ -370,6 +371,10 @@ contains
     if (s%f(s%iref)%usecore .and. (bas%imtype == imtype_yt .or. bas%imtype == imtype_bader)) then
        ! yt,bader with usecore -> augment with core
        call s%c%promolecular_array3(faux,s%f(s%iref)%grid%n,s%f(s%iref)%zpsp)
+       if (abort_requested) then
+          call cleanup()
+          return
+       end if
        bas%f = s%f(s%iref)%grid%f + faux
     elseif (bas%imtype == imtype_isosurface .and..not.bas%higher) then
        ! isosurface lower -> minus the reference field and minus the
@@ -481,8 +486,8 @@ contains
   end subroutine intgrid_compute
 
   !> Check whether a grid integration can be run in system s: its
-  !> reference field must be a grid and there must be at least one
-  !> integrable property. If it cannot, return a non-empty errmsg.
+  !> reference field must be a grid that spans the cell and there must
+  !> be at least one integrable property. If it cannot, return a non-empty errmsg.
   subroutine intgrid_check(s,errmsg)
     use systemmod, only: system
     use fieldmod, only: type_grid
@@ -498,6 +503,8 @@ contains
        errmsg = "reference field not initialized"
     elseif (s%f(s%iref)%type /= type_grid) then
        errmsg = "BADER/YT/ISOSURFACE/HIRSHFELD/VORONOI can only be used with grids"
+    elseif (s%f(s%iref)%grid%partial) then
+       errmsg = "the grid of the reference field must span the whole cell"
     elseif (s%npropi <= 0) then
        errmsg = "no integrable properties"
     end if
@@ -1323,8 +1330,10 @@ contains
     real*8 :: lprop(s%npropi), x(3), x2(3), padd, p(3), dv(3), r
     real*8 :: tp(2)
     type(ytdata) :: dat
+    character(len=:), allocatable :: errmsg
 
     first = .true.
+    errmsg = ""
     ntot = bas%n(1)*bas%n(2)*bas%n(3)
     call progress_start(s%npropi,"properties")
     do k = 1, s%npropi
@@ -1366,6 +1375,15 @@ contains
              res(k)%reason = "unknown or invalid field"
              cycle
           end if
+          if (s%propi(k)%itype == itype_expr) then
+             ! an expression that cannot be evaluated is not integrated
+             x = 0d0
+             padd = s%eval(s%propi(k)%expr,errmsg,x)
+             if (len_trim(errmsg) > 0) then
+                res(k)%reason = "error in the expression: " // trim(errmsg)
+                cycle
+             end if
+          end if
           write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(s%propi(k)%prop_name)
 
           if (first) call run_first_pass()
@@ -1373,10 +1391,10 @@ contains
           if (.not.allocated(fint)) &
              allocate(fint(bas%n(1),bas%n(2),bas%n(3)))
 
-          ! copy the grid if it is available
+          ! copy the grid if it is available (and it spans the cell)
           fillgrd = .false.
           ok = (s%f(fid)%type == type_grid)
-          if (ok) ok = all(s%f(fid)%grid%n == bas%n)
+          if (ok) ok = all(s%f(fid)%grid%n == bas%n) .and. .not.s%f(fid)%grid%partial
           if (ok) then
              if (s%propi(k)%itype == itype_fval .or.&
                 s%propi(k)%itype == itype_f.and..not.s%f(fid)%usecore.or.&
@@ -1405,6 +1423,8 @@ contains
              do i1 = 1, bas%n(1)
                 x(1) = real(i1-1,8) / bas%n(1)
                 do i2 = 1, bas%n(2)
+                   ! a cancelled calculation (the GUI): skip the rest
+                   if (abort_poll()) cycle
                    x(2) = real(i2-1,8) / bas%n(2)
                    do i3 = 1, bas%n(3)
                       x(3) = real(i3-1,8) / bas%n(3)
@@ -1415,6 +1435,7 @@ contains
                 end do
              end do
              !$omp end parallel do
+             if (abort_poll()) return
           end if
 
           if (.not.s%propi(k)%itype == itype_mpoles) then
@@ -3494,7 +3515,7 @@ contains
 
   !> Write calculated multipole moments to the output. bas =
   !> integration driver data, res(1:npropi) = results.
-  subroutine int_output_multipoles(bas,res)
+  module subroutine int_output_multipoles(bas,res)
     use systemmod, only: sy
     use tools_io, only: uout, string, ioj_left, ioj_center
     use types, only: basindat, int_result, out_mpoles
@@ -3573,7 +3594,7 @@ contains
 
           ! body
           do j = 1, bas%nattr
-             if (.not.bas%docelatom(bas%icp(i))) cycle
+             if (.not.bas%docelatom(bas%icp(j))) cycle
              call assign_strings(j,bas%icp(j),.false.,scp,sncp,sname,smult,sz)
              write (uout,'("  ",99(A," "))') &
                 string(j,4,ioj_left), scp, sncp, sname, sz, &
@@ -4154,16 +4175,21 @@ contains
 
   end subroutine int_output_hirshfeld_overlap
 
-  !> Write a JSON file containing the structure, the reference
-  !> field details, and the results of the YT/BADER integration.
-  subroutine int_output_json(file,bas,res)
+  !> Write a JSON file containing the structure, the reference field
+  !> details, and the results of the grid integration (bas and res)
+  !> in the global system. If str is present, return the text of the
+  !> JSON document in it and write no file. If the file cannot be
+  !> written, return a non-empty errmsg.
+  module subroutine int_output_json(file,bas,res,errmsg,str)
     use json_module, only: json_core, json_value
     use systemmod, only: sy, itype_v, itype_mpoles, itype_expr, itype_names
-    use tools_io, only: uout, string, fopen_write, fclose, ferror, faterr
+    use tools_io, only: uout, string
     use types, only: basindat, int_result, out_field
     character*(*), intent(in) :: file
     type(basindat), intent(in) :: bas
     type(int_result), intent(in) :: res(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    character(len=:), allocatable, intent(inout), optional :: str
 
     integer :: fid, nprop
     integer :: i, j, k, l
@@ -4174,10 +4200,13 @@ contains
     type(json_core) :: json
     type(json_value), pointer :: p, o1, a1, o2, a2, o3
 
+    errmsg = ""
+    if (present(str)) str = ""
     if (bas%imtype == imtype_isosurface) return
 
     ! open and write some info about the structure and the reference field
-    write (uout,'("* WRITE JSON file: ",A/)') string(file)
+    if (.not.present(str)) &
+       write (uout,'("* WRITE JSON file: ",A/)') string(file)
 
     call json%initialize()
     call json%create_object(p,'')
@@ -4312,7 +4341,7 @@ contains
              call json%add(o3,'id',l)
              call json%add(o3,'attractor_id',j)
              call json%add(o3,'cell_cp',trim(scp))
-             call json%add(o3,'lvec',sy%c%mol(idxmol(1,j))%at(idxmol(2,j))%lvec(k))
+             call json%add(o3,'lvec',sy%c%mol(idxmol(1,j))%at(idxmol(2,j))%lvec)
              call json%add(o3,'nonequivalent_cp',trim(sncp))
              call json%add(o3,'name',trim(sname))
              call json%add(o3,'atomic_number',trim(sz))
@@ -4335,10 +4364,13 @@ contains
        call json%add(o1,'discard',trim(bas%expr))
     call json%add(o1,'ratom',bas%ratom)
 
-    ! print to file and finish
-    call json%print(p,file)
-    if (json%failed()) &
-       call ferror("int_output_json","error writing JSON file",faterr)
+    ! print to the string or to the file and finish
+    if (present(str)) then
+       call json%serialize(p,str)
+    else
+       call json%print(p,file)
+    end if
+    if (json%failed()) errmsg = "error writing JSON file"
     call json%destroy(p)
 
   end subroutine int_output_json

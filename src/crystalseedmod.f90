@@ -137,6 +137,7 @@ module crystalseedmod
   public :: struct_detect_ismol
   public :: read_seeds_from_file
   public :: read_alat_from_qeout
+  public :: read_valence_charges
 
   ! module procedure interfaces
   interface
@@ -537,6 +538,14 @@ module crystalseedmod
        character(len=:), allocatable, intent(out) :: errmsg
        type(thread_info), intent(in), optional :: ti
      end subroutine read_alat_from_qeout
+     module subroutine read_valence_charges(file,n,z,zval,errmsg,ti)
+       character*(*), intent(in) :: file
+       integer, intent(out) :: n
+       integer, allocatable, intent(out) :: z(:)
+       real*8, allocatable, intent(out) :: zval(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       type(thread_info), intent(in), optional :: ti
+     end subroutine read_valence_charges
   end interface
 
 end module crystalseedmod

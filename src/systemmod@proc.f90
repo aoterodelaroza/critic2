@@ -977,20 +977,25 @@ contains
 
   !> Convert a field name to the corresponding integer index.
   module function fieldname_to_idx(s,id) result(fid)
+    use tools_io, only: isinteger
     class(system), intent(in) :: s
     character*(*), intent(in) :: id
     integer :: fid
 
     character(len=:), allocatable :: oid
-    integer :: ierr
+    integer :: lp
+    logical :: ok
 
     fid = -1
     oid = trim(adjustl(id))
     if (s%fh%iskey(oid)) then
        fid = s%fh%get(oid,fid)
     else
-       read(oid,*,iostat=ierr) fid
-       if (ierr /= 0) fid = -1
+       ! the whole string has to be an integer: an expression that
+       ! begins with a number ("2 * $1") is not a field
+       lp = 1
+       ok = isinteger(fid,oid,lp)
+       if (.not.ok .or. lp <= len(oid)) fid = -1
     endif
 
   end function fieldname_to_idx
@@ -1288,18 +1293,21 @@ contains
     if (useexpr) then
        s%propi(s%npropi)%used = .true.
        s%propi(s%npropi)%fid = 0
+       s%propi(s%npropi)%fuid = 0
        s%propi(s%npropi)%itype = itype_expr
        s%propi(s%npropi)%prop_name = trim(adjustl(expr))
        s%propi(s%npropi)%expr = expr
     elseif (inpsijchk) then
        s%propi(s%npropi)%used = .true.
        s%propi(s%npropi)%fid = -1
+       s%propi(s%npropi)%fuid = 0
        s%propi(s%npropi)%itype = itype_deloc_sijchk
        s%propi(s%npropi)%prop_name = "delocsij"
        s%propi(s%npropi)%sijchkfile = getword(line,lp)
     elseif (inpfachk) then
        s%propi(s%npropi)%used = .true.
        s%propi(s%npropi)%fid = -1
+       s%propi(s%npropi)%fuid = 0
        s%propi(s%npropi)%itype = itype_deloc_fachk
        s%propi(s%npropi)%prop_name = "delocfa"
        s%propi(s%npropi)%fachkfile = getword(line,lp)
@@ -1440,6 +1448,17 @@ contains
     end if
 
   end subroutine new_integrable_string
+
+  !> Remove integrable property i from the list.
+  module subroutine delete_integprop(s,i)
+    class(system), intent(inout) :: s
+    integer, intent(in) :: i
+
+    if (i < 1 .or. i > s%npropi) return
+    s%propi(i:s%npropi-1) = s%propi(i+1:s%npropi)
+    s%npropi = s%npropi - 1
+
+  end subroutine delete_integprop
 
   !> Define fields as point prop from a command string.
   module subroutine new_pointprop_string(s,line0,errmsg)

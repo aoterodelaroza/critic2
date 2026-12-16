@@ -1,0 +1,103 @@
+title: Atomic Properties
+manual: integrate/#c2-yt
+cite: yt_2011 bader_2006 bader_2007 bader_2009
+
+Integrates properties in the basins of the attractors of a field: with the electron density
+as the reference field, the attractors are the atoms, the basins are the atoms of Bader's
+theory (QTAIM), and the integral of the density in each of them is the number of electrons of
+the atom. The basins are found on the grid of the reference field, so the reference field
+has to be a field on a grid (a cube file, CHGCAR, and the like). This window does what the YT
+and BADER keywords do, and edits the list of the INTEGRABLE keyword.
+
+# Reference field
+
+- "Field": the reference field of the system, whose basins are the ones integrated. Only the
+  fields on a grid are listed. Choosing a field here makes it the reference field of the
+  system, as clicking it in the tree does, and the lists of integrable and point properties
+  of the system start again. The size of its grid is shown next to it.
+- In a calculation with pseudopotentials, the valence density has no maxima at some of the
+  atoms and its basins are wrong. Use the all-electron (reconstructed) density as the
+  reference field and add the valence density to the list of properties: the first gives the
+  basins and the second the number of electrons.
+
+# Properties
+
+The list of integrable properties of the system: every one is integrated in every basin. A
+system starts with the volume of the basin ("Volume"), and the value ("Pop") and the
+Laplacian ("Lap") of the reference field; the Laplacian integrates to zero in an exact
+basin, so its value measures the error of the integration.
+
+- The cross at the end of a row removes the property.
+- "New": the kind of property to add, a function of a field ("Field value", "Valence field",
+  "Gradient norm", "Laplacian", "Valence Laplacian") or an "Expression" of the fields of the
+  system, such as "$1 - $2".
+- "Field": the field of the new property. A grid with the same number of points as the
+  reference field is integrated as it is; any other field is evaluated at the points of
+  the grid of the reference field, which can take long.
+- "Name": the name of the property in the tables, at most 10 characters. "Add" adds it.
+
+# Method
+
+- "Yu-Trinkle": the method of Yu and Trinkle (YT). Every point of the grid is shared between
+  the basins with weights calculated from the flux of the gradient to its neighbors. It is
+  the most accurate of the two for a given grid.
+- "Bader (on-grid)": the method of Henkelman et al. (BADER). Every point of the grid belongs
+  to the basin of the maximum that the gradient path from it reaches. It uses less memory.
+- With More, "Non-nuclear maxima" looks for attractors that are not atoms. If unchecked,
+  every maximum of the grid is assigned to the atom closest to it. If checked, a maximum
+  farther from the atoms than "Atom distance (Å)" is an attractor on its own, with its own
+  basin, and it is added to the critical points of the reference field. "Discard" is an
+  expression evaluated at those maxima: the ones where it is not zero are dropped ("$1 <
+  1e-2" drops the maxima with low density).
+
+# Charges
+
+The charge of an atom is the number of electrons of the neutral atom less the electrons
+integrated in its basin. The keywords print only the second; this section sets the first.
+
+- "Electrons": the integrated property that is the number of electrons of an atom.
+  "Automatic" takes the first property of the list that is a field: "Pop", the reference
+  field, in the default list. Choose another if the electron density is a different field.
+- The table has the number of electrons of the neutral atom of each species in the density
+  that is integrated. For a pseudopotential calculation these are the valence electrons of
+  the pseudopotential, and for a density with all the electrons, the atomic number. The
+  window takes the pseudopotential charges (the ZPSP option of LOAD) of the field that is
+  integrated or, if it has none, of the reference field. It takes the atomic numbers if
+  neither has them, or if the property is the value of a field with its core density
+  added. "From" says where each value comes from. Drag a value, or double click it to type
+  one.
+- "Read from File..." reads the valence electrons from the pseudopotential files of the
+  calculation: a VASP POTCAR, or the UPF files of Quantum ESPRESSO (several can be chosen
+  at once). The species that are not in the files keep their values. "Reset" goes back to
+  the values of the window.
+
+# Results
+
+"Calculate" runs the integration (Esc cancels it). The table has one row per attractor, with
+its number in the list of critical points of the reference field ("CP"), its name and its
+atomic number, and one column per property; the last row is the sum over the attractors.
+If there is a property with the number of electrons, the "Charge" column has the charges of
+the atoms, which change with the values of the Charges section, and the line above the
+table compares the electrons integrated with those expected, the electrons of the neutral
+atoms of the cell. It is shown in red if they differ: then the charges do not add up to
+zero, because the valence electrons of a species are not those of its pseudopotential, the
+cell is charged, the grid is too coarse for the density, or maxima that are not atoms were
+discarded. An attractor that is not an atom has the charge of the electrons in its basin.
+The sum of the volumes is the volume of the cell, and the sum of the populations is the
+number of electrons of the density. Right-click the header of the table to write it to the
+output window, a text file or the console.
+
+- The whole report, as the keywords write it, goes to the output console, with all the
+  digits. The multipoles of a MULTIPOLES property defined with the INTEGRABLE keyword are
+  there too.
+- "Write JSON..." writes the structure, the reference field, the attractors and the
+  integrated properties of the last calculation to a JSON file.
+- The results are dropped when the geometry of the system changes.
+
+# Notes
+
+- The accuracy depends on the grid: check the sum of the populations and the integrals of
+  the Laplacian, and use a finer grid in the electronic structure calculation if they are
+  not good enough.
+- The other integration methods (Hirshfeld, Voronoi, isosurface regions, bisection, QTREE)
+  and the delocalization indices are available as command-line keywords.

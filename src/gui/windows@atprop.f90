@@ -1,0 +1,1215 @@
+! Copyright (c) 2019-2022 Alberto Otero de la Roza <aoterodelaroza@gmail.com>,
+! Ángel Martín Pendás <angel@fluor.quimica.uniovi.es> and Víctor Luaña
+! <victor@fluor.quimica.uniovi.es>.
+!
+! critic2 is free software: you can redistribute it and/or modify
+! it under the terms of the GNU General Public License as published by
+! the Free Software Foundation, either version 3 of the License, or (at
+! your option) any later version.
+!
+! critic2 is distributed in the hope that it will be useful,
+! but WITHOUT ANY WARRANTY; without even the implied warranty of
+! MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+! GNU General Public License for more details.
+!
+! You should have received a copy of the GNU General Public License
+! along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+! Routines for the atomic properties window (the YT and BADER
+! keywords, and the INTEGRABLE list of the system).
+submodule (windows) atprop
+  use interfaces_cimgui
+  use param, only: bohrtoa
+  implicit none
+
+  ! the table of results, for the write menu
+  integer, parameter :: itable_results = 1
+
+  ! the kinds of property the form adds, in the order of its combo
+  ! (from zero): the keywords of INTEGRABLE for a field, and an
+  ! arithmetic expression (the last)
+  integer, parameter :: nkind = 6
+  integer, parameter :: ikind_expr = nkind - 1
+  character(len=6), parameter :: kind_key(0:nkind-2) = (/"f     ","fval  ","gmod  ","lap   ","lapval"/)
+
+  ! the columns of the table of results before the properties, and
+  ! the most properties it shows (a table has a limited number of columns)
+  integer, parameter :: ncol_attr = 4
+  integer, parameter :: maxcol_prop = 50
+
+  ! the smallest number of rows of the table of results
+  integer, parameter :: minrow_results = 5
+
+  ! where the electrons of the neutral atom of a species come from: the
+  ! window (the pseudopotential charge of the field, or the atomic
+  ! number), the user, or a file
+  integer, parameter :: zsrc_default = 0
+  integer, parameter :: zsrc_edited = 1
+  integer, parameter :: zsrc_file = 2
+
+  ! the electrons integrated and those of the neutral atoms differ if
+  ! they do by more than this number of electrons or this fraction,
+  ! and always if by more than the last (a charged cell has to show)
+  real*8, parameter :: nelec_tol_abs = 5d-2
+  real*8, parameter :: nelec_tol_rel = 1d-3
+  real*8, parameter :: nelec_tol_max = 5d-1
+
+  ! the methods, in the order of the combo of the form (from zero)
+  character(len=15), parameter :: method_names(0:1) = (/"Yu-Trinkle     ","Bader (on-grid)"/)
+
+  ! the kinds of integrable property (itype_*, systemmod)
+  character(len=22), parameter :: itype_desc(13) = (/&
+     "Volume                ","Field value           ","Valence field         ",&
+     "Gradient norm         ","Laplacian             ","Valence Laplacian     ",&
+     "Expression            ","Multipoles            ","Delocalization indices",&
+     "Delocalization indices","Delocalization indices","Delocalization indices",&
+     "Overlap populations   "/)
+
+  !xx! private procedures
+  ! function run_reason(isys) result(reason)
+  ! function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
+  ! function cell(icol)
+  ! function method_name(imtype) result(str)
+  ! function prop_kind_name(itype) result(str)
+  ! function value_str(x) result(str)
+  ! subroutine store_results(r,isys,bas,res)
+
+contains
+
+  !> Draw the contents of the atomic properties window: the reference
+  !> field of the system, its list of integrable properties, the
+  !> method that finds the basins of the attractors of the reference
+  !> field (YT, BADER), and the properties integrated in them.
+  module subroutine draw_atprop(w)
+    use systems, only: sys, sysc, sys_init, ok_system
+    use fieldmod, only: type_grid
+    use systemmod, only: itype_v, itype_f, itype_fval, itype_expr
+    use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
+       iw_separatortext, iw_combo_simple, iw_checkbox, iw_field_combo, iw_calcwidth, iw_calcheight,&
+       iw_inputtext, iw_dragfloat_real8, iw_expression_helper, iw_exprctx_field, iw_table_column,&
+       iw_table_headers_row, iw_cell_right, iw_close_button
+    use gui_main, only: g
+    use tools_io, only: string
+    class(window), intent(inout), target :: w
+
+    logical :: doquit, goodsys, syschanged
+    integer :: isys, iview, idum
+    character(len=:), allocatable :: reason, jreason
+    ! the properties that can be the number of electrons (the columns
+    ! of the results, or the properties of the system if there are no
+    ! results): their names, kinds, fields and columns in the results;
+    ! the one in use (0 = none), the one the user chose (0 = none),
+    ! the one the window would choose, and the column of the results
+    ! with the electrons (0 = none)
+    integer :: nc, icand, isel, iauto, jq
+    character(len=10), allocatable :: cname(:)
+    integer, allocatable :: ctype(:), cfid(:), ccol(:)
+
+    logical, save :: ttshown = .false. ! tooltip flag
+
+    ! this window operates on the system shown by its anchor view
+    doquit = .not.w%anchor(iview,isys,syschanged)
+    goodsys = .not.doquit
+    if (goodsys) goodsys = ok_system(isys,sys_init)
+
+    ! initialize the state on the first pass
+    if (w%firstpass) then
+       w%ap = atprop_state()
+       w%errmsg = ""
+       w%okmsg = ""
+    end if
+
+    reason = "There is no system"
+    jreason = reason
+    if (goodsys) then
+       ! a new system: no results, and the form that adds a property
+       ! starts again; the options of the method stay
+       if (.not.w%ap%sys%is(isys) .or. syschanged) then
+          call w%ap%sys%set(isys)
+          w%ap%r = atprop_results()
+          w%ap%pkind = 0
+          w%ap%pname = ""
+          w%ap%pexpr = ""
+          w%ap%pexprerr = ""
+          call w%ap%pfref%set(sys(isys),sys(isys)%iref)
+          if (allocated(w%ap%zval)) deallocate(w%ap%zval)
+          w%ap%qname = ""
+          w%errmsg = ""
+          w%okmsg = ""
+          if (allocated(w%oktext)) deallocate(w%oktext)
+          w%oktext_set = .false.
+       end if
+       ! the results are not those of a geometry that changed
+       if (w%ap%r%imtype /= 0) then
+          if (w%ap%r%tgeom /= sysc(isys)%timelastchange_geometry) then
+             w%ap%r = atprop_results()
+             w%okmsg = ""
+          end if
+       end if
+       ! the reference field, if the field of the form is gone
+       if (.not.w%ap%pfref%ok(sys(isys))) call w%ap%pfref%set(sys(isys),sys(isys)%iref)
+
+       ! the system
+       call iw_text("System",highlight=.true.)
+       call iw_text(string(isys) // ": " // trim(sysc(isys)%seed%name),sameline=.true.)
+
+       ! the sections
+       call draw_field()
+       call draw_props()
+       call draw_method()
+       call setup_charges()
+       call draw_charges()
+       reason = run_reason(isys)
+       jreason = ""
+       if (.not.allocated(w%ap%r%json)) jreason = "There are no results to write"
+       call draw_results()
+
+       ! the messages, whichever section is open
+       if (len_trim(w%errmsg) > 0) then
+          call iw_text(w%errmsg,danger=.true.,wrap=.true.)
+       elseif (len_trim(w%okmsg) > 0) then
+          call iw_text(w%okmsg,wrap=.true.)
+       end if
+
+       ! the JSON file, with the name chosen in the dialog
+       if (w%oktext_set) call write_json()
+
+       ! the valence electrons, from the files chosen in the dialog
+       if (w%okfile_set .and. w%okfile_read) call read_zval_files()
+    end if
+    w%oktext_set = .false.
+    w%okfile_set = .false.
+    w%okfile_read = .false.
+
+    ! bottom row: calculate, write the JSON file, close
+    call iw_setpos_bottomright(len("Calculate") + len("Write JSON...") + len("Close"),3)
+    if (iw_button("Calculate##atpropcalc",danger=.true.,disabled=(len(reason) > 0))) call request_job()
+    if (len(reason) > 0) then
+       call iw_tooltip(reason,ttshown,whendisabled=.true.)
+    else
+       call iw_tooltip("Find the basins of the attractors of the reference field with the method chosen&
+          & and integrate the properties of the list in them (Esc cancels the calculation). The whole&
+          & report, as the YT and BADER keywords write it, goes to the output console",ttshown)
+    end if
+    if (iw_button("Write JSON...##atpropjson",sameline=.true.,disabled=(len(jreason) > 0))) then
+       if (.not.allocated(w%oktext)) w%oktext = okfile_default(isys,"atprop","json")
+       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savetextfile,idparent=w%id,orraise=-1,&
+          dialog_title="Write Atomic Properties",dialog_filter="JSON (*.json) {.json}")
+    end if
+    if (len(jreason) > 0) then
+       call iw_tooltip(jreason,ttshown,whendisabled=.true.)
+    else
+       call iw_tooltip("Write the structure, the reference field, the attractors and the integrated&
+          & properties of the last calculation to a JSON file (the JSON option of the YT and BADER&
+          & keywords)",ttshown)
+    end if
+    if (iw_button("Close",sameline=.true.)) doquit = .true.
+
+    ! exit if focused and received the close keybinding
+    if (iw_close_event(w%focused(),okcloses=.false.)) doquit = .true.
+
+    ! quit = close the window
+    if (doquit) call w%end()
+
+  contains
+
+    !> The Reference field section: the reference field of the
+    !> system, whose attractors and basins are the ones integrated.
+    subroutine draw_field()
+      integer :: iref
+
+      call iw_separatortext("Reference field",w%ap%sec(atprop_sec_field))
+      if (.not.w%ap%sec(atprop_sec_field)%open) return
+
+      call iw_text("Field",alignframe=.true.)
+      iref = sys(isys)%iref
+      if (iw_field_combo("##atpropref",isys,iref,width=iw_calcwidth(30,1),&
+         nonestr="<field not available>",onlygrid=.true.,sameline=.true.)) then
+         call sys(isys)%set_reference(iref,.false.)
+         call w%ap%pfref%set(sys(isys),sys(isys)%iref)
+         w%errmsg = ""
+         w%okmsg = ""
+      end if
+      call iw_tooltip("The reference field of the system: the properties are integrated in the basins&
+         & of its attractors (the atoms, for an electron density). Only the fields on a grid are&
+         & listed. Choosing a field here makes it the reference field of the system, as in the tree,&
+         & and its lists of integrable and point properties start again",ttshown)
+      iref = sys(isys)%iref
+      if (sys(isys)%goodfield(iref,type=type_grid)) then
+         call iw_text(string(sys(isys)%f(iref)%grid%n(1)) // " x " // string(sys(isys)%f(iref)%grid%n(2)) //&
+            " x " // string(sys(isys)%f(iref)%grid%n(3)) // " points",disabled=.true.,gap=.true.)
+         if (sys(isys)%f(iref)%grid%partial) &
+            call iw_text("Does not span the cell",danger=.true.,gap=.true.)
+      else
+         call iw_text("Not a grid",danger=.true.,gap=.true.)
+      end if
+
+    end subroutine draw_field
+
+    !> The Properties section: the list of integrable properties of
+    !> the system (INTEGRABLE), with a button that removes each, and
+    !> the form that adds one.
+    subroutine draw_props()
+      integer :: k, idel, fid, ifield, n0
+      integer(c_int) :: tflags
+      character(kind=c_char,len=:), allocatable, target :: str1
+      character(len=:), allocatable :: suffix, sfield, lexpr, lname, line, lerr
+      type(ImVec2) :: sz0
+      logical :: ldum, echanged, clicked
+
+      call iw_separatortext("Properties",w%ap%sec(atprop_sec_props))
+      if (.not.w%ap%sec(atprop_sec_props)%open) return
+      if (.not.allocated(sys(isys)%propi)) then
+         call iw_text("The system has no reference field",disabled=.true.)
+         return
+      end if
+
+      ! the list
+      idel = 0
+      tflags = ImGuiTableFlags_None
+      tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+      tflags = ior(tflags,ImGuiTableFlags_RowBg)
+      tflags = ior(tflags,ImGuiTableFlags_Borders)
+      tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+      str1 = "##atpropproptable" // c_null_char
+      sz0%x = 0._c_float
+      sz0%y = 0._c_float
+      if (igBeginTable(c_loc(str1),4,tflags,sz0,0._c_float)) then
+         call iw_table_column("Name",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Kind",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Field",id=2_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
+         call iw_table_column("(delete)",id=3_c_int,flags=ior(ImGuiTableColumnFlags_WidthFixed,&
+            ImGuiTableColumnFlags_NoHeaderLabel))
+         call iw_table_headers_row()
+         do k = 1, sys(isys)%npropi
+            if (.not.sys(isys)%propi(k)%used) cycle
+            suffix = "atpropprop" // string(k)
+            call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+            if (igTableSetColumnIndex(0_c_int)) &
+               call iw_text(trim(sys(isys)%propi(k)%prop_name),alignframe=.true.)
+            if (igTableSetColumnIndex(1_c_int)) &
+               call iw_text(prop_kind_name(sys(isys)%propi(k)%itype),alignframe=.true.)
+            if (igTableSetColumnIndex(2_c_int)) then
+               if (sys(isys)%propi(k)%itype == itype_v) then
+                  call iw_text("--",disabled=.true.,alignframe=.true.)
+               elseif (sys(isys)%propi(k)%itype == itype_expr) then
+                  call iw_text(trim(sys(isys)%propi(k)%expr),alignframe=.true.)
+               else
+                  fid = sys(isys)%propi_field(k)
+                  if (sys(isys)%goodfield(fid)) then
+                     sfield = string(fid) // ": " // trim(sys(isys)%f(fid)%name)
+                     if (fid == sys(isys)%iref) sfield = sfield // " (reference)"
+                     call iw_text(sfield,alignframe=.true.)
+                  else
+                     call iw_text("<field not available>",danger=.true.,alignframe=.true.)
+                  end if
+               end if
+            end if
+            if (igTableSetColumnIndex(3_c_int)) then
+               ! the close icon is one line of text high: centered on the row frames
+               call igSetCursorPosY(igGetCursorPosY() + g%Style%FramePadding%y)
+               if (iw_close_button("##" // suffix // "del")) idel = k
+               call iw_tooltip("Remove this property from the list of the system",ttshown)
+            end if
+         end do
+         call igEndTable()
+      end if
+      if (idel > 0) then
+         call sys(isys)%delete_integprop(idel)
+         w%errmsg = ""
+      end if
+
+      ! the form that adds a property: its kind and field
+      call iw_text("New",alignframe=.true.)
+      call iw_combo_simple("##atpropkind","Field value" // c_null_char // "Valence field" // c_null_char //&
+         "Gradient norm" // c_null_char // "Laplacian" // c_null_char // "Valence Laplacian" // c_null_char //&
+         "Expression" // c_null_char,w%ap%pkind,sameline=.true.,tooltips=&
+         "The value of the field, with the core density if the field has one (F)" // c_null_char //&
+         "The value of the field, without the core density (FVAL)" // c_null_char //&
+         "The norm of the gradient of the field (GMOD)" // c_null_char //&
+         "The Laplacian of the field (LAP)" // c_null_char //&
+         "The Laplacian of the field, without the core density (LAPVAL)" // c_null_char //&
+         "An arithmetic expression of the fields of the system" // c_null_char,ttshown=ttshown)
+      call iw_tooltip("The kind of property to add: a function of a field, or an arithmetic&
+         & expression of the fields of the system. The property is integrated in the basins of the&
+         & reference field: the integral of an electron density is the number of electrons of&
+         & each atom",ttshown)
+      if (w%ap%pkind /= ikind_expr) then
+         call iw_text("Field",alignframe=.true.,gap=.true.)
+         ifield = w%ap%pfref%id
+         if (iw_field_combo("##atpropfield",isys,ifield,width=iw_calcwidth(26,1),&
+            nonestr="<field not available>",sameline=.true.)) call w%ap%pfref%set(sys(isys),ifield)
+         call iw_tooltip("The field of the new property. It can be any field of the system: the&
+            & fields on a grid with the same number of points as the reference field are&
+            & integrated as they are, and the others are evaluated at its points",ttshown)
+      end if
+
+      ! its name and expression
+      echanged = .false.
+      call iw_text("Name",alignframe=.true.)
+      ldum = iw_inputtext("##atpropname",bufsize=11,textf=w%ap%pname,width=10,sameline=.true.)
+      call iw_tooltip("Name of the new property in the tables (at most 10 characters, no spaces).&
+         & If empty, the property is named after its field and kind, or its expression",ttshown)
+      if (w%ap%pkind == ikind_expr) then
+         call iw_text("Expression",alignframe=.true.,gap=.true.)
+         echanged = iw_inputtext("##atpropexpr",bufsize=mlen-1,textf=w%ap%pexpr,width=26,sameline=.true.)
+         call iw_tooltip("Arithmetic expression of the fields of the system (for instance,&
+            & ""$1 - $2""), evaluated at the points of the grid of the reference field",ttshown)
+         if (iw_expression_helper("##atpropexprhelp",isys,iw_exprctx_field,textf=w%ap%pexpr,&
+            ttshown=ttshown)) echanged = .true.
+      end if
+      clicked = iw_button("Add##atpropadd",sameline=.true.)
+      call iw_tooltip("Add the property to the list of the system",ttshown)
+
+      ! check the expression as it is typed
+      if (w%ap%pkind == ikind_expr) then
+         if (echanged) then
+            w%ap%pexprerr = ""
+            if (len_trim(w%ap%pexpr) > 0) then
+               call sys(isys)%check_expression(trim(w%ap%pexpr),lerr)
+               w%ap%pexprerr = lerr
+            end if
+         end if
+         if (len_trim(w%ap%pexpr) > 0) then
+            if (len_trim(w%ap%pexprerr) > 0) then
+               call iw_text(trim(w%ap%pexprerr),danger=.true.,wrap=.true.)
+            else
+               call iw_text("valid expression",disabled=.true.)
+            end if
+         end if
+      end if
+      if (.not.clicked) return
+
+      ! the INTEGRABLE line of the property
+      lname = trim(adjustl(w%ap%pname))
+      if (index(lname," ") > 0) then
+         w%errmsg = "The name of the property must be a single word"
+         return
+      end if
+      if (w%ap%pkind == ikind_expr) then
+         lexpr = trim(adjustl(w%ap%pexpr))
+         if (len(lexpr) == 0) then
+            w%errmsg = "The expression of the property is empty"
+            return
+         end if
+         call sys(isys)%check_expression(lexpr,lerr)
+         if (len_trim(lerr) > 0) then
+            w%errmsg = "Invalid expression: " // trim(lerr)
+            return
+         end if
+         if (index(lexpr,'"') == 0) then
+            line = '"' // lexpr // '"'
+         elseif (index(lexpr,"'") == 0) then
+            line = "'" // lexpr // "'"
+         else
+            w%errmsg = "The expression cannot have both single and double quotes"
+            return
+         end if
+      else
+         ifield = w%ap%pfref%id
+         if (.not.sys(isys)%goodfield(ifield)) then
+            w%errmsg = "The field of the property is not available"
+            return
+         end if
+         line = string(ifield) // " " // trim(kind_key(w%ap%pkind))
+      end if
+
+      ! add it, with its name
+      n0 = sys(isys)%npropi
+      call sys(isys)%new_integrable_string(line,lerr)
+      if (len_trim(lerr) > 0 .or. sys(isys)%npropi /= n0 + 1) then
+         w%errmsg = "Could not add the property"
+         if (len_trim(lerr) > 0) w%errmsg = w%errmsg // ": " // trim(lerr)
+         return
+      end if
+      if (len(lname) > 0) sys(isys)%propi(sys(isys)%npropi)%prop_name = lname
+      w%errmsg = ""
+      w%ap%pname = ""
+      if (w%ap%pkind == ikind_expr) then
+         w%ap%pexpr = ""
+         w%ap%pexprerr = ""
+      end if
+
+    end subroutine draw_props
+
+    !> The Method section: the method that assigns the points of the
+    !> grid to the attractors. More: the attractors that are not atoms.
+    subroutine draw_method()
+      logical :: ldum
+
+      call iw_separatortext("Method",w%ap%sec(atprop_sec_method),hasmore=.true.)
+      if (.not.w%ap%sec(atprop_sec_method)%open) return
+
+      call iw_text("Method",alignframe=.true.)
+      call iw_combo_simple("##atpropmethod",trim(method_names(0)) // c_null_char // trim(method_names(1)) //&
+         c_null_char,w%ap%imethod,sameline=.true.,tooltips=&
+         "The method of Yu and Trinkle (YT): every point of the grid is shared between the basins&
+         & with weights calculated from the flux of the gradient to its neighbors. The most&
+         & accurate of the two for a given grid" // c_null_char //&
+         "The on-grid method of Henkelman et al. (BADER): every point of the grid belongs to the&
+         & basin of the maximum that the gradient path from it reaches. Uses less memory" //&
+         c_null_char,ttshown=ttshown)
+      call iw_tooltip("The method that finds the basins of the attractors of the reference field on&
+         & its grid",ttshown)
+      if (.not.w%ap%sec(atprop_sec_method)%more) return
+
+      ldum = iw_checkbox("Non-nuclear maxima",w%ap%nnm,labelleft=.true.)
+      call iw_tooltip("Look for attractors that are not atoms (NNM). If unchecked, every maximum of&
+         & the grid is assigned to the atom closest to it. If checked, a maximum farther from the atoms&
+         & than the atom distance is an attractor on its own, with its own basin, and it is added&
+         & to the critical points of the reference field",ttshown)
+      if (w%ap%nnm) then
+         call iw_text("Atom distance (Å)",alignframe=.true.,gap=.true.)
+         ldum = iw_dragfloat_real8("##atpropratom",x1=w%ap%ratom,speed=0.01d0,min=0d0,scale=bohrtoa,&
+            decimal=3,sameline=.true.)
+         call iw_tooltip("A maximum of the grid closer than this distance to an atom is that atom&
+            & (RATOM)",ttshown)
+         call iw_text("Discard",alignframe=.true.)
+         ldum = iw_inputtext("##atpropdiscard",bufsize=1023,textf=w%ap%discard,width=40,sameline=.true.)
+         call iw_tooltip("An arithmetic expression of the fields of the system, evaluated at the&
+            & maxima that are not atoms: those where it is not zero are not attractors (DISCARD).&
+            & For instance, ""$1 < 1e-2"" drops the maxima with low density. Empty: all of them&
+            & are kept",ttshown)
+      end if
+
+    end subroutine draw_method
+
+    !> The charges, every frame: the electrons of the neutral atoms
+    !> of the species, the properties that can be the number of
+    !> electrons of an atom and the one that is.
+    subroutine setup_charges()
+      integer :: is, j, k, nspc
+      logical :: ldum
+
+      ! one value per species of the system; a species that is now
+      ! another element goes back to the value of the window
+      nspc = sys(isys)%c%nspc
+      if (allocated(w%ap%zval)) then
+         if (size(w%ap%zval) /= nspc) deallocate(w%ap%zval)
+      end if
+      if (.not.allocated(w%ap%zval)) then
+         if (allocated(w%ap%zsrc)) deallocate(w%ap%zsrc)
+         if (allocated(w%ap%zspc)) deallocate(w%ap%zspc)
+         allocate(w%ap%zval(nspc),w%ap%zsrc(nspc),w%ap%zspc(nspc))
+         w%ap%zval = 0d0
+         w%ap%zsrc = zsrc_default
+         w%ap%zspc = sys(isys)%c%spc(1:nspc)%z
+      end if
+      do is = 1, nspc
+         if (w%ap%zspc(is) == sys(isys)%c%spc(is)%z) cycle
+         w%ap%zspc(is) = sys(isys)%c%spc(is)%z
+         w%ap%zsrc(is) = zsrc_default
+      end do
+
+      ! the properties that are a field or an expression
+      nc = 0
+      if (w%ap%r%imtype /= 0) then
+         k = w%ap%r%nprop
+      else
+         k = 0
+         if (allocated(sys(isys)%propi)) k = sys(isys)%npropi
+      end if
+      allocate(cname(k),ctype(k),cfid(k),ccol(k))
+      do j = 1, k
+         if (w%ap%r%imtype /= 0) then
+            call add_candidate(w%ap%r%pname(j),w%ap%r%pitype(j),-1,j)
+         elseif (sys(isys)%propi(j)%used) then
+            call add_candidate(adjustl(sys(isys)%propi(j)%prop_name),sys(isys)%propi(j)%itype,&
+               sys(isys)%propi_field(j),0)
+         end if
+      end do
+
+      ! the one the window chooses (the first that is a field), the
+      ! one with the name the user chose, and the one in use
+      iauto = 0
+      isel = 0
+      do j = 1, nc
+         if (iauto == 0 .and. ctype(j) /= itype_expr) iauto = j
+         if (isel == 0 .and. len_trim(w%ap%qname) > 0 .and. cname(j) == w%ap%qname) isel = j
+      end do
+      icand = isel
+      if (icand == 0) icand = iauto
+      jq = 0
+      if (icand > 0) jq = ccol(icand)
+
+      ! the electrons of the neutral atoms that the user did not set
+      do is = 1, nspc
+         if (w%ap%zsrc(is) == zsrc_default) call default_zval(is,w%ap%zval(is),ldum)
+      end do
+
+    end subroutine setup_charges
+
+    !> Add a property to those that can be the number of electrons,
+    !> if it is of the right kind (a field or an expression).
+    subroutine add_candidate(name,itype,fid,icol)
+      character*(*), intent(in) :: name
+      integer, intent(in) :: itype, fid, icol
+
+      if (itype /= itype_f .and. itype /= itype_fval .and. itype /= itype_expr) return
+      nc = nc + 1
+      cname(nc) = name
+      ctype(nc) = itype
+      cfid(nc) = fid
+      ccol(nc) = icol
+
+    end subroutine add_candidate
+
+    !> The electrons of the neutral atom of species is that the window
+    !> gives (zv), and whether they are a pseudopotential charge: for
+    !> the property of the results in use, those of the calculation;
+    !> otherwise, those of the property of the system in use.
+    subroutine default_zval(is,zv,frompsp)
+      integer, intent(in) :: is
+      real*8, intent(out) :: zv
+      logical, intent(out) :: frompsp
+
+      if (jq > 0) then
+         zv = w%ap%r%zdef(is,jq)
+         frompsp = w%ap%r%zdefpsp(is,jq)
+      elseif (icand > 0) then
+         zv = zval_default(isys,ctype(icand),cfid(icand),is,frompsp)
+      else
+         zv = zval_default(isys,0,-1,is,frompsp)
+      end if
+
+    end subroutine default_zval
+
+    !> The Charges section: the property that is the number of
+    !> electrons of an atom, and the electrons of the neutral atom of
+    !> each species; the charge is the second less the first.
+    subroutine draw_charges()
+      integer :: is, j, ival
+      integer(c_int) :: tflags
+      character(kind=c_char,len=:), allocatable, target :: str1, stropt
+      type(ImVec2) :: sz0
+      logical :: ch, fromzpsp
+      real*8 :: zdum
+
+      call iw_separatortext("Charges",w%ap%sec(atprop_sec_charges))
+      if (.not.w%ap%sec(atprop_sec_charges)%open) return
+
+      ! the property that is the number of electrons
+      call iw_text("Electrons",alignframe=.true.)
+      stropt = "Automatic"
+      if (iauto > 0) stropt = stropt // " (" // trim(cname(iauto)) // ")"
+      stropt = stropt // c_null_char
+      do j = 1, nc
+         stropt = stropt // trim(cname(j)) // c_null_char
+      end do
+      ival = isel
+      call iw_combo_simple("##atpropqprop",stropt,ival,sameline=.true.,changed=ch)
+      if (ch) then
+         w%ap%qname = ""
+         if (ival >= 1 .and. ival <= nc) w%ap%qname = cname(ival)
+      end if
+      call iw_tooltip("The integrated property that is the number of electrons of an atom: its charge is&
+         & the electrons of the neutral atom less this property. Automatic takes the first property&
+         & of the list that is a field (Pop, the reference field, in the default list): choose&
+         & another if the electron density is a different field. The table of results has the&
+         & charges if there is such a property",ttshown)
+
+      ! the electrons of the neutral atoms
+      tflags = ImGuiTableFlags_None
+      tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+      tflags = ior(tflags,ImGuiTableFlags_RowBg)
+      tflags = ior(tflags,ImGuiTableFlags_Borders)
+      tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+      str1 = "##atpropzvaltable" // c_null_char
+      sz0%x = 0._c_float
+      sz0%y = 0._c_float
+      if (igBeginTable(c_loc(str1),4,tflags,sz0,0._c_float)) then
+         call iw_table_column("Species",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Z",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Valence electrons",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("From",id=3_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
+         call iw_table_headers_row()
+         do is = 1, sys(isys)%c%nspc
+            call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+            if (igTableSetColumnIndex(0_c_int)) call iw_text(trim(sys(isys)%c%spc(is)%name),alignframe=.true.)
+            if (igTableSetColumnIndex(1_c_int)) call iw_text(string(sys(isys)%c%spc(is)%z),alignframe=.true.)
+            if (igTableSetColumnIndex(2_c_int)) then
+               ch = iw_dragfloat_real8("##atpropzval" // string(is),x1=w%ap%zval(is),speed=0.05d0,min=0d0,&
+                  decimal=3,nchar=8)
+               if (ch) then
+                  w%ap%zsrc(is) = zsrc_edited
+                  w%okmsg = ""
+               end if
+               call iw_tooltip("Number of electrons of the neutral atom of this species in the density&
+                  & that is integrated: the valence electrons of its pseudopotential (ZPSP, ZVAL), or&
+                  & the atomic number if the density has all the electrons. Drag, or double click to&
+                  & type a value",ttshown)
+            end if
+            if (igTableSetColumnIndex(3_c_int)) then
+               if (w%ap%zsrc(is) == zsrc_edited) then
+                  call iw_text("edited",alignframe=.true.)
+               elseif (w%ap%zsrc(is) == zsrc_file) then
+                  call iw_text("file",alignframe=.true.)
+               else
+                  call default_zval(is,zdum,fromzpsp)
+                  call iw_text(merge("pseudopotential charge of the field","atomic number                      ",&
+                     fromzpsp),disabled=.true.,alignframe=.true.)
+               end if
+            end if
+         end do
+         call igEndTable()
+      end if
+
+      ! from a file, and back to the values of the window
+      if (iw_button("Read from File...##atpropzvalread")) then
+         idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
+            dialog_filter="Pseudopotentials (POTCAR UPF){(POTCAR),.upf,.UPF}")
+         if (idum > 0) win(idum)%dialog_multi = .true.
+      end if
+      call iw_tooltip("Read the valence electrons of the species from the pseudopotential files of the&
+         & calculation: a VASP POTCAR, or the UPF files of Quantum ESPRESSO (several can be chosen).&
+         & The species that are not in the files keep their values",ttshown)
+      if (iw_button("Reset##atpropzvalreset",sameline=.true.,disabled=all(w%ap%zsrc == zsrc_default))) then
+         w%ap%zsrc = zsrc_default
+         w%okmsg = ""
+      end if
+      call iw_tooltip("Back to the values of the window: the pseudopotential charges (the ZPSP option&
+         & of LOAD) of the field that is integrated or, if it has none, of the reference field; the&
+         & atomic numbers if neither has them or the property includes the core density",ttshown,&
+         whendisabled=.true.)
+
+    end subroutine draw_charges
+
+    !> Read the valence electrons of the species from the files chosen
+    !> in the dialog (w%okfile, separated by null characters). The
+    !> pseudopotentials of a file go to the species in order if they
+    !> are the same elements in the same order (a POTCAR, which can
+    !> have two of the same element), and by element otherwise.
+    subroutine read_zval_files()
+      use crystalseedmod, only: read_valence_charges
+      use utils, only: file_name_base
+      character(len=:), allocatable :: str, errmsg, done
+      integer :: k, m, n, is, nspc
+      integer, allocatable :: z(:)
+      real*8, allocatable :: q(:)
+      logical, allocatable :: isset(:)
+      logical :: inorder
+
+      w%errmsg = ""
+      w%okmsg = ""
+      nspc = sys(isys)%c%nspc
+      allocate(isset(nspc))
+      isset = .false.
+      str = trim(w%okfile)
+      do while (len(str) > 0)
+         k = index(str,c_null_char)
+         if (k == 0) k = len(str) + 1
+         if (k > 1) then
+            call read_valence_charges(str(1:k-1),n,z,q,errmsg)
+            if (len_trim(errmsg) > 0) then
+               if (len(w%errmsg) > 0) w%errmsg = w%errmsg // new_line("a")
+               w%errmsg = w%errmsg // file_name_base(str(1:k-1)) // ": " // trim(errmsg)
+            end if
+            inorder = (n == nspc)
+            if (inorder) inorder = all(z(1:n) == sys(isys)%c%spc(1:nspc)%z)
+            do m = 1, n
+               do is = 1, nspc
+                  if (inorder .and. is /= m) cycle
+                  if (sys(isys)%c%spc(is)%z /= z(m)) cycle
+                  w%ap%zval(is) = q(m)
+                  w%ap%zsrc(is) = zsrc_file
+                  isset(is) = .true.
+               end do
+            end do
+         end if
+         str = str(k+1:)
+      end do
+      done = ""
+      do is = 1, nspc
+         if (.not.isset(is)) cycle
+         if (len(done) > 0) done = done // ", "
+         done = done // trim(sys(isys)%c%spc(is)%name)
+      end do
+      if (len(done) > 0) then
+         w%okmsg = "Valence electrons read for " // done
+      elseif (len(w%errmsg) == 0) then
+         w%errmsg = "The files have no pseudopotential of a species of this system"
+      end if
+
+    end subroutine read_zval_files
+
+    !> The Results section: the table of the attractors with the
+    !> properties integrated in their basins, and their sums.
+    subroutine draw_results()
+      integer :: i, j, k, np, iwrite, nq
+      real*8 :: nint, nexp, qsum
+      logical :: bad
+      integer(c_int) :: tflags
+      character(kind=c_char,len=:), allocatable, target :: str1
+      type(ImVec2) :: sz0
+      type(c_ptr) :: clipper
+      type(ImGuiListClipper), pointer :: clipper_f
+
+      call iw_separatortext("Results",w%ap%sec(atprop_sec_results))
+      if (.not.w%ap%sec(atprop_sec_results)%open) return
+      if (w%ap%r%imtype == 0) then
+         call iw_text("Not calculated yet",disabled=.true.)
+         return
+      end if
+
+      ! the calculation, and what it did not integrate
+      call iw_text(method_name(w%ap%r%imtype) // ", " // string(w%ap%r%nattr) // " attractors of field " //&
+         w%ap%r%fname,disabled=.true.)
+      if (len(w%ap%r%notes) > 0) call iw_text(w%ap%r%notes,danger=.true.,wrap=.true.)
+
+      ! the charges: the electrons integrated, against those of the
+      ! neutral atoms of the cell
+      nq = merge(1,0,jq > 0)
+      qsum = 0d0
+      if (jq > 0) then
+         nint = sum(w%ap%r%val(1:w%ap%r%nattr,jq))
+         nexp = 0d0
+         do i = 1, sys(isys)%c%ncel
+            nexp = nexp + w%ap%zval(sys(isys)%c%atcel(i)%is)
+         end do
+         do i = 1, w%ap%r%nattr
+            qsum = qsum + charge(i)
+         end do
+         bad = (abs(nint - nexp) > min(nelec_tol_max,max(nelec_tol_abs,nelec_tol_rel * abs(nexp))))
+         call iw_text("Electrons: " // value_str(nint) // " integrated (" // trim(w%ap%r%pname(jq)) // "), " //&
+            value_str(nexp) // " expected",disabled=.not.bad,danger=bad)
+         call iw_tooltip("The sum of the property that is the number of electrons, and the electrons&
+            & expected: those of the neutral atoms of the cell (the Charges section). If they differ, the&
+            & charges do not add up to zero: the valence electrons of a species are not those of its&
+            & pseudopotential, the cell is charged, the grid is too coarse for this density, or&
+            & maxima that are not atoms were discarded",ttshown)
+      end if
+
+      ! the table: the rest of the window (leaving a line for the
+      ! messages), but at least a few rows (the rows beyond them are
+      ! the ones a window that grows to its content gives up first)
+      np = min(w%ap%r%nprop,maxcol_prop)
+      tflags = ImGuiTableFlags_None
+      tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+      tflags = ior(tflags,ImGuiTableFlags_RowBg)
+      tflags = ior(tflags,ImGuiTableFlags_Borders)
+      tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+      tflags = ior(tflags,ImGuiTableFlags_ScrollX)
+      tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+      str1 = "##atpropresults" // c_null_char
+      call igGetContentRegionAvail(sz0)
+      sz0%x = 0._c_float
+      sz0%y = max(sz0%y - igGetTextLineHeightWithSpacing(),iw_calcheight(minrow_results,0,.false.))
+      w%heightslack = sz0%y - iw_calcheight(minrow_results,0,.false.)
+      if (igBeginTable(c_loc(str1),int(ncol_attr + nq + np,c_int),tflags,sz0,0._c_float)) then
+         call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("CP",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Name",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Z",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         if (jq > 0) call iw_table_column("Charge",id=int(ncol_attr,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
+         do j = 1, np
+            call iw_table_column(trim(w%ap%r%pname(j)) // "##atprescol" // string(j),&
+               id=int(ncol_attr + nq + j - 1,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
+         end do
+         call iw_table_headers_row(freezetop=.true.,writemenu=iwrite,ttshown=ttshown)
+
+         ! (the last row is the sum over the attractors)
+         clipper = ImGuiListClipper_ImGuiListClipper()
+         call ImGuiListClipper_Begin(clipper,int(w%ap%r%nattr + 1,c_int),igGetTextLineHeightWithSpacing())
+         call w%table_write_begin(itable_results,iwrite,clipper)
+         do while (ImGuiListClipper_Step(clipper))
+            call c_f_pointer(clipper,clipper_f)
+            do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
+               call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+               if (i <= w%ap%r%nattr) then
+                  if (cell(0)) call iw_cell_right(string(i))
+                  if (cell(1)) then
+                     if (w%ap%r%icp(i) > 0) then
+                        call iw_cell_right(string(w%ap%r%icp(i)))
+                     else
+                        call iw_cell_right("--")
+                     end if
+                  end if
+                  if (cell(2)) call iw_text(trim(w%ap%r%name(i)))
+                  if (cell(3)) then
+                     if (w%ap%r%iz(i) > 0) then
+                        call iw_cell_right(string(w%ap%r%iz(i)))
+                     else
+                        call iw_cell_right("--")
+                     end if
+                  end if
+                  if (jq > 0) then
+                     if (cell(ncol_attr)) call iw_cell_right(value_str(charge(i)))
+                  end if
+                  do j = 1, np
+                     if (cell(ncol_attr + nq + j - 1)) call iw_cell_right(value_str(w%ap%r%val(i,j)))
+                  end do
+               else
+                  if (cell(0)) call iw_text("Sum")
+                  do k = 1, ncol_attr-1
+                     if (cell(k)) call iw_text("")
+                  end do
+                  if (jq > 0) then
+                     if (cell(ncol_attr)) call iw_cell_right(value_str(qsum))
+                  end if
+                  do j = 1, np
+                     if (cell(ncol_attr + nq + j - 1)) &
+                        call iw_cell_right(value_str(sum(w%ap%r%val(1:w%ap%r%nattr,j))))
+                  end do
+               end if
+            end do
+         end do
+         call ImGuiListClipper_End(clipper)
+         call ImGuiListClipper_destroy(clipper)
+         call w%table_write_end(itable_results,table_title("Atomic properties (" //&
+            method_name(w%ap%r%imtype) // ", field " // w%ap%r%fname // ")",isys))
+         call igEndTable()
+      end if
+
+    end subroutine draw_results
+
+    !> The charge of attractor i of the results: the electrons of the
+    !> neutral atom of its species (none if it is not an atom) less
+    !> the electrons integrated in its basin (column jq of the results).
+    function charge(i)
+      integer, intent(in) :: i
+      real*8 :: charge
+
+      charge = -w%ap%r%val(i,jq)
+      if (w%ap%r%is(i) >= 1 .and. w%ap%r%is(i) <= size(w%ap%zval)) &
+         charge = charge + w%ap%zval(w%ap%r%is(i))
+
+    end function charge
+
+    !> Request the calculation of the form (run_atprop).
+    subroutine request_job()
+
+      w%errmsg = ""
+      w%okmsg = ""
+      if (.not.w%request_block()) return
+      w%ap%jsys = isys
+
+    end subroutine request_job
+
+    !> Write the results to the JSON file chosen in the dialog (w%oktext).
+    subroutine write_json()
+      use utils, only: file_name_base
+      use tools_io, only: fopen_write, fclose
+      integer :: lu, n
+
+      w%errmsg = ""
+      w%okmsg = ""
+      if (len(jreason) > 0) then
+         w%errmsg = jreason
+         return
+      end if
+      lu = fopen_write(w%oktext,errstop=.false.)
+      if (lu < 0) then
+         w%errmsg = "Could not write the file: " // trim(w%oktext)
+         return
+      end if
+      ! (the text ends with a new line, and so does the record)
+      n = len(w%ap%r%json)
+      if (n > 0) then
+         if (w%ap%r%json(n:n) == new_line("a")) n = n - 1
+      end if
+      write (lu,'(A)') w%ap%r%json(1:n)
+      call fclose(lu)
+      call okfile_save_dir(w%oktext)
+      w%okmsg = "JSON file written: " // file_name_base(w%oktext)
+
+    end subroutine write_json
+
+  end subroutine draw_atprop
+
+  !> Draw the overlay of the pending job of the atomic properties window.
+  module subroutine block_atprop(w)
+    use systems, only: sys, sysc, ok_system, sys_init
+    use utils, only: iw_wait_overlay
+    use tools_io, only: string
+    use param, only: newline
+    class(window), intent(inout), target :: w
+
+    character(len=:), allocatable :: info
+    integer :: isys
+
+    info = ""
+    isys = w%ap%jsys
+    if (ok_system(isys,sys_init)) then
+       info = "System: " // string(isys) // ": " // trim(sysc(isys)%seed%name)
+       if (sys(isys)%goodfield(sys(isys)%iref)) &
+          info = info // newline // "Field:  " // string(sys(isys)%iref) // ": " //&
+          trim(sys(isys)%f(sys(isys)%iref)%name)
+    end if
+    call iw_wait_overlay("Integrating the atomic properties...",info,.true.)
+
+  end subroutine block_atprop
+
+  !> Run the pending job of the atomic properties window, called by
+  !> the main loop after the frame with the overlay: find the basins
+  !> of the attractors of the reference field with the method of the
+  !> form and integrate the properties of the system in them. The
+  !> report of the YT and BADER keywords goes to the output console.
+  !> The calculation can be cancelled with Esc, and then the results
+  !> stay as they were.
+  module subroutine run_atprop(w)
+    use systems, only: sys, sysc, ok_system, sys_init, lastchange_cplist
+    use systemmod, only: sy
+    use integration, only: intgrid_init, intgrid_compute, int_output_header, int_output_fields,&
+       int_output_multipoles, int_output_json, imtype_yt, imtype_bader
+    use gui_main, only: begin_cancellable, end_cancellable
+    use types, only: basindat, int_result
+    use tools_io, only: uout
+    class(window), intent(inout), target :: w
+
+    integer :: isys, ncp0
+    character(len=:), allocatable :: errmsg
+    type(basindat) :: bas
+    type(int_result), allocatable :: res(:)
+    logical :: cancelled
+
+    isys = w%ap%jsys
+    if (.not.ok_system(isys,sys_init)) return
+    if (.not.w%ap%sys%is(isys)) return
+    errmsg = run_reason(isys)
+    if (len(errmsg) > 0) then
+       w%errmsg = errmsg
+       return
+    end if
+
+    ! the options of the form
+    call intgrid_init(sys(isys),bas,merge(imtype_bader,imtype_yt,w%ap%imethod == 1))
+    if (w%ap%nnm) then
+       bas%ratom = max(w%ap%ratom,0d0)
+       bas%expr = trim(adjustl(w%ap%discard))
+    end if
+
+    ! run it (the report of the integration uses the global system)
+    sy => sys(isys)
+    ncp0 = sys(isys)%f(sys(isys)%iref)%ncpcel
+    call begin_cancellable()
+    call intgrid_compute(sys(isys),bas,res,errmsg)
+    cancelled = end_cancellable()
+
+    ! the attractors that are not atoms are new critical points
+    if (sys(isys)%f(sys(isys)%iref)%ncpcel /= ncp0) call sysc(isys)%post_event(lastchange_cplist)
+    if (cancelled) then
+       w%errmsg = "The calculation was cancelled: nothing was updated"
+       return
+    elseif (len_trim(errmsg) > 0) then
+       w%errmsg = "The calculation failed: " // trim(errmsg)
+       return
+    end if
+
+    ! the report, as the keywords write it
+    write (uout,*)
+    call int_output_header(bas,res)
+    call int_output_fields(bas,res)
+    call int_output_multipoles(bas,res)
+
+    ! the results of the window, with the text of the JSON file
+    call store_results(w%ap%r,isys,bas,res)
+    call int_output_json("",bas,res,errmsg,w%ap%r%json)
+    if (len(errmsg) > 0 .and. allocated(w%ap%r%json)) deallocate(w%ap%r%json)
+    w%errmsg = ""
+    w%okmsg = ""
+
+  end subroutine run_atprop
+
+  !xx! private procedures
+
+  !> Why the atomic properties cannot be calculated in system isys
+  !> now: empty if they can.
+  function run_reason(isys) result(reason)
+    use systems, only: sys
+    use fieldmod, only: type_grid
+    use systemmod, only: itype_deloc_wnr, itype_deloc_psink, itype_deloc_sijchk, itype_deloc_fachk
+    integer, intent(in) :: isys
+    character(len=:), allocatable :: reason
+
+    integer :: k
+
+    reason = ""
+    if (.not.sys(isys)%goodfield(sys(isys)%iref,type=type_grid)) then
+       reason = "The reference field is not a grid: these methods find the basins on the grid of&
+          & the reference field"
+       return
+    end if
+    if (sys(isys)%f(sys(isys)%iref)%grid%partial) then
+       reason = "The grid of the reference field does not span the cell of the system"
+       return
+    end if
+    if (.not.allocated(sys(isys)%propi) .or. sys(isys)%npropi <= 0) then
+       reason = "The system has no integrable properties"
+       return
+    end if
+    do k = 1, sys(isys)%npropi
+       if (.not.sys(isys)%propi(k)%used) cycle
+       if (sys(isys)%propi(k)%itype == itype_deloc_wnr .or. sys(isys)%propi(k)%itype == itype_deloc_psink .or.&
+          sys(isys)%propi(k)%itype == itype_deloc_sijchk .or. sys(isys)%propi(k)%itype == itype_deloc_fachk) then
+          reason = "The list of properties has delocalization indices, which this window does not&
+             & calculate: remove them from the list or use the command-line keywords"
+          return
+       end if
+    end do
+
+  end function run_reason
+
+  !> The electrons of the neutral atom of species is of system isys in
+  !> a property of kind itype (itype_*, systemmod) of field fid, when
+  !> nobody set them: the pseudopotential charge (ZPSP) of the field
+  !> or, if it has none, of the reference field; and the atomic number
+  !> if there is none or the property has the core density added. If
+  !> fromzpsp is present, whether it is a pseudopotential charge.
+  function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
+    use systems, only: sys
+    use systemmod, only: itype_f
+    use param, only: maxzat
+    integer, intent(in) :: isys, itype, fid, is
+    logical, intent(out), optional :: fromzpsp
+    real*8 :: zval
+
+    integer :: k, id(2)
+    logical :: ok
+
+    if (present(fromzpsp)) fromzpsp = .false.
+    zval = 0d0
+    if (sys(isys)%c%spc(is)%z < 1 .or. sys(isys)%c%spc(is)%z > maxzat) return
+    zval = real(sys(isys)%c%spc(is)%z,8)
+
+    ! the field value of a field with a core density has all the electrons
+    ok = sys(isys)%goodfield(fid)
+    if (ok) ok = (itype == itype_f .and. sys(isys)%f(fid)%usecore)
+    if (ok) return
+
+    id(1) = fid
+    id(2) = sys(isys)%iref
+    do k = 1, 2
+       if (.not.sys(isys)%goodfield(id(k))) cycle
+       if (.not.allocated(sys(isys)%f(id(k))%zpsp)) cycle
+       if (is > size(sys(isys)%f(id(k))%zpsp,1)) cycle
+       if (sys(isys)%f(id(k))%zpsp(is) <= 0) cycle
+       zval = real(sys(isys)%f(id(k))%zpsp(is),8)
+       if (present(fromzpsp)) fromzpsp = .true.
+       return
+    end do
+
+  end function zval_default
+
+  !> Move to column icol (from zero) of the current row of a table.
+  !> True if its cell has to be drawn: it is in view, or the table is
+  !> being written (the columns scrolled out of view are written too).
+  function cell(icol)
+    use utils, only: iw_capturing
+    integer, intent(in) :: icol
+    logical :: cell
+
+    cell = igTableSetColumnIndex(int(icol,c_int))
+    cell = cell .or. iw_capturing
+
+  end function cell
+
+  !> The name of integration method imtype (imtype_*, integration).
+  function method_name(imtype) result(str)
+    use integration, only: imtype_bader
+    integer, intent(in) :: imtype
+    character(len=:), allocatable :: str
+
+    str = trim(method_names(merge(1,0,imtype == imtype_bader)))
+
+  end function method_name
+
+  !> The name of the kind of an integrable property (itype_*, systemmod).
+  function prop_kind_name(itype) result(str)
+    integer, intent(in) :: itype
+    character(len=:), allocatable :: str
+
+    str = "Unknown"
+    if (itype >= 1 .and. itype <= size(itype_desc)) str = trim(itype_desc(itype))
+
+  end function prop_kind_name
+
+  !> An integrated property in the table of results: fixed point with
+  !> six decimals, or exponential if it would not show or fit that way.
+  function value_str(x) result(str)
+    use tools_io, only: string
+    real*8, intent(in) :: x
+    character(len=:), allocatable :: str
+
+    if (x == 0d0 .or. (abs(x) >= 1d-4 .and. abs(x) < 1d8)) then
+       str = string(x,'f',decimal=6)
+    else
+       str = string(x,'e',decimal=6)
+    end if
+
+  end function value_str
+
+  !> Store in r the results of an integration in system isys (bas and
+  !> res, from intgrid_compute): the attractors and the properties
+  !> that were integrated in their basins, as the table shows them.
+  subroutine store_results(r,isys,bas,res)
+    use systems, only: sys, sysc
+    use types, only: basindat, int_result, out_field, out_mpoles
+    use tools_io, only: string
+    type(atprop_results), intent(inout) :: r
+    integer, intent(in) :: isys
+    type(basindat), intent(in) :: bas
+    type(int_result), intent(in) :: res(:)
+
+    integer :: i, k, n, iref, idx, icp, is, nspc
+    integer, allocatable :: imap(:)
+
+    r = atprop_results()
+    iref = sys(isys)%iref
+    r%imtype = bas%imtype
+    r%fname = string(iref) // ": " // trim(sys(isys)%f(iref)%name)
+    r%tgeom = sysc(isys)%timelastchange_geometry
+
+    ! the attractors
+    r%nattr = bas%nattr
+    allocate(r%icp(r%nattr),r%iz(r%nattr),r%is(r%nattr),r%name(r%nattr))
+    do i = 1, r%nattr
+       icp = bas%icp(i)
+       r%icp(i) = 0
+       r%iz(i) = 0
+       r%is(i) = 0
+       r%name(i) = "??"
+       if (icp < 1 .or. icp > sys(isys)%f(iref)%ncpcel) cycle
+       idx = sys(isys)%f(iref)%cpcel(icp)%idx
+       r%icp(i) = icp
+       r%name(i) = adjustl(sys(isys)%f(iref)%cp(idx)%name)
+       if (sys(isys)%f(iref)%cp(idx)%isnuc) then
+          r%is(i) = sys(isys)%c%at(idx)%is
+          r%iz(i) = sys(isys)%c%spc(r%is(i))%z
+       end if
+    end do
+
+    ! the properties that were integrated, and the ones that were not
+    n = sys(isys)%npropi
+    allocate(imap(n))
+    r%nprop = 0
+    r%notes = ""
+    do k = 1, n
+       if (.not.sys(isys)%propi(k)%used) cycle
+       if (res(k)%done .and. res(k)%outmode == out_field .and. allocated(res(k)%psum)) then
+          r%nprop = r%nprop + 1
+          imap(r%nprop) = k
+       elseif (res(k)%done .and. res(k)%outmode == out_mpoles) then
+          if (len(r%notes) > 0) r%notes = r%notes // "; "
+          r%notes = r%notes // trim(sys(isys)%propi(k)%prop_name) // ": the multipoles are in the output&
+             & console"
+       else
+          if (len(r%notes) > 0) r%notes = r%notes // "; "
+          r%notes = r%notes // trim(sys(isys)%propi(k)%prop_name) // ": not integrated"
+          if (len_trim(res(k)%reason) > 0) r%notes = r%notes // " (" // trim(res(k)%reason) // ")"
+       end if
+    end do
+    nspc = sys(isys)%c%nspc
+    allocate(r%pname(r%nprop),r%pitype(r%nprop),r%val(r%nattr,r%nprop))
+    allocate(r%zdef(nspc,r%nprop),r%zdefpsp(nspc,r%nprop))
+    do k = 1, r%nprop
+       r%pname(k) = adjustl(sys(isys)%propi(imap(k))%prop_name)
+       r%pitype(k) = sys(isys)%propi(imap(k))%itype
+       do is = 1, nspc
+          r%zdef(is,k) = zval_default(isys,r%pitype(k),sys(isys)%propi_field(imap(k)),is,r%zdefpsp(is,k))
+       end do
+       r%val(:,k) = res(imap(k))%psum(1:r%nattr)
+    end do
+
+  end subroutine store_results
+
+end submodule atprop

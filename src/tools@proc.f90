@@ -81,9 +81,8 @@ contains
   !> be analyzed. In the output, iord contains the final order in the
   !> array arr. This sort is not stable.
   module subroutine qcksort_r8(arr, iord, first, last)
-    use tools_io, only: ferror, faterr
-    !.....Maximum number of elements to be sorted depends on nstack value:
-    !     nstack...... ~2log2(last-first+1)
+    !.....The stack starts with nstack elements (~2log2(last-first+1) are
+    !     enough) and grows if it runs out.
     real*8, dimension(:), intent(in) :: arr !< Array to be sorted
     integer, dimension(:), intent(inout) :: iord !< Permutation array
     integer, intent(in) :: first !< First index
@@ -93,9 +92,11 @@ contains
     parameter         (m=7, nstack=50)
     real*8            fm, fa, fc, fmi
     parameter         (fm=7875d0, fa=211d0, fc=1663d0, fmi=1.2698413d-4)
-    integer           istack(nstack), jstack, l, ir, j, na, i, iq
+    integer           jstack, l, ir, j, na, i, iq
+    integer, allocatable :: istack(:), iaux(:)
     real*8            fx, a
 
+    allocate(istack(nstack))
     jstack=0
     l=first
     ir=last
@@ -153,7 +154,11 @@ contains
        j=j-1
        go to 20
 30     jstack=jstack+2
-       if(jstack.gt.nstack) call ferror ('qcksort','Increase nstack',faterr)
+       if(jstack.gt.size(istack)) then
+          allocate(iaux(2*size(istack)))
+          iaux(1:size(istack)) = istack
+          call move_alloc(iaux,istack)
+       end if
        if(ir-i.ge.i-l)then
           istack(jstack)=ir
           istack(jstack-1)=i+1
@@ -173,8 +178,6 @@ contains
   !> elements to be analyzed. In the output, iord contains the final
   !> order in the array arr. This sort is not stable.
   module subroutine qcksort_i4(iarr, iord, first, last)
-    use tools_io, only: ferror, faterr
-
     integer, dimension(:), intent(in) :: iarr !< Array to be sorted
     integer, dimension(:), intent(inout) :: iord !< Permutation array
     integer, intent(in) :: first !< First index
@@ -182,10 +185,11 @@ contains
 
     integer, parameter :: m=7, nstack=100
     real*8, parameter :: fm=7875.d0, fa=211.d0, fc=1663.d0, fmi=1.2698413d-4
-    integer :: istack(nstack)
+    integer, allocatable :: istack(:), iaux(:)
     integer :: jstack, l, ir, j, na, a, i, iq
     real*8 :: fx
 
+    allocate(istack(nstack))
     jstack=0
     l=first
     ir=last
@@ -241,7 +245,11 @@ contains
        j=j-1
        go to 20
 30     jstack=jstack+2
-       if(jstack.gt.nstack) call ferror ('qcksort','Increase nstack',faterr)
+       if(jstack.gt.size(istack)) then
+          allocate(iaux(2*size(istack)))
+          iaux(1:size(istack)) = istack
+          call move_alloc(iaux,istack)
+       end if
        if(ir-i.ge.i-l)then
           istack(jstack)=ir
           istack(jstack-1)=i+1

@@ -384,6 +384,7 @@ contains
              if (ok.and.type == wintype_cube.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_nci.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_stm.and.present(idparent)) ok = (win(i)%parent() == idparent)
+             if (ok.and.type == wintype_atprop.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_display.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_water_cluster.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_melting.and.present(idparent)) ok = (win(i)%parent() == idparent)
@@ -1011,6 +1012,10 @@ contains
        ! STM image window
        if (.not.present(idparent)) &
           call ferror('window_init','STM image window requires idparent',faterr)
+    elseif (type == wintype_atprop) then
+       ! atomic properties window
+       if (.not.present(idparent)) &
+          call ferror('window_init','atomic properties window requires idparent',faterr)
     elseif (type == wintype_display) then
        ! selection window
        if (.not.present(idparent)) &
@@ -1167,6 +1172,8 @@ contains
        call w%block_nci()
     elseif (w%type == wintype_stm) then
        call w%block_stm()
+    elseif (w%type == wintype_atprop) then
+       call w%block_atprop()
     end if
 
   end subroutine window_block_draw
@@ -1198,6 +1205,8 @@ contains
        call w%run_nci()
     elseif (w%type == wintype_stm) then
        call w%run_stm()
+    elseif (w%type == wintype_atprop) then
+       call w%run_atprop()
     end if
 
   end subroutine window_block_run
@@ -1448,6 +1457,7 @@ contains
     w%cs = compare_state() ! the comparison, with the patterns of the structures
     w%pw = powder_state() ! the patterns, with their reflections
     w%stm = stm_state() ! the image
+    w%ap = atprop_state() ! the results
     w%cp = cp_state() ! the seed list and the pending job
     w%env = environ_state() ! the neighbour lists
     w%mt = melting_state() ! the per-atom order and the history of the run
@@ -2068,6 +2078,8 @@ contains
           call init_window("NCI Plot",72,40,grow=.true.)
        elseif (w%type == wintype_stm) then
           call init_window("STM Image",64,36,grow=.true.)
+       elseif (w%type == wintype_atprop) then
+          call init_window("Atomic Properties",72,41,grow=.true.)
        elseif (w%type == wintype_display) then
           call init_window("Display Selection",62)
        elseif (w%type == wintype_vibrations) then
@@ -2314,6 +2326,8 @@ contains
                 call w%draw_nci()
              elseif (w%type == wintype_stm) then
                 call w%draw_stm()
+             elseif (w%type == wintype_atprop) then
+                call w%draw_atprop()
              elseif (w%type == wintype_display) then
                 call w%draw_display()
              elseif (w%type == wintype_vibrations) then

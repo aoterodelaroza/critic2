@@ -102,6 +102,7 @@ module systemmod
      procedure :: field_copy !< Copy a field from one slot to another
      procedure :: unload_field !< Unload a field
      procedure :: new_integrable_string !< Define a field as integrable from a command
+     procedure :: delete_integprop !< Remove an integrable property from the list
      procedure :: new_pointprop_string !< Define a field as point prop from a command
      procedure :: delete_pointprop !< Remove a point property from the list
      procedure :: eval => system_eval_expression !< Evaluate an arithmetic expression using the system's fields
@@ -350,6 +351,10 @@ module systemmod
        character*(*), intent(in) :: line0
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine new_pointprop_string
+     module subroutine delete_integprop(s,i)
+       class(system), intent(inout) :: s
+       integer, intent(in) :: i
+     end subroutine delete_integprop
      module subroutine delete_pointprop(s,i)
        class(system), intent(inout) :: s
        integer, intent(in) :: i

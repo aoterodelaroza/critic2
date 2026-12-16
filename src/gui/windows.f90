@@ -1194,6 +1194,72 @@ module windows
   end type kpoints_state
   public :: kpoints_state
 
+  ! the sections of the atomic properties window
+  integer, parameter, public :: atprop_sec_field = 1 ! the reference field
+  integer, parameter, public :: atprop_sec_props = 2 ! the integrable properties
+  integer, parameter, public :: atprop_sec_method = 3 ! the integration method and its options
+  integer, parameter, public :: atprop_sec_charges = 4 ! the valence electrons of the species
+  integer, parameter, public :: atprop_sec_results = 5 ! the table of integrated properties
+  integer, parameter, public :: atprop_nsec = 5
+
+  !> The results of a calculation of the atomic properties window: the
+  !> attractors of the reference field and the properties integrated
+  !> in their basins, as the table shows them, and the text of the
+  !> JSON file of the calculation.
+  type atprop_results
+     integer :: imtype = 0 ! the method (imtype_*, integration; 0 = no results)
+     character(len=:), allocatable :: fname ! the reference field ("id: name")
+     integer :: nattr = 0 ! number of attractors
+     integer, allocatable :: icp(:) ! their entries in the complete CP list of the field (0 = none)
+     integer, allocatable :: iz(:) ! their atomic numbers (0 = not an atom)
+     integer, allocatable :: is(:) ! their species (0 = not an atom)
+     character(len=10), allocatable :: name(:) ! their names
+     integer :: nprop = 0 ! number of properties integrated
+     character(len=10), allocatable :: pname(:) ! their names
+     integer, allocatable :: pitype(:) ! their kinds (itype_*, systemmod)
+     real*8, allocatable :: zdef(:,:) ! electrons of the neutral atom the window gives (species,property)
+     logical, allocatable :: zdefpsp(:,:) ! whether they are pseudopotential charges
+     real*8, allocatable :: val(:,:) ! their values (attractor,property)
+     character(len=:), allocatable :: notes ! the properties that were not integrated, and why
+     character(len=:), allocatable :: json ! the text of the JSON file of the calculation
+     real*8 :: tgeom = -1d0 ! time of the last change of the geometry of the system before it
+  end type atprop_results
+  public :: atprop_results
+
+  !> Per-window state of the atomic properties window (YT, BADER): the
+  !> form, the form that adds a property to the list of integrable
+  !> properties of the system, and the results of the last calculation,
+  !> which are dropped when the window moves to another system or the
+  !> geometry of the current one changes.
+  type atprop_state
+     type(sys_ref) :: sys ! system the form is set up for
+     type(iw_section) :: sec(atprop_nsec) ! the sections: open, showing more
+     integer :: imethod = 0 ! the method: 0 = Yu-Trinkle, 1 = Bader (on-grid, Henkelman et al.)
+     logical :: nnm = .false. ! look for attractors that are not atoms (non-nuclear maxima)
+     real*8 :: ratom = 1d0 ! with nnm, a maximum closer than this to an atom is the atom (bohr)
+     character(len=1024) :: discard = "" ! with nnm, the maxima where this expression is not zero are dropped
+     ! the form that adds a property: its kind (the entry of the combo
+     ! of the window, from zero; the last is an expression), field,
+     ! name and expression (and the error in it)
+     integer :: pkind = 0
+     type(field_ref) :: pfref
+     character(len=10) :: pname = ""
+     character(len=mlen) :: pexpr = "" ! (an integrable property keeps mlen characters)
+     character(len=1024) :: pexprerr = ""
+     ! the charges: the electrons of the neutral atom of each species
+     ! in the density that is integrated, where each value comes from
+     ! (zsrc_*, windows@atprop), the atomic number of the species it
+     ! was set for, and the name of the property that is the number
+     ! of electrons (empty = chosen by the window)
+     real*8, allocatable :: zval(:)
+     integer, allocatable :: zsrc(:)
+     integer, allocatable :: zspc(:)
+     character(len=10) :: qname = ""
+     integer :: jsys = 0 ! the system of the job requested (run_atprop)
+     type(atprop_results) :: r ! the results of the last calculation
+  end type atprop_state
+  public :: atprop_state
+
   !> A pattern of the powder diffraction window, as it was taken for
   !> a comparison of the compare structures window.
   type compare_pattern
@@ -2332,6 +2398,7 @@ module windows
      type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments, compare structures and powder diffraction windows; tex, tmin, tmax, szmap, lims, imgscale: the image of the STM image window
      type(cube_state) :: cu ! the quantity, region, and grid of the cube window
      type(stm_state) :: stm ! the form and the image of the STM image window
+     type(atprop_state) :: ap ! the form and the results of the atomic properties window
      type(nci_state) :: nc ! the form, fragments, and results of the NCI plot window
      ! help window
      type(help_state) :: hp ! the topics and the selected topic
@@ -2509,6 +2576,10 @@ module windows
      procedure :: draw_stm
      procedure :: block_stm
      procedure :: run_stm
+     ! atomic properties
+     procedure :: draw_atprop
+     procedure :: block_atprop
+     procedure :: run_atprop
      ! NCI plot
      procedure :: draw_nci
      procedure :: block_nci
@@ -2597,6 +2668,7 @@ module windows
   integer, parameter, public :: wintype_compare = 38
   integer, parameter, public :: wintype_powder = 39
   integer, parameter, public :: wintype_stm = 40
+  integer, parameter, public :: wintype_atprop = 41
 
   ! window purposes
   integer, parameter, public :: wpurp_unknown = 0
@@ -3701,6 +3773,16 @@ module windows
      module subroutine run_stm(w)
        class(window), intent(inout), target :: w
      end subroutine run_stm
+     !xx! atprop submodule !xx!
+     module subroutine draw_atprop(w)
+       class(window), intent(inout), target :: w
+     end subroutine draw_atprop
+     module subroutine block_atprop(w)
+       class(window), intent(inout), target :: w
+     end subroutine block_atprop
+     module subroutine run_atprop(w)
+       class(window), intent(inout), target :: w
+     end subroutine run_atprop
      !xx! nci submodule !xx!
      module subroutine draw_nci(w)
        class(window), intent(inout), target :: w

@@ -73,6 +73,8 @@ module integration
   public :: lebedev_mquad
   public :: int_output_header
   public :: int_output_fields
+  public :: int_output_multipoles
+  public :: int_output_json
 
   ! integration types
   integer, parameter, public :: imtype_bader = 1
@@ -132,6 +134,19 @@ module integration
        integer, intent(out) :: neval !< Number of evaluations
        real*8, intent(out) :: iaserr(sy%npropi) !< Integrated IAS precision error
      end subroutine lebedev_mquad
+     module subroutine int_output_multipoles(bas,res)
+       use types, only: basindat, int_result
+       type(basindat), intent(in) :: bas
+       type(int_result), intent(in) :: res(:)
+     end subroutine int_output_multipoles
+     module subroutine int_output_json(file,bas,res,errmsg,str)
+       use types, only: basindat, int_result
+       character*(*), intent(in) :: file
+       type(basindat), intent(in) :: bas
+       type(int_result), intent(in) :: res(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       character(len=:), allocatable, intent(inout), optional :: str
+     end subroutine int_output_json
      module subroutine int_output_header(bas,res,nomol0,usesym0)
        use types, only: basindat, int_result
        type(basindat), intent(in) :: bas
