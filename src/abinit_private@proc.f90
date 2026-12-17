@@ -176,6 +176,7 @@ submodule (abinit_private) proc
   ! subroutine hdr_io_1(fform,hdr,unitfi,headform_1,errmsg)
   ! subroutine hdr_io_2(fform,hdr,unit,headform_2,errmsg)
   ! subroutine pawrhoij_io(pawrhoij,unitfi,nspden_in,typat,headform,errmsg)
+  ! function bad_dims(lu,n) result(bad)
 
 contains
 
@@ -227,6 +228,8 @@ contains
        hdr%znucltypat = hdr_2%znucltypat
        hdr%typat = hdr_2%typat
        hdr%ngfft = hdr_2%ngfft
+       hdr%znuclpsp = hdr_2%znuclpsp
+       hdr%zionpsp = hdr_2%zionpsp
     else
        if (allocated(hdr%xred)) deallocate(hdr%xred)
        if (allocated(hdr%znucltypat)) deallocate(hdr%znucltypat)
@@ -241,6 +244,8 @@ contains
        hdr%znucltypat = hdr_1%znucltypat
        hdr%typat = hdr_1%typat
        hdr%ngfft = hdr_1%ngfft
+       hdr%znuclpsp = hdr_1%znuclpsp
+       hdr%zionpsp = hdr_1%zionpsp
     end if
 
   end subroutine hdr_io
@@ -370,6 +375,8 @@ contains
           headform/=53 .and. &
           headform/=56 .and. &
           headform/=57)then
+          ! (zero is the mark of a header that was read: not a header)
+          if (headform <= 0) goto 999
           headform_1 = headform
           errmsg = ""
           return
@@ -471,6 +478,9 @@ contains
     hdr%nsppol=nsppol
     hdr%nsym  =nsym
     hdr%ntypat =ntypat
+    if (bad_dims(unitfi,(/int(bantot,8),int(natom,8),int(nkpt,8),int(npsp,8),int(nsppol,8),&
+       int(nsym,8),int(ntypat,8),int(nkpt,8)*int(nsppol,8),int(hdr%nspden,8),&
+       int(hdr%nspden,8)*int(natom,8)/))) goto 999
 
     if(hdr%ecutsm>tol6 .and. headform<44 .and. .not.(fform==51.or.fform==52.or.fform==101.or.fform==102))then
        errmsg = "The value of ecutsm is "//string(hdr%ecutsm,'f',8,2)//", while the file has been produced prior to v4.4 ."
@@ -617,6 +627,7 @@ contains
           allocate(nsel44(hdr%nspden,hdr%natom))
           read(unitfi,err=999,end=999) ((nsel44(ispden,iatom),ispden=1,hdr%nspden),iatom=1,hdr%natom)
           bsize=sum(nsel44)
+          if (bad_dims(unitfi,(/int(bsize,8)/))) goto 999
           allocate(ibuffer(bsize),buffer(bsize));
           read(unitfi,err=999,end=999) ibuffer(:),buffer(:)
           deallocate(ibuffer,buffer,nsel44)
@@ -629,6 +640,7 @@ contains
              read(unitfi,err=999,end=999) (nsel56(iatom),iatom=1,hdr%natom),cplex,nspden
           end if
           bsize=sum(nsel56)
+          if (bad_dims(unitfi,(/int(bsize,8),int(bsize,8)*int(nspden,8)*int(cplex,8)/))) goto 999
           allocate(ibuffer(bsize),buffer(bsize*nspden*cplex))
           read(unitfi,err=999,end=999) ibuffer(:),buffer(:)
           deallocate(ibuffer,buffer,nsel56)
@@ -658,11 +670,12 @@ contains
     !*************************************************************************
 
     errmsg = "Error reading file."
+    headform_2 = 0
     ! Reading the first record of the file ------------------------------------
     ! fform is not a record of hdr_type
-    read(unit, err=10, iomsg=errmsgl) hdr%codvsn,hdr%headform,fform
+    read(unit, err=10, end=10, iomsg=errmsgl) hdr%codvsn,hdr%headform,fform
 
-    headform_2 = 0
+    if (hdr%headform <= 0) goto 10
     if (hdr%headform < 80) then
        headform_2 = hdr%headform
        errmsg = ""
@@ -670,12 +683,17 @@ contains
     end if
 
     !Reading the second record of the file ------------------------------------
-    read(unit, err=10, iomsg=errmsgl) &
+    read(unit, err=10, end=10, iomsg=errmsgl) &
        hdr%bantot, hdr%date, hdr%intxc, hdr%ixc, hdr%natom, hdr%ngfft(1:3),&
        hdr%nkpt, hdr%nspden, hdr%nspinor, hdr%nsppol, hdr%nsym, hdr%npsp, hdr%ntypat, hdr%occopt, hdr%pertcase,&
        hdr%usepaw, hdr%ecut, hdr%ecutdg, hdr%ecutsm, hdr%ecut_eff, hdr%qptn(1:3), hdr%rprimd,&
        hdr%stmbias, hdr%tphysel, hdr%tsmear, hdr%usewvl, hdr%nshiftk_orig, hdr%nshiftk, hdr%mband
 
+
+    if (bad_dims(unit,(/int(hdr%bantot,8),int(hdr%natom,8),int(hdr%nkpt,8),int(hdr%npsp,8),&
+       int(hdr%nsppol,8),int(hdr%nsym,8),int(hdr%ntypat,8),int(hdr%nshiftk,8),int(hdr%nshiftk_orig,8),&
+       int(hdr%mband,8),int(hdr%mband,8)*int(hdr%nkpt,8)*int(hdr%nsppol,8),int(hdr%nspden,8),&
+       int(hdr%nspden,8)*int(hdr%natom,8)/))) goto 10
 
     !Allocate all parts of hdr that need to be --------------------------------
     allocate(hdr%istwfk(hdr%nkpt))
@@ -714,7 +732,7 @@ contains
     ! read 3d matrix with stride and transfer to (stupid) 1d hdr%occ in packed form.
     allocate(occ3d(hdr%mband,hdr%nkpt,hdr%nsppol))
 
-    read(unit, err=10, iomsg=errmsgl) &
+    read(unit, err=10, end=10, iomsg=errmsgl) &
        hdr%istwfk(:), hdr%nband(:), hdr%npwarr(:), &
        hdr%so_psp(:), hdr%symafm(:), hdr%symrel(:,:,:), &
        hdr%typat(:), hdr%kptns(:,:), occ3d, &
@@ -732,15 +750,15 @@ contains
     deallocate(occ3d)
 
     ! Reading the final record of the header  ---------------------------------
-    read(unit, err=10, iomsg=errmsgl) hdr%residm, hdr%xred(:,:), hdr%etot, hdr%fermie, hdr%amu(:)
+    read(unit, err=10, end=10, iomsg=errmsgl) hdr%residm, hdr%xred(:,:), hdr%etot, hdr%fermie, hdr%amu(:)
 
-    read(unit, err=10, iomsg=errmsgl)&
+    read(unit, err=10, end=10, iomsg=errmsgl)&
        hdr%kptopt,hdr%pawcpxocc,hdr%nelect,hdr%charge,hdr%icoulomb,&
        hdr%kptrlatt,hdr%kptrlatt_orig, hdr%shiftk_orig,hdr%shiftk
 
     ! Reading the records with psp information ---------------------------------
     do ipsp=1,hdr%npsp
-       read(unit, err=10, iomsg=errmsgl) &
+       read(unit, err=10, end=10, iomsg=errmsgl) &
           hdr%title(ipsp), hdr%znuclpsp(ipsp), hdr%zionpsp(ipsp), hdr%pspso(ipsp), hdr%pspdat(ipsp), &
           hdr%pspcod(ipsp), hdr%pspxc(ipsp), hdr%lmn_size(ipsp), hdr%md5_pseudos(ipsp)
     end do
@@ -789,6 +807,7 @@ contains
        allocate(nsel44(nspden_in,natom))
        read(unitfi,err=999,end=999) ((nsel44(ispden,iatom),ispden=1,nspden_in),iatom=1,natom)
        bsize=sum(nsel44)
+       if (bad_dims(unitfi,(/int(bsize,8)/))) goto 999
        allocate(ibuffer(bsize),buffer(bsize))
        read(unitfi,err=999,end=999) ibuffer(:),buffer(:)
        deallocate(ibuffer,buffer,nsel44)
@@ -800,6 +819,7 @@ contains
           read(unitfi,err=999,end=999) (nsel56(iatom),iatom=1,natom),my_cplex,my_nspden
        end if
        bsize=sum(nsel56)
+       if (bad_dims(unitfi,(/int(bsize,8),int(bsize,8)*int(my_nspden,8)*int(my_cplex,8)/))) goto 999
        allocate(ibuffer(bsize),buffer(bsize*my_nspden*my_cplex))
        read(unitfi,err=999,end=999) ibuffer(:),buffer(:)
        deallocate(ibuffer,buffer,nsel56)
@@ -809,5 +829,23 @@ contains
 999 continue
 
   end subroutine pawrhoij_io
+
+  !> Whether the dimensions n, read from the header of the file in
+  !> unit lu, are not possible: negative, or more than the bytes of
+  !> the file (the arrays with those dimensions are read from it).
+  !> The headers of other files and damaged headers are caught here,
+  !> before their arrays are allocated.
+  function bad_dims(lu,n) result(bad)
+    integer, intent(in) :: lu
+    integer(8), intent(in) :: n(:)
+    logical :: bad
+
+    integer(8) :: fsize
+
+    bad = any(n < 0_8)
+    inquire(unit=lu,size=fsize)
+    if (fsize >= 0_8) bad = bad .or. any(n > fsize)
+
+  end function bad_dims
 
 end submodule proc

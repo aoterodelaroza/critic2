@@ -36,6 +36,12 @@ see what it set up, or to set the calculation up by hand.
   written by pp.x, with plot_num = 0 and plot_num = 21 (the second, in a PAW calculation
   only). The valence electrons of the species come from the UPF files of the
   pseudopotentials (several can be chosen) or from the output of pw.x.
+- "abinit": the valence density is the _DEN file (prtden 1 or more), which also has the
+  valence electrons of the species in its header, so there is no file for them. The
+  reference field is the all-electron valence density of a PAW calculation (the _PAWDEN
+  file, written with prtden 2) with the core of the atoms added. A _PAWDEN that has the
+  core already (prtden 3) is used as it is: the window tells them apart by their number of
+  electrons. The files are the binary ones: the netCDF files (.nc) are not read.
 - The valence electrons edited by hand in the "Charges" section are not replaced by those of
   the files of the recipe.
 - The table has the files of the recipe, which are looked for next to the file of the system
@@ -43,14 +49,16 @@ see what it set up, or to set the calculation up by hand.
   the cross leaves a file out. In the Quantum ESPRESSO recipe, whose files have no fixed
   names, the densities looked for are rho.cube and rhoae.cube, and the valence electrons come
   from the output of pw.x (the file of the system, or the file with its name and the
-  .scf.out extension) or from the pseudopotentials of its input.
+  .scf.out extension) or from the pseudopotentials of its input. In the abinit recipe, the
+  files are those with the name of the file of the system up to its last underscore
+  (name_DEN and name_PAWDEN), if the system was read from an abinit file.
 - The densities have to be those of the structure of the system: the same cell and the same
   atoms at the same positions (the order can be another). If the atoms moved in the
   calculation, open the structure it ended with (the CONTCAR or the CHGCAR in VASP, a cube
-  file in Quantum ESPRESSO).
+  file in Quantum ESPRESSO, the _DEN in abinit).
 - The recipe is chosen by the window if the system was read from a file of the program (a
-  VASP file; an input or output of pw.x, or a cube file written by pp.x) and the valence
-  density is found next to it.
+  VASP file; an input or output of pw.x, or a cube file written by pp.x; an abinit file)
+  and the valence density is found next to it.
 
 # Reference field
 
@@ -111,7 +119,8 @@ integrated in its basin. The keywords print only the second; this section sets t
   one.
 - "Read from File..." reads the valence electrons from the pseudopotential files of the
   calculation: a VASP POTCAR, the UPF files of Quantum ESPRESSO (several can be chosen at
-  once) or the output of pw.x. The species that are not in the files keep their values.
+  once), the output of pw.x or a density file of abinit (_DEN). The species that are not in
+  the files keep their values.
   "Reset" goes back to the values of the window.
 
 # Results

@@ -7424,8 +7424,9 @@ contains
 
   !> Read the valence charges of the pseudopotentials in a file: a
   !> VASP POTCAR (one for each of its datasets), a Quantum ESPRESSO
-  !> UPF file (one; versions 1 and 2 and the schema format) or the
-  !> output of pw.x (one for each species). On output, n is the number
+  !> UPF file (one; versions 1 and 2 and the schema format), the
+  !> output of pw.x (one for each species) or an abinit file with a
+  !> header (DEN and similar; one for each pseudopotential). On output, n is the number
   !> of pseudopotentials, z(1:n) their atomic numbers and zval(1:n)
   !> their valence charges. If the file cannot be read or no valence
   !> charge is found in it, n = 0 and errmsg is not empty. If n > 0
@@ -7434,6 +7435,7 @@ contains
   !> known.
   module subroutine read_valence_charges(file,n,z,zval,errmsg,ti)
     use tools_io, only: fopen_read, fclose, getline_raw, getword, lower, zatguess, string
+    use abinit_private, only: hdr_type, hdr_io
     use types, only: realloc
     character*(*), intent(in) :: file
     integer, intent(out) :: n
@@ -7442,20 +7444,61 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
-    integer :: lu, lp, k, k2, iz, izt, ios, nline, nskip
+    integer :: lu, lp, k, k2, iz, izt, ios, nline, nskip, fform0
+    integer(4) :: marker
     character(len=:), allocatable :: line, lline, word
     logical :: isupf, inhead, marked, haveq
     real*8 :: q
+    type(hdr_type) :: hdr
 
     ! a file with none of the marks of these formats in its first
     ! lines is not read to the end (the output of pw.x can have many
     ! lines of warnings before its header)
     integer, parameter :: maxline_nomark = 5000
 
+    ! the bytes of the first record of an abinit file, from the oldest
+    ! format (the version in six characters and an integer) to the
+    ! newest (eight characters and two integers)
+    integer(4), parameter :: abinit_minrec = 10
+    integer(4), parameter :: abinit_maxrec = 16
+
     errmsg = ""
     n = 0
     allocate(z(2),zval(2))
 
+    ! an abinit file (binary): they are in its header, one for each
+    ! pseudopotential, which are the types of atoms (not with
+    ! alchemical pseudopotentials: none is read). The first record of
+    ! the header has the version of the program and two integers
+    open(newunit=lu,file=file,access="stream",form="unformatted",status="old",action="read",iostat=ios)
+    if (ios /= 0) then
+       errmsg = "error opening the file"
+       return
+    end if
+    read (lu,iostat=ios) marker
+    close(lu)
+    if (ios == 0 .and. marker >= abinit_minrec .and. marker <= abinit_maxrec) then
+       lu = fopen_read(file,"unformatted",errstop=.false.,ti=ti)
+       if (lu < 0) then
+          errmsg = "error opening the file"
+          return
+       end if
+       call hdr_io(fform0,hdr,1,lu,errmsg)
+       call fclose(lu)
+       if (len_trim(errmsg) == 0 .and. allocated(hdr%znuclpsp) .and. allocated(hdr%zionpsp)) then
+          if (size(hdr%znuclpsp,1) == hdr%ntypat) then
+             do k = 1, size(hdr%znuclpsp,1)
+                iz = nint(hdr%znuclpsp(k))
+                q = hdr%zionpsp(k)
+                if (iz > 0 .and. q > 0d0) call add_entry()
+             end do
+          end if
+          if (n > 0) return
+       end if
+       errmsg = ""
+    end if
+
+    ! the other files are text
     lu = fopen_read(file,errstop=.false.,ti=ti)
     if (lu < 0) then
        errmsg = "error opening the file"
@@ -7567,7 +7610,7 @@ contains
     if (isupf .and. iz > 0 .and. haveq) call add_entry()
 
     if (n == 0) then
-       errmsg = "no valence charges found: not a POTCAR, a UPF file or a pw.x output?"
+       errmsg = "no valence charges found: not a POTCAR, a UPF file, a pw.x output or an abinit file?"
     elseif (nskip > 0) then
        errmsg = "pseudopotentials of an unknown element skipped: " // string(nskip)
     end if

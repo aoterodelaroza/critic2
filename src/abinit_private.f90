@@ -40,6 +40,8 @@ module abinit_private
      real*8, allocatable :: znucltypat(:)
      integer, allocatable :: typat(:)
      integer :: ngfft(3)
+     real*8, allocatable :: znuclpsp(:) !< atomic number of each pseudopotential
+     real*8, allocatable :: zionpsp(:) !< valence charge of each pseudopotential
   end type hdr_type
 
   interface

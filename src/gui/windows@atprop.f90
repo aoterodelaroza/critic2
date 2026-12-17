@@ -59,7 +59,8 @@ submodule (windows) atprop
   integer, parameter :: irecipe_none = 0
   integer, parameter :: irecipe_vasp = 1
   integer, parameter :: irecipe_qe = 2
-  integer, parameter :: nrecipe = 2
+  integer, parameter :: irecipe_abinit = 3
+  integer, parameter :: nrecipe = 3
 
   ! the files of the recipes (atprop_state%rfile). The first is the
   ! valence density, which is integrated, in all of them. VASP: the
@@ -67,25 +68,33 @@ submodule (windows) atprop
   ! the reference field, and the pseudopotentials, with the valence
   ! electrons of the species. Quantum ESPRESSO: the all-electron
   ! density and the pseudopotentials (several files, separated by
-  ! null characters) or the output of pw.x
+  ! null characters) or the output of pw.x. abinit: the all-electron
+  ! valence density (the valence electrons are in the header of the
+  ! valence density)
   integer, parameter :: islot_val = 1
   integer, parameter :: islot_aeccar0 = 2
   integer, parameter :: islot_aeccar2 = 3
   integer, parameter :: islot_potcar = 4
   integer, parameter :: islot_qeae = 2
   integer, parameter :: islot_qepsp = 3
-  integer, parameter :: recipe_nslot(nrecipe) = (/4,3/) ! the number of files
-  integer, parameter :: recipe_islot_psp(nrecipe) = (/islot_potcar,islot_qepsp/) ! the pseudopotentials
+  integer, parameter :: islot_pawden = 2
+  integer, parameter :: recipe_nslot(nrecipe) = (/4,3,2/) ! the number of files
+  integer, parameter :: recipe_islot_zval(nrecipe) = (/islot_potcar,islot_qepsp,islot_val/) ! the file with the valence electrons
   integer, parameter :: recipe_islot_ae(2,nrecipe) = reshape((/islot_aeccar0,islot_aeccar2,&
-     islot_qeae,0/),(/2,nrecipe/)) ! the all-electron density (zero = no file)
+     islot_qeae,0,islot_pawden,0/),(/2,nrecipe/)) ! the all-electron density (zero = no file)
   character(len=*), parameter :: recipe_ae_text(nrecipe) = [character(len=64) ::&
      "the AECCAR0 and the AECCAR2 (LAECHG = .TRUE. in the INCAR)",&
-     "the all-electron density (pp.x with plot_num = 21, PAW only)"]
+     "the all-electron density (pp.x with plot_num = 21, PAW only)",&
+     "the all-electron valence density (prtden 2, PAW only)"]
   character(len=*), parameter :: recipe_psp_text(nrecipe) = [character(len=20) ::&
-     "the POTCAR","the pseudopotentials"]
+     "the POTCAR","the pseudopotentials",""] ! (not a file of its own in abinit)
+  character(len=*), parameter :: recipe_val_text(nrecipe) = [character(len=52) ::&
+     "CHGCAR","a cube or xsf file written by pp.x with plot_num = 0",&
+     "the _DEN file, written with prtden 1 or more"]
   character(len=*), parameter :: slot_name(atprop_nslot,nrecipe) = reshape([character(len=20) ::&
      "CHGCAR","AECCAR0","AECCAR2","POTCAR",&
-     "Valence density","All-electron density","Pseudopotentials",""],(/atprop_nslot,nrecipe/))
+     "Valence density","All-electron density","Pseudopotentials","",&
+     "_DEN","_PAWDEN","",""],(/atprop_nslot,nrecipe/))
   character(len=*), parameter :: slot_tip(atprop_nslot,nrecipe) = reshape([character(len=230) ::&
      "The valence density, which is integrated in the basins: the charge of an atom is its valence&
      & electrons less this integral",&
@@ -100,11 +109,19 @@ submodule (windows) atprop
      & file written by pp.x with plot_num = 21",&
      "The valence electrons of the species (the Charges section): the UPF files of the pseudopotentials&
      & (several can be chosen) or the output of pw.x",&
-     ""],(/atprop_nslot,nrecipe/))
+     "",&
+     "The valence density (prtden 1 or more), which is integrated in the basins: the charge of an atom&
+     & is its valence electrons, which are read from this file, less this integral",&
+     "The all-electron valence density of a PAW calculation (prtden 2). With the core of the atoms&
+     & added, its basins are those of the atoms",&
+     "",""],(/atprop_nslot,nrecipe/))
 
   ! the names that Find Files looks for in the Quantum ESPRESSO recipe
   character(len=*), parameter :: qe_name_val = "rho.cube"
   character(len=*), parameter :: qe_name_ae = "rhoae.cube"
+
+  ! the end of the name of the all-electron valence density of abinit
+  character(len=*), parameter :: abinit_name_ae = "_PAWDEN"
 
   ! the methods, in the order of the combo of the form (from zero)
   character(len=15), parameter :: method_names(0:1) = (/"Yu-Trinkle     ","Bader (on-grid)"/)
@@ -126,8 +143,8 @@ submodule (windows) atprop
   ! function recipe_hasae(w) result(hasae)
   ! subroutine recipe_setup(w,isys,note,errmsg)
   ! subroutine recipe_core(w,isys,zc,unknown,nocore)
-  ! subroutine recipe_check_structure(isys,isvasp,file,errmsg)
-  ! subroutine recipe_field(isys,isvasp,file,anycore,zc,id,errmsg)
+  ! subroutine recipe_check_structure(isys,irecipe,file,errmsg)
+  ! subroutine recipe_field(isys,irecipe,file,anycore,zc,id,errmsg,isnew)
   ! subroutine read_zval_files(w,isys,files,keepedited,errmsg,okmsg)
   ! function run_reason(isys) result(reason)
   ! function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
@@ -318,7 +335,8 @@ contains
 
       call iw_text("Recipe",alignframe=.true.)
       call iw_combo_simple("##atproprecipe","None" // c_null_char // "VASP" // c_null_char //&
-         "Quantum ESPRESSO" // c_null_char,w%ap%irecipe,sameline=.true.,changed=ch,tooltips=&
+         "Quantum ESPRESSO" // c_null_char // "abinit" // c_null_char,w%ap%irecipe,sameline=.true.,&
+         changed=ch,tooltips=&
          "No recipe: the reference field and the properties are those of the system, set in the&
          & sections below" // c_null_char //&
          "Charges from the files of a VASP calculation. Calculate loads them as fields of the system&
@@ -332,7 +350,13 @@ contains
          & density (pp.x with plot_num = 21) the reference field, integrates the valence density (pp.x&
          & with plot_num = 0) in its basins and reads the valence electrons of the species from the&
          & pseudopotentials or the output of pw.x. The list of properties becomes the volume and the&
-         & valence electrons" // c_null_char)
+         & valence electrons" // c_null_char //&
+         "Charges from the files of an abinit calculation. Calculate loads them as fields of the system&
+         & (a file that is loaded already is not loaded again), makes the all-electron valence density&
+         & (_PAWDEN, written with prtden 2) with the core of the atoms added the reference field,&
+         & integrates the valence density (_DEN) in its basins and reads the valence electrons of the&
+         & species from the _DEN. The list of properties becomes the volume and the valence electrons"&
+         // c_null_char)
       if (ch) then
          w%errmsg = ""
          w%okmsg = ""
@@ -394,6 +418,8 @@ contains
                   multi = .false.
                   if (w%ap%irecipe == irecipe_vasp) then
                      filter = "VASP (CHGCAR AECCAR POTCAR){(CHGCAR|CHG|AECCAR0|AECCAR2|POTCAR)}"
+                  elseif (w%ap%irecipe == irecipe_abinit) then
+                     filter = "abinit (DEN PAWDEN){(_DEN$|_PAWDEN$)}"
                   elseif (k == islot_qepsp) then
                      filter = "Pseudopotentials and pw.x output (UPF out){.UPF,.upf,.out}"
                      multi = .true.
@@ -428,7 +454,8 @@ contains
          call iw_text("Without " // trim(recipe_ae_text(w%ap%irecipe)) // ", the basins are those of the&
          & valence density with the core of the atoms added, which needs the valence electrons of the&
          & species.",disabled=.true.,wrap=.true.)
-      if (len(w%ap%rfile(recipe_islot_psp(w%ap%irecipe))%s) == 0) &
+      if (recipe_islot_zval(w%ap%irecipe) /= islot_val .and.&
+         len(w%ap%rfile(recipe_islot_zval(w%ap%irecipe))%s) == 0) &
          call iw_text("Without " // trim(recipe_psp_text(w%ap%irecipe)) // ", the valence electrons of&
          & the species are those of the Charges section.",disabled=.true.,wrap=.true.)
 
@@ -878,12 +905,13 @@ contains
       ! from a file, and back to the values of the window
       if (iw_button("Read from File...##atpropzvalread")) then
          idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
-            itoken=0,dialog_filter="Pseudopotentials (POTCAR UPF out){(POTCAR),.upf,.UPF,.out}")
+            itoken=0,dialog_filter="Pseudopotentials (POTCAR UPF out DEN){(POTCAR),(_DEN$),.upf,.UPF,.out}")
          if (idum > 0) win(idum)%dialog_multi = .true.
       end if
       call iw_tooltip("Read the valence electrons of the species from the pseudopotential files of the&
-         & calculation: a VASP POTCAR, the UPF files of Quantum ESPRESSO (several can be chosen) or&
-         & the output of pw.x. The species that are not in the files keep their values",ttshown)
+         & calculation: a VASP POTCAR, the UPF files of Quantum ESPRESSO (several can be chosen), the&
+         & output of pw.x or a density file of abinit (_DEN). The species that are not in the files keep&
+         & their values",ttshown)
       if (iw_button("Reset##atpropzvalreset",sameline=.true.,disabled=all(w%ap%zsrc == zsrc_default))) then
          w%ap%zsrc = zsrc_default
          w%okmsg = ""
@@ -1208,7 +1236,8 @@ contains
   !> (irecipe_none if it is not known).
   function recipe_guess(isys) result(irecipe)
     use systems, only: sysc
-    use param, only: isformat_r_vasp, isformat_r_qein, isformat_r_qeout, isformat_r_cube
+    use param, only: isformat_r_vasp, isformat_r_qein, isformat_r_qeout, isformat_r_cube,&
+       isformat_r_abinit
     integer, intent(in) :: isys
     integer :: irecipe
 
@@ -1217,6 +1246,8 @@ contains
        irecipe = irecipe_vasp
     elseif (sysc(isys)%seed%isformat == isformat_r_qein .or. sysc(isys)%seed%isformat == isformat_r_qeout) then
        irecipe = irecipe_qe
+    elseif (sysc(isys)%seed%isformat == isformat_r_abinit) then
+       irecipe = irecipe_abinit
     elseif (sysc(isys)%seed%isformat == isformat_r_cube .and. allocated(sysc(isys)%fullname)) then
        if (is_ppx_cube(sysc(isys)%fullname)) irecipe = irecipe_qe
     end if
@@ -1248,16 +1279,18 @@ contains
   !> by the names qe_name_val and qe_name_ae, or the file of the
   !> system if it is a cube file written by pp.x; and the output of
   !> pw.x (the file of the system or name.scf.out) or the
-  !> pseudopotentials of its input (the same, or name.scf.in).
+  !> pseudopotentials of its input (the same, or name.scf.in). abinit:
+  !> the files with the name of the file of the system up to its last
+  !> underscore (name_DEN, name_PAWDEN), if it is an abinit file.
   subroutine recipe_find_files(w,isys)
     use systems, only: sysc
     use utils, only: file_name_dir, file_name_root, file_name_base
-    use param, only: isformat_r_qein, isformat_r_qeout, isformat_r_cube
+    use param, only: isformat_r_qein, isformat_r_qeout, isformat_r_cube, isformat_r_abinit
     class(window), intent(inout) :: w
     integer, intent(in) :: isys
 
     character(len=:), allocatable :: dir, root, file
-    integer :: k
+    integer :: k, j
     logical :: exists
 
     do k = 1, atprop_nslot
@@ -1308,6 +1341,16 @@ contains
              if (exists) call qein_upf_files(root // ".scf.in",w%ap%rfile(islot_qepsp)%s)
           end if
        end if
+
+    elseif (w%ap%irecipe == irecipe_abinit) then
+       if (sysc(isys)%seed%isformat /= isformat_r_abinit) return
+       k = index(sysc(isys)%fullname,"_",back=.true.)
+       if (k <= len(dir)) return
+       do j = 1, recipe_nslot(irecipe_abinit)
+          file = sysc(isys)%fullname(1:k-1) // trim(slot_name(j,irecipe_abinit))
+          inquire(file=file,exist=exists)
+          if (exists) w%ap%rfile(j)%s = file
+       end do
     end if
 
   end subroutine recipe_find_files
@@ -1375,18 +1418,27 @@ contains
 
   end subroutine qein_upf_files
 
-  !> Why the recipe of the window cannot run (empty if it can).
+  !> Why the recipe of the window cannot run (empty if it can): it
+  !> has no valence density, or the one it has is the all-electron
+  !> valence density of abinit.
   function recipe_reason(w) result(reason)
     class(window), intent(in) :: w
     character(len=:), allocatable :: reason
 
+    integer :: n
+
     reason = ""
     if (w%ap%irecipe < 1 .or. w%ap%irecipe > nrecipe) return
-    if (len(w%ap%rfile(islot_val)%s) > 0) return
-    if (w%ap%irecipe == irecipe_vasp) then
-       reason = "The recipe needs the valence density (CHGCAR)"
-    else
-       reason = "The recipe needs the valence density (a cube or xsf file written by pp.x with plot_num = 0)"
+    if (len(w%ap%rfile(islot_val)%s) == 0) then
+       reason = "The recipe needs the valence density (" // trim(recipe_val_text(w%ap%irecipe)) // ")"
+    elseif (w%ap%irecipe == irecipe_abinit) then
+       ! (the two files of abinit have the same electrons: by the name)
+       n = len(w%ap%rfile(islot_val)%s)
+       if (n >= len(abinit_name_ae)) then
+          if (w%ap%rfile(islot_val)%s(n-len(abinit_name_ae)+1:) == abinit_name_ae) &
+             reason = "The file of the valence density is a _PAWDEN, whose integrals on a grid are not good:&
+             & the recipe integrates the _DEN"
+       end if
     end if
 
   end function recipe_reason
@@ -1426,6 +1478,7 @@ contains
     use systems, only: sys, sysc
     use systemmod, only: itype_v, itype_f, itype_fval
     use fieldmod, only: type_grid
+    use crystalseedmod, only: read_valence_charges
     use global, only: abort_requested, abort_poll
     use tools_io, only: string
     class(window), intent(inout) :: w
@@ -1433,14 +1486,25 @@ contains
     character(len=:), allocatable, intent(out) :: note
     character(len=:), allocatable, intent(out) :: errmsg
 
-    logical :: hasae, isvasp
-    integer :: idval, idae0, idae2, idref, k, kq, ipsp
-    integer, allocatable :: zc(:), zc0(:)
-    character(len=:), allocatable :: line, name, unknown, nocore, okmsg
+    logical :: hasae, usecore, isnew, same
+    integer :: idval, idae0, idae2, idref, k, kq, ipsp, irecipe, is, n1, n2
+    integer, allocatable :: zc(:), zc0(:), z1(:), z2(:)
+    character(len=:), allocatable :: line, name, unknown, nocore, okmsg, ferr
+    real*8 :: ncore
+    real*8, allocatable :: q1(:), q2(:)
 
     ! the all-electron density has more electrons than the valence
     ! density; if it has fewer than this fraction, it is not it
     real*8, parameter :: ae_min_ratio = 0.95d0
+
+    ! a _PAWDEN of abinit has the core (prtden 3) if it has more
+    ! electrons than the valence density by this fraction of the core
+    ! electrons of the atoms (the core is not integrated well on a
+    ! grid); otherwise, it is the valence density (prtden 2)
+    real*8, parameter :: pawden_core_ratio = 0.25d0
+
+    ! the valence electrons of two pseudopotentials are the same up to this
+    real*8, parameter :: zval_tol = 1d-6
 
     ! the basins of a density without the core of some atoms
     character(len=*), parameter :: msg_nocore = "The basins are those of the valence density without&
@@ -1450,10 +1514,10 @@ contains
     note = ""
     errmsg = recipe_reason(w)
     if (len(errmsg) > 0) return
-    isvasp = (w%ap%irecipe == irecipe_vasp)
+    irecipe = w%ap%irecipe
 
     ! the valence electrons of the species, which the core needs
-    ipsp = recipe_islot_psp(w%ap%irecipe)
+    ipsp = recipe_islot_zval(w%ap%irecipe)
     if (len(w%ap%rfile(ipsp)%s) > 0) then
        call read_zval_files(w,isys,w%ap%rfile(ipsp)%s,.true.,note,okmsg)
        if (len(note) > 0 .and. len(okmsg) == 0) then
@@ -1468,13 +1532,14 @@ contains
 
     ! the fields of the files, which have to be of this structure
     hasae = recipe_hasae(w)
-    call recipe_field(isys,isvasp,w%ap%rfile(islot_val)%s,hasae,zc,idval,errmsg)
+    call recipe_field(isys,irecipe,w%ap%rfile(islot_val)%s,hasae,zc,idval,errmsg)
     if (len(errmsg) > 0 .or. abort_poll()) return
     idref = idval
-    if (hasae .and. isvasp) then
-       call recipe_field(isys,isvasp,w%ap%rfile(islot_aeccar0)%s,.false.,zc0,idae0,errmsg)
+    usecore = .not.hasae
+    if (hasae .and. irecipe == irecipe_vasp) then
+       call recipe_field(isys,irecipe,w%ap%rfile(islot_aeccar0)%s,.false.,zc0,idae0,errmsg)
        if (len(errmsg) > 0 .or. abort_poll()) return
-       call recipe_field(isys,isvasp,w%ap%rfile(islot_aeccar2)%s,.false.,zc0,idae2,errmsg)
+       call recipe_field(isys,irecipe,w%ap%rfile(islot_aeccar2)%s,.false.,zc0,idae2,errmsg)
        if (len(errmsg) > 0 .or. abort_poll()) return
        if (any(sys(isys)%f(idae0)%grid%n /= sys(isys)%f(idval)%grid%n) .or.&
           any(sys(isys)%f(idae2)%grid%n /= sys(isys)%f(idval)%grid%n)) then
@@ -1503,8 +1568,8 @@ contains
           end if
           errmsg = ""
        end if
-    elseif (hasae) then
-       call recipe_field(isys,isvasp,w%ap%rfile(islot_qeae)%s,.false.,zc0,idref,errmsg)
+    elseif (hasae .and. irecipe == irecipe_qe) then
+       call recipe_field(isys,irecipe,w%ap%rfile(islot_qeae)%s,.false.,zc0,idref,errmsg)
        if (len(errmsg) > 0 .or. abort_poll()) return
        if (any(sys(isys)%f(idref)%grid%n /= sys(isys)%f(idval)%grid%n)) then
           errmsg = "The grids of the valence and the all-electron densities are not the same size"
@@ -1515,7 +1580,42 @@ contains
              & files exchanged?"
           return
        end if
-    else
+    elseif (hasae) then
+       ! abinit: the all-electron valence density with the core of the
+       ! atoms added or, if the file has the core already, as it is.
+       ! The core is that of the pseudopotentials of the valence
+       ! density, which have to be those of this file
+       call read_valence_charges(w%ap%rfile(islot_val)%s,n1,z1,q1,ferr)
+       call read_valence_charges(w%ap%rfile(islot_pawden)%s,n2,z2,q2,ferr)
+       same = (n1 == n2)
+       if (same) same = all(z1(1:n1) == z2(1:n1)) .and. all(abs(q1(1:n1) - q2(1:n1)) < zval_tol)
+       if (.not.same) then
+          errmsg = "The _DEN and the _PAWDEN are not of the same calculation: their pseudopotentials are&
+             & different"
+          return
+       end if
+       call recipe_field(isys,irecipe,w%ap%rfile(islot_pawden)%s,.false.,zc,idref,errmsg,isnew)
+       if (len(errmsg) > 0 .or. abort_poll()) return
+       if (any(sys(isys)%f(idref)%grid%n /= sys(isys)%f(idval)%grid%n)) then
+          errmsg = "The grids of the _DEN and the _PAWDEN are not the same size"
+          return
+       end if
+       ncore = 0d0
+       do k = 1, sys(isys)%c%ncel
+          is = sys(isys)%c%atcel(k)%is
+          if (zc(is) > 0) ncore = ncore + real(sys(isys)%c%spc(is)%z - zc(is),8)
+       end do
+       usecore = (ncore <= 0d0) .or. sys(isys)%f(idref)%grid%cell_integral(sys(isys)%c%omega) -&
+          sys(isys)%f(idval)%grid%cell_integral(sys(isys)%c%omega) <= pawden_core_ratio * ncore
+       if (.not.usecore .and. sys(isys)%f(idref)%usecore) then
+          ! (the copy with the core that was loaded to count its
+          ! electrons is of no more use)
+          if (isnew) call sys(isys)%unload_field(idref)
+          call recipe_field(isys,irecipe,w%ap%rfile(islot_pawden)%s,.false.,zc0,idref,errmsg)
+          if (len(errmsg) > 0 .or. abort_poll()) return
+       end if
+    end if
+    if (usecore) then
        ! the basins miss the core of some atoms
        if (len(unknown) > 0) then
           if (len(note) > 0) note = note // new_line("a")
@@ -1645,12 +1745,12 @@ contains
 
   end subroutine recipe_core
 
-  !> Check that the structure in a density file (VASP if isvasp; a
-  !> cube or xsf file otherwise) is that of system isys: the same
-  !> cell, and each atom of the file at an atom of the system of the
-  !> same element (if the file has the elements). If it is not, or the
-  !> file cannot be read, errmsg says why.
-  subroutine recipe_check_structure(isys,isvasp,file,errmsg)
+  !> Check that the structure in a density file of recipe irecipe
+  !> (VASP, a cube or xsf file, or an abinit file) is that of system
+  !> isys: the same cell, and each atom of the file at an atom of the
+  !> system of the same element (if the file has the elements). If it
+  !> is not, or the file cannot be read, errmsg says why.
+  subroutine recipe_check_structure(isys,irecipe,file,errmsg)
     use systems, only: sys
     use crystalseedmod, only: crystalseed
     use utils, only: file_name_base
@@ -1658,7 +1758,7 @@ contains
     use tools_math, only: m_x2c_from_cellpar
     use param, only: icrd_crys
     integer, intent(in) :: isys
-    logical, intent(in) :: isvasp
+    integer, intent(in) :: irecipe
     character(len=*), intent(in) :: file
     character(len=:), allocatable, intent(out) :: errmsg
 
@@ -1675,8 +1775,11 @@ contains
     real*8, parameter :: cell_tol = 1d-4
     real*8, parameter :: atom_tol = 1d-1
 
-    if (isvasp) then
+    if (irecipe == irecipe_vasp) then
        call seed%read_vasp(file,.false.,hastypes,errmsg)
+    elseif (irecipe == irecipe_abinit) then
+       call seed%read_abinit(file,.false.,errmsg)
+       hastypes = .true.
     else
        call seed%read_any_file(file,0,errmsg)
        hastypes = .true.
@@ -1728,29 +1831,30 @@ contains
 
   end subroutine recipe_check_structure
 
-  !> The field of system isys with the density of a file of a recipe
-  !> (the first block of a CHGCAR, AECCAR0 or AECCAR2 if isvasp; a
-  !> cube or xsf file otherwise): the one that is loaded already or,
+  !> The field of system isys with the density of a file of recipe
+  !> irecipe (the first block of a CHGCAR, AECCAR0 or AECCAR2; a cube
+  !> or xsf file; an abinit file): the one that is loaded already or,
   !> if there is none, a new one (id), which has to be of the
   !> structure of the system. The field has the pseudopotential
   !> charges zc (all zero for no core), or any if anycore; a new one
   !> has none with anycore. On error, errmsg is not empty and id is
-  !> zero.
-  subroutine recipe_field(isys,isvasp,file,anycore,zc,id,errmsg)
+  !> zero. If present, isnew is whether the field was loaded now.
+  subroutine recipe_field(isys,irecipe,file,anycore,zc,id,errmsg,isnew)
     use systems, only: sys
     use fieldmod, only: type_grid
     use fieldseedmod, only: fieldseed
     use global, only: abort_requested
     use utils, only: file_name_abs, file_name_base
     use tools_io, only: quoteword, lower, nameguess, string
-    use param, only: ifformat_vasp, ifformat_cube, ifformat_bincube, ifformat_xsf
+    use param, only: ifformat_vasp, ifformat_cube, ifformat_bincube, ifformat_xsf, ifformat_abinit
     integer, intent(in) :: isys
-    logical, intent(in) :: isvasp
+    integer, intent(in) :: irecipe
     character(len=*), intent(in) :: file
     logical, intent(in) :: anycore
     integer, intent(in) :: zc(:)
     integer, intent(out) :: id
     character(len=:), allocatable, intent(out) :: errmsg
+    logical, intent(out), optional :: isnew
 
     integer :: k, is, js
     type(fieldseed) :: seed
@@ -1758,7 +1862,8 @@ contains
     logical :: ok
 
     id = 0
-    call recipe_check_structure(isys,isvasp,file,errmsg)
+    if (present(isnew)) isnew = .false.
+    call recipe_check_structure(isys,irecipe,file,errmsg)
     if (len(errmsg) > 0) return
 
     ! a field of the whole cell that was loaded from this file alone
@@ -1773,8 +1878,10 @@ contains
        if (file_name_abs(trim(sys(isys)%f(k)%loadfiles(1))) /= fabs) cycle
        line = sys(isys)%f(k)%loadcmd
        call seed%parse(line,.true.)
-       if (isvasp) then
+       if (irecipe == irecipe_vasp) then
           ok = (seed%iff == ifformat_vasp .and. seed%vaspblk == 1)
+       elseif (irecipe == irecipe_abinit) then
+          ok = (seed%iff == ifformat_abinit)
        else
           ok = (seed%iff == ifformat_cube .or. seed%iff == ifformat_bincube .or. seed%iff == ifformat_xsf)
        end if
@@ -1797,7 +1904,8 @@ contains
 
     ! a new field, with the core of each element
     line = quoteword(file)
-    if (isvasp) line = "vasp " // line
+    if (irecipe == irecipe_vasp) line = "vasp " // line
+    if (irecipe == irecipe_abinit) line = "abinit " // line
     if (.not.anycore .and. any(zc > 0)) then
        line = line // " zpsp"
        do is = 1, size(zc,1)
@@ -1820,7 +1928,9 @@ contains
     if (.not.sys(isys)%goodfield(id,type=type_grid)) then
        errmsg = "Could not load " // file_name_base(file) // " as a grid"
        id = 0
+       return
     end if
+    if (present(isnew)) isnew = .true.
 
   end subroutine recipe_field
 
