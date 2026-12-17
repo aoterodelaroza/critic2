@@ -382,6 +382,7 @@ module types
      real*8 :: hirsh_tol ! convergence threshold on max|dN| (Hirshfeld-I)
      integer :: hirsh_maxit ! maximum number of iterations (Hirshfeld-I)
      real*8, allocatable :: hirsh_n(:) ! reference populations of the complete-cell atoms
+     character(len=:), allocatable :: hirsh_warn ! output: warnings of the Hirshfeld-I iteration, one per line (empty = none)
      ! isosurface options
      logical :: higher ! higher/lower
      real*8 :: isov ! contour level for the isosurface integration

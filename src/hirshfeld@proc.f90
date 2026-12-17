@@ -24,9 +24,9 @@ submodule (hirshfeld) proc
   ! function hirsh_irep(c) result(irep)
   ! subroutine hirsh_point(c,x0,icrd,xn,rcut,val,acc,nid,dist,lvec,rhoa)
   ! subroutine hirsh_accumulate(c,xn,acc,gridf,mx,mw,mf)
-  ! subroutine hirsh_iterate(c,xn,tol,maxit,ncore,gridf,mx,mw,mf)
+  ! subroutine hirsh_iterate(c,xn,tol,maxit,ncore,gridf,mx,mw,mf,warn)
   ! subroutine hirsh_symmetrize(c,xn)
-  ! subroutine hirsh_report(c,xn,nmin,nmax,pinned,conv,niter,dmax,ntotint)
+  ! subroutine hirsh_report(c,xn,nmin,nmax,pinned,conv,niter,dmax,ntotint,warn)
 
 contains
 
@@ -54,12 +54,14 @@ contains
     if (.not.allocated(s%c)) &
        call ferror("hirsh_grid","system does not have crystal",faterr)
 
-    ! Atoms are the attractors in this case
-    allocate(bas%xattr(3,s%f(s%iref)%ncpcel))
+    ! Atoms are the attractors in this case: the first entries of the
+    ! complete CP list of the reference field (the rest are the other
+    ! critical points, if they were calculated)
+    allocate(bas%xattr(3,s%c%ncel))
     bas%xattr = 0d0
     if (bas%atexist) then
-       bas%nattr = s%f(s%iref)%ncpcel
-       do i = 1, s%f(s%iref)%ncpcel
+       bas%nattr = s%c%ncel
+       do i = 1, s%c%ncel
           bas%xattr(:,i) = s%f(s%iref)%cpcel(i)%x
        end do
     else
@@ -70,6 +72,7 @@ contains
     call hirsh_register(s%c)
     if (allocated(bas%hirsh_n)) deallocate(bas%hirsh_n)
     allocate(bas%hirsh_n(s%c%ncel))
+    bas%hirsh_warn = ""
     do i = 1, s%c%ncel
        bas%hirsh_n(i) = s%c%spc(s%c%atcel(i)%is)%z
     end do
@@ -87,7 +90,7 @@ contains
           end do
        end if
        call hirsh_iterate(s%c,bas%hirsh_n,bas%hirsh_tol,bas%hirsh_maxit,ncore=ncore,&
-          gridf=s%f(s%iref)%grid%f)
+          gridf=s%f(s%iref)%grid%f,warn=bas%hirsh_warn)
        if (abort_requested) return
        if (any(ncore > 0d0)) then
           write (uout,'("+ The Hirshfeld-I populations (N_HI) include the frozen cores (Z - ZPSP).")')
@@ -261,12 +264,14 @@ contains
     if (.not.allocated(s%c)) &
        call ferror("voronoi_grid","system does not have crystal",faterr)
 
-    ! Atoms are the attractors in this case
-    allocate(bas%xattr(3,s%f(s%iref)%ncpcel))
+    ! Atoms are the attractors in this case: the first entries of the
+    ! complete CP list of the reference field (the rest are the other
+    ! critical points, if they were calculated)
+    allocate(bas%xattr(3,s%c%ncel))
     bas%xattr = 0d0
     if (bas%atexist) then
-       bas%nattr = s%f(s%iref)%ncpcel
-       do i = 1, s%f(s%iref)%ncpcel
+       bas%nattr = s%c%ncel
+       do i = 1, s%c%ncel
           bas%xattr(:,i) = s%f(s%iref)%cpcel(i)%x
        end do
     else
@@ -493,8 +498,9 @@ contains
   !> integrated populations (frozen-core electrons of pseudopotential
   !> densities). The density is either a grid in the unit cell (gridf)
   !> or its values (mf) on a mesh with points mx (Cartesian) and
-  !> weights mw.
-  subroutine hirsh_iterate(c,xn,tol,maxit,ncore,gridf,mx,mw,mf)
+  !> weights mw. If present, warn has the warnings of the iteration on
+  !> output, one per line (empty if none or if it was cancelled).
+  subroutine hirsh_iterate(c,xn,tol,maxit,ncore,gridf,mx,mw,mf,warn)
     use citations, only: cite_print, cite_hirshfeld_i_2007
     use global, only: abort_poll, progress_start, progress_set
     use crystalmod, only: crystal
@@ -508,12 +514,15 @@ contains
     real*8, intent(in), optional :: ncore(:)
     real*8, intent(in), optional :: gridf(:,:,:)
     real*8, intent(in), optional :: mx(:,:), mw(:), mf(:)
+    character(len=:), allocatable, intent(inout), optional :: warn
 
     integer :: it, i, iz, niter
     real*8 :: dmax, ntotint
     real*8, allocatable :: xold(:), acc(:,:), nmin(:), nmax(:)
     logical, allocatable :: pinned(:)
     logical :: conv
+
+    if (present(warn)) warn = ""
 
     ! range of charge states of each atom
     allocate(nmin(c%ncel),nmax(c%ncel),pinned(c%ncel),xold(c%ncel),acc(c%ncel,1))
@@ -572,7 +581,7 @@ contains
        end if
     end do
 
-    call hirsh_report(c,xn,nmin,nmax,pinned,conv,niter,dmax,ntotint)
+    call hirsh_report(c,xn,nmin,nmax,pinned,conv,niter,dmax,ntotint,warn)
 
   end subroutine hirsh_iterate
 
@@ -603,8 +612,9 @@ contains
   !> Report the Hirshfeld-I populations xn(1:ncel), with ranges of
   !> charge states nmin and nmax, pinned atoms, convergence status,
   !> number of iterations, last residual, and the integrated total
-  !> population in the last iteration (before clamping), ntotint.
-  subroutine hirsh_report(c,xn,nmin,nmax,pinned,conv,niter,dmax,ntotint)
+  !> population in the last iteration (before clamping), ntotint. If
+  !> present, the warnings are added to warn, one per line.
+  subroutine hirsh_report(c,xn,nmin,nmax,pinned,conv,niter,dmax,ntotint,warn)
     use crystalmod, only: crystal
     use tools_io, only: uout, string, ioj_center, ioj_right, ferror, warning
     type(crystal), intent(in) :: c
@@ -614,6 +624,7 @@ contains
     integer, intent(in) :: niter
     real*8, intent(in) :: dmax
     real*8, intent(in) :: ntotint
+    character(len=:), allocatable, intent(inout), optional :: warn
 
     ! integrated total and nuclear charge differing by more than this
     ! (a charged system differs by its charge) are reported
@@ -627,8 +638,8 @@ contains
     if (conv) then
        write (uout,'("+ Hirshfeld-I converged in ",A," iterations")') string(niter)
     else
-       call ferror("hirsh_iterate","Hirshfeld-I not converged after " // string(niter) //&
-          " iterations (max|dN| = " // string(dmax,'e',decimal=4) // ")",warning)
+       call warnmsg("Hirshfeld-I not converged after " // string(niter) //&
+          " iterations (max|dN| = " // string(dmax,'e',decimal=4) // ")")
     end if
 
     irep = hirsh_irep(c)
@@ -659,15 +670,29 @@ contains
     write (uout,'("# total population: ",A,"  (nuclear charge: ",A,")")') &
        string(ntotint,'f',decimal=6), string(ztot,'f',decimal=1)
     if (any(pinned)) &
-       call ferror("hirsh_iterate","Some atoms are pinned at the last available charge state",warning)
+       call warnmsg("Some atoms are pinned at the last available charge state")
     if (ztot - ntotint > qwarn) then
-       call ferror("hirsh_iterate","Total population smaller than the nuclear charge. &
-          &If this is a pseudopotential valence density, use ZPSP.",warning)
+       call warnmsg("Total population smaller than the nuclear charge. &
+          &If this is a pseudopotential valence density, use ZPSP.")
     elseif (ntotint - ztot > qwarn) then
-       call ferror("hirsh_iterate","Total population larger than the nuclear charge. &
-          &Is ZPSP used with an all-electron density, or is the grid too coarse for the nuclear cusps?",warning)
+       call warnmsg("Total population larger than the nuclear charge. &
+          &Is ZPSP used with an all-electron density, or is the grid too coarse for the nuclear cusps?")
     end if
     write (uout,*)
+
+  contains
+
+    !> Issue a warning, and add it to warn if it is present.
+    subroutine warnmsg(str)
+      character(len=*), intent(in) :: str
+
+      call ferror("hirsh_iterate",str,warning)
+      if (present(warn)) then
+         if (len(warn) > 0) warn = warn // new_line("a")
+         warn = warn // str
+      end if
+
+    end subroutine warnmsg
 
   end subroutine hirsh_report
 

@@ -244,8 +244,10 @@ contains
   !> integer id that gives the region for each grid point (bas%idg) If
   !> the arithmetic expression bas%expr is not empty, then discard the
   !> grid points where the expression is true. An invalid discard
-  !> expression returns a non-empty errmsg.
+  !> expression returns a non-empty errmsg. If the calculation is
+  !> cancelled (abort_requested), return with incomplete results.
   module subroutine yt_isosurface(s,bas,errmsg)
+    use global, only: abort_poll
     use types, only: basindat
     use crystalmod, only: crystal
     use tools_math, only: m_x2c_from_cellpar, matinv
@@ -264,8 +266,10 @@ contains
     integer :: nhi, imin
     integer, allocatable :: ibasin(:), ihi(:)
     real*8 :: fval, x(3), dv(3)
-    logical :: interior
-    integer, allocatable :: imap(:)
+    integer, allocatable :: imap(:), inew(:)
+
+    ! poll for a cancel request every this many grid points
+    integer, parameter :: npoll = 16384
 
     errmsg = ""
     if (.not.s%isinit) &
@@ -309,6 +313,11 @@ contains
        i = io(ii)
        ib = to3(i)
 
+       ! a cancelled calculation (the GUI)
+       if (mod(ii,npoll) == 0) then
+          if (abort_poll()) return
+       end if
+
        ! skip the points lower than the contour value
        if (g(i) < bas%isov) cycle
 
@@ -324,15 +333,17 @@ contains
           if (abs(fval) > vsmall) cycle
        end if
 
-       ! find the number of points with higher density
+       ! the regions of the neighbors with higher density (a discarded
+       ! point is in no region)
        nhi = 0
        do k = 1, nvec
           jb = ib + vec(:,k)
           j = to1(jb)
           jj = iio(j)
           if (jj > ii) then
+             if (ibasin(jj) == 0) cycle
              nhi = nhi + 1
-             ihi(nhi) = jj
+             ihi(nhi) = iroot(ibasin(jj))
           end if
        end do
 
@@ -348,44 +359,38 @@ contains
           ibasin(ii) = bas%nattr
           bas%xattr(:,bas%nattr) = dv
        else
-          interior = .true.
-          do k = 2, nhi
-             interior = interior .and. (ibasin(ihi(k)) == ibasin(ihi(1)))
+          ! an interior point or, if the neighbors are in several
+          ! regions, a contact between them: they are one region, that
+          ! of the highest maximum (the lowest id)
+          imin = minval(ihi(1:nhi))
+          ibasin(ii) = imin
+          do k = 1, nhi
+             if (ihi(k) /= imin) imap(ihi(k)) = imin
           end do
-          if (interior) then
-             ! interior point
-             ibasin(ii) = ibasin(ihi(1))
-          else
-             ! contact between isosurfaces, reassign indices
-             imin = minval(ibasin(ihi(1:nhi)))
-             ibasin(ii) = imin
-             do k = 1, nhi
-                if (ibasin(ihi(k)) /= imin) imap(ibasin(ihi(k))) = imin
-             end do
-          end if
        end if
     end do
 
     ! clean up
     deallocate(io,ihi,g)
 
-    ! reassing maxima
+    ! number the regions that are left from one, in the order of their
+    ! maxima, and give every point the number of its region
+    allocate(inew(bas%nattr))
     nn = 0
     do i = 1, bas%nattr
        if (imap(i) == 0) then
           nn = nn + 1
+          inew(i) = nn
+          bas%xattr(:,nn) = bas%xattr(:,i)
        else
-          ii = i
-          do while (imap(ii) /= 0)
-             ii = imap(ii)
-          end do
-          where (ibasin == i)
-             ibasin = ii
-          end where
+          inew(i) = inew(iroot(i))
        end if
     end do
+    do i = 1, size(ibasin,1)
+       if (ibasin(i) > 0) ibasin(i) = inew(ibasin(i))
+    end do
     bas%nattr = nn
-    deallocate(imap)
+    deallocate(imap,inew)
 
     ! clean up and output
     allocate(bas%idg(n(1),n(2),n(3)))
@@ -394,6 +399,18 @@ contains
     call realloc(bas%xattr,3,bas%nattr)
 
   contains
+    !> The region that region k is part of after the contacts found so
+    !> far (k itself if it was not merged with another).
+    function iroot(k)
+      integer, intent(in) :: k
+      integer :: iroot
+
+      iroot = k
+      do while (imap(iroot) /= 0)
+         iroot = imap(iroot)
+      end do
+
+    end function iroot
     function to3(k)
       integer :: to3(3), k
       to3(1) = modulo(k-1,n(1))+1

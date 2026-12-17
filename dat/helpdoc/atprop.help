@@ -1,13 +1,15 @@
 title: Atomic Properties
 manual: integrate/#c2-yt
-cite: yt_2011 bader_2006 bader_2007 bader_2009
+cite: yt_2011 bader_2006 bader_2007 bader_2009 hirshfeld_i_2007
 
 Integrates properties in the basins of the attractors of a field: with the electron density
 as the reference field, the attractors are the atoms, the basins are the atoms of Bader's
 theory (QTAIM), and the integral of the density in each of them is the number of electrons of
 the atom. The basins are found on the grid of the reference field, so the reference field
-has to be a field on a grid (a cube file, CHGCAR, and the like). This window does what the YT
-and BADER keywords do, and edits the list of the INTEGRABLE keyword.
+has to be a field on a grid (a cube file, CHGCAR, and the like). The window also integrates
+in the atoms of the Hirshfeld and Voronoi partitions, and in the regions inside the
+isosurfaces of the reference field. It does what the YT, BADER, HIRSHFELD, VORONOI and
+ISOSURFACE keywords do, and edits the list of the INTEGRABLE keyword.
 
 # Recipe
 
@@ -51,6 +53,12 @@ see what it set up, or to set the calculation up by hand.
   of a noncollinear calculation (a CHGCAR with more than two blocks) and those of abinit
   are not calculated; if the second block of a CHGCAR is not a spin density or cannot be
   read, the window says so and gives the charges alone.
+- With the "Hirshfeld", "Hirshfeld-I" and "Voronoi" methods, the reference field of the recipe
+  is the valence density and the all-electron density is not used: these methods need a smooth
+  density (in "Hirshfeld" and "Voronoi" the regions do not depend on the reference field at
+  all). In "Hirshfeld-I" the valence density is loaded with the valence electrons of the
+  species, which give the core electrons that the method adds to the populations. The recipes
+  do not run with "Isosurface regions".
 - The valence electrons edited by hand in the "Charges" section are not replaced by those of
   the files of the recipe.
 - The table has the files of the recipe, which are looked for next to the file of the system
@@ -101,15 +109,39 @@ basin, so its value measures the error of the integration.
 
 - "Yu-Trinkle": the method of Yu and Trinkle (YT). Every point of the grid is shared between
   the basins with weights calculated from the flux of the gradient to its neighbors. It is
-  the most accurate of the two for a given grid.
+  more accurate than "Bader (on-grid)" for a given grid.
 - "Bader (on-grid)": the method of Henkelman et al. (BADER). Every point of the grid belongs
   to the basin of the maximum that the gradient path from it reaches. It uses less memory.
-- With More, "Non-nuclear maxima" looks for attractors that are not atoms. If unchecked,
-  every maximum of the grid is assigned to the atom closest to it. If checked, a maximum
-  farther from the atoms than "Atom distance (Å)" is an attractor on its own, with its own
-  basin, and it is added to the critical points of the reference field. "Discard" is an
-  expression evaluated at those maxima: the ones where it is not zero are dropped ("$1 <
-  1e-2" drops the maxima with low density).
+- "Hirshfeld": every point of the grid is shared between the atoms in proportion to the
+  densities of the free neutral atoms at the point (HIRSHFELD). The regions are the atoms,
+  and the reference field gives only the grid. The fields that are integrated have to be
+  smooth: a valence density, not a density with all the electrons.
+- "Hirshfeld-I": the iterative Hirshfeld partition (HIRSHFELD ITERATIVE). The free atoms have
+  the populations that the partition gives them, found by iteration, so the reference field
+  has to be the electron density. If it is a valence density, it needs its pseudopotential
+  charges (the ZPSP option of LOAD): the core electrons are added to the populations of the
+  iteration, and the integrated properties are those of the valence. With More, "Tolerance
+  (electrons)" ends the iteration when no population changes by more than it, and
+  "Iterations" is the most iterations. The window says if the iteration did not converge,
+  if an atom is at the last charge state that the program has for it, or if the electrons
+  do not add up to those of the atoms; the populations of every iteration are in the
+  output console.
+- "Voronoi": every point of the grid belongs to the atom closest to it (VORONOI). For the
+  Voronoi deformation density charges, load the deformation density written by the program of
+  the calculation, choose it as the reference field and set the valence electrons of the
+  species to zero.
+- "Isosurface regions": the regions where the reference field is "higher than" or "lower
+  than" a value (ISOSURFACE). "Discard" is an expression evaluated at the points of the
+  grid: those where it is not zero are in no region ("@idnuc != 3" keeps the regions around
+  atom 3). The regions are not atoms: there are no charges, and the table has the position
+  of the maximum of the reference field in each region (the minimum, with "lower than").
+  Regions that touch are one region.
+- With More, in "Yu-Trinkle" and "Bader (on-grid)", "Non-nuclear maxima" looks for attractors
+  that are not atoms. If unchecked, every maximum of the grid is assigned to the atom closest
+  to it. If checked, a maximum farther from the atoms than "Atom distance (Å)" is an attractor
+  on its own, with its own basin, and it is added to the critical points of the reference
+  field. "Discard" is an expression evaluated at those maxima: the ones where it is not zero
+  are dropped ("$1 < 1e-2" drops the maxima with low density).
 
 # Charges
 
@@ -135,9 +167,10 @@ integrated in its basin. The keywords print only the second; this section sets t
 
 # Results
 
-"Calculate" runs the integration (Esc cancels it). The table has one row per attractor, with
-its number in the list of critical points of the reference field ("CP"), its name and its
-atomic number, and one column per property; the last row is the sum over the attractors.
+"Calculate" runs the integration (Esc cancels it). The table has one row per attractor (per
+atom in the Hirshfeld and Voronoi methods), with its number in the list of critical points
+of the reference field ("CP"), its name and its atomic number, and one column per property;
+the last row is the sum over the attractors.
 If there is a property with the number of electrons, the "Charge" column has the charges of
 the atoms, which change with the values of the Charges section, and the line above the
 table compares the electrons integrated with those expected, the electrons of the neutral
@@ -161,5 +194,5 @@ output window, a text file or the console.
 - The accuracy depends on the grid: check the sum of the populations and the integrals of
   the Laplacian, and use a finer grid in the electronic structure calculation if they are
   not good enough.
-- The other integration methods (Hirshfeld, Voronoi, isosurface regions, bisection, QTREE)
-  and the delocalization indices are available as command-line keywords.
+- The other integration methods (bisection, QTREE) and the delocalization indices are
+  available as command-line keywords.

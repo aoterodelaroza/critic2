@@ -34,6 +34,7 @@ module windows
   use utils, only: iw_section, iw_plotcurve, iw_cmap_hot
   use global, only: rborder_def
   use meshmod, only: mesh_level_small
+  use hirshfeld, only: hirsh_tol_def, hirsh_maxit_def
   use crystalseedmod, only: crystalseed
   use types, only: pointpropable, vstring
   use param, only: isformat_r_unknown, eye, mlen,&
@@ -1210,8 +1211,12 @@ module windows
   !> JSON file of the calculation.
   type atprop_results
      integer :: imtype = 0 ! the method (imtype_*, integration; 0 = no results)
+     integer :: imethod = -1 ! the method of the window (imethod_*, windows@atprop; -1 = no results)
      character(len=:), allocatable :: fname ! the reference field ("id: name")
+     logical :: iso_higher = .true. ! isosurface regions: where the reference field is higher (or lower) than the value
+     real*8 :: iso_value = 0d0 ! isosurface regions: the value
      integer :: nattr = 0 ! number of attractors
+     real*8, allocatable :: x(:,:) ! their positions (cryst. coords.)
      integer, allocatable :: icp(:) ! their entries in the complete CP list of the field (0 = none)
      integer, allocatable :: iz(:) ! their atomic numbers (0 = not an atom)
      integer, allocatable :: is(:) ! their species (0 = not an atom)
@@ -1238,10 +1243,15 @@ module windows
      type(iw_section) :: sec(atprop_nsec) ! the sections: open, showing more
      integer :: irecipe = 0 ! the recipe, which sets the reference field and the properties (irecipe_*, windows@atprop; 0 = none)
      type(vstring) :: rfile(atprop_nslot) ! the files of the recipe (empty = no file)
-     integer :: imethod = 0 ! the method: 0 = Yu-Trinkle, 1 = Bader (on-grid, Henkelman et al.)
+     integer :: imethod = 0 ! the method (imethod_*, windows@atprop; the entry of the combo of the window, from zero)
      logical :: nnm = .false. ! look for attractors that are not atoms (non-nuclear maxima)
      real*8 :: ratom = 1d0 ! with nnm, a maximum closer than this to an atom is the atom (bohr)
      character(len=1024) :: discard = "" ! with nnm, the maxima where this expression is not zero are dropped
+     real*8 :: hirsh_tol = hirsh_tol_def ! Hirshfeld-I: the iteration ends when no population changes by more than this (electrons)
+     integer(c_int) :: hirsh_maxit = hirsh_maxit_def ! Hirshfeld-I: the most iterations
+     logical :: iso_higher = .true. ! isosurface regions: where the reference field is higher (or lower) than the value
+     real*8 :: iso_value = 0d0 ! isosurface regions: the value
+     character(len=1024) :: iso_discard = "" ! isosurface regions: the points where this expression is not zero are left out
      ! the form that adds a property: its kind (the entry of the combo
      ! of the window, from zero; the last is an expression), field,
      ! name and expression (and the error in it)

@@ -15,11 +15,13 @@
 ! You should have received a copy of the GNU General Public License
 ! along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-! Routines for the atomic properties window (the YT and BADER
-! keywords, the INTEGRABLE list of the system, and the recipes for
-! the files of the electronic structure programs).
+! Routines for the atomic properties window (the YT, BADER,
+! HIRSHFELD, VORONOI and ISOSURFACE keywords, the INTEGRABLE list of
+! the system, and the recipes for the files of the electronic
+! structure programs).
 submodule (windows) atprop
   use interfaces_cimgui
+  use integration, only: imtype_yt, imtype_bader, imtype_hirshfeld, imtype_voronoi, imtype_isosurface
   use param, only: bohrtoa
   implicit none
 
@@ -36,6 +38,7 @@ submodule (windows) atprop
   ! the columns of the table of results before the properties, and
   ! the most properties it shows (a table has a limited number of columns)
   integer, parameter :: ncol_attr = 4
+  integer, parameter :: ncol_iso = 2 ! (the isosurface regions: their number and maximum)
   integer, parameter :: maxcol_prop = 50
 
   ! the smallest number of rows of the table of results
@@ -129,8 +132,24 @@ submodule (windows) atprop
   ! the end of the name of the all-electron valence density of abinit
   character(len=*), parameter :: abinit_name_ae = "_PAWDEN"
 
-  ! the methods, in the order of the combo of the form (from zero)
-  character(len=15), parameter :: method_names(0:1) = (/"Yu-Trinkle     ","Bader (on-grid)"/)
+  ! the methods, in the order of the combo of the form (from zero).
+  ! The first two find the basins of the attractors of the reference
+  ! field; in the next three the regions are the atoms, whatever the
+  ! reference field is; the last integrates the regions inside the
+  ! isosurfaces of the reference field
+  integer, parameter :: imethod_yt = 0
+  integer, parameter :: imethod_bader = 1
+  integer, parameter :: imethod_hirsh = 2
+  integer, parameter :: imethod_hirshi = 3
+  integer, parameter :: imethod_voronoi = 4
+  integer, parameter :: imethod_iso = 5
+  character(len=*), parameter :: method_names(0:5) = [character(len=18) ::&
+     "Yu-Trinkle","Bader (on-grid)","Hirshfeld","Hirshfeld-I","Voronoi","Isosurface regions"]
+  ! the smallest tolerance of the Hirshfeld-I iteration (electrons)
+  real*8, parameter :: hirsh_tol_min = 1d-12
+  ! the method of the integration module (imtype_*) for each of them
+  integer, parameter :: method_imtype(0:5) = (/imtype_yt,imtype_bader,imtype_hirshfeld,imtype_hirshfeld,&
+     imtype_voronoi,imtype_isosurface/)
 
   ! the kinds of integrable property (itype_*, systemmod)
   character(len=22), parameter :: itype_desc(13) = (/&
@@ -145,6 +164,8 @@ submodule (windows) atprop
   ! function is_ppx_cube(file)
   ! subroutine recipe_find_files(w,isys)
   ! subroutine qein_upf_files(file,list)
+  ! function method_basins(imethod)
+  ! function method_atoms(imethod)
   ! function recipe_reason(w) result(reason)
   ! function recipe_hasae(w) result(hasae)
   ! subroutine recipe_setup(w,isys,note,errmsg)
@@ -155,7 +176,7 @@ submodule (windows) atprop
   ! function run_reason(isys) result(reason)
   ! function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
   ! function cell(icol)
-  ! function method_name(imtype) result(str)
+  ! function method_name(imethod) result(str)
   ! function prop_kind_name(itype) result(str)
   ! function value_str(x) result(str)
   ! subroutine store_results(r,isys,bas,res)
@@ -164,15 +185,17 @@ contains
 
   !> Draw the contents of the atomic properties window: the reference
   !> field of the system, its list of integrable properties, the
-  !> method that finds the basins of the attractors of the reference
-  !> field (YT, BADER), and the properties integrated in them.
+  !> method that divides the cell in regions on the grid of the
+  !> reference field (the basins of its attractors: YT, BADER; the
+  !> atoms: HIRSHFELD, VORONOI; the regions inside its isosurfaces:
+  !> ISOSURFACE), and the properties integrated in them.
   module subroutine draw_atprop(w)
     use systems, only: sys, sysc, sys_init, ok_system
     use fieldmod, only: type_grid
     use systemmod, only: itype_v, itype_f, itype_fval, itype_expr
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
        iw_separatortext, iw_combo_simple, iw_checkbox, iw_field_combo, iw_calcwidth, iw_calcheight,&
-       iw_inputtext, iw_dragfloat_real8, iw_expression_helper, iw_exprctx_field, iw_table_column,&
+       iw_inputtext, iw_inputint, iw_dragfloat_real8, iw_expression_helper, iw_exprctx_field, iw_table_column,&
        iw_table_headers_row, iw_cell_right, iw_close_button, file_name_dir, file_name_base
     use gui_main, only: g
     use tools_io, only: string
@@ -253,14 +276,18 @@ contains
        end if
        call draw_method()
        call setup_charges()
-       call draw_charges()
+       if (w%ap%imethod /= imethod_iso) call draw_charges()
        if (w%ap%irecipe == irecipe_none) then
           reason = run_reason(isys)
        else
           reason = recipe_reason(w)
        end if
        jreason = ""
-       if (.not.allocated(w%ap%r%json)) jreason = "There are no results to write"
+       if (.not.allocated(w%ap%r%json)) then
+          jreason = "There are no results to write"
+          if (w%ap%r%imethod == imethod_iso) &
+             jreason = "The isosurface regions are not written to a JSON file"
+       end if
        call draw_results()
 
        ! the messages, whichever section is open
@@ -297,10 +324,11 @@ contains
     if (len(reason) > 0) then
        call iw_tooltip(reason,ttshown,whendisabled=.true.)
     else
-       call iw_tooltip("Find the basins of the attractors of the reference field with the method chosen&
-          & and integrate the properties of the list in them (Esc cancels the calculation). With a&
-          & recipe, its files are loaded first and it sets the reference field and the properties.&
-          & The whole report, as the YT and BADER keywords write it, goes to the output console",ttshown)
+       call iw_tooltip("Find the regions of the method chosen (the basins of the attractors of the&
+          & reference field, the atoms or the regions inside its isosurfaces) and integrate the&
+          & properties of the list in them (Esc cancels the calculation). With a recipe, its files&
+          & are loaded first and it sets the reference field and the properties. The whole report,&
+          & as the keyword of the method writes it, goes to the output console",ttshown)
     end if
     if (iw_button("Write JSON...##atpropjson",sameline=.true.,disabled=(len(jreason) > 0))) then
        if (.not.allocated(w%oktext)) w%oktext = okfile_default(isys,"atprop","json")
@@ -311,8 +339,8 @@ contains
        call iw_tooltip(jreason,ttshown,whendisabled=.true.)
     else
        call iw_tooltip("Write the structure, the reference field, the attractors and the integrated&
-          & properties of the last calculation to a JSON file (the JSON option of the YT and BADER&
-          & keywords)",ttshown)
+          & properties of the last calculation to a JSON file (the JSON option of the keyword of&
+          & the method)",ttshown)
     end if
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
@@ -458,10 +486,15 @@ contains
       call iw_tooltip("Look for the files in the directory of the file of the system",ttshown)
 
       ! what the recipe does without the files that are not needed
-      if (.not.recipe_hasae(w)) &
+      if (method_atoms(w%ap%imethod)) then
+         if (recipe_hasae(w)) &
+            call iw_text("With this method, the regions are the atoms and the reference field is the&
+            & valence density: the all-electron density is not used.",disabled=.true.,wrap=.true.)
+      elseif (.not.recipe_hasae(w)) then
          call iw_text("Without " // trim(recipe_ae_text(w%ap%irecipe)) // ", the basins are those of the&
-         & valence density with the core of the atoms added, which needs the valence electrons of the&
-         & species.",disabled=.true.,wrap=.true.)
+            & valence density with the core of the atoms added, which needs the valence electrons of the&
+            & species.",disabled=.true.,wrap=.true.)
+      end if
       if (recipe_islot_zval(w%ap%irecipe) /= islot_val .and.&
          len(w%ap%rfile(recipe_islot_zval(w%ap%irecipe))%s) == 0) &
          call iw_text("Without " // trim(recipe_psp_text(w%ap%irecipe)) // ", the valence electrons of&
@@ -688,26 +721,81 @@ contains
 
     end subroutine draw_props
 
-    !> The Method section: the method that assigns the points of the
-    !> grid to the attractors. More: the attractors that are not atoms.
+    !> The Method section: the method that divides the cell in regions
+    !> on the grid of the reference field, and the regions of the
+    !> isosurface method. More: the attractors that are not atoms (YT,
+    !> BADER), or the iteration of Hirshfeld-I.
     subroutine draw_method()
-      logical :: ldum
+      logical :: ldum, hasmore
+      integer :: k, ihl
+      character(kind=c_char,len=:), allocatable :: stropt
 
-      call iw_separatortext("Method",w%ap%sec(atprop_sec_method),hasmore=.true.)
+      hasmore = method_basins(w%ap%imethod) .or. w%ap%imethod == imethod_hirshi
+      call iw_separatortext("Method",w%ap%sec(atprop_sec_method),hasmore=hasmore)
       if (.not.w%ap%sec(atprop_sec_method)%open) return
 
       call iw_text("Method",alignframe=.true.)
-      call iw_combo_simple("##atpropmethod",trim(method_names(0)) // c_null_char // trim(method_names(1)) //&
-         c_null_char,w%ap%imethod,sameline=.true.,tooltips=&
+      stropt = ""
+      do k = lbound(method_names,1), ubound(method_names,1)
+         stropt = stropt // trim(method_names(k)) // c_null_char
+      end do
+      call iw_combo_simple("##atpropmethod",stropt,w%ap%imethod,sameline=.true.,tooltips=&
          "The method of Yu and Trinkle (YT): every point of the grid is shared between the basins&
-         & with weights calculated from the flux of the gradient to its neighbors. The most&
-         & accurate of the two for a given grid" // c_null_char //&
+         & of the attractors of the reference field, with weights calculated from the flux of its&
+         & gradient to the neighbors of the point. More accurate than Bader (on-grid) for a&
+         & given grid" // c_null_char //&
          "The on-grid method of Henkelman et al. (BADER): every point of the grid belongs to the&
-         & basin of the maximum that the gradient path from it reaches. Uses less memory" //&
-         c_null_char,ttshown=ttshown)
-      call iw_tooltip("The method that finds the basins of the attractors of the reference field on&
-         & its grid",ttshown)
+         & basin of the maximum of the reference field that the gradient path from it reaches.&
+         & Uses less memory" // c_null_char //&
+         "The Hirshfeld partition (HIRSHFELD): every point of the grid is shared between the atoms&
+         & in proportion to the densities of the free neutral atoms at the point. The reference&
+         & field gives the grid only" // c_null_char //&
+         "The iterative Hirshfeld partition (HIRSHFELD ITERATIVE): as Hirshfeld, but the free atoms&
+         & have the populations that the partition of the reference field gives them, found by&
+         & iteration. The reference field has to be the electron density; if it is a valence&
+         & density, with its pseudopotential charges (ZPSP)" // c_null_char //&
+         "The Voronoi partition (VORONOI): every point of the grid belongs to the atom closest to&
+         & it. The reference field gives the grid only" // c_null_char //&
+         "The regions where the reference field is higher or lower than a value (ISOSURFACE). They&
+         & are not atoms, so there are no charges" // c_null_char,ttshown=ttshown)
+      call iw_tooltip("The method that divides the cell in regions, on the grid of the reference field",&
+         ttshown)
+
+      ! the regions of the isosurface method
+      if (w%ap%imethod == imethod_iso) then
+         call iw_text("Reference field",alignframe=.true.)
+         ihl = merge(0,1,w%ap%iso_higher)
+         call iw_combo_simple("##atpropisohl","higher than" // c_null_char // "lower than" // c_null_char,&
+            ihl,sameline=.true.)
+         w%ap%iso_higher = (ihl == 0)
+         call iw_tooltip("Integrate the regions where the reference field is higher or lower than the&
+            & value (HIGHER, LOWER)",ttshown)
+         ldum = iw_dragfloat_real8("##atpropisov",x1=w%ap%iso_value,speed=1d-3,sig=4,sameline=.true.)
+         call iw_tooltip("The value of the reference field at the surface of the regions. Drag, or&
+            & double click to type a value",ttshown)
+         call iw_text("Discard",alignframe=.true.)
+         ldum = iw_inputtext("##atpropisodiscard",bufsize=1023,textf=w%ap%iso_discard,width=40,sameline=.true.)
+         call iw_tooltip("An arithmetic expression of the fields of the system, evaluated at the&
+            & points of the grid: those where it is not zero are not in any region (DISCARD). For&
+            & instance, ""@idnuc != 3"" keeps the regions around atom 3 only. Empty: no point is&
+            & left out",ttshown)
+      end if
+      ! (the method may have changed in the combo)
       if (.not.w%ap%sec(atprop_sec_method)%more) return
+
+      if (w%ap%imethod == imethod_hirshi) then
+         call iw_text("Tolerance (electrons)",alignframe=.true.)
+         ldum = iw_dragfloat_real8("##atprophitol",x1=w%ap%hirsh_tol,&
+            speed=0.05d0*max(w%ap%hirsh_tol,hirsh_tol_min),min=hirsh_tol_min,sig=2,sameline=.true.)
+         call iw_tooltip("The iteration ends when no population changes by more than this (TOL). A&
+            & larger value saves time in a large system",ttshown)
+         call iw_text("Iterations",alignframe=.true.,gap=.true.)
+         ldum = iw_inputint("##atprophimaxit",w%ap%hirsh_maxit,sameline=.true.,width=4)
+         w%ap%hirsh_maxit = max(w%ap%hirsh_maxit,1_c_int)
+         call iw_tooltip("The most iterations (MAXIT); every one is an integration over the grid. If&
+            & the populations have not converged by then, the window says so",ttshown)
+      end if
+      if (.not.method_basins(w%ap%imethod)) return
 
       ldum = iw_checkbox("Non-nuclear maxima",w%ap%nnm,labelleft=.true.)
       call iw_tooltip("Look for attractors that are not atoms (NNM). If unchecked, every maximum of&
@@ -787,6 +875,8 @@ contains
       if (icand == 0) icand = iauto
       jq = 0
       if (icand > 0) jq = ccol(icand)
+      ! (the isosurface regions are not atoms: no charges)
+      if (w%ap%r%imethod == imethod_iso) jq = 0
 
       ! the electrons of the neutral atoms that the user did not set
       do is = 1, nspc
@@ -931,12 +1021,14 @@ contains
 
     end subroutine draw_charges
 
-    !> The Results section: the table of the attractors with the
-    !> properties integrated in their basins, and their sums.
+    !> The Results section: the table of the regions (attractors,
+    !> atoms or isosurface regions) with the properties integrated in
+    !> them, and their sums.
     subroutine draw_results()
-      integer :: i, j, k, np, iwrite, nq
+      integer :: i, j, k, np, iwrite, nq, nfix
       real*8 :: nint, nexp, qsum
-      logical :: bad
+      logical :: bad, iso
+      character(len=:), allocatable :: what, sval
       integer(c_int) :: tflags
       character(kind=c_char,len=:), allocatable, target :: str1, strmsg
       type(ImVec2) :: sz0, szmsg
@@ -952,8 +1044,24 @@ contains
       end if
 
       ! the calculation, and what it did not integrate
-      call iw_text(method_name(w%ap%r%imtype) // ", " // string(w%ap%r%nattr) // " attractors of field " //&
-         w%ap%r%fname,disabled=.true.)
+      iso = (w%ap%r%imethod == imethod_iso)
+      if (iso) then
+         ! (the value, without the zeros at the end)
+         sval = value_str(w%ap%r%iso_value)
+         if (index(sval,"E") == 0 .and. index(sval,".") > 0) then
+            k = verify(sval,"0",back=.true.)
+            if (sval(k:k) == ".") k = k - 1
+            sval = sval(1:k)
+         end if
+         what = trim(merge(" region "," regions",w%ap%r%nattr == 1)) // " of field " // w%ap%r%fname //&
+            trim(merge(" higher"," lower ",w%ap%r%iso_higher)) // " than " // sval
+      elseif (method_atoms(w%ap%r%imethod)) then
+         what = " atoms, on the grid of field " // w%ap%r%fname
+      else
+         what = " attractors of field " // w%ap%r%fname
+      end if
+      call iw_text(method_name(w%ap%r%imethod) // ", " // string(w%ap%r%nattr) // what,disabled=.true.,&
+         wrap=.true.)
       if (len(w%ap%r%notes) > 0) call iw_text(w%ap%r%notes,danger=.true.,wrap=.true.)
 
       ! the charges: the electrons integrated, against those of the
@@ -984,6 +1092,7 @@ contains
       ! rows beyond them are the ones a window that grows to its
       ! content gives up first)
       np = min(w%ap%r%nprop,maxcol_prop)
+      nfix = merge(ncol_iso,ncol_attr,iso)
       tflags = ImGuiTableFlags_None
       tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
       tflags = ior(tflags,ImGuiTableFlags_RowBg)
@@ -1003,15 +1112,20 @@ contains
       sz0%x = 0._c_float
       sz0%y = max(sz0%y - hmsg,iw_calcheight(minrow_results,0,.false.))
       w%heightslack = sz0%y - iw_calcheight(minrow_results,0,.false.)
-      if (igBeginTable(c_loc(str1),int(ncol_attr + nq + np,c_int),tflags,sz0,0._c_float)) then
+      if (igBeginTable(c_loc(str1),int(nfix + nq + np,c_int),tflags,sz0,0._c_float)) then
          call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-         call iw_table_column("CP",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-         call iw_table_column("Name",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-         call iw_table_column("Z",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-         if (jq > 0) call iw_table_column("Charge",id=int(ncol_attr,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
+         if (iso) then
+            call iw_table_column(merge("Maximum","Minimum",w%ap%r%iso_higher) // " (cryst.)",id=1_c_int,&
+               flags=ImGuiTableColumnFlags_WidthFixed)
+         else
+            call iw_table_column("CP",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+            call iw_table_column("Name",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+            call iw_table_column("Z",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         end if
+         if (jq > 0) call iw_table_column("Charge",id=int(nfix,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          do j = 1, np
             call iw_table_column(trim(w%ap%r%pname(j)) // "##atprescol" // string(j),&
-               id=int(ncol_attr + nq + j - 1,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
+               id=int(nfix + nq + j - 1,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          end do
          call iw_table_headers_row(freezetop=.true.,writemenu=iwrite,ttshown=ttshown)
 
@@ -1025,37 +1139,42 @@ contains
                call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
                if (i <= w%ap%r%nattr) then
                   if (cell(0)) call iw_cell_right(string(i))
-                  if (cell(1)) then
-                     if (w%ap%r%icp(i) > 0) then
-                        call iw_cell_right(string(w%ap%r%icp(i)))
-                     else
-                        call iw_cell_right("--")
+                  if (iso) then
+                     if (cell(1)) call iw_text(string(w%ap%r%x(1,i),'f',decimal=4) // " " //&
+                        string(w%ap%r%x(2,i),'f',decimal=4) // " " // string(w%ap%r%x(3,i),'f',decimal=4))
+                  else
+                     if (cell(1)) then
+                        if (w%ap%r%icp(i) > 0) then
+                           call iw_cell_right(string(w%ap%r%icp(i)))
+                        else
+                           call iw_cell_right("--")
+                        end if
                      end if
-                  end if
-                  if (cell(2)) call iw_text(trim(w%ap%r%name(i)))
-                  if (cell(3)) then
-                     if (w%ap%r%iz(i) > 0) then
-                        call iw_cell_right(string(w%ap%r%iz(i)))
-                     else
-                        call iw_cell_right("--")
+                     if (cell(2)) call iw_text(trim(w%ap%r%name(i)))
+                     if (cell(3)) then
+                        if (w%ap%r%iz(i) > 0) then
+                           call iw_cell_right(string(w%ap%r%iz(i)))
+                        else
+                           call iw_cell_right("--")
+                        end if
                      end if
                   end if
                   if (jq > 0) then
-                     if (cell(ncol_attr)) call iw_cell_right(value_str(charge(i)))
+                     if (cell(nfix)) call iw_cell_right(value_str(charge(i)))
                   end if
                   do j = 1, np
-                     if (cell(ncol_attr + nq + j - 1)) call iw_cell_right(value_str(w%ap%r%val(i,j)))
+                     if (cell(nfix + nq + j - 1)) call iw_cell_right(value_str(w%ap%r%val(i,j)))
                   end do
                else
                   if (cell(0)) call iw_text("Sum")
-                  do k = 1, ncol_attr-1
+                  do k = 1, nfix-1
                      if (cell(k)) call iw_text("")
                   end do
                   if (jq > 0) then
-                     if (cell(ncol_attr)) call iw_cell_right(value_str(qsum))
+                     if (cell(nfix)) call iw_cell_right(value_str(qsum))
                   end if
                   do j = 1, np
-                     if (cell(ncol_attr + nq + j - 1)) &
+                     if (cell(nfix + nq + j - 1)) &
                         call iw_cell_right(value_str(sum(w%ap%r%val(1:w%ap%r%nattr,j))))
                   end do
                end if
@@ -1064,7 +1183,7 @@ contains
          call ImGuiListClipper_End(clipper)
          call ImGuiListClipper_destroy(clipper)
          call w%table_write_end(itable_results,table_title("Atomic properties (" //&
-            method_name(w%ap%r%imtype) // ", field " // w%ap%r%fname // ")",isys))
+            method_name(w%ap%r%imethod) // ", field " // w%ap%r%fname // ")",isys))
          call igEndTable()
       end if
 
@@ -1163,7 +1282,7 @@ contains
     use systems, only: sys, sysc, ok_system, sys_init, lastchange_cplist
     use systemmod, only: sy
     use integration, only: intgrid_init, intgrid_compute, int_output_header, int_output_fields,&
-       int_output_multipoles, int_output_json, imtype_yt, imtype_bader
+       int_output_multipoles, int_output_json
     use gui_main, only: begin_cancellable, end_cancellable
     use types, only: basindat, int_result
     use tools_io, only: uout
@@ -1183,6 +1302,7 @@ contains
     isys = w%ap%jsys
     if (.not.ok_system(isys,sys_init)) return
     if (.not.w%ap%sys%is(isys)) return
+    note = ""
 
     ! the recipe: the fields, the reference field and the properties
     if (w%ap%irecipe /= irecipe_none) then
@@ -1204,11 +1324,19 @@ contains
        return
     end if
 
-    ! the options of the form
-    call intgrid_init(sys(isys),bas,merge(imtype_bader,imtype_yt,w%ap%imethod == 1))
-    if (w%ap%nnm) then
+    ! the method and the options of the form
+    call intgrid_init(sys(isys),bas,method_imtype(w%ap%imethod))
+    if (method_basins(w%ap%imethod) .and. w%ap%nnm) then
        bas%ratom = max(w%ap%ratom,0d0)
        bas%expr = trim(adjustl(w%ap%discard))
+    elseif (w%ap%imethod == imethod_hirshi) then
+       bas%hirsh_iter = .true.
+       bas%hirsh_tol = max(w%ap%hirsh_tol,hirsh_tol_min)
+       bas%hirsh_maxit = max(w%ap%hirsh_maxit,1_c_int)
+    elseif (w%ap%imethod == imethod_iso) then
+       bas%higher = w%ap%iso_higher
+       bas%isov = w%ap%iso_value
+       bas%expr = trim(adjustl(w%ap%iso_discard))
     end if
 
     ! run it (the report of the integration uses the global system)
@@ -1237,13 +1365,23 @@ contains
 
     ! the results of the window, with the text of the JSON file
     call store_results(w%ap%r,isys,bas,res)
+    w%ap%r%imethod = w%ap%imethod
+    w%ap%r%iso_higher = bas%higher
+    w%ap%r%iso_value = bas%isov
+    ! (the isosurface regions have no JSON: the string comes back empty)
     call int_output_json("",bas,res,errmsg,w%ap%r%json)
-    if (len(errmsg) > 0 .and. allocated(w%ap%r%json)) deallocate(w%ap%r%json)
-    w%errmsg = ""
+    if (allocated(w%ap%r%json)) then
+       if (len(errmsg) > 0 .or. len(w%ap%r%json) == 0) deallocate(w%ap%r%json)
+    end if
     w%okmsg = ""
 
-    ! what the recipe could not do, which the results depend on
-    if (w%ap%irecipe /= irecipe_none) w%errmsg = note
+    ! what the recipe could not do and the warnings of the Hirshfeld-I
+    ! iteration, which the results depend on
+    if (allocated(bas%hirsh_warn)) then
+       if (len(note) > 0 .and. len(bas%hirsh_warn) > 0) note = note // new_line("a")
+       note = note // bas%hirsh_warn
+    end if
+    w%errmsg = note
 
   end subroutine run_atprop
 
@@ -1439,9 +1577,29 @@ contains
 
   end subroutine qein_upf_files
 
-  !> Why the recipe of the window cannot run (empty if it can): it
-  !> has no valence density, or the one it has is the all-electron
-  !> valence density of abinit.
+  !> Whether the regions of a method of the window are the basins of
+  !> the attractors of the reference field (YT, BADER).
+  function method_basins(imethod)
+    integer, intent(in) :: imethod
+    logical :: method_basins
+
+    method_basins = (imethod == imethod_yt .or. imethod == imethod_bader)
+
+  end function method_basins
+
+  !> Whether the regions of a method of the window are the atoms,
+  !> whatever the reference field is (Hirshfeld, Hirshfeld-I, Voronoi).
+  function method_atoms(imethod)
+    integer, intent(in) :: imethod
+    logical :: method_atoms
+
+    method_atoms = (imethod == imethod_hirsh .or. imethod == imethod_hirshi .or. imethod == imethod_voronoi)
+
+  end function method_atoms
+
+  !> Why the recipe of the window cannot run (empty if it can): the
+  !> method has no atoms, it has no valence density, or the one it has
+  !> is the all-electron valence density of abinit.
   function recipe_reason(w) result(reason)
     class(window), intent(in) :: w
     character(len=:), allocatable :: reason
@@ -1450,7 +1608,10 @@ contains
 
     reason = ""
     if (w%ap%irecipe < 1 .or. w%ap%irecipe > nrecipe) return
-    if (len(w%ap%rfile(islot_val)%s) == 0) then
+    if (w%ap%imethod == imethod_iso) then
+       reason = "The isosurface regions are those of a field of your choice, and a recipe is for the&
+          & charges of the atoms: choose the recipe None"
+    elseif (len(w%ap%rfile(islot_val)%s) == 0) then
        reason = "The recipe needs the valence density (" // trim(recipe_val_text(w%ap%irecipe)) // ")"
     elseif (w%ap%irecipe == irecipe_abinit) then
        ! (the two files of abinit have the same electrons: by the name)
@@ -1488,7 +1649,8 @@ contains
   !> user set stay), load the fields of its files (those loaded
   !> already are not loaded again), make the reference field (the
   !> all-electron density or, without it, the valence density with the
-  !> core of the atoms added), and leave the volume, the valence
+  !> core of the atoms added; the valence density if the regions of
+  !> the method are the atoms), and leave the volume, the valence
   !> electrons and, if the files have a spin density, the magnetic
   !> moments as the list of properties of the system; the second
   !> becomes the number of electrons of the Charges section. On
@@ -1512,7 +1674,7 @@ contains
     logical :: hasae, usecore, isnew, same
     integer :: idval, idae0, idae2, idref, idspin, k, kq, ipsp, irecipe, is, n1, n2
     integer, allocatable :: zc(:), zc0(:), z1(:), z2(:)
-    character(len=:), allocatable :: line, name, unknown, nocore, okmsg, ferr, fspin
+    character(len=:), allocatable :: line, name, unknown, nocore, okmsg, ferr, fspin, pre, mid
     real*8 :: ncore
     real*8, allocatable :: q1(:), q2(:)
 
@@ -1557,12 +1719,16 @@ contains
     allocate(zc0(size(zc,1)))
     zc0 = 0
 
-    ! the fields of the files, which have to be of this structure
-    hasae = recipe_hasae(w)
-    call recipe_field(isys,irecipe,w%ap%rfile(islot_val)%s,hasae,zc,idval,errmsg)
+    ! the fields of the files, which have to be of this structure.
+    ! If the regions of the method are the atoms, the reference field
+    ! is the valence density (the all-electron density is not smooth
+    ! enough for them) and the core does not matter, except in
+    ! Hirshfeld-I, which adds the core electrons to the populations
+    hasae = recipe_hasae(w) .and. .not.method_atoms(w%ap%imethod)
+    usecore = (method_basins(w%ap%imethod) .and. .not.hasae) .or. w%ap%imethod == imethod_hirshi
+    call recipe_field(isys,irecipe,w%ap%rfile(islot_val)%s,.not.usecore,zc,idval,errmsg)
     if (len(errmsg) > 0 .or. abort_poll()) return
     idref = idval
-    usecore = .not.hasae
     if (hasae .and. irecipe == irecipe_vasp) then
        call recipe_field(isys,irecipe,w%ap%rfile(islot_aeccar0)%s,.false.,zc0,idae0,errmsg)
        if (len(errmsg) > 0 .or. abort_poll()) return
@@ -1642,11 +1808,18 @@ contains
        end if
     end if
     if (usecore) then
-       ! the basins miss the core of some atoms
-       if (len(unknown) > 0) call add_note(msg_nocore // unknown // msg_nomax // "their valence&
-          & electrons are not known (the pseudopotentials, or the Charges section)")
-       if (len(nocore) > 0) call add_note(msg_nocore // nocore // msg_nomax // "the program has no&
-          & core density for those valence electrons")
+       ! the basins, or the Hirshfeld-I populations, miss the core of
+       ! some atoms
+       pre = msg_nocore
+       mid = msg_nomax
+       if (w%ap%imethod == imethod_hirshi) then
+          pre = "Hirshfeld-I adds the core electrons of the atoms to their populations, and those of "
+          mid = " are missing: "
+       end if
+       if (len(unknown) > 0) call add_note(pre // unknown // mid // "their valence electrons are not&
+          & known (the pseudopotentials, or the Charges section)")
+       if (len(nocore) > 0) call add_note(pre // nocore // mid // "the program has no core density&
+          & for those valence electrons")
     end if
 
     ! the spin density, whose integrals are the magnetic moments: the
@@ -2132,8 +2305,8 @@ contains
 
     reason = ""
     if (.not.sys(isys)%goodfield(sys(isys)%iref,type=type_grid)) then
-       reason = "The reference field is not a grid: these methods find the basins on the grid of&
-          & the reference field"
+       reason = "The reference field is not a grid: the methods of this window integrate on the&
+          & grid of the reference field"
        return
     end if
     if (sys(isys)%f(sys(isys)%iref)%grid%partial) then
@@ -2210,13 +2383,14 @@ contains
 
   end function cell
 
-  !> The name of integration method imtype (imtype_*, integration).
-  function method_name(imtype) result(str)
-    use integration, only: imtype_bader
-    integer, intent(in) :: imtype
+  !> The name of method imethod of the window (imethod_*).
+  function method_name(imethod) result(str)
+    integer, intent(in) :: imethod
     character(len=:), allocatable :: str
 
-    str = trim(method_names(merge(1,0,imtype == imtype_bader)))
+    str = "Unknown"
+    if (imethod >= lbound(method_names,1) .and. imethod <= ubound(method_names,1)) &
+       str = trim(method_names(imethod))
 
   end function method_name
 
@@ -2250,7 +2424,7 @@ contains
   !> that were integrated in their basins, as the table shows them.
   subroutine store_results(r,isys,bas,res)
     use systems, only: sys, sysc
-    use types, only: basindat, int_result, out_field, out_mpoles
+    use types, only: basindat, int_result, out_field, out_mpoles, out_hirsh_ovpop
     use tools_io, only: string
     type(atprop_results), intent(inout) :: r
     integer, intent(in) :: isys
@@ -2269,6 +2443,7 @@ contains
     ! the attractors
     r%nattr = bas%nattr
     allocate(r%icp(r%nattr),r%iz(r%nattr),r%is(r%nattr),r%name(r%nattr))
+    r%x = bas%xattr(:,1:r%nattr)
     do i = 1, r%nattr
        icp = bas%icp(i)
        r%icp(i) = 0
@@ -2295,10 +2470,13 @@ contains
        if (res(k)%done .and. res(k)%outmode == out_field .and. allocated(res(k)%psum)) then
           r%nprop = r%nprop + 1
           imap(r%nprop) = k
-       elseif (res(k)%done .and. res(k)%outmode == out_mpoles) then
+       elseif (res(k)%done .and. res(k)%outmode == out_mpoles .and. bas%imtype /= imtype_isosurface) then
           if (len(r%notes) > 0) r%notes = r%notes // "; "
           r%notes = r%notes // trim(sys(isys)%propi(k)%prop_name) // ": the multipoles are in the output&
              & console"
+       elseif (res(k)%done .and. (res(k)%outmode == out_mpoles .or. res(k)%outmode == out_hirsh_ovpop)) then
+          if (len(r%notes) > 0) r%notes = r%notes // "; "
+          r%notes = r%notes // trim(sys(isys)%propi(k)%prop_name) // ": not shown by this window"
        else
           if (len(r%notes) > 0) r%notes = r%notes // "; "
           r%notes = r%notes // trim(sys(isys)%propi(k)%prop_name) // ": not integrated"

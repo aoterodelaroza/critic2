@@ -1560,6 +1560,7 @@ contains
        itype_lap, itype_lapval, itype_mpoles, itype_expr
     use grid3mod, only: grid3
     use fieldmod, only: type_grid
+    use global, only: abort_poll
     use tools_io, only: uout, string, ferror, faterr
     use types, only: basindat, int_result, out_field, realloc
     use param, only: ifformat_as_ft_lap, ifformat_as_ft_grad, icrd_crys, VSMALL
@@ -1571,6 +1572,7 @@ contains
     integer :: i1, i2, i3
     type(grid3) :: faux
     logical :: ok, fillgrd
+    character(len=:), allocatable :: errmsg
     logical :: plmask(s%npropi)
     real*8 :: lprop(s%npropi), x(3), x2(3), x0(3), xdelta(3,3)
     real*8 :: rhoa, fac, tosum
@@ -1613,6 +1615,15 @@ contains
              res(k)%reason = "unknown or invalid field"
              cycle
           end if
+          if (s%propi(k)%itype == itype_expr) then
+             ! an expression that cannot be evaluated is not integrated
+             x = 0d0
+             tosum = s%eval(s%propi(k)%expr,errmsg,x)
+             if (len_trim(errmsg) > 0) then
+                res(k)%reason = "error in the expression: " // trim(errmsg)
+                cycle
+             end if
+          end if
 
           ! create space for the grid
           nmap = nmap + 1
@@ -1623,10 +1634,10 @@ contains
              call realloc(fmap,bas%n(1),bas%n(2),bas%n(3),nmap)
           end if
 
-          ! copy the grid if it is available
+          ! copy the grid if it is available (and it spans the cell)
           fillgrd = .false.
           ok = (s%f(fid)%type == type_grid)
-          if (ok) ok = all(s%f(fid)%grid%n == bas%n)
+          if (ok) ok = all(s%f(fid)%grid%n == bas%n) .and. .not.s%f(fid)%grid%partial
           if (ok) then
              if (s%propi(k)%itype == itype_fval .or.&
                 s%propi(k)%itype == itype_f.and..not.s%f(fid)%usecore.or.&
@@ -1655,6 +1666,8 @@ contains
              do i1 = 1, bas%n(1)
                 x(1) = real(i1-1,8) / bas%n(1)
                 do i2 = 1, bas%n(2)
+                   ! a cancelled calculation (the GUI): skip the rest
+                   if (abort_poll()) cycle
                    x(2) = real(i2-1,8) / bas%n(2)
                    do i3 = 1, bas%n(3)
                       x(3) = real(i3-1,8) / bas%n(3)
@@ -1667,6 +1680,7 @@ contains
                 end do
              end do
              !$omp end parallel do
+             if (abort_poll()) return
           end if
 
           ! set up the result space
@@ -1698,6 +1712,8 @@ contains
     !$omp reduction(+:psuml) schedule(dynamic)
     do i3 = 1, bas%n(3)
        do i2 = 1, bas%n(2)
+          ! a cancelled calculation (the GUI): skip the rest
+          if (abort_poll()) cycle
           do i1 = 1, bas%n(1)
              x0 = (i1-1) * xdelta(:,1) + (i2-1) * xdelta(:,2) + (i3-1) * xdelta(:,3)
              call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
@@ -1726,6 +1742,7 @@ contains
        end do ! i2
     end do ! i3
     !$omp end parallel do
+    if (abort_poll()) return
 
     ! wrap up
     do l = 1, s%npropi
