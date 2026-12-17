@@ -1195,12 +1195,14 @@ module windows
   public :: kpoints_state
 
   ! the sections of the atomic properties window
-  integer, parameter, public :: atprop_sec_field = 1 ! the reference field
-  integer, parameter, public :: atprop_sec_props = 2 ! the integrable properties
-  integer, parameter, public :: atprop_sec_method = 3 ! the integration method and its options
-  integer, parameter, public :: atprop_sec_charges = 4 ! the valence electrons of the species
-  integer, parameter, public :: atprop_sec_results = 5 ! the table of integrated properties
-  integer, parameter, public :: atprop_nsec = 5
+  integer, parameter, public :: atprop_sec_recipe = 1 ! the recipe for the files of a program
+  integer, parameter, public :: atprop_sec_field = 2 ! the reference field
+  integer, parameter, public :: atprop_sec_props = 3 ! the integrable properties
+  integer, parameter, public :: atprop_sec_method = 4 ! the integration method and its options
+  integer, parameter, public :: atprop_sec_charges = 5 ! the valence electrons of the species
+  integer, parameter, public :: atprop_sec_results = 6 ! the table of integrated properties
+  integer, parameter, public :: atprop_nsec = 6
+  integer, parameter, public :: atprop_nslot = 4 ! the most files a recipe takes
 
   !> The results of a calculation of the atomic properties window: the
   !> attractors of the reference field and the properties integrated
@@ -1234,6 +1236,8 @@ module windows
   type atprop_state
      type(sys_ref) :: sys ! system the form is set up for
      type(iw_section) :: sec(atprop_nsec) ! the sections: open, showing more
+     integer :: irecipe = 0 ! the recipe, which sets the reference field and the properties (irecipe_*, windows@atprop; 0 = none)
+     type(vstring) :: rfile(atprop_nslot) ! the files of the recipe (empty = no file)
      integer :: imethod = 0 ! the method: 0 = Yu-Trinkle, 1 = Bader (on-grid, Henkelman et al.)
      logical :: nnm = .false. ! look for attractors that are not atoms (non-nuclear maxima)
      real*8 :: ratom = 1d0 ! with nnm, a maximum closer than this to an atom is the atom (bohr)

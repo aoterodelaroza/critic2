@@ -16,7 +16,8 @@
 ! along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 ! Routines for the atomic properties window (the YT and BADER
-! keywords, and the INTEGRABLE list of the system).
+! keywords, the INTEGRABLE list of the system, and the recipes for
+! the files of the electronic structure programs).
 submodule (windows) atprop
   use interfaces_cimgui
   use param, only: bohrtoa
@@ -54,6 +55,28 @@ submodule (windows) atprop
   real*8, parameter :: nelec_tol_rel = 1d-3
   real*8, parameter :: nelec_tol_max = 5d-1
 
+  ! the recipes, in the order of the combo of the form (from zero)
+  integer, parameter :: irecipe_none = 0
+  integer, parameter :: irecipe_vasp = 1
+
+  ! the files of the VASP recipe (atprop_state%rfile): the valence
+  ! density, which is integrated; the core and valence densities whose
+  ! sum is the all-electron density, the reference field; and the
+  ! pseudopotentials, with the valence electrons of the species
+  integer, parameter :: islot_chgcar = 1
+  integer, parameter :: islot_aeccar0 = 2
+  integer, parameter :: islot_aeccar2 = 3
+  integer, parameter :: islot_potcar = 4
+  character(len=7), parameter :: slot_name(atprop_nslot) = (/"CHGCAR ","AECCAR0","AECCAR2","POTCAR "/)
+  character(len=*), parameter :: slot_tip(atprop_nslot) = [character(len=160) ::&
+     "The valence density, which is integrated in the basins: the charge of an atom is its valence&
+     & electrons less this integral",&
+     "The core density (LAECHG = .TRUE. in the INCAR). With the AECCAR2, it makes the all-electron&
+     & density, whose basins are those of the atoms",&
+     "The all-electron valence density (LAECHG = .TRUE. in the INCAR). With the AECCAR0, it makes the&
+     & all-electron density, whose basins are those of the atoms",&
+     "The pseudopotentials, for the valence electrons of the species (the Charges section)"]
+
   ! the methods, in the order of the combo of the form (from zero)
   character(len=15), parameter :: method_names(0:1) = (/"Yu-Trinkle     ","Bader (on-grid)"/)
 
@@ -66,6 +89,12 @@ submodule (windows) atprop
      "Overlap populations   "/)
 
   !xx! private procedures
+  ! subroutine recipe_find_files(w,isys)
+  ! function recipe_reason(w) result(reason)
+  ! subroutine recipe_setup(w,isys,errmsg)
+  ! subroutine recipe_check_structure(isys,file,errmsg)
+  ! subroutine recipe_vasp_field(isys,file,id,errmsg)
+  ! subroutine read_zval_files(w,isys,files,keepedited)
   ! function run_reason(isys) result(reason)
   ! function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
   ! function cell(icol)
@@ -87,9 +116,10 @@ contains
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
        iw_separatortext, iw_combo_simple, iw_checkbox, iw_field_combo, iw_calcwidth, iw_calcheight,&
        iw_inputtext, iw_dragfloat_real8, iw_expression_helper, iw_exprctx_field, iw_table_column,&
-       iw_table_headers_row, iw_cell_right, iw_close_button
+       iw_table_headers_row, iw_cell_right, iw_close_button, file_name_dir, file_name_base
     use gui_main, only: g
     use tools_io, only: string
+    use param, only: isformat_r_vasp
     class(window), intent(inout), target :: w
 
     logical :: doquit, goodsys, syschanged
@@ -134,6 +164,11 @@ contains
           call w%ap%pfref%set(sys(isys),sys(isys)%iref)
           if (allocated(w%ap%zval)) deallocate(w%ap%zval)
           w%ap%qname = ""
+          ! the recipe of the program that wrote the file of the
+          ! system, if its files are next to it
+          w%ap%irecipe = merge(irecipe_vasp,irecipe_none,sysc(isys)%seed%isformat == isformat_r_vasp)
+          call recipe_find_files(w,isys)
+          if (len(recipe_reason(w)) > 0) w%ap%irecipe = irecipe_none
           w%errmsg = ""
           w%okmsg = ""
           if (allocated(w%oktext)) deallocate(w%oktext)
@@ -153,13 +188,21 @@ contains
        call iw_text("System",highlight=.true.)
        call iw_text(string(isys) // ": " // trim(sysc(isys)%seed%name),sameline=.true.)
 
-       ! the sections
-       call draw_field()
-       call draw_props()
+       ! the sections; a recipe sets the reference field and the
+       ! properties, so their sections are not shown with one
+       call draw_recipe()
+       if (w%ap%irecipe == irecipe_none) then
+          call draw_field()
+          call draw_props()
+       end if
        call draw_method()
        call setup_charges()
        call draw_charges()
-       reason = run_reason(isys)
+       if (w%ap%irecipe == irecipe_none) then
+          reason = run_reason(isys)
+       else
+          reason = recipe_reason(w)
+       end if
        jreason = ""
        if (.not.allocated(w%ap%r%json)) jreason = "There are no results to write"
        call draw_results()
@@ -174,8 +217,17 @@ contains
        ! the JSON file, with the name chosen in the dialog
        if (w%oktext_set) call write_json()
 
-       ! the valence electrons, from the files chosen in the dialog
-       if (w%okfile_set .and. w%okfile_read) call read_zval_files()
+       ! the file chosen in the dialog: the valence electrons (several
+       ! files), or a file of the recipe
+       if (w%okfile_set .and. w%okfile_read) then
+          if (w%itoken >= 1 .and. w%itoken <= atprop_nslot) then
+             w%ap%rfile(w%itoken)%s = trim(w%okfile)
+             w%errmsg = ""
+             w%okmsg = ""
+          else
+             call read_zval_files(w,isys,trim(w%okfile),.false.)
+          end if
+       end if
     end if
     w%oktext_set = .false.
     w%okfile_set = .false.
@@ -188,8 +240,9 @@ contains
        call iw_tooltip(reason,ttshown,whendisabled=.true.)
     else
        call iw_tooltip("Find the basins of the attractors of the reference field with the method chosen&
-          & and integrate the properties of the list in them (Esc cancels the calculation). The whole&
-          & report, as the YT and BADER keywords write it, goes to the output console",ttshown)
+          & and integrate the properties of the list in them (Esc cancels the calculation). With a&
+          & recipe, its files are loaded first and it sets the reference field and the properties.&
+          & The whole report, as the YT and BADER keywords write it, goes to the output console",ttshown)
     end if
     if (iw_button("Write JSON...##atpropjson",sameline=.true.,disabled=(len(jreason) > 0))) then
        if (.not.allocated(w%oktext)) w%oktext = okfile_default(isys,"atprop","json")
@@ -212,6 +265,108 @@ contains
     if (doquit) call w%end()
 
   contains
+
+    !> The Recipe section: the files of an electronic structure
+    !> program, from which Calculate loads the fields and sets the
+    !> reference field, the properties and the valence electrons.
+    subroutine draw_recipe()
+      integer :: k, iclear
+      integer(c_int) :: tflags
+      character(kind=c_char,len=:), allocatable, target :: str1
+      character(len=:), allocatable :: dir, shown
+      type(ImVec2) :: sz0
+      logical :: ch
+
+      call iw_separatortext("Recipe",w%ap%sec(atprop_sec_recipe))
+      if (.not.w%ap%sec(atprop_sec_recipe)%open) return
+
+      call iw_text("Recipe",alignframe=.true.)
+      call iw_combo_simple("##atproprecipe","None" // c_null_char // "VASP" // c_null_char,w%ap%irecipe,&
+         sameline=.true.,changed=ch,tooltips=&
+         "No recipe: the reference field and the properties are those of the system, set in the&
+         & sections below" // c_null_char //&
+         "Charges from the files of a VASP calculation. Calculate loads them as fields of the system&
+         & (a file that is loaded already is not loaded again), makes the all-electron density&
+         & (AECCAR0 + AECCAR2, written with LAECHG = .TRUE.) the reference field, integrates the&
+         & valence density (CHGCAR) in its basins and reads the valence electrons of the species&
+         & from the POTCAR. The list of properties becomes the volume and the valence electrons" //&
+         c_null_char)
+      if (ch) then
+         w%errmsg = ""
+         w%okmsg = ""
+         if (w%ap%irecipe /= irecipe_none) call recipe_find_files(w,isys)
+      end if
+      if (w%ap%irecipe == irecipe_none) return
+
+      ! the files
+      dir = ""
+      if (allocated(sysc(isys)%fullname)) dir = file_name_dir(sysc(isys)%fullname)
+      iclear = 0
+      tflags = ImGuiTableFlags_None
+      tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+      tflags = ior(tflags,ImGuiTableFlags_RowBg)
+      tflags = ior(tflags,ImGuiTableFlags_Borders)
+      tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+      str1 = "##atproprecipetable" // c_null_char
+      sz0%x = 0._c_float
+      sz0%y = 0._c_float
+      if (igBeginTable(c_loc(str1),3,tflags,sz0,0._c_float)) then
+         call iw_table_column("File",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Path",id=1_c_int,flags=ImGuiTableColumnFlags_WidthStretch)
+         call iw_table_column("(choose)",id=2_c_int,flags=ior(ImGuiTableColumnFlags_WidthFixed,&
+            ImGuiTableColumnFlags_NoHeaderLabel))
+         call iw_table_headers_row()
+         do k = 1, atprop_nslot
+            call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+            if (igTableSetColumnIndex(0_c_int)) then
+               call iw_text(trim(slot_name(k)),alignframe=.true.)
+               call iw_tooltip(trim(slot_tip(k)),ttshown)
+            end if
+            if (igTableSetColumnIndex(1_c_int)) then
+               ! a file in the directory of the system shows its name only
+               shown = w%ap%rfile(k)%s
+               if (len(shown) == 0) then
+                  call iw_text("none",disabled=.true.,alignframe=.true.)
+               else
+                  if (len(dir) > 0 .and. file_name_dir(shown) == dir) shown = file_name_base(shown)
+                  call iw_text(shown,alignframe=.true.)
+                  call iw_tooltip(w%ap%rfile(k)%s,ttshown)
+               end if
+            end if
+            if (igTableSetColumnIndex(2_c_int)) then
+               if (iw_button("Browse...##atproprbrowse" // string(k))) then
+                  idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,&
+                     idparent=w%id,itoken=k,dialog_filter=&
+                     "VASP (CHGCAR AECCAR POTCAR){(CHGCAR|CHG|AECCAR0|AECCAR2|POTCAR)}")
+               end if
+               call iw_tooltip("Choose this file",ttshown)
+               call igSameLine(0._c_float,-1._c_float)
+               call igSetCursorPosY(igGetCursorPosY() + g%Style%FramePadding%y)
+               if (iw_close_button("##atproprclear" // string(k))) iclear = k
+               call iw_tooltip("Do not use this file",ttshown)
+            end if
+         end do
+         call igEndTable()
+      end if
+      if (iclear > 0) then
+         w%ap%rfile(iclear)%s = ""
+         w%errmsg = ""
+      end if
+      if (iw_button("Find Files##atproprfind")) then
+         call recipe_find_files(w,isys)
+         w%errmsg = ""
+      end if
+      call iw_tooltip("Look for the files in the directory of the file of the system",ttshown)
+
+      ! what the recipe does without the files that are not needed
+      if (len(w%ap%rfile(islot_aeccar0)%s) == 0 .or. len(w%ap%rfile(islot_aeccar2)%s) == 0) &
+         call iw_text("Without the AECCAR0 and the AECCAR2 (LAECHG = .TRUE. in the INCAR), the basins are&
+         & those of the valence density, which may have no maximum at some atoms.",disabled=.true.,wrap=.true.)
+      if (len(w%ap%rfile(islot_potcar)%s) == 0) &
+         call iw_text("Without the POTCAR, the valence electrons of the species are those of the&
+         & Charges section.",disabled=.true.,wrap=.true.)
+
+    end subroutine draw_recipe
 
     !> The Reference field section: the reference field of the
     !> system, whose attractors and basins are the ones integrated.
@@ -657,7 +812,7 @@ contains
       ! from a file, and back to the values of the window
       if (iw_button("Read from File...##atpropzvalread")) then
          idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
-            dialog_filter="Pseudopotentials (POTCAR UPF){(POTCAR),.upf,.UPF}")
+            itoken=0,dialog_filter="Pseudopotentials (POTCAR UPF){(POTCAR),.upf,.UPF}")
          if (idum > 0) win(idum)%dialog_multi = .true.
       end if
       call iw_tooltip("Read the valence electrons of the species from the pseudopotential files of the&
@@ -673,64 +828,6 @@ contains
          whendisabled=.true.)
 
     end subroutine draw_charges
-
-    !> Read the valence electrons of the species from the files chosen
-    !> in the dialog (w%okfile, separated by null characters). The
-    !> pseudopotentials of a file go to the species in order if they
-    !> are the same elements in the same order (a POTCAR, which can
-    !> have two of the same element), and by element otherwise.
-    subroutine read_zval_files()
-      use crystalseedmod, only: read_valence_charges
-      use utils, only: file_name_base
-      character(len=:), allocatable :: str, errmsg, done
-      integer :: k, m, n, is, nspc
-      integer, allocatable :: z(:)
-      real*8, allocatable :: q(:)
-      logical, allocatable :: isset(:)
-      logical :: inorder
-
-      w%errmsg = ""
-      w%okmsg = ""
-      nspc = sys(isys)%c%nspc
-      allocate(isset(nspc))
-      isset = .false.
-      str = trim(w%okfile)
-      do while (len(str) > 0)
-         k = index(str,c_null_char)
-         if (k == 0) k = len(str) + 1
-         if (k > 1) then
-            call read_valence_charges(str(1:k-1),n,z,q,errmsg)
-            if (len_trim(errmsg) > 0) then
-               if (len(w%errmsg) > 0) w%errmsg = w%errmsg // new_line("a")
-               w%errmsg = w%errmsg // file_name_base(str(1:k-1)) // ": " // trim(errmsg)
-            end if
-            inorder = (n == nspc)
-            if (inorder) inorder = all(z(1:n) == sys(isys)%c%spc(1:nspc)%z)
-            do m = 1, n
-               do is = 1, nspc
-                  if (inorder .and. is /= m) cycle
-                  if (sys(isys)%c%spc(is)%z /= z(m)) cycle
-                  w%ap%zval(is) = q(m)
-                  w%ap%zsrc(is) = zsrc_file
-                  isset(is) = .true.
-               end do
-            end do
-         end if
-         str = str(k+1:)
-      end do
-      done = ""
-      do is = 1, nspc
-         if (.not.isset(is)) cycle
-         if (len(done) > 0) done = done // ", "
-         done = done // trim(sys(isys)%c%spc(is)%name)
-      end do
-      if (len(done) > 0) then
-         w%okmsg = "Valence electrons read for " // done
-      elseif (len(w%errmsg) == 0) then
-         w%errmsg = "The files have no pseudopotential of a species of this system"
-      end if
-
-    end subroutine read_zval_files
 
     !> The Results section: the table of the attractors with the
     !> properties integrated in their basins, and their sums.
@@ -931,11 +1028,16 @@ contains
     isys = w%ap%jsys
     if (ok_system(isys,sys_init)) then
        info = "System: " // string(isys) // ": " // trim(sysc(isys)%seed%name)
-       if (sys(isys)%goodfield(sys(isys)%iref)) &
+       ! (a recipe sets the reference field in the job)
+       if (w%ap%irecipe == irecipe_none .and. sys(isys)%goodfield(sys(isys)%iref)) &
           info = info // newline // "Field:  " // string(sys(isys)%iref) // ": " //&
           trim(sys(isys)%f(sys(isys)%iref)%name)
     end if
-    call iw_wait_overlay("Integrating the atomic properties...",info,.true.)
+    if (w%ap%irecipe /= irecipe_none) then
+       call iw_wait_overlay("Loading the fields and integrating the atomic properties...",info,.true.)
+    else
+       call iw_wait_overlay("Integrating the atomic properties...",info,.true.)
+    end if
 
   end subroutine block_atprop
 
@@ -962,9 +1064,29 @@ contains
     type(int_result), allocatable :: res(:)
     logical :: cancelled
 
+    ! the message of a cancelled recipe, which may have changed the system
+    character(len=*), parameter :: cancel_msg = "The calculation was cancelled: the results were not&
+       & updated. The fields that the recipe loaded stay, and so do the reference field and the&
+       & properties if it set them"
+
     isys = w%ap%jsys
     if (.not.ok_system(isys,sys_init)) return
     if (.not.w%ap%sys%is(isys)) return
+
+    ! the recipe: the fields, the reference field and the properties
+    if (w%ap%irecipe /= irecipe_none) then
+       call begin_cancellable()
+       call recipe_setup(w,isys,errmsg)
+       cancelled = end_cancellable()
+       if (cancelled) then
+          w%errmsg = cancel_msg
+          return
+       elseif (len_trim(errmsg) > 0) then
+          w%errmsg = errmsg
+          return
+       end if
+       call w%ap%pfref%set(sys(isys),sys(isys)%iref)
+    end if
     errmsg = run_reason(isys)
     if (len(errmsg) > 0) then
        w%errmsg = errmsg
@@ -989,6 +1111,7 @@ contains
     if (sys(isys)%f(sys(isys)%iref)%ncpcel /= ncp0) call sysc(isys)%post_event(lastchange_cplist)
     if (cancelled) then
        w%errmsg = "The calculation was cancelled: nothing was updated"
+       if (w%ap%irecipe /= irecipe_none) w%errmsg = cancel_msg
        return
     elseif (len_trim(errmsg) > 0) then
        w%errmsg = "The calculation failed: " // trim(errmsg)
@@ -1008,9 +1131,369 @@ contains
     w%errmsg = ""
     w%okmsg = ""
 
+    ! the valence electrons of the recipe (those the user set stay)
+    if (w%ap%irecipe == irecipe_vasp) then
+       if (len(w%ap%rfile(islot_potcar)%s) > 0) then
+          call read_zval_files(w,isys,w%ap%rfile(islot_potcar)%s,.true.)
+          w%okmsg = ""
+       end if
+    end if
+
   end subroutine run_atprop
 
   !xx! private procedures
+
+  !> Look for the files of the recipe of the window in the directory
+  !> of the file of system isys: with the names the program gives
+  !> them, or after the name of the file of the system up to its last
+  !> dot (name.CHGCAR). The files that are not found are left empty.
+  subroutine recipe_find_files(w,isys)
+    use systems, only: sysc
+    use utils, only: file_name_dir, file_name_root
+    class(window), intent(inout) :: w
+    integer, intent(in) :: isys
+
+    character(len=:), allocatable :: dir, root, file
+    integer :: k
+    logical :: exists
+
+    do k = 1, atprop_nslot
+       w%ap%rfile(k)%s = ""
+    end do
+    if (w%ap%irecipe /= irecipe_vasp) return
+    if (.not.allocated(sysc(isys)%fullname)) return
+    dir = file_name_dir(sysc(isys)%fullname)
+    if (len(dir) == 0) return
+    root = file_name_root(sysc(isys)%fullname)
+    do k = 1, atprop_nslot
+       file = dir // trim(slot_name(k))
+       inquire(file=file,exist=exists)
+       if (.not.exists .and. root /= sysc(isys)%fullname) then
+          file = root // "." // trim(slot_name(k))
+          inquire(file=file,exist=exists)
+       end if
+       if (exists) w%ap%rfile(k)%s = file
+    end do
+
+  end subroutine recipe_find_files
+
+  !> Why the recipe of the window cannot run (empty if it can).
+  function recipe_reason(w) result(reason)
+    class(window), intent(in) :: w
+    character(len=:), allocatable :: reason
+
+    reason = ""
+    if (w%ap%irecipe == irecipe_vasp) then
+       if (len(w%ap%rfile(islot_chgcar)%s) == 0) &
+          reason = "The recipe needs the valence density (CHGCAR)"
+    end if
+
+  end function recipe_reason
+
+  !> Set up system isys for the recipe of the window: load the fields
+  !> of its files (those loaded already are not loaded again), make
+  !> the reference field, and leave the volume and the valence
+  !> electrons as the list of properties of the system; the second
+  !> becomes the number of electrons of the Charges section. On error,
+  !> errmsg is not empty. If the user cancels, the routine returns at
+  !> once with an empty errmsg (abort_requested is set).
+  subroutine recipe_setup(w,isys,errmsg)
+    use systems, only: sys, sysc
+    use systemmod, only: itype_v, itype_f, itype_fval
+    use fieldmod, only: type_grid
+    use global, only: abort_requested, abort_poll
+    use tools_io, only: string
+    class(window), intent(inout) :: w
+    integer, intent(in) :: isys
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    logical :: hasae
+    integer :: idchg, idae0, idae2, idref, k, kq
+    character(len=:), allocatable :: line, name
+
+    errmsg = recipe_reason(w)
+    if (len(errmsg) > 0) return
+    if (w%ap%irecipe /= irecipe_vasp) return
+    associate(chg => w%ap%rfile(islot_chgcar)%s, ae0 => w%ap%rfile(islot_aeccar0)%s,&
+       ae2 => w%ap%rfile(islot_aeccar2)%s)
+
+      ! the fields of the files, which have to be of this structure
+      hasae = (len(ae0) > 0 .and. len(ae2) > 0)
+      call recipe_vasp_field(isys,chg,idchg,errmsg)
+      if (len(errmsg) > 0 .or. abort_poll()) return
+      idref = idchg
+      if (hasae) then
+         call recipe_vasp_field(isys,ae0,idae0,errmsg)
+         if (len(errmsg) > 0 .or. abort_poll()) return
+         call recipe_vasp_field(isys,ae2,idae2,errmsg)
+         if (len(errmsg) > 0 .or. abort_poll()) return
+         if (any(sys(isys)%f(idae0)%grid%n /= sys(isys)%f(idchg)%grid%n) .or.&
+            any(sys(isys)%f(idae2)%grid%n /= sys(isys)%f(idchg)%grid%n)) then
+            errmsg = "The grids of the CHGCAR, the AECCAR0 and the AECCAR2 are not the same size"
+            return
+         end if
+
+         ! the all-electron density: the one made before from the same
+         ! two fields (it is newer than both), or a new one
+         line = 'as "$' // string(idae0) // "+$" // string(idae2) // '"'
+         idref = 0
+         do k = 1, sys(isys)%nf
+            if (.not.sys(isys)%goodfield(k,type=type_grid)) cycle
+            if (.not.allocated(sys(isys)%f(k)%loadcmd)) cycle
+            if (sys(isys)%f(k)%loadcmd /= line) cycle
+            if (sys(isys)%f(k)%uid < sys(isys)%f(idae0)%uid .or. sys(isys)%f(k)%uid < sys(isys)%f(idae2)%uid) cycle
+            idref = k
+            exit
+         end do
+         if (idref == 0) then
+            call sys(isys)%load_field_string(line,.false.,idref,errmsg)
+            if (abort_requested) return
+            if (len_trim(errmsg) > 0) then
+               errmsg = "Could not make the all-electron density: " // trim(errmsg)
+               return
+            end if
+            errmsg = ""
+         end if
+      end if
+    end associate
+    sysc(isys)%showfields = .true.
+
+    ! the reference field
+    if (sys(isys)%iref /= idref) call sys(isys)%set_reference(idref,.false.)
+
+    ! the list of properties: the volume and the valence electrons
+    ! (the integrals of the all-electron density on a grid are not
+    ! good). The valence electrons are the first property of the list
+    ! with the integral of the valence density, without the core that
+    ! is added to a field with pseudopotential charges, or a new one
+    kq = 0
+    do k = 1, sys(isys)%npropi
+       if (is_valence(k)) then
+          kq = k
+          name = trim(adjustl(sys(isys)%propi(k)%prop_name))
+          exit
+       end if
+    end do
+    do k = sys(isys)%npropi, 1, -1
+       if (k == kq .or. .not.sys(isys)%propi(k)%used) cycle
+       if (sys(isys)%propi(k)%itype /= itype_v) call sys(isys)%delete_integprop(k)
+    end do
+    if (kq == 0) then
+       name = "Pop"
+       call sys(isys)%new_integrable_string(string(idchg) // " fval name " // name,errmsg)
+       if (len_trim(errmsg) > 0) then
+          errmsg = "Could not add the valence electrons to the list of properties: " // trim(errmsg)
+          return
+       end if
+       errmsg = ""
+    end if
+    w%ap%qname = name
+
+  contains
+
+    !> Whether property k of the list is the integral of the valence
+    !> density (the field of the CHGCAR) with no core added.
+    function is_valence(k)
+      integer, intent(in) :: k
+      logical :: is_valence
+
+      is_valence = .false.
+      if (.not.sys(isys)%propi(k)%used) return
+      if (sys(isys)%propi_field(k) /= idchg) return
+      is_valence = (sys(isys)%propi(k)%itype == itype_fval) .or.&
+         (sys(isys)%propi(k)%itype == itype_f .and. .not.sys(isys)%f(idchg)%usecore)
+
+    end function is_valence
+
+  end subroutine recipe_setup
+
+  !> Check that the structure in a VASP density file is that of system
+  !> isys: the same cell, and each atom of the file at an atom of the
+  !> system of the same element (if the file has the elements). If it
+  !> is not, or the file cannot be read, errmsg says why.
+  subroutine recipe_check_structure(isys,file,errmsg)
+    use systems, only: sys
+    use crystalseedmod, only: crystalseed
+    use utils, only: file_name_base
+    use tools_io, only: string
+    use param, only: icrd_crys
+    integer, intent(in) :: isys
+    character(len=*), intent(in) :: file
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    type(crystalseed) :: seed
+    logical :: hastypes
+    integer :: i, j, id
+    real*8 :: g(3,3)
+    character(len=:), allocatable :: why
+
+    ! the cells are different if an element of their metric tensors
+    ! differs by more than this fraction of the lengths involved, and
+    ! an atom of the file is at an atom of the system up to this
+    ! distance (bohr)
+    real*8, parameter :: cell_tol = 1d-4
+    real*8, parameter :: atom_tol = 1d-1
+
+    call seed%read_vasp(file,.false.,hastypes,errmsg)
+    if (len_trim(errmsg) > 0) then
+       errmsg = "Could not read the structure in " // file_name_base(file) // ": " // trim(errmsg)
+       return
+    end if
+    errmsg = ""
+
+    why = ""
+    g = matmul(transpose(seed%m_x2c),seed%m_x2c)
+    do i = 1, 3
+       do j = 1, 3
+          if (abs(g(i,j) - sys(isys)%c%gtensor(i,j)) > &
+             cell_tol * sqrt(sys(isys)%c%gtensor(i,i) * sys(isys)%c%gtensor(j,j))) why = "the cell is different"
+       end do
+    end do
+    if (len(why) == 0 .and. seed%nat /= sys(isys)%c%ncel) &
+       why = "it has " // string(seed%nat) // " atoms and the cell of the system has " // string(sys(isys)%c%ncel)
+    if (len(why) == 0) then
+       do i = 1, seed%nat
+          id = sys(isys)%c%identify_atom(seed%x(:,i),icrd_crys,distmax=atom_tol)
+          if (id == 0) then
+             why = "its atom " // string(i) // " is not at an atom of the system"
+          elseif (hastypes) then
+             if (seed%spc(seed%is(i))%z /= sys(isys)%c%spc(sys(isys)%c%atcel(id)%is)%z) &
+                why = "its atom " // string(i) // " (" // trim(seed%spc(seed%is(i))%name) //&
+                ") is at an atom of another element of the system"
+          end if
+          if (len(why) > 0) exit
+       end do
+    end if
+    if (len(why) > 0) &
+       errmsg = "The structure in " // file_name_base(file) // " is not that of the system: " // why
+
+  end subroutine recipe_check_structure
+
+  !> The field of system isys with the density of a VASP file (the
+  !> first block of a CHGCAR, AECCAR0 or AECCAR2): the one that is
+  !> loaded already or, if there is none, a new one (id), which has to
+  !> be of the structure of the system. On error, errmsg is not empty
+  !> and id is zero.
+  subroutine recipe_vasp_field(isys,file,id,errmsg)
+    use systems, only: sys
+    use fieldmod, only: type_grid
+    use fieldseedmod, only: fieldseed
+    use global, only: abort_requested
+    use utils, only: file_name_abs, file_name_base
+    use tools_io, only: quoteword
+    use param, only: ifformat_vasp
+    integer, intent(in) :: isys
+    character(len=*), intent(in) :: file
+    integer, intent(out) :: id
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: k
+    type(fieldseed) :: seed
+    character(len=:), allocatable :: line, fabs
+
+    id = 0
+    call recipe_check_structure(isys,file,errmsg)
+    if (len(errmsg) > 0) return
+
+    ! a field of the whole cell that was loaded from this file alone,
+    ! and from its first block
+    fabs = file_name_abs(file)
+    do k = 1, sys(isys)%nf
+       if (.not.sys(isys)%goodfield(k,type=type_grid)) cycle
+       if (sys(isys)%f(k)%grid%partial) cycle
+       if (.not.allocated(sys(isys)%f(k)%loadcmd) .or. .not.allocated(sys(isys)%f(k)%loadfiles)) cycle
+       if (size(sys(isys)%f(k)%loadfiles,1) /= 1) cycle
+       if (file_name_abs(trim(sys(isys)%f(k)%loadfiles(1))) /= fabs) cycle
+       line = sys(isys)%f(k)%loadcmd
+       call seed%parse(line,.true.)
+       if (seed%iff /= ifformat_vasp .or. seed%vaspblk /= 1) cycle
+       id = k
+       return
+    end do
+
+    line = "vasp " // quoteword(file)
+    call sys(isys)%load_field_string(line,.false.,id,errmsg)
+    if (abort_requested) return
+    if (len_trim(errmsg) > 0) then
+       errmsg = "Could not load " // file_name_base(file) // ": " // trim(errmsg)
+       id = 0
+       return
+    end if
+    errmsg = ""
+    if (.not.sys(isys)%goodfield(id,type=type_grid)) then
+       errmsg = "Could not load " // file_name_base(file) // " as a grid"
+       id = 0
+    end if
+
+  end subroutine recipe_vasp_field
+
+  !> Read the valence electrons of the species of system isys from
+  !> pseudopotential files (files, separated by null characters). The
+  !> pseudopotentials of a file go to the species in order if they are
+  !> the same elements in the same order (a POTCAR, which can have two
+  !> of the same element), and by element otherwise. With keepedited,
+  !> the values the user edited stay.
+  subroutine read_zval_files(w,isys,files,keepedited)
+    use systems, only: sys
+    use crystalseedmod, only: read_valence_charges
+    use utils, only: file_name_base
+    class(window), intent(inout) :: w
+    integer, intent(in) :: isys
+    character(len=*), intent(in) :: files
+    logical, intent(in) :: keepedited
+
+    character(len=:), allocatable :: str, errmsg, done
+    integer :: k, m, n, is, nspc
+    integer, allocatable :: z(:)
+    real*8, allocatable :: q(:)
+    logical, allocatable :: isset(:)
+    logical :: inorder
+
+    w%errmsg = ""
+    w%okmsg = ""
+    nspc = sys(isys)%c%nspc
+    if (.not.allocated(w%ap%zval)) return
+    if (size(w%ap%zval) /= nspc) return
+    allocate(isset(nspc))
+    isset = .false.
+    str = files
+    do while (len(str) > 0)
+       k = index(str,c_null_char)
+       if (k == 0) k = len(str) + 1
+       if (k > 1) then
+          call read_valence_charges(str(1:k-1),n,z,q,errmsg)
+          if (len_trim(errmsg) > 0) then
+             if (len(w%errmsg) > 0) w%errmsg = w%errmsg // new_line("a")
+             w%errmsg = w%errmsg // file_name_base(str(1:k-1)) // ": " // trim(errmsg)
+          end if
+          inorder = (n == nspc)
+          if (inorder) inorder = all(z(1:n) == sys(isys)%c%spc(1:nspc)%z)
+          do m = 1, n
+             do is = 1, nspc
+                if (inorder .and. is /= m) cycle
+                if (sys(isys)%c%spc(is)%z /= z(m)) cycle
+                isset(is) = .true.
+                if (keepedited .and. w%ap%zsrc(is) == zsrc_edited) cycle
+                w%ap%zval(is) = q(m)
+                w%ap%zsrc(is) = zsrc_file
+             end do
+          end do
+       end if
+       str = str(k+1:)
+    end do
+    done = ""
+    do is = 1, nspc
+       if (.not.isset(is)) cycle
+       if (len(done) > 0) done = done // ", "
+       done = done // trim(sys(isys)%c%spc(is)%name)
+    end do
+    if (len(done) > 0) then
+       w%okmsg = "Valence electrons read for " // done
+    elseif (len(w%errmsg) == 0) then
+       w%errmsg = "The files have no pseudopotential of a species of this system"
+    end if
+
+  end subroutine read_zval_files
 
   !> Why the atomic properties cannot be calculated in system isys
   !> now: empty if they can.

@@ -9,6 +9,32 @@ the atom. The basins are found on the grid of the reference field, so the refere
 has to be a field on a grid (a cube file, CHGCAR, and the like). This window does what the YT
 and BADER keywords do, and edits the list of the INTEGRABLE keyword.
 
+# Recipe
+
+A recipe sets up the calculation of the atomic charges from the files of an electronic
+structure program. With a recipe, "Calculate" loads the files as fields of the system (a
+density that is loaded already from the same file is not loaded again), makes the right one
+the reference field, leaves the volume and the valence electrons as the list of properties
+(the other properties of the list are removed) and reads the valence electrons of the
+species. The sections "Reference field" and "Properties" are not shown with a recipe: choose
+"None" to see what it set up, or to set the calculation up by hand.
+
+- "VASP": the valence density (CHGCAR) is integrated in the basins of the all-electron
+  density, the sum of the core density (AECCAR0) and the all-electron valence density
+  (AECCAR2), which VASP writes with LAECHG = .TRUE. in the INCAR. The valence electrons of the
+  species come from the POTCAR, if there is one, except those edited by hand in the "Charges"
+  section. Without the two AECCAR files the basins are those of the
+  valence density, which may have no maximum at some atoms. The integral of the
+  all-electron density is not used: it is not accurate on a grid.
+- The table has the files of the recipe, which are looked for in the directory of the file
+  of the system when it is chosen ("Find Files" looks again). "Browse..." chooses another
+  file and the cross leaves a file out. The densities have to be those of the structure of
+  the system: the same cell and the same atoms at the same positions (the order can be
+  another). If the atoms moved in the calculation, open the structure it ended with (the
+  CONTCAR, or the CHGCAR itself).
+- The recipe is chosen by the window if the system was read from a VASP file and there is a
+  CHGCAR next to it.
+
 # Reference field
 
 - "Field": the reference field of the system, whose basins are the ones integrated. Only the
@@ -18,7 +44,7 @@ and BADER keywords do, and edits the list of the INTEGRABLE keyword.
 - In a calculation with pseudopotentials, the valence density has no maxima at some of the
   atoms and its basins are wrong. Use the all-electron (reconstructed) density as the
   reference field and add the valence density to the list of properties: the first gives the
-  basins and the second the number of electrons.
+  basins and the second the number of electrons. The recipes do this.
 
 # Properties
 
