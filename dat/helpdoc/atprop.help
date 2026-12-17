@@ -15,8 +15,8 @@ A recipe sets up the calculation of the atomic charges from the files of an elec
 structure program. With a recipe, "Calculate" reads the valence electrons of the species,
 loads the files as fields of the system (a density that is loaded already from the same
 file, with the same core, is not loaded again), makes the right one the reference field and
-leaves the volume and the valence electrons as the list of properties (the other properties
-of the list are removed).
+leaves the volume, the valence electrons and, in a spin-polarized calculation, the magnetic
+moments as the list of properties (the other properties of the list are removed).
 The sections "Reference field" and "Properties" are not shown with a recipe: choose "None" to
 see what it set up, or to set the calculation up by hand.
 
@@ -42,16 +42,26 @@ see what it set up, or to set the calculation up by hand.
   file, written with prtden 2) with the core of the atoms added. A _PAWDEN that has the
   core already (prtden 3) is used as it is: the window tells them apart by their number of
   electrons. The files are the binary ones: the netCDF files (.nc) are not read.
+- The magnetic moments of the atoms are the integrals of the spin density (the density of
+  the electrons with spin up less that of those with spin down) in the same basins, in Bohr
+  magnetons: the "Moment" column of the results, whose sum is the magnetization of the cell.
+  They are calculated whenever the files have a spin density. In VASP, it is the second
+  block of the CHGCAR of a calculation with ISPIN = 2, so there is no file to choose. In
+  Quantum ESPRESSO, it is a cube or xsf file written by pp.x with plot_num = 6. The moments
+  of a noncollinear calculation (a CHGCAR with more than two blocks) and those of abinit
+  are not calculated; if the second block of a CHGCAR is not a spin density or cannot be
+  read, the window says so and gives the charges alone.
 - The valence electrons edited by hand in the "Charges" section are not replaced by those of
   the files of the recipe.
 - The table has the files of the recipe, which are looked for next to the file of the system
   when the recipe is chosen ("Find Files" looks again). "Browse..." chooses another file and
   the cross leaves a file out. In the Quantum ESPRESSO recipe, whose files have no fixed
-  names, the densities looked for are rho.cube and rhoae.cube, and the valence electrons come
-  from the output of pw.x (the file of the system, or the file with its name and the
-  .scf.out extension) or from the pseudopotentials of its input. In the abinit recipe, the
-  files are those with the name of the file of the system up to its last underscore
-  (name_DEN and name_PAWDEN), if the system was read from an abinit file.
+  names, the densities looked for are rho.cube, rhoae.cube and rhospin.cube (the valence,
+  all-electron and spin densities), and the valence electrons come from the output of pw.x
+  (the file of the system, or the file with its name and the .scf.out extension) or from
+  the pseudopotentials of its input. In the abinit recipe, the files are those with the
+  name of the file of the system up to its last underscore (name_DEN and name_PAWDEN), if
+  the system was read from an abinit file.
 - The densities have to be those of the structure of the system: the same cell and the same
   atoms at the same positions (the order can be another). If the atoms moved in the
   calculation, open the structure it ended with (the CONTCAR or the CHGCAR in VASP, a cube

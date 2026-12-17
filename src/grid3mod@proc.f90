@@ -376,6 +376,7 @@ contains
     f%isinit = .false.
     f%isqe = .false.
     f%iswan = .false.
+    f%hasnextblock = .false.
     f%smr_nlist = 0
     if (allocated(f%f)) deallocate(f%f)
     if (allocated(f%c2)) deallocate(f%c2)
@@ -859,11 +860,13 @@ contains
   !> cell volume used to divide the grid values (the CHGCAR contains
   !> density * omega). In CHGCAR containing more than one grid block,
   !> ibl can be used to choose which block to read (density, spin
-  !> density, etc.). If vscal, scale by volume.
+  !> density, etc.). If vscal, scale by volume. The grid notes whether
+  !> another block of the same structure follows the one that was read
+  !> (hasnextblock): the spin density after the density, or the
+  !> components of the magnetization.
   module subroutine read_vasp(f,cptr,file,x2c,vscal,ibl,errmsg,ti)
     use tools_math, only: det3, matinv
-    use tools_io, only: fopen_read, getline_raw, fclose, string, &
-       isinteger
+    use tools_io, only: fopen_read, getline_raw, fclose, string
     class(grid3), intent(inout) :: f
     type(c_ptr), intent(in) :: cptr
     character*(*), intent(in) :: file !< Input file
@@ -875,9 +878,9 @@ contains
 
     logical :: geook
     integer :: luc
-    integer :: istat, n(3), i, j, k, ibcur, nnew(3)
+    integer :: istat, n(3), i, j, k, ibcur, nline
     character(len=:), allocatable :: line
-    logical :: ok
+    logical :: ok, prevblank
 
     errmsg = "Error reading file: " // trim(file)
     call f%end()
@@ -911,17 +914,13 @@ contains
     if (present(ibl)) then
        ibcur = 1
        do while (ibcur < ibl)
-          nnew = 0
-          do while (all(nnew /= n))
+          do while (.true.)
              ok = getline_raw(luc,line,.false.)
              if (.not.ok) then
                 errmsg = "Error reading grid block " //string(ibcur)// " < requested " // string(ibl)
                 goto 999
              end if
-             ok = isinteger(nnew(1),line)
-             ok = ok .and. isinteger(nnew(2),line)
-             ok = ok .and. isinteger(nnew(3),line)
-             if (.not.ok) nnew = 0
+             if (isblockheader(line)) exit
           end do
 
           read(luc,*,err=999,end=999) (((f%f(i,j,k),i=1,n(1)),j=1,n(2)),k=1,n(3))
@@ -930,12 +929,43 @@ contains
     end if
     if (vscal) &
        f%f(:,:,:) = f%f(:,:,:) / det3(x2c)
+
+    ! whether another block follows this one. A block after a blank
+    ! line is not, unless the blank line is all there is before it:
+    ! the blank line ends the header of another structure (the CHG of
+    ! a dynamics run)
+    prevblank = .false.
+    nline = 0
+    do while (getline_raw(luc,line,.false.))
+       if (isblockheader(line)) then
+          f%hasnextblock = .not.prevblank .or. nline == 1
+          exit
+       end if
+       prevblank = (len_trim(line) == 0)
+       nline = nline + 1
+    end do
     call fclose(luc)
 
     errmsg = ""
     return
 999 continue
     if (luc > 0) call fclose(luc)
+
+  contains
+
+    !> Whether a line of the file is the header of a block of this
+    !> grid: its three sizes.
+    function isblockheader(str)
+      character(len=*), intent(in) :: str
+      logical :: isblockheader
+
+      integer :: nn(3), ios
+
+      nn = 0
+      read (str,*,iostat=ios) nn
+      isblockheader = (ios == 0) .and. all(nn == n)
+
+    end function isblockheader
 
   end subroutine read_vasp
 

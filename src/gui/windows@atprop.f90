@@ -66,9 +66,10 @@ submodule (windows) atprop
   ! valence density, which is integrated, in all of them. VASP: the
   ! core and valence densities whose sum is the all-electron density,
   ! the reference field, and the pseudopotentials, with the valence
-  ! electrons of the species. Quantum ESPRESSO: the all-electron
-  ! density and the pseudopotentials (several files, separated by
-  ! null characters) or the output of pw.x. abinit: the all-electron
+  ! electrons of the species (the spin density is the second block of
+  ! the first file). Quantum ESPRESSO: the all-electron density, the
+  ! pseudopotentials (several files, separated by null characters) or
+  ! the output of pw.x, and the spin density. abinit: the all-electron
   ! valence density (the valence electrons are in the header of the
   ! valence density)
   integer, parameter :: islot_val = 1
@@ -77,8 +78,9 @@ submodule (windows) atprop
   integer, parameter :: islot_potcar = 4
   integer, parameter :: islot_qeae = 2
   integer, parameter :: islot_qepsp = 3
+  integer, parameter :: islot_qespin = 4
   integer, parameter :: islot_pawden = 2
-  integer, parameter :: recipe_nslot(nrecipe) = (/4,3,2/) ! the number of files
+  integer, parameter :: recipe_nslot(nrecipe) = (/4,4,2/) ! the number of files
   integer, parameter :: recipe_islot_zval(nrecipe) = (/islot_potcar,islot_qepsp,islot_val/) ! the file with the valence electrons
   integer, parameter :: recipe_islot_ae(2,nrecipe) = reshape((/islot_aeccar0,islot_aeccar2,&
      islot_qeae,0,islot_pawden,0/),(/2,nrecipe/)) ! the all-electron density (zero = no file)
@@ -93,11 +95,12 @@ submodule (windows) atprop
      "the _DEN file, written with prtden 1 or more"]
   character(len=*), parameter :: slot_name(atprop_nslot,nrecipe) = reshape([character(len=20) ::&
      "CHGCAR","AECCAR0","AECCAR2","POTCAR",&
-     "Valence density","All-electron density","Pseudopotentials","",&
+     "Valence density","All-electron density","Pseudopotentials","Spin density",&
      "_DEN","_PAWDEN","",""],(/atprop_nslot,nrecipe/))
   character(len=*), parameter :: slot_tip(atprop_nslot,nrecipe) = reshape([character(len=230) ::&
      "The valence density, which is integrated in the basins: the charge of an atom is its valence&
-     & electrons less this integral",&
+     & electrons less this integral. With ISPIN = 2, its second block is the spin density, whose&
+     & integrals are the magnetic moments",&
      "The core density (LAECHG = .TRUE. in the INCAR). With the AECCAR2, it makes the all-electron&
      & density, whose basins are those of the atoms",&
      "The all-electron valence density (LAECHG = .TRUE. in the INCAR). With the AECCAR0, it makes the&
@@ -109,7 +112,9 @@ submodule (windows) atprop
      & file written by pp.x with plot_num = 21",&
      "The valence electrons of the species (the Charges section): the UPF files of the pseudopotentials&
      & (several can be chosen) or the output of pw.x",&
-     "",&
+     "The spin density of a spin-polarized calculation: a cube or xsf file written by pp.x with&
+     & plot_num = 6. Its integrals in the basins are the magnetic moments of the atoms (Bohr&
+     & magnetons)",&
      "The valence density (prtden 1 or more), which is integrated in the basins: the charge of an atom&
      & is its valence electrons, which are read from this file, less this integral",&
      "The all-electron valence density of a PAW calculation (prtden 2). With the core of the atoms&
@@ -119,6 +124,7 @@ submodule (windows) atprop
   ! the names that Find Files looks for in the Quantum ESPRESSO recipe
   character(len=*), parameter :: qe_name_val = "rho.cube"
   character(len=*), parameter :: qe_name_ae = "rhoae.cube"
+  character(len=*), parameter :: qe_name_spin = "rhospin.cube"
 
   ! the end of the name of the all-electron valence density of abinit
   character(len=*), parameter :: abinit_name_ae = "_PAWDEN"
@@ -144,7 +150,7 @@ submodule (windows) atprop
   ! subroutine recipe_setup(w,isys,note,errmsg)
   ! subroutine recipe_core(w,isys,zc,unknown,nocore)
   ! subroutine recipe_check_structure(isys,irecipe,file,errmsg)
-  ! subroutine recipe_field(isys,irecipe,file,anycore,zc,id,errmsg,isnew)
+  ! subroutine recipe_field(isys,irecipe,file,anycore,zc,id,errmsg,isnew,iblk)
   ! subroutine read_zval_files(w,isys,files,keepedited,errmsg,okmsg)
   ! function run_reason(isys) result(reason)
   ! function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
@@ -343,14 +349,16 @@ contains
          & (a file that is loaded already is not loaded again), makes the all-electron density&
          & (AECCAR0 + AECCAR2, written with LAECHG = .TRUE.) the reference field, integrates the&
          & valence density (CHGCAR) in its basins and reads the valence electrons of the species&
-         & from the POTCAR. The list of properties becomes the volume and the valence electrons" //&
+         & from the POTCAR. The list of properties becomes the volume, the valence electrons and, in&
+         & a calculation with ISPIN = 2, the magnetic moments (the spin density of the CHGCAR)" //&
          c_null_char //&
          "Charges from the files of a Quantum ESPRESSO calculation. Calculate loads them as fields of&
          & the system (a file that is loaded already is not loaded again), makes the all-electron&
          & density (pp.x with plot_num = 21) the reference field, integrates the valence density (pp.x&
          & with plot_num = 0) in its basins and reads the valence electrons of the species from the&
-         & pseudopotentials or the output of pw.x. The list of properties becomes the volume and the&
-         & valence electrons" // c_null_char //&
+         & pseudopotentials or the output of pw.x. The list of properties becomes the volume, the&
+         & valence electrons and, with the spin density (pp.x with plot_num = 6), the magnetic&
+         & moments" // c_null_char //&
          "Charges from the files of an abinit calculation. Calculate loads them as fields of the system&
          & (a file that is loaded already is not loaded again), makes the all-electron valence density&
          & (_PAWDEN, written with prtden 2) with the core of the atoms added the reference field,&
@@ -930,8 +938,9 @@ contains
       real*8 :: nint, nexp, qsum
       logical :: bad
       integer(c_int) :: tflags
-      character(kind=c_char,len=:), allocatable, target :: str1
-      type(ImVec2) :: sz0
+      character(kind=c_char,len=:), allocatable, target :: str1, strmsg
+      type(ImVec2) :: sz0, szmsg
+      real(c_float) :: hmsg
       type(c_ptr) :: clipper
       type(ImGuiListClipper), pointer :: clipper_f
 
@@ -970,9 +979,10 @@ contains
             & maxima that are not atoms were discarded",ttshown)
       end if
 
-      ! the table: the rest of the window (leaving a line for the
-      ! messages), but at least a few rows (the rows beyond them are
-      ! the ones a window that grows to its content gives up first)
+      ! the table: the rest of the window (leaving the lines of the
+      ! message, one if there is none), but at least a few rows (the
+      ! rows beyond them are the ones a window that grows to its
+      ! content gives up first)
       np = min(w%ap%r%nprop,maxcol_prop)
       tflags = ImGuiTableFlags_None
       tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
@@ -983,8 +993,15 @@ contains
       tflags = ior(tflags,ImGuiTableFlags_ScrollY)
       str1 = "##atpropresults" // c_null_char
       call igGetContentRegionAvail(sz0)
+      hmsg = igGetTextLineHeightWithSpacing()
+      strmsg = trim(w%errmsg) // c_null_char
+      if (len_trim(w%errmsg) == 0) strmsg = trim(w%okmsg) // c_null_char
+      if (len(strmsg) > 1) then
+         call igCalcTextSize(szmsg,c_loc(strmsg),c_null_ptr,.false._c_bool,sz0%x)
+         hmsg = max(hmsg,szmsg%y + g%Style%ItemSpacing%y)
+      end if
       sz0%x = 0._c_float
-      sz0%y = max(sz0%y - igGetTextLineHeightWithSpacing(),iw_calcheight(minrow_results,0,.false.))
+      sz0%y = max(sz0%y - hmsg,iw_calcheight(minrow_results,0,.false.))
       w%heightslack = sz0%y - iw_calcheight(minrow_results,0,.false.)
       if (igBeginTable(c_loc(str1),int(ncol_attr + nq + np,c_int),tflags,sz0,0._c_float)) then
          call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
@@ -1276,8 +1293,9 @@ contains
   !> of system isys. The files that are not found are left empty.
   !> VASP: the names the program gives them, or after the name of the
   !> file of the system (name.CHGCAR). Quantum ESPRESSO: the densities
-  !> by the names qe_name_val and qe_name_ae, or the file of the
-  !> system if it is a cube file written by pp.x; and the output of
+  !> by the names qe_name_val, qe_name_ae and qe_name_spin, or the file
+  !> of the system (the valence density) if it is a cube file written
+  !> by pp.x and has none of the other names; and the output of
   !> pw.x (the file of the system or name.scf.out) or the
   !> pseudopotentials of its input (the same, or name.scf.in). abinit:
   !> the files with the name of the file of the system up to its last
@@ -1319,11 +1337,14 @@ contains
        if (exists) then
           w%ap%rfile(islot_val)%s = dir // qe_name_val
        elseif (sysc(isys)%seed%isformat == isformat_r_cube .and.&
-          file_name_base(sysc(isys)%fullname) /= qe_name_ae) then
+          file_name_base(sysc(isys)%fullname) /= qe_name_ae .and.&
+          file_name_base(sysc(isys)%fullname) /= qe_name_spin) then
           if (is_ppx_cube(sysc(isys)%fullname)) w%ap%rfile(islot_val)%s = sysc(isys)%fullname
        end if
        inquire(file=dir // qe_name_ae,exist=exists)
        if (exists) w%ap%rfile(islot_qeae)%s = dir // qe_name_ae
+       inquire(file=dir // qe_name_spin,exist=exists)
+       if (exists) w%ap%rfile(islot_qespin)%s = dir // qe_name_spin
 
        ! the valence electrons: the output of pw.x, or the
        ! pseudopotentials of its input
@@ -1467,8 +1488,9 @@ contains
   !> user set stay), load the fields of its files (those loaded
   !> already are not loaded again), make the reference field (the
   !> all-electron density or, without it, the valence density with the
-  !> core of the atoms added), and leave the volume and the valence
-  !> electrons as the list of properties of the system; the second
+  !> core of the atoms added), and leave the volume, the valence
+  !> electrons and, if the files have a spin density, the magnetic
+  !> moments as the list of properties of the system; the second
   !> becomes the number of electrons of the Charges section. On
   !> output, note is what the recipe could not do but does not stop
   !> the calculation (empty if nothing). On error, errmsg is not
@@ -1480,6 +1502,7 @@ contains
     use fieldmod, only: type_grid
     use crystalseedmod, only: read_valence_charges
     use global, only: abort_requested, abort_poll
+    use utils, only: file_name_abs
     use tools_io, only: string
     class(window), intent(inout) :: w
     integer, intent(in) :: isys
@@ -1487,9 +1510,9 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
 
     logical :: hasae, usecore, isnew, same
-    integer :: idval, idae0, idae2, idref, k, kq, ipsp, irecipe, is, n1, n2
+    integer :: idval, idae0, idae2, idref, idspin, k, kq, ipsp, irecipe, is, n1, n2
     integer, allocatable :: zc(:), zc0(:), z1(:), z2(:)
-    character(len=:), allocatable :: line, name, unknown, nocore, okmsg, ferr
+    character(len=:), allocatable :: line, name, unknown, nocore, okmsg, ferr, fspin
     real*8 :: ncore
     real*8, allocatable :: q1(:), q2(:)
 
@@ -1505,6 +1528,10 @@ contains
 
     ! the valence electrons of two pseudopotentials are the same up to this
     real*8, parameter :: zval_tol = 1d-6
+
+    ! a spin density has at most the electrons of the valence density,
+    ! up to this fraction
+    real*8, parameter :: spin_tol = 1d-3
 
     ! the basins of a density without the core of some atoms
     character(len=*), parameter :: msg_nocore = "The basins are those of the valence density without&
@@ -1605,8 +1632,7 @@ contains
           is = sys(isys)%c%atcel(k)%is
           if (zc(is) > 0) ncore = ncore + real(sys(isys)%c%spc(is)%z - zc(is),8)
        end do
-       usecore = (ncore <= 0d0) .or. sys(isys)%f(idref)%grid%cell_integral(sys(isys)%c%omega) -&
-          sys(isys)%f(idval)%grid%cell_integral(sys(isys)%c%omega) <= pawden_core_ratio * ncore
+       usecore = (ncore <= 0d0) .or. nelec(idref) - nelec(idval) <= pawden_core_ratio * ncore
        if (.not.usecore .and. sys(isys)%f(idref)%usecore) then
           ! (the copy with the core that was loaded to count its
           ! electrons is of no more use)
@@ -1617,15 +1643,57 @@ contains
     end if
     if (usecore) then
        ! the basins miss the core of some atoms
-       if (len(unknown) > 0) then
-          if (len(note) > 0) note = note // new_line("a")
-          note = note // msg_nocore // unknown // msg_nomax // "their valence electrons are not known&
-             & (the pseudopotentials, or the Charges section)"
+       if (len(unknown) > 0) call add_note(msg_nocore // unknown // msg_nomax // "their valence&
+          & electrons are not known (the pseudopotentials, or the Charges section)")
+       if (len(nocore) > 0) call add_note(msg_nocore // nocore // msg_nomax // "the program has no&
+          & core density for those valence electrons")
+    end if
+
+    ! the spin density, whose integrals are the magnetic moments: the
+    ! second block of the CHGCAR, which is followed by two more in a
+    ! noncollinear calculation (VASP), or a file (Quantum ESPRESSO).
+    ! The CHGCAR is not chosen for its spin density, so the charges
+    ! are calculated if it is not good
+    idspin = 0
+    if (irecipe == irecipe_vasp) then
+       if (sys(isys)%f(idval)%grid%hasnextblock) then
+          call recipe_field(isys,irecipe,w%ap%rfile(islot_val)%s,.false.,zc0,idspin,ferr,isnew,2)
+          if (abort_poll()) return
+          if (idspin == 0) then
+             call no_moments("the second block of the CHGCAR could not be read")
+          elseif (sys(isys)%f(idspin)%grid%hasnextblock) then
+             call no_moments("the CHGCAR has more than two blocks (a noncollinear calculation?)")
+          elseif (abs(nelec(idspin)) > (1d0 + spin_tol) * nelec(idval)) then
+             call no_moments("the second block of the CHGCAR has more electrons than the first, so it&
+                & is not a spin density")
+          elseif (isnew) then
+             ! (the field of the first block has the same name)
+             sys(isys)%f(idspin)%name = trim(sys(isys)%f(idspin)%name) // " (spin density)"
+          end if
        end if
-       if (len(nocore) > 0) then
-          if (len(note) > 0) note = note // new_line("a")
-          note = note // msg_nocore // nocore // msg_nomax // "the program has no core density for&
-             & those valence electrons"
+    elseif (irecipe == irecipe_qe .and. len(w%ap%rfile(islot_qespin)%s) > 0) then
+       ! (the path of no file is not that of a file)
+       fspin = file_name_abs(w%ap%rfile(islot_qespin)%s)
+       if (fspin == file_name_abs(w%ap%rfile(islot_val)%s) .or.&
+          fspin == file_name_abs(w%ap%rfile(islot_qeae)%s)) then
+          errmsg = "The file of the spin density is that of another density of the recipe: the spin&
+             & density is written by pp.x with plot_num = 6"
+          return
+       end if
+       call recipe_field(isys,irecipe,w%ap%rfile(islot_qespin)%s,.false.,zc0,idspin,errmsg)
+       if (len(errmsg) > 0 .or. abort_poll()) return
+       if (any(sys(isys)%f(idspin)%grid%n /= sys(isys)%f(idval)%grid%n)) then
+          errmsg = "The grids of the valence and the spin densities are not the same size"
+          return
+       end if
+       if (abs(nelec(idspin)) > (1d0 + spin_tol) * nelec(idval)) then
+          errmsg = "The spin density has more electrons than the valence density: it is not a spin&
+             & density (pp.x with plot_num = 6)"
+          return
+       elseif (abs(nelec(idspin)) > (1d0 - spin_tol) * nelec(idval)) then
+          call add_note("The spin density has as many electrons as the valence density: unless all&
+             & the electrons have the same spin, the file is not a spin density (pp.x with&
+             & plot_num = 6)")
        end if
     end if
     sysc(isys)%showfields = .true.
@@ -1633,11 +1701,13 @@ contains
     ! the reference field
     if (sys(isys)%iref /= idref) call sys(isys)%set_reference(idref,.false.)
 
-    ! the list of properties: the volume and the valence electrons
-    ! (the integrals of the all-electron density on a grid are not
-    ! good). The valence electrons are the first property of the list
-    ! with the integral of the valence density, without the core that
-    ! is added to a field with pseudopotential charges, or a new one
+    ! the list of properties: the volume, the valence electrons (the
+    ! integrals of the all-electron density on a grid are not good)
+    ! and the magnetic moments. The valence electrons are the first
+    ! property of the list with the integral of the valence density,
+    ! without the core that is added to a field with pseudopotential
+    ! charges, or a new one; the magnetic moments, the integral of
+    ! the spin density, come after them
     kq = 0
     do k = 1, sys(isys)%npropi
        if (is_valence(k)) then
@@ -1660,8 +1730,45 @@ contains
        errmsg = ""
     end if
     w%ap%qname = name
+    if (idspin > 0) then
+       call sys(isys)%new_integrable_string(string(idspin) // " f name Moment",errmsg)
+       if (len_trim(errmsg) > 0) then
+          errmsg = "Could not add the magnetic moments to the list of properties: " // trim(errmsg)
+          return
+       end if
+       errmsg = ""
+    end if
 
   contains
+
+    !> Add a line to what the recipe could not do (note).
+    subroutine add_note(str)
+      character(len=*), intent(in) :: str
+
+      if (len(note) > 0) note = note // new_line("a")
+      note = note // str
+
+    end subroutine add_note
+
+    !> Leave the magnetic moments out: the spin density is not used
+    !> (it is unloaded if it was loaded now), and a note says why.
+    subroutine no_moments(why)
+      character(len=*), intent(in) :: why
+
+      if (idspin > 0 .and. isnew) call sys(isys)%unload_field(idspin)
+      idspin = 0
+      call add_note("The magnetic moments are not calculated: " // why)
+
+    end subroutine no_moments
+
+    !> The electrons of the cell in grid field id.
+    function nelec(id)
+      integer, intent(in) :: id
+      real*8 :: nelec
+
+      nelec = sys(isys)%f(id)%grid%cell_integral(sys(isys)%c%omega)
+
+    end function nelec
 
     !> Whether property k of the list is the integral of the valence
     !> density (the field of the first file) with no core added.
@@ -1832,14 +1939,15 @@ contains
   end subroutine recipe_check_structure
 
   !> The field of system isys with the density of a file of recipe
-  !> irecipe (the first block of a CHGCAR, AECCAR0 or AECCAR2; a cube
-  !> or xsf file; an abinit file): the one that is loaded already or,
-  !> if there is none, a new one (id), which has to be of the
-  !> structure of the system. The field has the pseudopotential
-  !> charges zc (all zero for no core), or any if anycore; a new one
-  !> has none with anycore. On error, errmsg is not empty and id is
-  !> zero. If present, isnew is whether the field was loaded now.
-  subroutine recipe_field(isys,irecipe,file,anycore,zc,id,errmsg,isnew)
+  !> irecipe (block iblk of a CHGCAR, AECCAR0 or AECCAR2, the first if
+  !> it is not given; a cube or xsf file; an abinit file): the one
+  !> that is loaded already or, if there is none, a new one (id),
+  !> which has to be of the structure of the system. The field has the
+  !> pseudopotential charges zc (all zero for no core), or any if
+  !> anycore; a new one has none with anycore. On error, errmsg is not
+  !> empty and id is zero. If present, isnew is whether the field was
+  !> loaded now.
+  subroutine recipe_field(isys,irecipe,file,anycore,zc,id,errmsg,isnew,iblk)
     use systems, only: sys
     use fieldmod, only: type_grid
     use fieldseedmod, only: fieldseed
@@ -1855,19 +1963,22 @@ contains
     integer, intent(out) :: id
     character(len=:), allocatable, intent(out) :: errmsg
     logical, intent(out), optional :: isnew
+    integer, intent(in), optional :: iblk
 
-    integer :: k, is, js
+    integer :: k, is, js, iblk_
     type(fieldseed) :: seed
     character(len=:), allocatable :: line, fabs
     logical :: ok
 
     id = 0
     if (present(isnew)) isnew = .false.
+    iblk_ = 1
+    if (present(iblk)) iblk_ = iblk
     call recipe_check_structure(isys,irecipe,file,errmsg)
     if (len(errmsg) > 0) return
 
     ! a field of the whole cell that was loaded from this file alone
-    ! (the first block of a VASP file), with the values of the file
+    ! (the same block of a VASP file), with the values of the file
     ! and the core asked for
     fabs = file_name_abs(file)
     do k = 1, sys(isys)%nf
@@ -1879,7 +1990,7 @@ contains
        line = sys(isys)%f(k)%loadcmd
        call seed%parse(line,.true.)
        if (irecipe == irecipe_vasp) then
-          ok = (seed%iff == ifformat_vasp .and. seed%vaspblk == 1)
+          ok = (seed%iff == ifformat_vasp .and. seed%vaspblk == iblk_)
        elseif (irecipe == irecipe_abinit) then
           ok = (seed%iff == ifformat_abinit)
        else
@@ -1904,7 +2015,10 @@ contains
 
     ! a new field, with the core of each element
     line = quoteword(file)
-    if (irecipe == irecipe_vasp) line = "vasp " // line
+    if (irecipe == irecipe_vasp) then
+       line = "vasp " // line
+       if (iblk_ > 1) line = line // " " // string(iblk_)
+    end if
     if (irecipe == irecipe_abinit) line = "abinit " // line
     if (.not.anycore .and. any(zc > 0)) then
        line = line // " zpsp"

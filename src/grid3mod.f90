@@ -68,6 +68,7 @@ module grid3mod
      logical :: isinit = .false. !< is the grid initialized?
      logical :: isqe = .false. !< does it have qe ks states info?
      logical :: iswan = .false. !< does it have wannier info?
+     logical :: hasnextblock = .false. !< was it read from a block of a VASP file that is followed by another?
      ! basic grid info
      integer :: mode = mode_default !< interpolation mode
      logical :: modeset = .false. !< whether the mode was chosen explicitly (setmode, not 'default')
