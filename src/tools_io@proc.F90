@@ -1070,7 +1070,7 @@ contains
     character*(*), intent(in) :: line !< Input string
     integer, intent(inout), optional :: lp0 !< Pointer to current position on string
 
-    integer :: i, len0, lp
+    integer :: i, len0, lp, ios, ival0
     logical :: readit
 
     lp = 1
@@ -1091,12 +1091,17 @@ contains
           if (i >= len0) exit
           i=i+1
        enddo
-       readit = (i == len0)
+       ! the digits end the line or are followed by a blank, and the
+       ! number fits in an integer
+       readit = (i == len0 .and. isdigit(line(i:i)))
        if (.not.readit) readit = (line(i:i) == " ")
        if (readit) then
-          read (line(lp:i),*) ival
-          lp = i+1
-          isinteger=.true.
+          read (line(lp:i),*,iostat=ios) ival0
+          if (ios == 0) then
+             ival = ival0
+             lp = i+1
+             isinteger=.true.
+          end if
        endif
     endif
 
