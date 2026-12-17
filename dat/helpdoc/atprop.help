@@ -12,28 +12,45 @@ and BADER keywords do, and edits the list of the INTEGRABLE keyword.
 # Recipe
 
 A recipe sets up the calculation of the atomic charges from the files of an electronic
-structure program. With a recipe, "Calculate" loads the files as fields of the system (a
-density that is loaded already from the same file is not loaded again), makes the right one
-the reference field, leaves the volume and the valence electrons as the list of properties
-(the other properties of the list are removed) and reads the valence electrons of the
-species. The sections "Reference field" and "Properties" are not shown with a recipe: choose
-"None" to see what it set up, or to set the calculation up by hand.
+structure program. With a recipe, "Calculate" reads the valence electrons of the species,
+loads the files as fields of the system (a density that is loaded already from the same
+file, with the same core, is not loaded again), makes the right one the reference field and
+leaves the volume and the valence electrons as the list of properties (the other properties
+of the list are removed).
+The sections "Reference field" and "Properties" are not shown with a recipe: choose "None" to
+see what it set up, or to set the calculation up by hand.
 
-- "VASP": the valence density (CHGCAR) is integrated in the basins of the all-electron
-  density, the sum of the core density (AECCAR0) and the all-electron valence density
-  (AECCAR2), which VASP writes with LAECHG = .TRUE. in the INCAR. The valence electrons of the
-  species come from the POTCAR, if there is one, except those edited by hand in the "Charges"
-  section. Without the two AECCAR files the basins are those of the
-  valence density, which may have no maximum at some atoms. The integral of the
-  all-electron density is not used: it is not accurate on a grid.
-- The table has the files of the recipe, which are looked for in the directory of the file
-  of the system when it is chosen ("Find Files" looks again). "Browse..." chooses another
-  file and the cross leaves a file out. The densities have to be those of the structure of
-  the system: the same cell and the same atoms at the same positions (the order can be
-  another). If the atoms moved in the calculation, open the structure it ended with (the
-  CONTCAR, or the CHGCAR itself).
-- The recipe is chosen by the window if the system was read from a VASP file and there is a
-  CHGCAR next to it.
+- In every recipe the valence density is integrated in the basins of the all-electron
+  density. The integral of the all-electron density is not used: it is not accurate on a
+  grid. Without the all-electron density, the basins are those of the valence density with
+  the core of the atoms added (the ZPSP option of LOAD), which needs the valence electrons of
+  the species: from the pseudopotentials of the recipe or from the "Charges" section. The
+  valence density alone may have no maximum at some atoms, and then their charges are wrong;
+  the window says so if it has to use it for an atom: its valence electrons are not known, or
+  the program has no core density for that number of valence electrons.
+- "VASP": the valence density is the CHGCAR, and the all-electron density is the sum of the
+  core density (AECCAR0) and the all-electron valence density (AECCAR2), which VASP writes
+  with LAECHG = .TRUE. in the INCAR. The valence electrons of the species come from the
+  POTCAR.
+- "Quantum ESPRESSO": the valence density and the all-electron density are cube or xsf files
+  written by pp.x, with plot_num = 0 and plot_num = 21 (the second, in a PAW calculation
+  only). The valence electrons of the species come from the UPF files of the
+  pseudopotentials (several can be chosen) or from the output of pw.x.
+- The valence electrons edited by hand in the "Charges" section are not replaced by those of
+  the files of the recipe.
+- The table has the files of the recipe, which are looked for next to the file of the system
+  when the recipe is chosen ("Find Files" looks again). "Browse..." chooses another file and
+  the cross leaves a file out. In the Quantum ESPRESSO recipe, whose files have no fixed
+  names, the densities looked for are rho.cube and rhoae.cube, and the valence electrons come
+  from the output of pw.x (the file of the system, or the file with its name and the
+  .scf.out extension) or from the pseudopotentials of its input.
+- The densities have to be those of the structure of the system: the same cell and the same
+  atoms at the same positions (the order can be another). If the atoms moved in the
+  calculation, open the structure it ended with (the CONTCAR or the CHGCAR in VASP, a cube
+  file in Quantum ESPRESSO).
+- The recipe is chosen by the window if the system was read from a file of the program (a
+  VASP file; an input or output of pw.x, or a cube file written by pp.x) and the valence
+  density is found next to it.
 
 # Reference field
 
@@ -93,9 +110,9 @@ integrated in its basin. The keywords print only the second; this section sets t
   added. "From" says where each value comes from. Drag a value, or double click it to type
   one.
 - "Read from File..." reads the valence electrons from the pseudopotential files of the
-  calculation: a VASP POTCAR, or the UPF files of Quantum ESPRESSO (several can be chosen
-  at once). The species that are not in the files keep their values. "Reset" goes back to
-  the values of the window.
+  calculation: a VASP POTCAR, the UPF files of Quantum ESPRESSO (several can be chosen at
+  once) or the output of pw.x. The species that are not in the files keep their values.
+  "Reset" goes back to the values of the window.
 
 # Results
 

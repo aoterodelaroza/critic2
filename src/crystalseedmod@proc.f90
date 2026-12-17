@@ -131,7 +131,7 @@ submodule (crystalseedmod) proc
   ! function which_out_format(file,ti)
   ! subroutine which_in_format(file,isformat,ti)
   ! function string_to_symop(str)
-  ! subroutine qe_read_namelists(lu,calculation,ibrav,celldm,nat,ntyp,space_group,uniqueb,rhombohedral,origin_choice,errmsg)
+  ! subroutine qe_read_namelists(lu,calculation,ibrav,celldm,nat,ntyp,space_group,uniqueb,rhombohedral,origin_choice,errmsg,pseudo_dir)
 
 contains
 
@@ -7423,13 +7423,15 @@ contains
   end subroutine read_alat_from_qeout
 
   !> Read the valence charges of the pseudopotentials in a file: a
-  !> VASP POTCAR (one for each of its datasets) or a Quantum ESPRESSO
-  !> UPF file (one; versions 1 and 2 and the schema format). On
-  !> output, n is the number of pseudopotentials, z(1:n) their atomic
-  !> numbers and zval(1:n) their valence charges. If the file cannot
-  !> be read or no valence charge is found in it, n = 0 and errmsg is
-  !> not empty. If n > 0 and errmsg is not empty, some datasets of the
-  !> POTCAR were skipped because their element is not known.
+  !> VASP POTCAR (one for each of its datasets), a Quantum ESPRESSO
+  !> UPF file (one; versions 1 and 2 and the schema format) or the
+  !> output of pw.x (one for each species). On output, n is the number
+  !> of pseudopotentials, z(1:n) their atomic numbers and zval(1:n)
+  !> their valence charges. If the file cannot be read or no valence
+  !> charge is found in it, n = 0 and errmsg is not empty. If n > 0
+  !> and errmsg is not empty, some datasets of the POTCAR or species
+  !> of the pw.x output were skipped because their element is not
+  !> known.
   module subroutine read_valence_charges(file,n,z,zval,errmsg,ti)
     use tools_io, only: fopen_read, fclose, getline_raw, getword, lower, zatguess, string
     use types, only: realloc
@@ -7446,8 +7448,9 @@ contains
     real*8 :: q
 
     ! a file with none of the marks of these formats in its first
-    ! lines is not read to the end
-    integer, parameter :: maxline_nomark = 100
+    ! lines is not read to the end (the output of pw.x can have many
+    ! lines of warnings before its header)
+    integer, parameter :: maxline_nomark = 5000
 
     errmsg = ""
     n = 0
@@ -7501,7 +7504,28 @@ contains
           ! (a UPF file has one pseudopotential, and the rest of it is long)
           if (iz > 0 .and. haveq) exit
           if (index(lline,"</pp_header") > 0 .or. index(lline,"<pp_mesh") > 0) exit
+       elseif (index(lline,"atomic species   valence    mass") > 0) then
+          ! the output of pw.x: this header, then a line for each
+          ! species ("C   4.00   12.01070   C( 1.00)") up to a line
+          ! that is not one (a blank line)
+          do while (getline_raw(lu,line,.false.))
+             if (len_trim(line) == 0) exit
+             lp = 1
+             word = getword(line,lp)
+             iz = zatguess(word)
+             haveq = .false.
+             call read_charge(line(lp:))
+             if (.not.haveq) exit
+             if (iz > 0) then
+                call add_entry()
+             else
+                nskip = nskip + 1
+             end if
+          end do
+          exit
        else
+          ! (the table of the species of a pw.x output can be far from its top)
+          if (index(lline,"program pwscf") > 0) marked = .true.
           ! POTCAR: "VRHFIN =Si: s2p2", "TITEL = PAW_PBE Si_pv 05Jan2001" and
           ! "POMASS = 28.085; ZVAL = 4.000 mass and valenz"
           if (index(lline,"vrhfin") > 0) then
@@ -7543,7 +7567,7 @@ contains
     if (isupf .and. iz > 0 .and. haveq) call add_entry()
 
     if (n == 0) then
-       errmsg = "no valence charges found: not a POTCAR or UPF file?"
+       errmsg = "no valence charges found: not a POTCAR, a UPF file or a pw.x output?"
     elseif (nskip > 0) then
        errmsg = "pseudopotentials of an unknown element skipped: " // string(nskip)
     end if
@@ -7628,6 +7652,85 @@ contains
     end subroutine add_entry
 
   end subroutine read_valence_charges
+
+  !> Read the pseudopotentials of an input of pw.x (Quantum ESPRESSO):
+  !> pseudo_dir is the directory given in the file (as written; empty
+  !> if it has none) and names(1:n) are the files of its ATOMIC_SPECIES
+  !> card, in the order of the species. If the file cannot be read or
+  !> has no pseudopotential files, n = 0 and errmsg is not empty.
+  module subroutine read_qein_pseudos(file,pseudo_dir,n,names,errmsg,ti)
+    use tools_io, only: fopen_read, fclose, getline_raw, getword, lower, isreal
+    character*(*), intent(in) :: file
+    character(len=:), allocatable, intent(out) :: pseudo_dir
+    integer, intent(out) :: n
+    character(len=mlen), allocatable, intent(out) :: names(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    type(thread_info), intent(in), optional :: ti
+
+    integer :: lu, lp, i
+    character(len=:), allocatable :: line, word
+    character(len=80) :: calculation
+    integer :: ibrav, nat, ntyp, space_group, origin_choice
+    real*8 :: celldm(6), x
+    logical :: uniqueb, rhombohedral
+
+    errmsg = ""
+    n = 0
+    pseudo_dir = ""
+    lu = fopen_read(file,errstop=.false.,ti=ti)
+    if (lu < 0) then
+       errmsg = "error opening the file"
+       return
+    end if
+
+    ! the namelists: the directory and the number of species
+    calculation = ""
+    ibrav = -1
+    celldm = 0d0
+    nat = 0
+    ntyp = 0
+    space_group = 0
+    origin_choice = 1
+    uniqueb = .false.
+    rhombohedral = .false.
+    call qe_read_namelists(lu,calculation,ibrav,celldm,nat,ntyp,space_group,&
+       uniqueb,rhombohedral,origin_choice,errmsg,pseudo_dir)
+    if (len_trim(errmsg) > 0) then
+       call fclose(lu)
+       return
+    end if
+    errmsg = ""
+    allocate(names(max(ntyp,1)))
+
+    ! the card of the species: a line for each (label, mass, file),
+    ! with comment and blank lines between them
+    do while (getline_raw(lu,line,.false.))
+       lp = 1
+       word = lower(getword(line,lp))
+       if (index(word,"atomic_species") /= 1) cycle
+       do while (n < ntyp)
+          if (.not.getline_raw(lu,line,.false.)) exit
+          ! (tabs, and the carriage return of a file from another system)
+          do i = 1, len(line)
+             if (line(i:i) == achar(9) .or. line(i:i) == achar(13)) line(i:i) = " "
+          end do
+          line = adjustl(line)
+          if (len_trim(line) == 0) cycle
+          if (line(1:1) == "!" .or. line(1:1) == "#") cycle
+          lp = 1
+          word = getword(line,lp)
+          if (.not.isreal(x,line,lp)) exit
+          word = getword(line,lp)
+          if (len_trim(word) == 0) exit
+          n = n + 1
+          names(n) = word
+       end do
+       exit
+    end do
+    call fclose(lu)
+    if (n == 0) errmsg = "no pseudopotential files in the ATOMIC_SPECIES card"
+
+  end subroutine read_qein_pseudos
 
   !xx! private subroutines
 
@@ -10295,9 +10398,11 @@ contains
   !> versions of the code; in this scan, unknown variables and unknown
   !> groups are simply ignored. On output the file is left positioned on
   !> the first line after the last namelist group, ready for the card
-  !> parsing. Non-zero errmsg if no namelist group was found.
+  !> parsing. Non-zero errmsg if no namelist group was found. If
+  !> present, pseudo_dir is the directory of the pseudopotentials
+  !> (unchanged if the file does not have it).
   subroutine qe_read_namelists(lu,calculation,ibrav,celldm,nat,ntyp,space_group,&
-     uniqueb,rhombohedral,origin_choice,errmsg)
+     uniqueb,rhombohedral,origin_choice,errmsg,pseudo_dir)
     use tools_io, only: getline_raw, lower, isinteger, isreal
     integer, intent(in) :: lu
     character(len=80), intent(inout) :: calculation
@@ -10305,6 +10410,7 @@ contains
     real*8, intent(inout) :: celldm(6)
     logical, intent(inout) :: uniqueb, rhombohedral
     character(len=:), allocatable, intent(out) :: errmsg
+    character(len=:), allocatable, intent(inout), optional :: pseudo_dir
 
     character(len=*), parameter :: namechar = &
        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
@@ -10438,7 +10544,11 @@ contains
 
       lp = 1
       if (grp == "control") then
-         if (nam == "calculation") calculation = lower(qe_nml_string(val))
+         if (nam == "calculation") then
+            calculation = lower(qe_nml_string(val))
+         elseif (nam == "pseudo_dir") then
+            if (present(pseudo_dir)) pseudo_dir = qe_nml_string(val)
+         end if
       elseif (grp == "system") then
          if (nam == "ibrav") then
             if (isinteger(idum,val,lp)) ibrav = idum

@@ -246,48 +246,30 @@ contains
           do while (.true.)
              lp2 = lp
 
-             ! try matching to species names
+             ! the species with this name and, if it is an atomic
+             ! symbol, all the species of the element (LOAD takes only
+             ! atomic symbols, and species of an element can have
+             ! other names: Fe and Fe1)
              word2 = getword(line,lp)
+             iz = -1
+             if (len_trim(word2) > 0 .and. len_trim(word2) <= 2) iz = zatguess(word2)
              is = -1
              do i = 1, ff%c%nspc
-                if (equali(ff%c%spc(i)%name,word2)) then
-                   is = i
-                   exit
-                end if
+                if (equali(ff%c%spc(i)%name,word2)) is = i
              end do
-             if (is > 0) then
-                aux = getword(line,lp)
-                if (.not.isinteger(iq,aux)) then
-                   errmsg = "wrong syntax in ZPSP"
-                   return
-                end if
-                ff%zpsp(is) = iq
-             else
-                ! try matching the atomic number
-                if (len_trim(word2) > 0 .and. len_trim(word2) <= 2) then
-                   iz = zatguess(word2)
-                   if (iz > 0) then
-                      aux = getword(line,lp)
-                      if (.not.isinteger(iq,aux)) then
-                         errmsg = "wrong syntax in ZPSP"
-                         return
-                      end if
-                      do i = 1, ff%c%nspc
-                         if (ff%c%spc(i)%z == iz) then
-                            ff%zpsp(i) = iq
-                         end if
-                      end do
-                   else
-                      ! must be some other keyword
-                      lp = lp2
-                      exit
-                   end if
-                else
-                   ! must be some other keyword
-                   lp = lp2
-                   exit
-                end if
+             if (is < 0 .and. iz <= 0) then
+                ! must be some other keyword
+                lp = lp2
+                exit
              end if
+             aux = getword(line,lp)
+             if (.not.isinteger(iq,aux)) then
+                errmsg = "wrong syntax in ZPSP"
+                return
+             end if
+             do i = 1, ff%c%nspc
+                if (equali(ff%c%spc(i)%name,word2) .or. ff%c%spc(i)%z == iz) ff%zpsp(i) = iq
+             end do
           end do
 
           ! register the species

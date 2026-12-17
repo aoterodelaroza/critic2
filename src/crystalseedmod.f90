@@ -138,6 +138,7 @@ module crystalseedmod
   public :: read_seeds_from_file
   public :: read_alat_from_qeout
   public :: read_valence_charges
+  public :: read_qein_pseudos
 
   ! module procedure interfaces
   interface
@@ -546,6 +547,14 @@ module crystalseedmod
        character(len=:), allocatable, intent(out) :: errmsg
        type(thread_info), intent(in), optional :: ti
      end subroutine read_valence_charges
+     module subroutine read_qein_pseudos(file,pseudo_dir,n,names,errmsg,ti)
+       character*(*), intent(in) :: file
+       character(len=:), allocatable, intent(out) :: pseudo_dir
+       integer, intent(out) :: n
+       character(len=mlen), allocatable, intent(out) :: names(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       type(thread_info), intent(in), optional :: ti
+     end subroutine read_qein_pseudos
   end interface
 
 end module crystalseedmod
