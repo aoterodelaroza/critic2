@@ -49,7 +49,7 @@ contains
     logical, intent(in) :: rows
 
     type(json_value), pointer :: q, a, b
-    integer :: i, n, labelmax
+    integer :: i, n
     logical :: found, lsh
     real(c_float) :: rgb(3), rad
 
@@ -112,10 +112,11 @@ contains
       case (reptype_labels)
          call io%obj(p,'labels',q,found)
          if (.not.found) return
-         ! label types: 8 (Wyckoff) is for crystals only
-         labelmax = 8
-         if (sys(r%id)%c%ismolecule) labelmax = 7
-         call io%x(q,'type',r%labels%type,0,labelmax)
+         call io%x(q,'type',r%labels%type,0,labeltype_atprop)
+         ! (label type 8, Wyckoff, is for crystals only)
+         if (io%reading .and. sys(r%id)%c%ismolecule .and. r%labels%type == 8) r%labels%type = 0
+         call io%x(q,'property',r%labels%apname)
+         call io%x(q,'decimals',r%labels%apdec,0,label_apdec_max)
          call io%x(q,'scale',r%labels%scale,lo=0d0)
          call io%x(q,'scale_cp',r%labels%scale_cp,lo=0d0)
          call io%x(q,'rgb',r%labels%rgb)
@@ -685,7 +686,9 @@ contains
 
       case (reptype_labels)
          if (allocated(r%labels%style%shown)) call io%x(q,'label_shown',r%labels%style%shown)
-         if (allocated(r%labels%style%str)) call io%x(q,'label_str',r%labels%style%str)
+         ! (the texts of an atomic property are those of the system)
+         if (allocated(r%labels%style%str) .and. r%labels%type /= labeltype_atprop) &
+            call io%x(q,'label_str',r%labels%style%str)
          if (allocated(r%labels%style%cpshown)) call io%x(q,'label_cpshown',r%labels%style%cpshown)
          if (allocated(r%labels%style%cpstr)) call io%x(q,'label_cpstr',r%labels%style%cpstr)
 

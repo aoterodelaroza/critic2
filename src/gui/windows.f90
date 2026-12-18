@@ -1232,6 +1232,7 @@ module windows
      character(len=mlen) :: pexpr = "" ! (an integrable property keeps mlen characters)
      character(len=1024) :: pexprerr = ""
      integer :: jsys = 0 ! the system of the job requested (run_atprop)
+     character(len=10) :: viewprop = "Charge" ! the property shown on the atoms of the view (systems, atprop_names)
   end type atprop_state
   public :: atprop_state
 
@@ -3758,6 +3759,14 @@ module windows
      module subroutine run_atprop(w)
        class(window), intent(inout), target :: w
      end subroutine run_atprop
+     module function iw_atprop_combo(str,isys,name,sameline,none) result(changed)
+       character(len=*,kind=c_char), intent(in) :: str
+       integer, intent(in) :: isys
+       character(len=*), intent(inout) :: name
+       logical, intent(in), optional :: sameline
+       logical, intent(out), optional :: none
+       logical :: changed
+     end function iw_atprop_combo
      !xx! nci submodule !xx!
      module subroutine draw_nci(w)
        class(window), intent(inout), target :: w

@@ -400,12 +400,13 @@ module scenes
        class(scene), intent(inout), target :: s
        integer, intent(in) :: ifield
      end subroutine scene_show_cps
-     module subroutine scene_set_kind_shown(s,itype,flavor,shown,labeltype)
+     module subroutine scene_set_kind_shown(s,itype,flavor,shown,labeltype,labelprop)
        class(scene), intent(inout), target :: s
        integer, intent(in) :: itype
        integer, intent(in) :: flavor
        logical, intent(in) :: shown
        integer, intent(in), optional :: labeltype
+       character(len=*), intent(in), optional :: labelprop
      end subroutine scene_set_kind_shown
      module subroutine scene_set_style(s,istyle)
        class(scene), intent(inout), target :: s

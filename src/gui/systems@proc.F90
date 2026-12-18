@@ -1223,6 +1223,177 @@ contains
 
   end function field_cost
 
+  !> Note that the atomic properties of system isys (the results or
+  !> the charges) changed: what is drawn from them (labels) is made
+  !> again.
+  module subroutine atprop_touch(isys)
+    integer, intent(in) :: isys
+
+    integer :: irev
+
+    if (isys < 1 .or. isys > nsys) return
+    !$omp atomic capture
+    rev_last = rev_last + 1
+    irev = rev_last
+    !$omp end atomic
+    sysc(isys)%atprop%rev = irev
+    ! (without results nothing is drawn from them)
+    if (sysc(isys)%atprop%r%done) call sysc(isys)%post_event(lastchange_buildlists)
+
+  end subroutine atprop_touch
+
+  !> Whether system isys has atomic properties calculated for the
+  !> geometry it has now.
+  module function atprop_current(isys) result(ok)
+    integer, intent(in) :: isys
+    logical :: ok
+
+    ok = ok_system(isys,sys_ready)
+    if (ok) ok = sysc(isys)%atprop%r%done .and. sysc(isys)%atprop%r%rev == sysc(isys)%rev_geometry
+
+  end function atprop_current
+
+  !> The property of the atomic properties of system isys (a column of
+  !> its results) that is the number of electrons, from which the
+  !> charges are calculated: among those that are a field or an
+  !> expression, the one with the name chosen (atprop%qname) or, if
+  !> there is none, the first that is a field. Zero if there is none,
+  !> the results are not those of this geometry, or the regions are not
+  !> atoms or basins.
+  module function atprop_charge_column(isys) result(jq)
+    use systemmod, only: itype_f, itype_fval, itype_expr
+    integer, intent(in) :: isys
+    integer :: jq
+
+    integer :: j, it, iauto
+
+    jq = 0
+    if (.not.atprop_current(isys)) return
+    associate(ap => sysc(isys)%atprop)
+      if (ap%r%ireg == atprop_reg_iso) return
+      iauto = 0
+      do j = 1, ap%r%nprop
+         it = ap%r%pitype(j)
+         if (it /= itype_f .and. it /= itype_fval .and. it /= itype_expr) cycle
+         if (iauto == 0 .and. it /= itype_expr) iauto = j
+         if (len_trim(ap%qname) > 0 .and. ap%r%pname(j) == ap%qname) then
+            jq = j
+            return
+         end if
+      end do
+      jq = iauto
+    end associate
+
+  end function atprop_charge_column
+
+  !> The charge of region i of the atomic properties of system isys,
+  !> with the electrons in column jq of the results: the electrons of
+  !> the neutral atom of its species (none if the region is not an
+  !> atom) less the electrons integrated in it. The electrons of the
+  !> neutral atom are those of the calculation, or those the user gave
+  !> for that species, if they were given for the species the system
+  !> has now (as the atomic properties window takes them). The results
+  !> have to be those of this geometry, and i and jq in range.
+  module function atprop_region_charge(isys,i,jq) result(q)
+    integer, intent(in) :: isys, i, jq
+    real*8 :: q
+
+    integer :: is
+    real*8 :: zv
+
+    associate(ap => sysc(isys)%atprop)
+      q = -ap%r%val(i,jq)
+      is = ap%r%is(i)
+      if (is < 1 .or. is > size(ap%r%zdef,1)) return
+      zv = ap%r%zdef(is,jq)
+      if (allocated(ap%zval) .and. allocated(ap%zsrc) .and. allocated(ap%zspc) .and. is <= sys(isys)%c%nspc) then
+         if (size(ap%zval) == sys(isys)%c%nspc .and. size(ap%zsrc) == size(ap%zval) .and.&
+            size(ap%zspc) == size(ap%zval)) then
+            if (ap%zsrc(is) /= atprop_zsrc_default .and. ap%zspc(is) == sys(isys)%c%spc(is)%z) zv = ap%zval(is)
+         end if
+      end if
+      q = q + zv
+    end associate
+
+  end function atprop_region_charge
+
+  !> The atomic properties of system isys that can be shown on its
+  !> atoms, in names: the charge (atprop_charge_name), if there is a
+  !> property with the electrons, and the properties of the results.
+  !> None if the results are not those of this geometry or the regions
+  !> are not atoms or basins.
+  module subroutine atprop_names(isys,names)
+    integer, intent(in) :: isys
+    character(len=10), allocatable, intent(inout) :: names(:)
+
+    if (allocated(names)) deallocate(names)
+    allocate(names(0))
+    if (.not.atprop_current(isys)) return
+    associate(r => sysc(isys)%atprop%r)
+      if (r%ireg == atprop_reg_iso) return
+      if (atprop_charge_column(isys) > 0) names = (/character(len=10) :: atprop_charge_name/)
+      names = (/names,r%pname(1:r%nprop)/)
+    end associate
+
+  end subroutine atprop_names
+
+  !> The value of the atomic property name (one of atprop_names) on
+  !> each atom of the cell of system isys, in val, and whether the
+  !> atom has one, in has (it has not if the property is not in the
+  !> results, the results are not those of this geometry, or the atom
+  !> is not one of their regions). Both are allocated to the number of
+  !> atoms in the cell.
+  module subroutine atprop_atom_values(isys,name,val,has)
+    integer, intent(in) :: isys
+    character(len=*), intent(in) :: name
+    real*8, allocatable, intent(inout) :: val(:)
+    logical, allocatable, intent(inout) :: has(:)
+
+    integer :: i, j, jq, iat, ncel
+    logical :: ischarge
+
+    if (allocated(val)) deallocate(val)
+    if (allocated(has)) deallocate(has)
+    ncel = 0
+    if (ok_system(isys,sys_ready)) ncel = sys(isys)%c%ncel
+    allocate(val(ncel),has(ncel))
+    val = 0d0
+    has = .false.
+    if (.not.atprop_current(isys)) return
+
+    associate(r => sysc(isys)%atprop%r)
+      if (r%ireg == atprop_reg_iso) return
+
+      ! the column
+      jq = 0
+      ischarge = (trim(name) == atprop_charge_name)
+      if (ischarge) then
+         jq = atprop_charge_column(isys)
+      else
+         do j = 1, r%nprop
+            if (trim(r%pname(j)) == trim(name)) then
+               jq = j
+               exit
+            end if
+         end do
+      end if
+      if (jq == 0) return
+
+      ! the regions that are atoms
+      do i = 1, r%nattr
+         iat = r%icp(i)
+         if (r%is(i) < 1 .or. iat < 1 .or. iat > ncel) cycle
+         if (ischarge) then
+            val(iat) = atprop_region_charge(isys,i,jq)
+         else
+            val(iat) = r%val(i,jq)
+         end if
+         has(iat) = .true.
+      end do
+    end associate
+
+  end subroutine atprop_atom_values
+
   !> Check that the system ID is sane and has at least the requested
   !> initialization level. If uid is given, the system must be the one
   !> with that unique identifier (not another one in its slot).

@@ -22,7 +22,8 @@
 submodule (windows) atprop
   use interfaces_cimgui
   use integration, only: imtype_yt, imtype_bader, imtype_hirshfeld, imtype_voronoi, imtype_isosurface
-  use systems, only: atprop_reg_basins, atprop_reg_atoms, atprop_reg_iso, zsrc_default => atprop_zsrc_default,&
+  use systems, only: atprop_touch, atprop_reg_basins, atprop_reg_atoms, atprop_reg_iso,&
+     zsrc_default => atprop_zsrc_default,&
      zsrc_edited => atprop_zsrc_edited, zsrc_file => atprop_zsrc_file
   use param, only: bohrtoa
   implicit none
@@ -188,7 +189,8 @@ contains
   !> atoms: HIRSHFELD, VORONOI; the regions inside its isosurfaces:
   !> ISOSURFACE), and the properties integrated in them.
   module subroutine draw_atprop(w)
-    use systems, only: sys, sysc, sys_init, ok_system, atprop_results
+    use systems, only: sys, sysc, sys_init, ok_system, atprop_results, atprop_current, atprop_charge_column,&
+       atprop_region_charge, atprop_names
     use fieldmod, only: type_grid
     use systemmod, only: itype_v, itype_f, itype_fval, itype_expr
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
@@ -207,13 +209,13 @@ contains
     character(len=:), allocatable :: reason, jreason, zerrmsg, zokmsg
     ! the properties that can be the number of electrons (the columns
     ! of the results, or the properties of the system if there are no
-    ! results): their names, kinds, fields and columns in the results;
+    ! results): their names, kinds and fields;
     ! the one in use (0 = none), the one the user chose (0 = none),
     ! the one the window would choose, and the column of the results
     ! with the electrons (0 = none)
     integer :: nc, icand, isel, iauto, jq
     character(len=10), allocatable :: cname(:)
-    integer, allocatable :: ctype(:), cfid(:), ccol(:)
+    integer, allocatable :: ctype(:), cfid(:)
 
     logical, save :: ttshown = .false. ! tooltip flag
 
@@ -255,7 +257,7 @@ contains
        end if
        ! the results of the system, if they are those of its geometry
        ! now (they are kept: an undo may go back to theirs)
-       hasres = sysc(isys)%atprop%r%done .and. sysc(isys)%atprop%r%rev == sysc(isys)%rev_geometry
+       hasres = atprop_current(isys)
        isores = hasres .and. sysc(isys)%atprop%r%ireg == atprop_reg_iso
        ! (a message about results that are not shown any more)
        if (.not.hasres) w%okmsg = ""
@@ -824,13 +826,17 @@ contains
     !> electrons of an atom and the one that is.
     subroutine setup_charges()
       integer :: is, j, k, nspc
-      logical :: ldum
+      logical :: ldum, dropped
 
       ! one value per species of the system; a species that is now
       ! another element goes back to the value of the window
       nspc = sys(isys)%c%nspc
+      dropped = .false.
       if (allocated(sysc(isys)%atprop%zval)) then
-         if (size(sysc(isys)%atprop%zval) /= nspc) deallocate(sysc(isys)%atprop%zval)
+         if (size(sysc(isys)%atprop%zval) /= nspc) then
+            if (allocated(sysc(isys)%atprop%zsrc)) dropped = any(sysc(isys)%atprop%zsrc /= zsrc_default)
+            deallocate(sysc(isys)%atprop%zval)
+         end if
       end if
       if (.not.allocated(sysc(isys)%atprop%zval)) then
          if (allocated(sysc(isys)%atprop%zsrc)) deallocate(sysc(isys)%atprop%zsrc)
@@ -843,8 +849,11 @@ contains
       do is = 1, nspc
          if (sysc(isys)%atprop%zspc(is) == sys(isys)%c%spc(is)%z) cycle
          sysc(isys)%atprop%zspc(is) = sys(isys)%c%spc(is)%z
+         dropped = dropped .or. (sysc(isys)%atprop%zsrc(is) /= zsrc_default)
          sysc(isys)%atprop%zsrc(is) = zsrc_default
       end do
+      ! (a value the user gave is gone: what is drawn from the charges, again)
+      if (dropped) call atprop_touch(isys)
 
       ! the properties that are a field or an expression
       nc = 0
@@ -854,13 +863,13 @@ contains
          k = 0
          if (allocated(sys(isys)%propi)) k = sys(isys)%npropi
       end if
-      allocate(cname(k),ctype(k),cfid(k),ccol(k))
+      allocate(cname(k),ctype(k),cfid(k))
       do j = 1, k
          if (hasres) then
-            call add_candidate(sysc(isys)%atprop%r%pname(j),sysc(isys)%atprop%r%pitype(j),-1,j)
+            call add_candidate(sysc(isys)%atprop%r%pname(j),sysc(isys)%atprop%r%pitype(j),-1)
          elseif (sys(isys)%propi(j)%used) then
             call add_candidate(adjustl(sys(isys)%propi(j)%prop_name),sys(isys)%propi(j)%itype,&
-               sys(isys)%propi_field(j),0)
+               sys(isys)%propi_field(j))
          end if
       end do
 
@@ -874,10 +883,10 @@ contains
       end do
       icand = isel
       if (icand == 0) icand = iauto
+      ! the column of the results with the electrons (the same rule;
+      ! none for the isosurface regions, which are not atoms)
       jq = 0
-      if (icand > 0) jq = ccol(icand)
-      ! (the isosurface regions are not atoms: no charges)
-      if (isores) jq = 0
+      if (hasres) jq = atprop_charge_column(isys)
 
       ! the electrons of the neutral atoms that the user did not set
       do is = 1, nspc
@@ -888,16 +897,15 @@ contains
 
     !> Add a property to those that can be the number of electrons,
     !> if it is of the right kind (a field or an expression).
-    subroutine add_candidate(name,itype,fid,icol)
+    subroutine add_candidate(name,itype,fid)
       character*(*), intent(in) :: name
-      integer, intent(in) :: itype, fid, icol
+      integer, intent(in) :: itype, fid
 
       if (itype /= itype_f .and. itype /= itype_fval .and. itype /= itype_expr) return
       nc = nc + 1
       cname(nc) = name
       ctype(nc) = itype
       cfid(nc) = fid
-      ccol(nc) = icol
 
     end subroutine add_candidate
 
@@ -948,6 +956,7 @@ contains
       if (ch) then
          sysc(isys)%atprop%qname = ""
          if (ival >= 1 .and. ival <= nc) sysc(isys)%atprop%qname = cname(ival)
+         call atprop_touch(isys)
       end if
       call iw_tooltip("The integrated property that is the number of electrons of an atom: its charge is&
          & the electrons of the neutral atom less this property. Automatic takes the first property&
@@ -979,6 +988,7 @@ contains
                   decimal=3,nchar=8)
                if (ch) then
                   sysc(isys)%atprop%zsrc(is) = zsrc_edited
+                  call atprop_touch(isys)
                   w%okmsg = ""
                end if
                call iw_tooltip("Number of electrons of the neutral atom of this species in the density&
@@ -1013,6 +1023,7 @@ contains
          & their values",ttshown)
       if (iw_button("Reset##atpropzvalreset",sameline=.true.,disabled=all(sysc(isys)%atprop%zsrc == zsrc_default))) then
          sysc(isys)%atprop%zsrc = zsrc_default
+         call atprop_touch(isys)
          w%okmsg = ""
       end if
       call iw_tooltip("Back to the values of the window: the pseudopotential charges (the ZPSP option&
@@ -1082,7 +1093,7 @@ contains
             nexp = nexp + sysc(isys)%atprop%zval(sys(isys)%c%atcel(i)%is)
          end do
          do i = 1, r%nattr
-            qsum = qsum + charge(r,i)
+            qsum = qsum + atprop_region_charge(isys,i,jq)
          end do
          bad = (abs(nint - nexp) > min(nelec_tol_max,max(nelec_tol_abs,nelec_tol_rel * abs(nexp))))
          call iw_text("Electrons: " // value_str(nint) // " integrated (" // trim(r%pname(jq)) // "), " //&
@@ -1093,6 +1104,9 @@ contains
             & pseudopotential, the cell is charged, the grid is too coarse for this density, or&
             & maxima that are not atoms were discarded",ttshown)
       end if
+
+      ! the properties on the atoms of the view
+      if (.not.isores) call draw_onatoms()
 
       ! the table: the rest of the window (leaving the lines of the
       ! message, one if there is none), but at least a few rows (the
@@ -1168,7 +1182,7 @@ contains
                      end if
                   end if
                   if (jq > 0) then
-                     if (cell(nfix)) call iw_cell_right(value_str(charge(r,i)))
+                     if (cell(nfix)) call iw_cell_right(value_str(atprop_region_charge(isys,i,jq)))
                   end if
                   do j = 1, np
                      if (cell(nfix + nq + j - 1)) call iw_cell_right(value_str(r%val(i,j)))
@@ -1197,19 +1211,62 @@ contains
 
     end subroutine draw_results
 
-    !> The charge of region i of the results r: the electrons of the
-    !> neutral atom of its species (none if it is not an atom) less
-    !> the electrons integrated in it (column jq of the results).
-    function charge(r,i)
-      type(atprop_results), intent(in) :: r
-      integer, intent(in) :: i
-      real*8 :: charge
+    !> The line that shows a property of the results on the atoms of
+    !> the view of the window: the property, and whether the labels
+    !> of the view show it (an option of its labels objects, which this
+    !> line sets).
+    subroutine draw_onatoms()
+      use scenes, only: space_real
+      use representations, only: reptype_labels, repflavor_labels_basic, labeltype_atprop
+      integer :: i
+      logical :: okview, lab, lab0, ch
+      character(len=10), allocatable :: names(:)
 
-      charge = -r%val(i,jq)
-      if (r%is(i) >= 1 .and. r%is(i) <= size(sysc(isys)%atprop%zval)) &
-         charge = charge + sysc(isys)%atprop%zval(r%is(i))
+      ! nothing to show
+      call atprop_names(isys,names)
+      if (size(names) == 0) return
 
-    end function charge
+      ! the view, and the property its labels show
+      okview = (iview > 0)
+      if (okview) okview = associated(win(iview)%sc)
+      if (okview) okview = (win(iview)%sc%space == space_real)
+      lab = .false.
+      if (okview) then
+         do i = 1, win(iview)%sc%nrep
+            if (.not.win(iview)%sc%rep(i)%isinit .or. win(iview)%sc%rep(i)%type /= reptype_labels) cycle
+            if (.not.win(iview)%sc%rep(i)%shown .or. win(iview)%sc%rep(i)%labels%type /= labeltype_atprop) cycle
+            lab = .true.
+            w%ap%viewprop = win(iview)%sc%rep(i)%labels%apname
+            exit
+         end do
+      end if
+
+      ! (the first of the list, if the property of the window is not in it)
+      if (.not.lab .and. all(names /= w%ap%viewprop)) w%ap%viewprop = names(1)
+
+      call iw_text("Show on atoms",alignframe=.true.)
+      ch = iw_atprop_combo("##atpropviewprop",isys,w%ap%viewprop,sameline=.true.)
+      call iw_tooltip("The property shown on the atoms of the view: the charge, or one of the properties&
+         & of the table",ttshown)
+      lab0 = lab
+      if (.not.okview) call igBeginDisabled(.true._c_bool)
+      if (iw_checkbox("Labels##atpropviewlab",lab,labelleft=.true.,gap=.true.)) ch = .true.
+      if (.not.okview) call igEndDisabled()
+      call iw_tooltip("Label the atoms of the view with the property (the Atomic property text of its&
+         & labels object, where the labels of each atom and the number of decimals are chosen)",ttshown)
+      if (.not.ch .or. .not.okview) return
+
+      ! labels switched on or off, or another property while they are on
+      if (lab) then
+         call win(iview)%sc%set_kind_shown(reptype_labels,repflavor_labels_basic,.true.,&
+            labeltype=labeltype_atprop,labelprop=w%ap%viewprop)
+         call win(iview)%sc%undo_note("Label atoms with " // trim(w%ap%viewprop))
+      elseif (lab0) then
+         call win(iview)%sc%set_kind_shown(reptype_labels,repflavor_labels_basic,.false.)
+         call win(iview)%sc%undo_note("Hide labels")
+      end if
+
+    end subroutine draw_onatoms
 
     !> Request the calculation of the form (run_atprop).
     subroutine request_job()
@@ -1391,9 +1448,51 @@ contains
        note = note // bas%hirsh_warn
     end if
     sysc(isys)%atprop%r%warn = note
+    call atprop_touch(isys)
     w%errmsg = ""
 
   end subroutine run_atprop
+
+  !> A combo with the atomic properties of system isys that can be
+  !> shown on its atoms (systems, atprop_names), with name selected;
+  !> name is the last entry, marked, if the results do not have it.
+  !> Returns true, and the new name, if the user chose another. If the
+  !> system has none (no results for this geometry), nothing is drawn
+  !> and none is true.
+  module function iw_atprop_combo(str,isys,name,sameline,none) result(changed)
+    use systems, only: atprop_names
+    use utils, only: iw_combo_simple
+    character(len=*,kind=c_char), intent(in) :: str
+    integer, intent(in) :: isys
+    character(len=*), intent(inout) :: name
+    logical, intent(in), optional :: sameline
+    logical, intent(out), optional :: none
+    logical :: changed
+
+    character(len=10), allocatable :: names(:)
+    character(kind=c_char,len=:), allocatable :: stropt
+    integer :: j, isel
+
+    changed = .false.
+    call atprop_names(isys,names)
+    if (present(none)) none = (size(names) == 0)
+    if (size(names) == 0) return
+
+    isel = -1
+    stropt = ""
+    do j = 1, size(names)
+       stropt = stropt // trim(names(j)) // c_null_char
+       if (names(j) == name) isel = j - 1
+    end do
+    if (isel < 0) then
+       stropt = stropt // trim(name) // " (not calculated)" // c_null_char
+       isel = size(names)
+    end if
+    call iw_combo_simple(str,stropt,isel,changed=changed,sameline=sameline)
+    if (changed) changed = (isel >= 0 .and. isel < size(names))
+    if (changed) name = names(isel+1)
+
+  end function iw_atprop_combo
 
   !xx! private procedures
 
@@ -1913,6 +2012,7 @@ contains
        errmsg = ""
     end if
     sysc(isys)%atprop%qname = name
+    call atprop_touch(isys)
     if (idspin > 0) then
        call sys(isys)%new_integrable_string(string(idspin) // " f name Moment",errmsg)
        if (len_trim(errmsg) > 0) then
@@ -2295,6 +2395,7 @@ contains
        done = done // trim(sys(isys)%c%spc(is)%name)
     end do
     if (len(done) > 0) then
+       call atprop_touch(isys)
        okmsg = "Valence electrons read for " // done
     elseif (len(errmsg) == 0) then
        errmsg = "The files have no pseudopotential of a species of this system"

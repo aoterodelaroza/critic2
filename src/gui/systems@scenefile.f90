@@ -635,6 +635,7 @@ contains
     logical :: ok
 
     sysc(isys)%atprop = ap
+    call atprop_touch(isys)
     if (.not.ap%r%done) return
 
     nspc = sys(isys)%c%nspc

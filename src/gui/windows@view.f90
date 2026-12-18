@@ -79,7 +79,7 @@ contains
        get_bind_keyname, BIND_EDITSELECT_REMOVE, BIND_EDITSELECT_SELECT_ALL,&
        BIND_CLOSE_FOCUSED_DIALOG, BIND_CLOSE_ALL_DIALOGS, BIND_EDIT_D_A_PHI,&
        BIND_VIEW_TOGGLE_ANNOTATE, BIND_VIEW_TOGGLE_KSPACE
-    use representations, only: reptype_atoms, reptype_bonds, reptype_labels, reptype_polyhedra,&
+    use representations, only: labeltype_atprop, reptype_atoms, reptype_bonds, reptype_labels, reptype_polyhedra,&
        reptype_unitcell, reptype_axes, reptype_symelem, repflavor_atoms_basic,&
        repflavor_bonds_basic, repflavor_bonds_vdwcontacts, repflavor_bonds_hbonds,&
        repflavor_labels_basic, repflavor_polyhedra_basic, repflavor_unitcell_basic,&
@@ -119,6 +119,7 @@ contains
     logical :: hover, okmods, chbuild, chrender, goodsys, ldum, ok, ismol, isatom, isbond
     logical :: isuc, islabelsl, needpick, enabled, enabledr, ispoly, symenabled, istarget
     integer :: islabels
+    character(len=10) :: labelprop ! the atomic property of the labels shown (label type labeltype_atprop)
     logical :: ch
     integer(c_int) :: flags, idum
     integer(c_int) :: newside, vside
@@ -222,6 +223,7 @@ contains
     isatom = .false.
     isbond = .false.
     islabels = -1
+    labelprop = ""
     islabelsl = .false.
     isuc = .false.
     ispoly = .false.
@@ -237,6 +239,7 @@ contains
                 ispoly = .true.
              elseif (w%sc%rep(i)%type == reptype_labels) then
                 islabels = w%sc%rep(i)%labels%type
+                labelprop = w%sc%rep(i)%labels%apname
              elseif (w%sc%rep(i)%type == reptype_unitcell) then
                 isuc = .true.
              end if
@@ -1296,7 +1299,12 @@ contains
          ! a molecule has no Wyckoff positions: fall back to the atom names
          ltype = islabels
          if (sys(isys)%c%ismolecule .and. ltype == 8) ltype = 0
-         call sc%set_kind_shown(reptype_labels,repflavor_labels_basic,islabelsl,labeltype=ltype)
+         if (ltype == labeltype_atprop) then
+            call sc%set_kind_shown(reptype_labels,repflavor_labels_basic,islabelsl,labeltype=ltype,&
+               labelprop=labelprop)
+         else
+            call sc%set_kind_shown(reptype_labels,repflavor_labels_basic,islabelsl,labeltype=ltype)
+         end if
       end if
 
     end subroutine apply_kinds

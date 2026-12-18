@@ -3453,18 +3453,21 @@ contains
 
   !> Show (shown = .true.) or hide every object of kind itype in this
   !> scene. If labeltype is given and the objects are being shown, it
-  !> also becomes their label text type. If the kind is being shown and
-  !> the scene has no object of it, one is created with the given flavor.
-  module subroutine scene_set_kind_shown(s,itype,flavor,shown,labeltype)
+  !> also becomes their label text type, and labelprop, if given, the
+  !> atomic property they show (label type labeltype_atprop). If the
+  !> kind is being shown and the scene has no object of it, one is
+  !> created with the given flavor.
+  module subroutine scene_set_kind_shown(s,itype,flavor,shown,labeltype,labelprop)
     use representations, only: reptype_labels
     class(scene), intent(inout), target :: s
     integer, intent(in) :: itype
     integer, intent(in) :: flavor
     logical, intent(in) :: shown
     integer, intent(in), optional :: labeltype
+    character(len=*), intent(in), optional :: labelprop
 
     integer :: i, id
-    logical :: found, changed, dotype
+    logical :: found, changed, dotype, newprop
 
     ! the label text type is set on the objects being shown
     dotype = .false.
@@ -3480,11 +3483,19 @@ contains
        changed = changed .or. (s%rep(i)%shown .neqv. shown)
        s%rep(i)%shown = shown
        if (dotype) then
+          newprop = .false.
+          if (present(labelprop)) then
+             newprop = (s%rep(i)%labels%apname /= labelprop)
+             if (newprop) s%rep(i)%labels%apname = labelprop
+          end if
           ! reset only on a change of type (keeps the shown rows)
           if (s%rep(i)%labels%type /= labeltype) then
              changed = .true.
              s%rep(i)%labels%type = labeltype
              call s%rep(i)%labels%style%reset(s%rep(i))
+          elseif (newprop) then
+             changed = .true.
+             call s%rep(i)%labels%style%atprop_text(s%rep(i))
           end if
        end if
     end do
@@ -3494,6 +3505,7 @@ contains
        call s%add_representation(itype,flavor,id=id) ! sets forcebuildlists
        if (dotype) then
           s%rep(id)%labels%type = labeltype
+          if (present(labelprop)) s%rep(id)%labels%apname = labelprop
           call s%rep(id)%labels%style%reset(s%rep(id))
        end if
     elseif (changed) then

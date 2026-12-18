@@ -369,6 +369,9 @@ module representations
   end type bond_geom_style
   public :: bond_geom_style
 
+  integer, parameter, public :: labeltype_atprop = 9 ! label type: an atomic property (a charge, a moment)
+  integer, parameter, public :: label_apdec_max = 8 ! the most decimals of an atomic property label
+
   !> Draw style for labels (geometry-dependent parameters)
   type label_geom_style
      logical :: isinit = .false. ! whether the style is intialized
@@ -376,6 +379,7 @@ module representations
      integer :: ntype = 0 ! number of entries in the style type (atoms or molecules)
      logical, allocatable :: shown(:) ! whether it is shown (ntype)
      character*32, allocatable :: str(:) ! text
+     integer :: rev_atprop = -1 ! atomic properties of the system the texts are for (atprop%rev; label type labeltype_atprop)
      ! critical points of field cpfield (non-nuclear): rows by CP type
      ! (label type 0), by cell CP (2,3; row j is cpcel(ncel+j)), or by
      ! symmetry-unique CP (1,4,8; row j is cp(nneq+j)); none for the
@@ -390,6 +394,7 @@ module representations
    contains
      procedure :: reset => label_style_reset
      procedure :: reset_cps => label_style_reset_cps
+     procedure :: atprop_text => label_style_atprop_text ! the texts of the atomic property labels, again
      procedure :: end => label_style_end
   end type label_geom_style
   public :: label_geom_style
@@ -604,7 +609,9 @@ module representations
   !> Label display options (reptype_labels; accessed as r%labels%...)
   type rep_labels
      type(label_geom_style) :: style ! label styles (geometry-dependent)
-     integer(c_int) :: type ! 0=atom-symbol, 1=atom-name, 2=cel-atom, 3=cel-atom+lvec, 4=neq-atom, 5=spc, 6=Z, 7=mol, 8=wyckoff
+     integer(c_int) :: type ! 0=atom-symbol, 1=atom-name, 2=cel-atom, 3=cel-atom+lvec, 4=neq-atom, 5=spc, 6=Z, 7=mol, 8=wyckoff, 9=atomic property (labeltype_atprop)
+     character(len=10) :: apname = "Charge" ! labeltype_atprop: the property (systems, atprop_names)
+     integer(c_int) :: apdec = 2 ! labeltype_atprop: the decimals of the value
      real*8 :: scale ! scale for the labels (atoms)
      real*8 :: scale_cp ! scale for the labels (critical points)
      real(c_float) :: rgb(3) ! color of the labels
@@ -2468,6 +2475,10 @@ module representations
        class(label_geom_style), intent(inout) :: d
        type(representation), intent(in) :: r
      end subroutine label_style_reset
+     module subroutine label_style_atprop_text(d,r)
+       class(label_geom_style), intent(inout) :: d
+       type(representation), intent(in) :: r
+     end subroutine label_style_atprop_text
      module subroutine label_style_reset_cps(d,r)
        class(label_geom_style), intent(inout) :: d
        type(representation), intent(in) :: r

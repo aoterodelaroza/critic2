@@ -391,7 +391,7 @@ contains
     select case(r%labels%type)
     case (0,5,6)
        d%ntype = sys(r%id)%c%nspc
-    case (2,3)
+    case (2,3,labeltype_atprop)
        d%ntype = sys(r%id)%c%ncel
     case (1,4,8)
        d%ntype = sys(r%id)%c%nneq
@@ -401,8 +401,15 @@ contains
     allocate(d%shown(d%ntype))
     allocate(d%str(d%ntype))
 
-    ! fill shown, exclude hydrogens
+    ! all the rows are shown; an atomic property: on every atom, with
+    ! the values of the system
     d%shown = .true.
+    if (r%labels%type == labeltype_atprop) then
+       call d%atprop_text(r)
+       return
+    end if
+
+    ! fill shown, exclude hydrogens
     do i = 1, d%ntype
        select case(r%labels%type)
        case (0,5,6)
@@ -430,6 +437,53 @@ contains
     end do
 
   end subroutine label_style_reset
+
+  !> Write the texts of the labels of labels object r, which show an
+  !> atomic property (label type labeltype_atprop), from the atomic
+  !> properties of its system as they are now: the value of the
+  !> property on each atom, with the decimals of the object (and the
+  !> sign, if it is the charge), or nothing if the atom has none. The
+  !> rows shown stay.
+  module subroutine label_style_atprop_text(d,r)
+    use systems, only: sysc, sys_ready, ok_system, atprop_atom_values, atprop_charge_name
+    use tools_io, only: string
+    class(label_geom_style), intent(inout) :: d
+    type(representation), intent(in) :: r
+
+    integer :: i, ndec
+    real*8, allocatable :: val(:)
+    logical, allocatable :: has(:)
+    real*8 :: x
+    logical :: sgn
+
+    if (.not.d%isinit .or. .not.allocated(d%str)) return
+    if (.not.ok_system(r%id,sys_ready)) return
+    d%rev_atprop = sysc(r%id)%atprop%rev
+    call atprop_atom_values(r%id,r%labels%apname,val,has)
+    if (size(val) /= d%ntype) return
+
+    ndec = max(0,min(r%labels%apdec,label_apdec_max))
+    sgn = (trim(r%labels%apname) == atprop_charge_name)
+    do i = 1, d%ntype
+       d%str(i) = ""
+       if (.not.has(i)) cycle
+       ! (no minus zero, and no huge numbers in a fixed format)
+       x = val(i)
+       if (abs(x) < 0.5d0 * 10d0**(-ndec)) x = 0d0
+       if (abs(x) >= 1d8) then
+          d%str(i) = string(x,'e',decimal=ndec)
+       elseif (ndec == 0) then
+          ! (an integer: the fixed format leaves the point)
+          d%str(i) = string(nint(x))
+          if (sgn .and. nint(x) > 0) d%str(i) = "+" // string(nint(x))
+       elseif (sgn .and. x > 0d0) then
+          d%str(i) = "+" // string(x,'f',decimal=ndec)
+       else
+          d%str(i) = string(x,'f',decimal=ndec)
+       end if
+    end do
+
+  end subroutine label_style_atprop_text
 
   !> Reset the critical point rows of the label style from the
   !> non-nuclear CPs of field r%labels%fref%id: one row per CP type

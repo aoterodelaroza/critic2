@@ -158,6 +158,7 @@ module systems
   integer, parameter, public :: atprop_zsrc_default = 0 ! the pseudopotential charge of the field, or the atomic number
   integer, parameter, public :: atprop_zsrc_edited = 1 ! the user
   integer, parameter, public :: atprop_zsrc_file = 2 ! a file
+  character(len=*), parameter, public :: atprop_charge_name = "Charge" ! the charge, among the properties of the atoms
 
   !> The results of a calculation of the atomic properties of a system
   !> (the atomic properties window): the regions (the attractors of
@@ -201,6 +202,7 @@ module systems
      integer, allocatable :: zsrc(:) ! where each value comes from (atprop_zsrc_*)
      integer, allocatable :: zspc(:) ! the atomic number of the species it was set for
      character(len=10) :: qname = "" ! the name of the property that is the number of electrons (empty = chosen by the window)
+     integer :: rev = 0 ! changes when the results or the charges do (atprop_touch; never repeated)
   end type atprop_sysdata
   public :: atprop_sysdata
 
@@ -492,6 +494,12 @@ module systems
   public :: scene_file_save
   public :: scene_file_load
   public :: scene_file_apply
+  public :: atprop_touch
+  public :: atprop_current
+  public :: atprop_charge_column
+  public :: atprop_region_charge
+  public :: atprop_names
+  public :: atprop_atom_values
   public :: scene_file_load_fields
   public :: paste_clipboard
   public :: clipboard_clear
@@ -689,6 +697,31 @@ module systems
      module subroutine scene_file_apply(isys)
        integer, intent(in) :: isys
      end subroutine scene_file_apply
+     module subroutine atprop_touch(isys)
+       integer, intent(in) :: isys
+     end subroutine atprop_touch
+     module function atprop_current(isys) result(ok)
+       integer, intent(in) :: isys
+       logical :: ok
+     end function atprop_current
+     module function atprop_charge_column(isys) result(jq)
+       integer, intent(in) :: isys
+       integer :: jq
+     end function atprop_charge_column
+     module function atprop_region_charge(isys,i,jq) result(q)
+       integer, intent(in) :: isys, i, jq
+       real*8 :: q
+     end function atprop_region_charge
+     module subroutine atprop_names(isys,names)
+       integer, intent(in) :: isys
+       character(len=10), allocatable, intent(inout) :: names(:)
+     end subroutine atprop_names
+     module subroutine atprop_atom_values(isys,name,val,has)
+       integer, intent(in) :: isys
+       character(len=*), intent(in) :: name
+       real*8, allocatable, intent(inout) :: val(:)
+       logical, allocatable, intent(inout) :: has(:)
+     end subroutine atprop_atom_values
      module subroutine reload_field_with_virtuals(isys,ifield,errmsg)
        integer, intent(in) :: isys
        integer, intent(in) :: ifield

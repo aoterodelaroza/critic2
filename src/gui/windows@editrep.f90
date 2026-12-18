@@ -751,8 +751,8 @@ contains
     use tools_io, only: string
     use utils, only: iw_table_headers_row, iw_text, iw_tooltip, iw_combo_simple, iw_button, iw_calcwidth,&
        iw_calcheight, iw_checkbox, iw_coloredit, iw_highlight_selectable,&
-       iw_dragfloat_real8, iw_inputtext, iw_table_column, iw_field_combo, iw_separatortext
-    use representations, only: cps_field, cps_abbrev
+       iw_dragfloat_real8, iw_inputtext, iw_table_column, iw_field_combo, iw_separatortext, iw_intstepper
+    use representations, only: cps_field, cps_abbrev, labeltype_atprop, label_apdec_max
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
     logical :: changed
@@ -766,8 +766,13 @@ contains
     type(ImGuiListClipper), pointer :: clipper_f
     type(ImVec2) :: sz
 
-    integer(c_int), parameter :: lsttrans(0:7) = (/0,1,2,2,2,3,4,5/)
-    integer(c_int), parameter :: lsttransi(0:5) = (/0,1,2,5,6,7/)
+    logical :: noprop, ch2
+    integer(c_int) :: ltype0
+
+    ! the label types of a molecule: from the type to the entry of the
+    ! combo and back (no lattice vectors, symmetry or Wyckoff positions)
+    integer(c_int), parameter :: lsttrans(0:labeltype_atprop) = (/0,1,2,2,2,3,4,5,0,6/)
+    integer(c_int), parameter :: lsttransi(0:6) = (/0,1,2,5,6,7,labeltype_atprop/)
 
     ! initialize
     ihighlight = 0
@@ -780,43 +785,74 @@ contains
     if (w%editrep_sec(1)%open) then
        call iw_text("Text",alignframe=.true.)
        if (sys(isys)%c%ismolecule) then
+          ! (a type that a molecule does not have becomes one it has)
+          ltype0 = w%rep%labels%type
           lst = lsttrans(w%rep%labels%type)
           call iw_combo_simple("##labelcontentselect","Atomic symbol"//c_null_char//&
              "Atom name"// c_null_char//"Atom ID"// c_null_char//&
-             "Species ID"// c_null_char// "Atomic number"// c_null_char// "Molecule ID"// c_null_char,&
+             "Species ID"// c_null_char// "Atomic number"// c_null_char// "Molecule ID"// c_null_char//&
+             "Atomic property"//c_null_char,&
              lst,changed=ch,sameline=.true.)
           w%rep%labels%type = lsttransi(lst)
+          ch = (w%rep%labels%type /= ltype0)
        else
           call iw_combo_simple("##labelcontentselect","Atomic symbol"//c_null_char//&
              "Atom name"//c_null_char//"Cell atom ID"//c_null_char//&
              "Cell atom ID + lattice vector"//c_null_char//"Symmetry-unique atom ID"//c_null_char//&
              "Species ID"//c_null_char//"Atomic number"//c_null_char//"Molecule ID"//c_null_char//&
-             "Wyckoff position"//c_null_char,&
+             "Wyckoff position"//c_null_char//"Atomic property"//c_null_char,&
              w%rep%labels%type,changed=ch,sameline=.true.)
        end if
        if (ch) call w%rep%labels%style%reset(w%rep)
-       call iw_tooltip("Text to display in the atom labels",ttshown)
+       call iw_tooltip("Text to display in the atom labels. Atomic property: a charge or another property&
+          & of the atoms calculated in Tools > Integration > Atomic Properties",ttshown)
        changed = changed .or. ch
+
+       ! an atomic property: which one, and the decimals of the value
+       if (w%rep%labels%type == labeltype_atprop) then
+          call iw_text("Property",alignframe=.true.)
+          ch = iw_atprop_combo("##labelatprop",isys,w%rep%labels%apname,sameline=.true.,none=noprop)
+          if (noprop) then
+             call iw_text("not calculated yet (Atomic Properties tool)",disabled=.true.,sameline=.true.)
+             call iw_tooltip("The system has no atomic properties for the geometry it has now: calculate them&
+                & in Tools > Integration > Atomic Properties",ttshown)
+          else
+             call iw_tooltip("The property the labels show: the charge of the atom, or one of the properties&
+                & integrated in the last calculation of the atomic properties of the system",ttshown)
+             call iw_text("Decimals",alignframe=.true.,gap=.true.)
+             ch2 = iw_intstepper("##labelatpropdec",w%rep%labels%apdec,minval=0_c_int,maxval=label_apdec_max,&
+                ndigit=1,sameline=.true.)
+             call iw_tooltip("Number of decimals of the values",ttshown)
+             if (ch .or. ch2) then
+                call w%rep%labels%style%atprop_text(w%rep)
+                changed = .true.
+             end if
+          end if
+       end if
 
        ! scale, constant size, color
        call iw_text("Scale",alignframe=.true.)
-       changed = changed .or. iw_dragfloat_real8("##labelscale",x1=w%rep%labels%scale,speed=0.01d0,&
+       ch = iw_dragfloat_real8("##labelscale",x1=w%rep%labels%scale,speed=0.01d0,&
           min=0d0,max=10d0,decimal=2,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+       changed = changed .or. ch
        call iw_tooltip("Scale factor for the atom labels",ttshown)
 
-       changed = changed .or. iw_checkbox("Constant size##labelconstsize",&
+       ch = iw_checkbox("Constant size##labelconstsize",&
           w%rep%labels%const_size,labelleft=.true.,gap=.true.)
+       changed = changed .or. ch
        call iw_tooltip("Labels have constant size (on) or labels scale with the&
           & size of the associated atom (off)",ttshown)
 
        call iw_text("Color",alignframe=.true.,gap=.true.)
-       changed = changed .or. iw_coloredit("##labelcolor",rgb=w%rep%labels%rgb,sameline=.true.)
+       ch = iw_coloredit("##labelcolor",rgb=w%rep%labels%rgb,sameline=.true.)
+       changed = changed .or. ch
        call iw_tooltip("Color of the atom labels",ttshown)
 
        ! offset
        call iw_text("Offset (Å)",alignframe=.true.)
-       changed = changed .or. iw_dragfloat_real8("##labeloffset",x3=w%rep%labels%offset,&
+       ch = iw_dragfloat_real8("##labeloffset",x3=w%rep%labels%offset,&
           speed=0.001d0,min=99.999d0,max=99.999d0,decimal=3,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+       changed = changed .or. ch
        call iw_tooltip("Offset the position of the labels relative to the atom center",ttshown)
 
        ! field whose critical points are labeled, if any field has them
@@ -832,8 +868,9 @@ contains
           call iw_tooltip("Field whose critical points can be labeled (rows below the atoms in the table)",ttshown)
 
           call iw_text("CP scale",alignframe=.true.,gap=.true.)
-          changed = changed .or. iw_dragfloat_real8("##labelscalecp",x1=w%rep%labels%scale_cp,&
+          ch = iw_dragfloat_real8("##labelscalecp",x1=w%rep%labels%scale_cp,&
              speed=0.01d0,min=0d0,max=10d0,decimal=2,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+          changed = changed .or. ch
           call iw_tooltip("Scale factor for the critical point labels",ttshown)
        end if
 
@@ -854,7 +891,7 @@ contains
        nrow = sys(isys)%c%nspc
        ncol = 5
        str1 = "Labels per species"
-    case (2,3)
+    case (2,3,labeltype_atprop)
        intable = atlisttype_ncel_ang
        nrow = sys(isys)%c%ncel
        ncol = 5
@@ -953,16 +990,23 @@ contains
                 ! shown
                 ncol = ncol + 1
                 if (igTableSetColumnIndex(ncol)) then
-                   changed = changed .or. iw_checkbox("##labeltableshown" // suffix,w%rep%labels%style%shown(i))
+                   ch = iw_checkbox("##labeltableshown" // suffix,w%rep%labels%style%shown(i))
+                   changed = changed .or. ch
                    call iw_tooltip("Toggle display of labels for these atoms/molecules",ttshown)
                 end if
 
                 ! text
                 ncol = ncol + 1
                 if (igTableSetColumnIndex(ncol)) then
-                   changed = changed .or. iw_inputtext("##labeltabletext" // string(i),bufsize=32,&
-                      textf=w%rep%labels%style%str(i),width=15)
-                   call iw_tooltip("Text for the atomic labels",ttshown)
+                   if (w%rep%labels%type == labeltype_atprop) then
+                      ! (the value of the property: not a text to edit)
+                      call iw_text(trim(w%rep%labels%style%str(i)),alignframe=.true.)
+                   else
+                      ch = iw_inputtext("##labeltabletext" // string(i),bufsize=32,&
+                         textf=w%rep%labels%style%str(i),width=15)
+                      changed = changed .or. ch
+                      call iw_tooltip("Text for the atomic labels",ttshown)
+                   end if
                 end if
              end do ! table rows: clipper range
           end do ! table rows: clipper step
@@ -1026,15 +1070,17 @@ contains
       ! shown
       ncol = ncol + 1
       if (igTableSetColumnIndex(ncol)) then
-         changed = changed .or. iw_checkbox("##labeltablecpshown" // suffix,w%rep%labels%style%cpshown(j))
+         ch = iw_checkbox("##labeltablecpshown" // suffix,w%rep%labels%style%cpshown(j))
+         changed = changed .or. ch
          call iw_tooltip("Toggle display of labels for these critical points",ttshown)
       end if
 
       ! text
       ncol = ncol + 1
       if (igTableSetColumnIndex(ncol)) then
-         changed = changed .or. iw_inputtext("##labeltablecptext" // suffix,bufsize=32,&
+         ch = iw_inputtext("##labeltablecptext" // suffix,bufsize=32,&
             textf=w%rep%labels%style%cpstr(j),width=15)
+         changed = changed .or. ch
          call iw_tooltip("Text for the critical point labels",ttshown)
       end if
 

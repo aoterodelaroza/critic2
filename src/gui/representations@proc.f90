@@ -91,7 +91,7 @@ contains
   !> 21 (Wigner-Seitz cell), 22 (lattice vectors), 23 (special k-points),
   !> 24 (k-path).
   module subroutine representation_set_defaults(r,itype)
-    use systems, only: sys, sys_ready, ok_system
+    use systems, only: sys, sys_ready, ok_system, atprop_charge_name
     use global, only: bondfactor_def, bonddelta_def
     use gui_main, only: ColorAtomBorder_def, ColorBond_def, ColorBondBorder_def,&
        ColorLabel_def, ColorAxes_def, ColorVdwContacts_def,&
@@ -197,6 +197,8 @@ contains
     !--> labels
     if (itype == 0 .or. itype == 3) then
        r%labels%type = 0
+       r%labels%apname = atprop_charge_name
+       r%labels%apdec = 2
        r%labels%scale = label_scale_def
        r%labels%scale_cp = label_scale_cp_def
        r%labels%rgb = ColorLabel_def
@@ -975,7 +977,7 @@ contains
     select case(r%labels%type)
     case (0,5,6)
        idl = sys(r%id)%c%atcel(iat)%is
-    case (2,3)
+    case (2,3,labeltype_atprop)
        idl = iat
     case (1,4,8)
        idl = sys(r%id)%c%atcel(iat)%idx
@@ -1453,6 +1455,12 @@ contains
           doreset = .not.r%labels%style%isinit
           doreset = doreset .or. (r%labels%style%rev /= sysc(r%id)%rev_geometry)
           if (doreset) call r%labels%style%reset(r)
+
+          ! labels of an atomic property: if the results or the charges
+          ! of the system changed
+          if (r%labels%type == labeltype_atprop) then
+             if (r%labels%style%rev_atprop /= sysc(r%id)%atprop%rev) call r%labels%style%atprop_text(r)
+          end if
 
           ! critical point labels: if the CP list may have changed or the
           ! field changed
@@ -2387,7 +2395,9 @@ contains
                       idl = labels_row(r,i)
 
                       ! labels
-                      if (r%labels%style%shown(idl)) &
+                      ! (an atomic property with no text: an atom without it)
+                      if (r%labels%style%shown(idl) .and. (r%labels%type /= labeltype_atprop .or.&
+                         len_trim(r%labels%style%str(idl)) > 0)) &
                          call append_label(xc,xdelta1,rad1,r%labels%scale,r%labels%style%str(idl),ix)
                    end if ! label_display
                 end do ! i3
