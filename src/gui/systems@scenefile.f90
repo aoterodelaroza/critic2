@@ -33,6 +33,15 @@ submodule (systems) scenefile
   ! with a later version
   integer, parameter :: scene_file_version = 1
 
+  ! limits of the atomic properties of a scene file (xfer_atprop,
+  ! atprop_results_ok); the regions are at most xfer_maxlist
+  integer, parameter :: atprop_maxspc = 1000 ! the most species
+  integer, parameter :: atprop_maxprop = 1000 ! the most properties
+  real*8, parameter :: atprop_maxnval = 4d6 ! the most values (regions times properties)
+  real*8, parameter :: atprop_maxreal = 1d300 ! the largest integrated value
+  real*8, parameter :: atprop_maxpos = 1d3 ! the largest coordinate of a region (cryst.)
+  real*8, parameter :: atprop_maxelec = 1d3 ! the most electrons of a neutral atom
+
   !xx! private procedures
   ! subroutine write_fields(json,p,isys,file)
   ! subroutine read_fields(json,p,file,pend)
@@ -43,6 +52,9 @@ submodule (systems) scenefile
   ! subroutine read_scene_part(json,p,objects,autoadded,bgcolor,cam)
   ! subroutine write_objects(json,p,sc)
   ! subroutine load_objects(sc,str,autoadded)
+  ! subroutine xfer_atprop(json,p,reading,ap,withres)
+  ! function atprop_results_ok(r) result(ok)
+  ! subroutine apply_atprop(isys,ap)
 
 contains
 
@@ -108,6 +120,11 @@ contains
     call write_fields(json,p,isys,file)
     call write_scene_part(json,p,sysc(isys)%sc)
 
+    ! the atomic properties: the charges, and the results if they are
+    ! those of this geometry
+    call xfer_atprop(json,p,.false.,sysc(isys)%atprop,&
+       sysc(isys)%atprop%r%done .and. sysc(isys)%atprop%r%rev == sysc(isys)%rev_geometry)
+
     ! the Display of the scene
     call sysc(isys)%sc%disp%write_json(json,p)
 
@@ -149,6 +166,7 @@ contains
   !> could not be read.
   module subroutine scene_file_read(file,seed,pend,errmsg)
     use json_module, only: json_value, json_core
+    use ieee_exceptions, only: ieee_get_halting_mode, ieee_set_halting_mode, ieee_set_flag, ieee_usual
     use tools_io, only: string
     use utils, only: file_name_abs
     use param, only: isformat_r_derived
@@ -164,11 +182,18 @@ contains
     character(len=:), allocatable :: name
     integer :: i, iver
     logical :: found, ok
+    logical :: usual_halt(3)
 
     errmsg = ""
     nullify(p)
     call json%initialize()
+    ! (a number of the file that does not fit in a real must not stop
+    ! a program that halts on floating-point exceptions)
+    call ieee_get_halting_mode(ieee_usual,usual_halt)
+    call ieee_set_halting_mode(ieee_usual,.false.)
     call json%load(file=file,p=p)
+    call ieee_set_flag(ieee_usual,.false.)
+    call ieee_set_halting_mode(ieee_usual,usual_halt)
     if (json%failed()) then
        call json%check_for_errors(ok,errmsg)
        errmsg = "not a valid JSON file: " // errmsg
@@ -234,6 +259,9 @@ contains
     ! the objects (kept as JSON text until the system is built),
     ! background and camera
     call read_scene_part(json,p,pend%objects,pend%autoadded,pend%bgcolor,pend%cam)
+
+    ! the atomic properties
+    call xfer_atprop(json,p,.true.,pend%atprop,.true.)
 
     ! the Display of the scene
     call json%get(p,'display',o,found)
@@ -376,6 +404,7 @@ contains
       if (allocated(pend%bgcolor)) sc%bgcolor = pend%bgcolor
       if (allocated(pend%cam)) sc%campending = pend%cam
       sc%forcebuildlists = .true.
+      call apply_atprop(isys,pend%atprop)
     end associate
 
     ! the reciprocal-space scene of the file, made now with its objects
@@ -393,6 +422,241 @@ contains
   end subroutine scene_file_apply
 
   !xx! private procedures
+
+  !> Transfer the atomic properties ap of a system (the charges, and
+  !> the results of the last calculation) to (reading = .false.) or
+  !> from the "atomic_properties" object of the json object p. On
+  !> writing, the results are written if withres and they are within
+  !> the limits of the reader (atprop_results_ok). On reading, each of
+  !> the two is taken if it is in the file and consistent with itself
+  !> (charges: ap%zval is allocated; results: ap%r%done), without the
+  !> text of the JSON file of the calculation, which is not kept;
+  !> whether they fit the system is known once it is built
+  !> (apply_atprop).
+  subroutine xfer_atprop(json,p,reading,ap,withres)
+    use json_module, only: json_value, json_core
+    use jsonxfer, only: json_xfer, xfer_maxlist
+    use tools_io, only: uout
+    type(json_core), intent(inout), target :: json
+    type(json_value), pointer, intent(in) :: p
+    logical, intent(in) :: reading
+    type(atprop_sysdata), intent(inout) :: ap
+    logical, intent(in) :: withres
+
+    type(json_xfer) :: io
+    type(json_value), pointer :: o, q
+    integer :: nspc, nat, np
+    logical :: found, ok, dores
+
+    real*8, parameter :: unread = huge(1d0) ! a real that was not in the file (beyond every limit)
+
+    io%json => json
+    io%reading = reading
+    dores = withres
+    if (reading) then
+       ap = atprop_sysdata()
+    else
+       if (dores) then
+          dores = atprop_results_ok(ap%r)
+          if (.not.dores) &
+             write (uout,'("!! Warning !! The results of the atomic properties are not saved in the scene:&
+             & they have values that are not numbers, or too many of them")')
+       end if
+       if (.not.allocated(ap%zval) .and. .not.dores) return
+    end if
+    call io%obj(p,"atomic_properties",o,found)
+    if (.not.found) return
+
+    ! the charges
+    if (reading .or. allocated(ap%zval)) then
+       call io%obj(o,"charges",q,found)
+       if (found) then
+          nspc = 0
+          if (.not.reading) nspc = size(ap%zval)
+          call io%x(q,"nspecies",nspc,lo=0,hi=atprop_maxspc)
+          if (reading .and. nspc > 0) then
+             allocate(ap%zval(nspc),ap%zsrc(nspc),ap%zspc(nspc))
+             ap%zval = unread
+             ap%zsrc = -1
+             ap%zspc = -1
+          end if
+          if (nspc > 0) then
+             call io%x(q,"electrons",ap%zval)
+             call io%x(q,"source",ap%zsrc)
+             call io%x(q,"z",ap%zspc)
+          end if
+          call io%x(q,"property",ap%qname)
+          if (reading .and. nspc > 0) then
+             ok = all(ap%zval >= 0d0 .and. ap%zval <= atprop_maxelec)
+             ok = ok .and. all(ap%zsrc >= atprop_zsrc_default .and. ap%zsrc <= atprop_zsrc_file)
+             ok = ok .and. all(ap%zspc >= 0 .and. ap%zspc <= maxzat0)
+             if (.not.ok) then
+                deallocate(ap%zval,ap%zsrc,ap%zspc)
+                ap%qname = ""
+             end if
+          end if
+       end if
+    end if
+
+    ! the results
+    if (.not.(reading .or. dores)) return
+    call io%obj(o,"results",q,found)
+    if (.not.found) return
+    if (reading) then
+       ! (the sizes have to be in the file)
+       nat = -1
+       np = -1
+       nspc = -1
+    else
+       nat = ap%r%nattr
+       np = ap%r%nprop
+       nspc = size(ap%r%zdef,1)
+    end if
+    call io%x(q,"nregions",nat,lo=0,hi=xfer_maxlist)
+    call io%x(q,"nproperties",np,lo=0,hi=atprop_maxprop)
+    call io%x(q,"nspecies",nspc,lo=0,hi=atprop_maxspc)
+    if (reading) then
+       ok = (nat >= 0 .and. np >= 0 .and. nspc >= 0)
+       if (ok) ok = (real(nat,8) * real(np,8) <= atprop_maxnval)
+       if (.not.ok) then
+          call notread()
+          return
+       end if
+       ap%r%nattr = nat
+       ap%r%nprop = np
+       ap%r%ireg = -1
+       allocate(ap%r%x(3,nat),ap%r%icp(nat),ap%r%iz(nat),ap%r%is(nat),ap%r%name(nat))
+       allocate(ap%r%pname(np),ap%r%pitype(np),ap%r%zdef(nspc,np),ap%r%zdefpsp(nspc,np),ap%r%val(nat,np))
+       ap%r%x = unread
+       ap%r%icp = -1
+       ap%r%iz = -1
+       ap%r%is = -1
+       ap%r%name = ""
+       ap%r%pname = ""
+       ap%r%pitype = -1
+       ap%r%zdef = unread
+       ap%r%zdefpsp = .false.
+       ap%r%val = unread
+       ap%r%notes = ""
+       ap%r%warn = ""
+    end if
+    call io%xs(q,"method",ap%r%method)
+    call io%x(q,"region_kind",ap%r%ireg)
+    call io%xs(q,"field",ap%r%fname)
+    call io%x(q,"iso_higher",ap%r%iso_higher)
+    call io%x(q,"iso_value",ap%r%iso_value)
+    if (nat > 0) then
+       call io%x(q,"x",ap%r%x)
+       call io%x(q,"cp",ap%r%icp)
+       call io%x(q,"z",ap%r%iz)
+       call io%x(q,"species",ap%r%is)
+       call io%x(q,"names",ap%r%name)
+    end if
+    if (np > 0) then
+       call io%x(q,"properties",ap%r%pname)
+       call io%x(q,"kinds",ap%r%pitype)
+    end if
+    if (np > 0 .and. nspc > 0) then
+       call io%x(q,"default_electrons",ap%r%zdef)
+       call io%x(q,"default_from_psp",ap%r%zdefpsp)
+    end if
+    if (np > 0 .and. nat > 0) call io%x(q,"values",ap%r%val)
+    call io%xs(q,"notes",ap%r%notes)
+    call io%xs(q,"warnings",ap%r%warn)
+    if (.not.reading) return
+
+    ! all of it was in the file, and it makes sense
+    if (atprop_results_ok(ap%r)) then
+       ap%r%done = .true.
+    else
+       call notread()
+    end if
+
+  contains
+    !> The results of the file are not taken.
+    subroutine notread()
+
+      ap%r = atprop_results()
+      write (uout,'("!! Warning !! The results of the atomic properties of the scene are damaged: not read")')
+
+    end subroutine notread
+
+  end subroutine xfer_atprop
+
+  !> Whether the results r of the atomic properties of a system can go
+  !> in a scene file: all their parts are there, with sizes that agree
+  !> and are within the limits of the reader, and values that are
+  !> numbers in range (not NaN, infinity or the value of a real that
+  !> was not in the file).
+  function atprop_results_ok(r) result(ok)
+    use jsonxfer, only: xfer_maxlist
+    type(atprop_results), intent(in) :: r
+    logical :: ok
+
+    integer :: nspc
+
+    ok = allocated(r%method) .and. allocated(r%fname) .and. allocated(r%notes) .and. allocated(r%warn)
+    ok = ok .and. allocated(r%x) .and. allocated(r%icp) .and. allocated(r%iz) .and. allocated(r%is)
+    ok = ok .and. allocated(r%name) .and. allocated(r%pname) .and. allocated(r%pitype)
+    ok = ok .and. allocated(r%zdef) .and. allocated(r%zdefpsp) .and. allocated(r%val)
+    if (.not.ok) return
+
+    ! the sizes
+    nspc = size(r%zdef,1)
+    ok = (r%nattr >= 0 .and. r%nattr <= xfer_maxlist .and. r%nprop >= 0 .and. r%nprop <= atprop_maxprop .and.&
+       nspc <= atprop_maxspc)
+    if (ok) ok = (real(r%nattr,8) * real(r%nprop,8) <= atprop_maxnval)
+    if (ok) ok = all(shape(r%x) == (/3,r%nattr/)) .and. size(r%icp) == r%nattr .and. size(r%iz) == r%nattr .and.&
+       size(r%is) == r%nattr .and. size(r%name) == r%nattr .and. size(r%pname) == r%nprop .and.&
+       size(r%pitype) == r%nprop .and. size(r%zdef,2) == r%nprop .and. all(shape(r%zdefpsp) == shape(r%zdef)) .and.&
+       all(shape(r%val) == (/r%nattr,r%nprop/))
+    if (.not.ok) return
+
+    ! the values
+    ok = (r%ireg >= atprop_reg_basins .and. r%ireg <= atprop_reg_iso)
+    ok = ok .and. abs(r%iso_value) <= atprop_maxreal
+    ok = ok .and. all(abs(r%x) <= atprop_maxpos) .and. all(abs(r%val) <= atprop_maxreal)
+    ok = ok .and. all(r%zdef >= 0d0 .and. r%zdef <= atprop_maxelec)
+    ok = ok .and. all(r%icp >= 0) .and. all(r%iz >= 0 .and. r%iz <= maxzat0)
+    ok = ok .and. all(r%is >= 0 .and. r%is <= nspc) .and. all(r%pitype >= 0)
+
+  end function atprop_results_ok
+
+  !> Give the system isys, just built from a scene file, the atomic
+  !> properties ap of the file: the charges, and the results if they
+  !> fit its structure (the species, and the atoms of the regions that
+  !> are atoms), as those of its geometry now.
+  subroutine apply_atprop(isys,ap)
+    use tools_io, only: uout
+    integer, intent(in) :: isys
+    type(atprop_sysdata), intent(in) :: ap
+
+    integer :: i, nspc
+    logical :: ok
+
+    sysc(isys)%atprop = ap
+    if (.not.ap%r%done) return
+
+    nspc = sys(isys)%c%nspc
+    ok = (size(ap%r%zdef,1) == nspc)
+    if (ok) then
+       do i = 1, ap%r%nattr
+          if (ap%r%is(i) == 0) cycle
+          ok = (ap%r%icp(i) >= 1 .and. ap%r%icp(i) <= sys(isys)%c%ncel)
+          if (ok) ok = (sys(isys)%c%atcel(ap%r%icp(i))%is == ap%r%is(i)) .and.&
+             (sys(isys)%c%spc(ap%r%is(i))%z == ap%r%iz(i))
+          if (.not.ok) exit
+       end do
+    end if
+    if (ok) then
+       sysc(isys)%atprop%r%rev = sysc(isys)%rev_geometry
+    else
+       sysc(isys)%atprop%r = atprop_results()
+       write (uout,'("!! Warning !! The results of the atomic properties of the scene do not fit its&
+          & structure: not read")')
+    end if
+
+  end subroutine apply_atprop
 
   !> Write the fields of system isys to the json object p, as the
   !> commands that made them, in the order they were made, and the

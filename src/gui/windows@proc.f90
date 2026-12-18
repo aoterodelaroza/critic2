@@ -1457,7 +1457,7 @@ contains
     w%cs = compare_state() ! the comparison, with the patterns of the structures
     w%pw = powder_state() ! the patterns, with their reflections
     w%stm = stm_state() ! the image
-    w%ap = atprop_state() ! the results
+    w%ap = atprop_state() ! the files of the recipe
     w%cp = cp_state() ! the seed list and the pending job
     w%env = environ_state() ! the neighbour lists
     w%mt = melting_state() ! the per-atom order and the history of the run

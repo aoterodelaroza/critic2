@@ -1205,39 +1205,10 @@ module windows
   integer, parameter, public :: atprop_nsec = 6
   integer, parameter, public :: atprop_nslot = 4 ! the most files a recipe takes
 
-  !> The results of a calculation of the atomic properties window: the
-  !> attractors of the reference field and the properties integrated
-  !> in their basins, as the table shows them, and the text of the
-  !> JSON file of the calculation.
-  type atprop_results
-     integer :: imtype = 0 ! the method (imtype_*, integration; 0 = no results)
-     integer :: imethod = -1 ! the method of the window (imethod_*, windows@atprop; -1 = no results)
-     character(len=:), allocatable :: fname ! the reference field ("id: name")
-     logical :: iso_higher = .true. ! isosurface regions: where the reference field is higher (or lower) than the value
-     real*8 :: iso_value = 0d0 ! isosurface regions: the value
-     integer :: nattr = 0 ! number of attractors
-     real*8, allocatable :: x(:,:) ! their positions (cryst. coords.)
-     integer, allocatable :: icp(:) ! their entries in the complete CP list of the field (0 = none)
-     integer, allocatable :: iz(:) ! their atomic numbers (0 = not an atom)
-     integer, allocatable :: is(:) ! their species (0 = not an atom)
-     character(len=10), allocatable :: name(:) ! their names
-     integer :: nprop = 0 ! number of properties integrated
-     character(len=10), allocatable :: pname(:) ! their names
-     integer, allocatable :: pitype(:) ! their kinds (itype_*, systemmod)
-     real*8, allocatable :: zdef(:,:) ! electrons of the neutral atom the window gives (species,property)
-     logical, allocatable :: zdefpsp(:,:) ! whether they are pseudopotential charges
-     real*8, allocatable :: val(:,:) ! their values (attractor,property)
-     character(len=:), allocatable :: notes ! the properties that were not integrated, and why
-     character(len=:), allocatable :: json ! the text of the JSON file of the calculation
-     real*8 :: tgeom = -1d0 ! time of the last change of the geometry of the system before it
-  end type atprop_results
-  public :: atprop_results
-
-  !> Per-window state of the atomic properties window (YT, BADER): the
-  !> form, the form that adds a property to the list of integrable
-  !> properties of the system, and the results of the last calculation,
-  !> which are dropped when the window moves to another system or the
-  !> geometry of the current one changes.
+  !> Per-window state of the atomic properties window: the form and
+  !> the form that adds a property to the list of integrable properties
+  !> of the system. The results of the last calculation and the
+  !> charges are kept with the system (sysconf%atprop, systems).
   type atprop_state
      type(sys_ref) :: sys ! system the form is set up for
      type(iw_section) :: sec(atprop_nsec) ! the sections: open, showing more
@@ -1260,17 +1231,7 @@ module windows
      character(len=10) :: pname = ""
      character(len=mlen) :: pexpr = "" ! (an integrable property keeps mlen characters)
      character(len=1024) :: pexprerr = ""
-     ! the charges: the electrons of the neutral atom of each species
-     ! in the density that is integrated, where each value comes from
-     ! (zsrc_*, windows@atprop), the atomic number of the species it
-     ! was set for, and the name of the property that is the number
-     ! of electrons (empty = chosen by the window)
-     real*8, allocatable :: zval(:)
-     integer, allocatable :: zsrc(:)
-     integer, allocatable :: zspc(:)
-     character(len=10) :: qname = ""
      integer :: jsys = 0 ! the system of the job requested (run_atprop)
-     type(atprop_results) :: r ! the results of the last calculation
   end type atprop_state
   public :: atprop_state
 
@@ -2412,7 +2373,7 @@ module windows
      type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments, compare structures and powder diffraction windows; tex, tmin, tmax, szmap, lims, imgscale: the image of the STM image window
      type(cube_state) :: cu ! the quantity, region, and grid of the cube window
      type(stm_state) :: stm ! the form and the image of the STM image window
-     type(atprop_state) :: ap ! the form and the results of the atomic properties window
+     type(atprop_state) :: ap ! the form of the atomic properties window
      type(nci_state) :: nc ! the form, fragments, and results of the NCI plot window
      ! help window
      type(help_state) :: hp ! the topics and the selected topic

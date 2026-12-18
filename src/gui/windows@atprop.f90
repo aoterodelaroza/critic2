@@ -22,6 +22,8 @@
 submodule (windows) atprop
   use interfaces_cimgui
   use integration, only: imtype_yt, imtype_bader, imtype_hirshfeld, imtype_voronoi, imtype_isosurface
+  use systems, only: atprop_reg_basins, atprop_reg_atoms, atprop_reg_iso, zsrc_default => atprop_zsrc_default,&
+     zsrc_edited => atprop_zsrc_edited, zsrc_file => atprop_zsrc_file
   use param, only: bohrtoa
   implicit none
 
@@ -43,13 +45,6 @@ submodule (windows) atprop
 
   ! the smallest number of rows of the table of results
   integer, parameter :: minrow_results = 5
-
-  ! where the electrons of the neutral atom of a species come from: the
-  ! window (the pseudopotential charge of the field, or the atomic
-  ! number), the user, or a file
-  integer, parameter :: zsrc_default = 0
-  integer, parameter :: zsrc_edited = 1
-  integer, parameter :: zsrc_file = 2
 
   ! the electrons integrated and those of the neutral atoms differ if
   ! they do by more than this number of electrons or this fraction,
@@ -150,6 +145,9 @@ submodule (windows) atprop
   ! the method of the integration module (imtype_*) for each of them
   integer, parameter :: method_imtype(0:5) = (/imtype_yt,imtype_bader,imtype_hirshfeld,imtype_hirshfeld,&
      imtype_voronoi,imtype_isosurface/)
+  ! and what its regions are (atprop_reg_*, systems)
+  integer, parameter :: method_ireg(0:5) = (/atprop_reg_basins,atprop_reg_basins,atprop_reg_atoms,&
+     atprop_reg_atoms,atprop_reg_atoms,atprop_reg_iso/)
 
   ! the kinds of integrable property (itype_*, systemmod)
   character(len=22), parameter :: itype_desc(13) = (/&
@@ -169,10 +167,10 @@ submodule (windows) atprop
   ! function recipe_reason(w) result(reason)
   ! function recipe_hasae(w) result(hasae)
   ! subroutine recipe_setup(w,isys,note,errmsg)
-  ! subroutine recipe_core(w,isys,zc,unknown,nocore)
+  ! subroutine recipe_core(isys,zc,unknown,nocore)
   ! subroutine recipe_check_structure(isys,irecipe,file,errmsg)
   ! subroutine recipe_field(isys,irecipe,file,anycore,zc,id,errmsg,isnew,iblk)
-  ! subroutine read_zval_files(w,isys,files,keepedited,errmsg,okmsg)
+  ! subroutine read_zval_files(isys,files,keepedited,errmsg,okmsg)
   ! function run_reason(isys) result(reason)
   ! function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
   ! function cell(icol)
@@ -190,7 +188,7 @@ contains
   !> atoms: HIRSHFELD, VORONOI; the regions inside its isosurfaces:
   !> ISOSURFACE), and the properties integrated in them.
   module subroutine draw_atprop(w)
-    use systems, only: sys, sysc, sys_init, ok_system
+    use systems, only: sys, sysc, sys_init, ok_system, atprop_results
     use fieldmod, only: type_grid
     use systemmod, only: itype_v, itype_f, itype_fval, itype_expr
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
@@ -202,6 +200,9 @@ contains
     class(window), intent(inout), target :: w
 
     logical :: doquit, goodsys, syschanged
+    ! there are results for the geometry of the system; they are
+    ! isosurface regions
+    logical :: hasres, isores
     integer :: isys, iview, idum
     character(len=:), allocatable :: reason, jreason, zerrmsg, zokmsg
     ! the properties that can be the number of electrons (the columns
@@ -230,19 +231,18 @@ contains
 
     reason = "There is no system"
     jreason = reason
+    hasres = .false.
+    isores = .false.
     if (goodsys) then
-       ! a new system: no results, and the form that adds a property
-       ! starts again; the options of the method stay
+       ! a new system: the form that adds a property starts again;
+       ! the options of the method stay
        if (.not.w%ap%sys%is(isys) .or. syschanged) then
           call w%ap%sys%set(isys)
-          w%ap%r = atprop_results()
           w%ap%pkind = 0
           w%ap%pname = ""
           w%ap%pexpr = ""
           w%ap%pexprerr = ""
           call w%ap%pfref%set(sys(isys),sys(isys)%iref)
-          if (allocated(w%ap%zval)) deallocate(w%ap%zval)
-          w%ap%qname = ""
           ! the recipe of the program that wrote the file of the
           ! system, if its files are next to it
           w%ap%irecipe = recipe_guess(isys)
@@ -253,13 +253,12 @@ contains
           if (allocated(w%oktext)) deallocate(w%oktext)
           w%oktext_set = .false.
        end if
-       ! the results are not those of a geometry that changed
-       if (w%ap%r%imtype /= 0) then
-          if (w%ap%r%tgeom /= sysc(isys)%timelastchange_geometry) then
-             w%ap%r = atprop_results()
-             w%okmsg = ""
-          end if
-       end if
+       ! the results of the system, if they are those of its geometry
+       ! now (they are kept: an undo may go back to theirs)
+       hasres = sysc(isys)%atprop%r%done .and. sysc(isys)%atprop%r%rev == sysc(isys)%rev_geometry
+       isores = hasres .and. sysc(isys)%atprop%r%ireg == atprop_reg_iso
+       ! (a message about results that are not shown any more)
+       if (.not.hasres) w%okmsg = ""
        ! the reference field, if the field of the form is gone
        if (.not.w%ap%pfref%ok(sys(isys))) call w%ap%pfref%set(sys(isys),sys(isys)%iref)
 
@@ -283,12 +282,14 @@ contains
           reason = recipe_reason(w)
        end if
        jreason = ""
-       if (.not.allocated(w%ap%r%json)) then
+       if (.not.hasres) then
           jreason = "There are no results to write"
-          if (w%ap%r%imethod == imethod_iso) &
-             jreason = "The isosurface regions are not written to a JSON file"
+       elseif (isores) then
+          jreason = "The isosurface regions are not written to a JSON file"
+       elseif (.not.allocated(sysc(isys)%atprop%r%json)) then
+          jreason = "There is no JSON file for these results (a scene file does not keep it): calculate again"
        end if
-       call draw_results()
+       call draw_results(sysc(isys)%atprop%r)
 
        ! the messages, whichever section is open
        if (len_trim(w%errmsg) > 0) then
@@ -298,7 +299,7 @@ contains
        end if
 
        ! the JSON file, with the name chosen in the dialog
-       if (w%oktext_set) call write_json()
+       if (w%oktext_set) call write_json(sysc(isys)%atprop%r)
 
        ! the file chosen in the dialog: the valence electrons (several
        ! files), or a file of the recipe
@@ -308,7 +309,7 @@ contains
              w%errmsg = ""
              w%okmsg = ""
           else
-             call read_zval_files(w,isys,trim(w%okfile),.false.,zerrmsg,zokmsg)
+             call read_zval_files(isys,trim(w%okfile),.false.,zerrmsg,zokmsg)
              w%errmsg = zerrmsg
              w%okmsg = zokmsg
           end if
@@ -828,35 +829,35 @@ contains
       ! one value per species of the system; a species that is now
       ! another element goes back to the value of the window
       nspc = sys(isys)%c%nspc
-      if (allocated(w%ap%zval)) then
-         if (size(w%ap%zval) /= nspc) deallocate(w%ap%zval)
+      if (allocated(sysc(isys)%atprop%zval)) then
+         if (size(sysc(isys)%atprop%zval) /= nspc) deallocate(sysc(isys)%atprop%zval)
       end if
-      if (.not.allocated(w%ap%zval)) then
-         if (allocated(w%ap%zsrc)) deallocate(w%ap%zsrc)
-         if (allocated(w%ap%zspc)) deallocate(w%ap%zspc)
-         allocate(w%ap%zval(nspc),w%ap%zsrc(nspc),w%ap%zspc(nspc))
-         w%ap%zval = 0d0
-         w%ap%zsrc = zsrc_default
-         w%ap%zspc = sys(isys)%c%spc(1:nspc)%z
+      if (.not.allocated(sysc(isys)%atprop%zval)) then
+         if (allocated(sysc(isys)%atprop%zsrc)) deallocate(sysc(isys)%atprop%zsrc)
+         if (allocated(sysc(isys)%atprop%zspc)) deallocate(sysc(isys)%atprop%zspc)
+         allocate(sysc(isys)%atprop%zval(nspc),sysc(isys)%atprop%zsrc(nspc),sysc(isys)%atprop%zspc(nspc))
+         sysc(isys)%atprop%zval = 0d0
+         sysc(isys)%atprop%zsrc = zsrc_default
+         sysc(isys)%atprop%zspc = sys(isys)%c%spc(1:nspc)%z
       end if
       do is = 1, nspc
-         if (w%ap%zspc(is) == sys(isys)%c%spc(is)%z) cycle
-         w%ap%zspc(is) = sys(isys)%c%spc(is)%z
-         w%ap%zsrc(is) = zsrc_default
+         if (sysc(isys)%atprop%zspc(is) == sys(isys)%c%spc(is)%z) cycle
+         sysc(isys)%atprop%zspc(is) = sys(isys)%c%spc(is)%z
+         sysc(isys)%atprop%zsrc(is) = zsrc_default
       end do
 
       ! the properties that are a field or an expression
       nc = 0
-      if (w%ap%r%imtype /= 0) then
-         k = w%ap%r%nprop
+      if (hasres) then
+         k = sysc(isys)%atprop%r%nprop
       else
          k = 0
          if (allocated(sys(isys)%propi)) k = sys(isys)%npropi
       end if
       allocate(cname(k),ctype(k),cfid(k),ccol(k))
       do j = 1, k
-         if (w%ap%r%imtype /= 0) then
-            call add_candidate(w%ap%r%pname(j),w%ap%r%pitype(j),-1,j)
+         if (hasres) then
+            call add_candidate(sysc(isys)%atprop%r%pname(j),sysc(isys)%atprop%r%pitype(j),-1,j)
          elseif (sys(isys)%propi(j)%used) then
             call add_candidate(adjustl(sys(isys)%propi(j)%prop_name),sys(isys)%propi(j)%itype,&
                sys(isys)%propi_field(j),0)
@@ -869,18 +870,18 @@ contains
       isel = 0
       do j = 1, nc
          if (iauto == 0 .and. ctype(j) /= itype_expr) iauto = j
-         if (isel == 0 .and. len_trim(w%ap%qname) > 0 .and. cname(j) == w%ap%qname) isel = j
+         if (isel == 0 .and. len_trim(sysc(isys)%atprop%qname) > 0 .and. cname(j) == sysc(isys)%atprop%qname) isel = j
       end do
       icand = isel
       if (icand == 0) icand = iauto
       jq = 0
       if (icand > 0) jq = ccol(icand)
       ! (the isosurface regions are not atoms: no charges)
-      if (w%ap%r%imethod == imethod_iso) jq = 0
+      if (isores) jq = 0
 
       ! the electrons of the neutral atoms that the user did not set
       do is = 1, nspc
-         if (w%ap%zsrc(is) == zsrc_default) call default_zval(is,w%ap%zval(is),ldum)
+         if (sysc(isys)%atprop%zsrc(is) == zsrc_default) call default_zval(is,sysc(isys)%atprop%zval(is),ldum)
       end do
 
     end subroutine setup_charges
@@ -910,8 +911,8 @@ contains
       logical, intent(out) :: frompsp
 
       if (jq > 0) then
-         zv = w%ap%r%zdef(is,jq)
-         frompsp = w%ap%r%zdefpsp(is,jq)
+         zv = sysc(isys)%atprop%r%zdef(is,jq)
+         frompsp = sysc(isys)%atprop%r%zdefpsp(is,jq)
       elseif (icand > 0) then
          zv = zval_default(isys,ctype(icand),cfid(icand),is,frompsp)
       else
@@ -945,8 +946,8 @@ contains
       ival = isel
       call iw_combo_simple("##atpropqprop",stropt,ival,sameline=.true.,changed=ch)
       if (ch) then
-         w%ap%qname = ""
-         if (ival >= 1 .and. ival <= nc) w%ap%qname = cname(ival)
+         sysc(isys)%atprop%qname = ""
+         if (ival >= 1 .and. ival <= nc) sysc(isys)%atprop%qname = cname(ival)
       end if
       call iw_tooltip("The integrated property that is the number of electrons of an atom: its charge is&
          & the electrons of the neutral atom less this property. Automatic takes the first property&
@@ -974,10 +975,10 @@ contains
             if (igTableSetColumnIndex(0_c_int)) call iw_text(trim(sys(isys)%c%spc(is)%name),alignframe=.true.)
             if (igTableSetColumnIndex(1_c_int)) call iw_text(string(sys(isys)%c%spc(is)%z),alignframe=.true.)
             if (igTableSetColumnIndex(2_c_int)) then
-               ch = iw_dragfloat_real8("##atpropzval" // string(is),x1=w%ap%zval(is),speed=0.05d0,min=0d0,&
+               ch = iw_dragfloat_real8("##atpropzval" // string(is),x1=sysc(isys)%atprop%zval(is),speed=0.05d0,min=0d0,&
                   decimal=3,nchar=8)
                if (ch) then
-                  w%ap%zsrc(is) = zsrc_edited
+                  sysc(isys)%atprop%zsrc(is) = zsrc_edited
                   w%okmsg = ""
                end if
                call iw_tooltip("Number of electrons of the neutral atom of this species in the density&
@@ -986,9 +987,9 @@ contains
                   & type a value",ttshown)
             end if
             if (igTableSetColumnIndex(3_c_int)) then
-               if (w%ap%zsrc(is) == zsrc_edited) then
+               if (sysc(isys)%atprop%zsrc(is) == zsrc_edited) then
                   call iw_text("edited",alignframe=.true.)
-               elseif (w%ap%zsrc(is) == zsrc_file) then
+               elseif (sysc(isys)%atprop%zsrc(is) == zsrc_file) then
                   call iw_text("file",alignframe=.true.)
                else
                   call default_zval(is,zdum,fromzpsp)
@@ -1010,8 +1011,8 @@ contains
          & calculation: a VASP POTCAR, the UPF files of Quantum ESPRESSO (several can be chosen), the&
          & output of pw.x or a density file of abinit (_DEN). The species that are not in the files keep&
          & their values",ttshown)
-      if (iw_button("Reset##atpropzvalreset",sameline=.true.,disabled=all(w%ap%zsrc == zsrc_default))) then
-         w%ap%zsrc = zsrc_default
+      if (iw_button("Reset##atpropzvalreset",sameline=.true.,disabled=all(sysc(isys)%atprop%zsrc == zsrc_default))) then
+         sysc(isys)%atprop%zsrc = zsrc_default
          w%okmsg = ""
       end if
       call iw_tooltip("Back to the values of the window: the pseudopotential charges (the ZPSP option&
@@ -1024,10 +1025,11 @@ contains
     !> The Results section: the table of the regions (attractors,
     !> atoms or isosurface regions) with the properties integrated in
     !> them, and their sums.
-    subroutine draw_results()
+    subroutine draw_results(r)
+      type(atprop_results), intent(in) :: r
       integer :: i, j, k, np, iwrite, nq, nfix
       real*8 :: nint, nexp, qsum
-      logical :: bad, iso
+      logical :: bad
       character(len=:), allocatable :: what, sval
       integer(c_int) :: tflags
       character(kind=c_char,len=:), allocatable, target :: str1, strmsg
@@ -1038,47 +1040,52 @@ contains
 
       call iw_separatortext("Results",w%ap%sec(atprop_sec_results))
       if (.not.w%ap%sec(atprop_sec_results)%open) return
-      if (w%ap%r%imtype == 0) then
-         call iw_text("Not calculated yet",disabled=.true.)
+      if (.not.hasres) then
+         if (r%done) then
+            call iw_text("The results are those of another geometry of the system",disabled=.true.)
+         else
+            call iw_text("Not calculated yet",disabled=.true.)
+         end if
          return
       end if
 
       ! the calculation, and what it did not integrate
-      iso = (w%ap%r%imethod == imethod_iso)
-      if (iso) then
+      if (isores) then
          ! (the value, without the zeros at the end)
-         sval = value_str(w%ap%r%iso_value)
+         sval = value_str(r%iso_value)
          if (index(sval,"E") == 0 .and. index(sval,".") > 0) then
             k = verify(sval,"0",back=.true.)
             if (sval(k:k) == ".") k = k - 1
             sval = sval(1:k)
          end if
-         what = trim(merge(" region "," regions",w%ap%r%nattr == 1)) // " of field " // w%ap%r%fname //&
-            trim(merge(" higher"," lower ",w%ap%r%iso_higher)) // " than " // sval
-      elseif (method_atoms(w%ap%r%imethod)) then
-         what = " atoms, on the grid of field " // w%ap%r%fname
+         what = trim(merge(" region "," regions",r%nattr == 1)) // " of field " //&
+            r%fname // trim(merge(" higher"," lower ",r%iso_higher)) //&
+            " than " // sval
+      elseif (r%ireg == atprop_reg_atoms) then
+         what = " atoms, on the grid of field " // r%fname
       else
-         what = " attractors of field " // w%ap%r%fname
+         what = " attractors of field " // r%fname
       end if
-      call iw_text(method_name(w%ap%r%imethod) // ", " // string(w%ap%r%nattr) // what,disabled=.true.,&
+      call iw_text(r%method // ", " // string(r%nattr) // what,disabled=.true.,&
          wrap=.true.)
-      if (len(w%ap%r%notes) > 0) call iw_text(w%ap%r%notes,danger=.true.,wrap=.true.)
+      if (len(r%notes) > 0) call iw_text(r%notes,danger=.true.,wrap=.true.)
+      if (len(r%warn) > 0) call iw_text(r%warn,danger=.true.,wrap=.true.)
 
       ! the charges: the electrons integrated, against those of the
       ! neutral atoms of the cell
       nq = merge(1,0,jq > 0)
       qsum = 0d0
       if (jq > 0) then
-         nint = sum(w%ap%r%val(1:w%ap%r%nattr,jq))
+         nint = sum(r%val(1:r%nattr,jq))
          nexp = 0d0
          do i = 1, sys(isys)%c%ncel
-            nexp = nexp + w%ap%zval(sys(isys)%c%atcel(i)%is)
+            nexp = nexp + sysc(isys)%atprop%zval(sys(isys)%c%atcel(i)%is)
          end do
-         do i = 1, w%ap%r%nattr
-            qsum = qsum + charge(i)
+         do i = 1, r%nattr
+            qsum = qsum + charge(r,i)
          end do
          bad = (abs(nint - nexp) > min(nelec_tol_max,max(nelec_tol_abs,nelec_tol_rel * abs(nexp))))
-         call iw_text("Electrons: " // value_str(nint) // " integrated (" // trim(w%ap%r%pname(jq)) // "), " //&
+         call iw_text("Electrons: " // value_str(nint) // " integrated (" // trim(r%pname(jq)) // "), " //&
             value_str(nexp) // " expected",disabled=.not.bad,danger=bad)
          call iw_tooltip("The sum of the property that is the number of electrons, and the electrons&
             & expected: those of the neutral atoms of the cell (the Charges section). If they differ, the&
@@ -1091,8 +1098,8 @@ contains
       ! message, one if there is none), but at least a few rows (the
       ! rows beyond them are the ones a window that grows to its
       ! content gives up first)
-      np = min(w%ap%r%nprop,maxcol_prop)
-      nfix = merge(ncol_iso,ncol_attr,iso)
+      np = min(r%nprop,maxcol_prop)
+      nfix = merge(ncol_iso,ncol_attr,isores)
       tflags = ImGuiTableFlags_None
       tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
       tflags = ior(tflags,ImGuiTableFlags_RowBg)
@@ -1114,8 +1121,8 @@ contains
       w%heightslack = sz0%y - iw_calcheight(minrow_results,0,.false.)
       if (igBeginTable(c_loc(str1),int(nfix + nq + np,c_int),tflags,sz0,0._c_float)) then
          call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-         if (iso) then
-            call iw_table_column(merge("Maximum","Minimum",w%ap%r%iso_higher) // " (cryst.)",id=1_c_int,&
+         if (isores) then
+            call iw_table_column(merge("Maximum","Minimum",r%iso_higher) // " (cryst.)",id=1_c_int,&
                flags=ImGuiTableColumnFlags_WidthFixed)
          else
             call iw_table_column("CP",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
@@ -1124,46 +1131,47 @@ contains
          end if
          if (jq > 0) call iw_table_column("Charge",id=int(nfix,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          do j = 1, np
-            call iw_table_column(trim(w%ap%r%pname(j)) // "##atprescol" // string(j),&
+            call iw_table_column(trim(r%pname(j)) // "##atprescol" // string(j),&
                id=int(nfix + nq + j - 1,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          end do
          call iw_table_headers_row(freezetop=.true.,writemenu=iwrite,ttshown=ttshown)
 
          ! (the last row is the sum over the attractors)
          clipper = ImGuiListClipper_ImGuiListClipper()
-         call ImGuiListClipper_Begin(clipper,int(w%ap%r%nattr + 1,c_int),igGetTextLineHeightWithSpacing())
+         call ImGuiListClipper_Begin(clipper,int(r%nattr + 1,c_int),igGetTextLineHeightWithSpacing())
          call w%table_write_begin(itable_results,iwrite,clipper)
          do while (ImGuiListClipper_Step(clipper))
             call c_f_pointer(clipper,clipper_f)
             do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
                call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
-               if (i <= w%ap%r%nattr) then
+               if (i <= r%nattr) then
                   if (cell(0)) call iw_cell_right(string(i))
-                  if (iso) then
-                     if (cell(1)) call iw_text(string(w%ap%r%x(1,i),'f',decimal=4) // " " //&
-                        string(w%ap%r%x(2,i),'f',decimal=4) // " " // string(w%ap%r%x(3,i),'f',decimal=4))
+                  if (isores) then
+                     if (cell(1)) call iw_text(string(r%x(1,i),'f',decimal=4) // " " //&
+                        string(r%x(2,i),'f',decimal=4) // " " //&
+                        string(r%x(3,i),'f',decimal=4))
                   else
                      if (cell(1)) then
-                        if (w%ap%r%icp(i) > 0) then
-                           call iw_cell_right(string(w%ap%r%icp(i)))
+                        if (r%icp(i) > 0) then
+                           call iw_cell_right(string(r%icp(i)))
                         else
                            call iw_cell_right("--")
                         end if
                      end if
-                     if (cell(2)) call iw_text(trim(w%ap%r%name(i)))
+                     if (cell(2)) call iw_text(trim(r%name(i)))
                      if (cell(3)) then
-                        if (w%ap%r%iz(i) > 0) then
-                           call iw_cell_right(string(w%ap%r%iz(i)))
+                        if (r%iz(i) > 0) then
+                           call iw_cell_right(string(r%iz(i)))
                         else
                            call iw_cell_right("--")
                         end if
                      end if
                   end if
                   if (jq > 0) then
-                     if (cell(nfix)) call iw_cell_right(value_str(charge(i)))
+                     if (cell(nfix)) call iw_cell_right(value_str(charge(r,i)))
                   end if
                   do j = 1, np
-                     if (cell(nfix + nq + j - 1)) call iw_cell_right(value_str(w%ap%r%val(i,j)))
+                     if (cell(nfix + nq + j - 1)) call iw_cell_right(value_str(r%val(i,j)))
                   end do
                else
                   if (cell(0)) call iw_text("Sum")
@@ -1175,7 +1183,7 @@ contains
                   end if
                   do j = 1, np
                      if (cell(nfix + nq + j - 1)) &
-                        call iw_cell_right(value_str(sum(w%ap%r%val(1:w%ap%r%nattr,j))))
+                        call iw_cell_right(value_str(sum(r%val(1:r%nattr,j))))
                   end do
                end if
             end do
@@ -1183,22 +1191,23 @@ contains
          call ImGuiListClipper_End(clipper)
          call ImGuiListClipper_destroy(clipper)
          call w%table_write_end(itable_results,table_title("Atomic properties (" //&
-            method_name(w%ap%r%imethod) // ", field " // w%ap%r%fname // ")",isys))
+            r%method // ", field " // r%fname // ")",isys))
          call igEndTable()
       end if
 
     end subroutine draw_results
 
-    !> The charge of attractor i of the results: the electrons of the
+    !> The charge of region i of the results r: the electrons of the
     !> neutral atom of its species (none if it is not an atom) less
-    !> the electrons integrated in its basin (column jq of the results).
-    function charge(i)
+    !> the electrons integrated in it (column jq of the results).
+    function charge(r,i)
+      type(atprop_results), intent(in) :: r
       integer, intent(in) :: i
       real*8 :: charge
 
-      charge = -w%ap%r%val(i,jq)
-      if (w%ap%r%is(i) >= 1 .and. w%ap%r%is(i) <= size(w%ap%zval)) &
-         charge = charge + w%ap%zval(w%ap%r%is(i))
+      charge = -r%val(i,jq)
+      if (r%is(i) >= 1 .and. r%is(i) <= size(sysc(isys)%atprop%zval)) &
+         charge = charge + sysc(isys)%atprop%zval(r%is(i))
 
     end function charge
 
@@ -1213,9 +1222,10 @@ contains
     end subroutine request_job
 
     !> Write the results to the JSON file chosen in the dialog (w%oktext).
-    subroutine write_json()
+    subroutine write_json(r)
       use utils, only: file_name_base
       use tools_io, only: fopen_write, fclose
+      type(atprop_results), intent(in) :: r
       integer :: lu, n
 
       w%errmsg = ""
@@ -1230,11 +1240,11 @@ contains
          return
       end if
       ! (the text ends with a new line, and so does the record)
-      n = len(w%ap%r%json)
+      n = len(r%json)
       if (n > 0) then
-         if (w%ap%r%json(n:n) == new_line("a")) n = n - 1
+         if (r%json(n:n) == new_line("a")) n = n - 1
       end if
-      write (lu,'(A)') w%ap%r%json(1:n)
+      write (lu,'(A)') r%json(1:n)
       call fclose(lu)
       call okfile_save_dir(w%oktext)
       w%okmsg = "JSON file written: " // file_name_base(w%oktext)
@@ -1364,14 +1374,13 @@ contains
     call int_output_multipoles(bas,res)
 
     ! the results of the window, with the text of the JSON file
-    call store_results(w%ap%r,isys,bas,res)
-    w%ap%r%imethod = w%ap%imethod
-    w%ap%r%iso_higher = bas%higher
-    w%ap%r%iso_value = bas%isov
+    call store_results(sysc(isys)%atprop%r,isys,bas,res)
+    sysc(isys)%atprop%r%method = method_name(w%ap%imethod)
+    sysc(isys)%atprop%r%ireg = method_ireg(w%ap%imethod)
     ! (the isosurface regions have no JSON: the string comes back empty)
-    call int_output_json("",bas,res,errmsg,w%ap%r%json)
-    if (allocated(w%ap%r%json)) then
-       if (len(errmsg) > 0 .or. len(w%ap%r%json) == 0) deallocate(w%ap%r%json)
+    call int_output_json("",bas,res,errmsg,sysc(isys)%atprop%r%json)
+    if (allocated(sysc(isys)%atprop%r%json)) then
+       if (len(errmsg) > 0 .or. len(sysc(isys)%atprop%r%json) == 0) deallocate(sysc(isys)%atprop%r%json)
     end if
     w%okmsg = ""
 
@@ -1381,7 +1390,8 @@ contains
        if (len(note) > 0 .and. len(bas%hirsh_warn) > 0) note = note // new_line("a")
        note = note // bas%hirsh_warn
     end if
-    w%errmsg = note
+    sysc(isys)%atprop%r%warn = note
+    w%errmsg = ""
 
   end subroutine run_atprop
 
@@ -1583,7 +1593,7 @@ contains
     integer, intent(in) :: imethod
     logical :: method_basins
 
-    method_basins = (imethod == imethod_yt .or. imethod == imethod_bader)
+    method_basins = (method_ireg(imethod) == atprop_reg_basins)
 
   end function method_basins
 
@@ -1593,7 +1603,7 @@ contains
     integer, intent(in) :: imethod
     logical :: method_atoms
 
-    method_atoms = (imethod == imethod_hirsh .or. imethod == imethod_hirshi .or. imethod == imethod_voronoi)
+    method_atoms = (method_ireg(imethod) == atprop_reg_atoms)
 
   end function method_atoms
 
@@ -1708,14 +1718,14 @@ contains
     ! the valence electrons of the species, which the core needs
     ipsp = recipe_islot_zval(w%ap%irecipe)
     if (len(w%ap%rfile(ipsp)%s) > 0) then
-       call read_zval_files(w,isys,w%ap%rfile(ipsp)%s,.true.,note,okmsg)
+       call read_zval_files(isys,w%ap%rfile(ipsp)%s,.true.,note,okmsg)
        if (len(note) > 0 .and. len(okmsg) == 0) then
           errmsg = note
           note = ""
           return
        end if
     end if
-    call recipe_core(w,isys,zc,unknown,nocore)
+    call recipe_core(isys,zc,unknown,nocore)
     allocate(zc0(size(zc,1)))
     zc0 = 0
 
@@ -1902,7 +1912,7 @@ contains
        end if
        errmsg = ""
     end if
-    w%ap%qname = name
+    sysc(isys)%atprop%qname = name
     if (idspin > 0) then
        call sys(isys)%new_integrable_string(string(idspin) // " f name Moment",errmsg)
        if (len_trim(errmsg) > 0) then
@@ -1967,11 +1977,10 @@ contains
   !> core but whose valence electrons were not given, and nocore those
   !> with valence electrons (in parentheses) for which the program has
   !> no core density (empty if none).
-  subroutine recipe_core(w,isys,zc,unknown,nocore)
-    use systems, only: sys
+  subroutine recipe_core(isys,zc,unknown,nocore)
+    use systems, only: sys, sysc
     use grid1mod, only: grid1_register_core
     use tools_io, only: string
-    class(window), intent(in) :: w
     integer, intent(in) :: isys
     integer, allocatable, intent(out) :: zc(:)
     character(len=:), allocatable, intent(out) :: unknown, nocore
@@ -1988,14 +1997,16 @@ contains
     zc = 0
     unknown = ""
     nocore = ""
-    if (.not.allocated(w%ap%zval)) return
-    if (size(w%ap%zval) /= nspc) return
+    if (.not.allocated(sysc(isys)%atprop%zval)) return
+    if (size(sysc(isys)%atprop%zval) /= nspc) return
 
     ! the charges given
     zc0 = 0
     do is = 1, nspc
-       if (nint(w%ap%zval(is)) > 0 .and. nint(w%ap%zval(is)) < sys(isys)%c%spc(is)%z) &
-          zc0(is) = nint(w%ap%zval(is))
+       ! (a whole number of electrons between one and those of the atom)
+       if (sysc(isys)%atprop%zval(is) >= 0.5d0 .and.&
+          sysc(isys)%atprop%zval(is) < real(sys(isys)%c%spc(is)%z,8) - 0.5d0) &
+          zc0(is) = nint(sysc(isys)%atprop%zval(is))
     end do
 
     ! the first given to a species of the same element
@@ -2017,7 +2028,7 @@ contains
              nocore = nocore // trim(sys(isys)%c%spc(is)%name) // " (" // string(zc(is)) // ")"
              zc(is) = 0
           end if
-       elseif (z > zmax_nocore .and. w%ap%zsrc(is) == zsrc_default) then
+       elseif (z > zmax_nocore .and. sysc(isys)%atprop%zsrc(is) == zsrc_default) then
           if (len(unknown) > 0) unknown = unknown // ", "
           unknown = unknown // trim(sys(isys)%c%spc(is)%name)
        end if
@@ -2229,11 +2240,10 @@ contains
   !> the values the user edited stay. On output, okmsg has the species
   !> that were read (empty if none) and errmsg the files that could
   !> not be read, or that nothing was read.
-  subroutine read_zval_files(w,isys,files,keepedited,errmsg,okmsg)
-    use systems, only: sys
+  subroutine read_zval_files(isys,files,keepedited,errmsg,okmsg)
+    use systems, only: sys, sysc
     use crystalseedmod, only: read_valence_charges
     use utils, only: file_name_base
-    class(window), intent(inout) :: w
     integer, intent(in) :: isys
     character(len=*), intent(in) :: files
     logical, intent(in) :: keepedited
@@ -2249,8 +2259,8 @@ contains
     errmsg = ""
     okmsg = ""
     nspc = sys(isys)%c%nspc
-    if (.not.allocated(w%ap%zval)) return
-    if (size(w%ap%zval) /= nspc) return
+    if (.not.allocated(sysc(isys)%atprop%zval)) return
+    if (size(sysc(isys)%atprop%zval) /= nspc) return
     allocate(isset(nspc))
     isset = .false.
     str = files
@@ -2270,9 +2280,9 @@ contains
                 if (inorder .and. is /= m) cycle
                 if (sys(isys)%c%spc(is)%z /= z(m)) cycle
                 isset(is) = .true.
-                if (keepedited .and. w%ap%zsrc(is) == zsrc_edited) cycle
-                w%ap%zval(is) = q(m)
-                w%ap%zsrc(is) = zsrc_file
+                if (keepedited .and. sysc(isys)%atprop%zsrc(is) == zsrc_edited) cycle
+                sysc(isys)%atprop%zval(is) = q(m)
+                sysc(isys)%atprop%zsrc(is) = zsrc_file
              end do
           end do
        end if
@@ -2420,10 +2430,11 @@ contains
   end function value_str
 
   !> Store in r the results of an integration in system isys (bas and
-  !> res, from intgrid_compute): the attractors and the properties
-  !> that were integrated in their basins, as the table shows them.
+  !> res, from intgrid_compute): the regions and the properties that
+  !> were integrated in them, as the table shows them, for the
+  !> geometry of the system now. The caller sets the method.
   subroutine store_results(r,isys,bas,res)
-    use systems, only: sys, sysc
+    use systems, only: sys, sysc, atprop_results
     use types, only: basindat, int_result, out_field, out_mpoles, out_hirsh_ovpop
     use tools_io, only: string
     type(atprop_results), intent(inout) :: r
@@ -2436,9 +2447,11 @@ contains
 
     r = atprop_results()
     iref = sys(isys)%iref
-    r%imtype = bas%imtype
+    r%done = .true.
+    r%rev = sysc(isys)%rev_geometry
+    r%iso_higher = bas%higher
+    r%iso_value = bas%isov
     r%fname = string(iref) // ": " // trim(sys(isys)%f(iref)%name)
-    r%tgeom = sysc(isys)%timelastchange_geometry
 
     ! the attractors
     r%nattr = bas%nattr

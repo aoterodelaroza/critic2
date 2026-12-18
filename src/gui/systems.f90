@@ -148,6 +148,62 @@ module systems
      character(len=:), allocatable :: cpfile ! checkpoint with its critical points (none = only the nuclei)
   end type scene_field
 
+  ! what the regions of the results of the atomic properties are
+  ! (atprop_results%ireg)
+  integer, parameter, public :: atprop_reg_basins = 0 ! the basins of the attractors of the reference field
+  integer, parameter, public :: atprop_reg_atoms = 1 ! the atoms, whatever the reference field is
+  integer, parameter, public :: atprop_reg_iso = 2 ! the regions inside the isosurfaces of the reference field
+  ! where the electrons of the neutral atom of a species come from
+  ! (atprop_sysdata%zsrc)
+  integer, parameter, public :: atprop_zsrc_default = 0 ! the pseudopotential charge of the field, or the atomic number
+  integer, parameter, public :: atprop_zsrc_edited = 1 ! the user
+  integer, parameter, public :: atprop_zsrc_file = 2 ! a file
+
+  !> The results of a calculation of the atomic properties of a system
+  !> (the atomic properties window): the regions (the attractors of
+  !> the reference field, the atoms or its isosurface regions) and the
+  !> properties integrated in them, as the table of the window shows
+  !> them, and the text of the JSON file of the calculation. They are
+  !> those of the geometry of revision rev.
+  type atprop_results
+     logical :: done = .false. ! there are results
+     integer :: rev = -1 ! the revision of the geometry of the system they are for (sysconf%rev_geometry)
+     character(len=:), allocatable :: method ! the name of the method
+     integer :: ireg = atprop_reg_basins ! what the regions are (atprop_reg_*)
+     character(len=:), allocatable :: fname ! the reference field ("id: name")
+     logical :: iso_higher = .true. ! isosurface regions: where the reference field is higher (or lower) than the value
+     real*8 :: iso_value = 0d0 ! isosurface regions: the value
+     integer :: nattr = 0 ! number of regions
+     real*8, allocatable :: x(:,:) ! their positions (cryst. coords.)
+     integer, allocatable :: icp(:) ! their entries in the complete CP list of the field (0 = none)
+     integer, allocatable :: iz(:) ! their atomic numbers (0 = not an atom)
+     integer, allocatable :: is(:) ! their species (0 = not an atom)
+     character(len=10), allocatable :: name(:) ! their names
+     integer :: nprop = 0 ! number of properties integrated
+     character(len=10), allocatable :: pname(:) ! their names
+     integer, allocatable :: pitype(:) ! their kinds (itype_*, systemmod)
+     real*8, allocatable :: zdef(:,:) ! electrons of the neutral atom the window gives (species,property)
+     logical, allocatable :: zdefpsp(:,:) ! whether they are pseudopotential charges
+     real*8, allocatable :: val(:,:) ! their values (region,property)
+     character(len=:), allocatable :: notes ! the properties that were not integrated, and why
+     character(len=:), allocatable :: warn ! what the calculation could not do, which the results depend on (one per line)
+     character(len=:), allocatable :: json ! the text of the JSON file of the calculation (not kept in a scene file)
+  end type atprop_results
+  public :: atprop_results
+
+  !> The atomic properties of a system: the results of the last
+  !> calculation and the charges, which are the electrons of the
+  !> neutral atom of each species in the density that is integrated
+  !> less the electrons integrated.
+  type atprop_sysdata
+     type(atprop_results) :: r ! the results of the last calculation
+     real*8, allocatable :: zval(:) ! the electrons of the neutral atom of each species
+     integer, allocatable :: zsrc(:) ! where each value comes from (atprop_zsrc_*)
+     integer, allocatable :: zspc(:) ! the atomic number of the species it was set for
+     character(len=10) :: qname = "" ! the name of the property that is the number of electrons (empty = chosen by the window)
+  end type atprop_sysdata
+  public :: atprop_sysdata
+
   !> What a scene file sets in the system it creates. The system
   !> settings are set when the system is added (add_systems_from_seeds,
   !> before the initialization thread can see it); the rest needs the
@@ -170,6 +226,8 @@ module systems
      ! when the system is built), and the kinds added to the scene
      character(len=:), allocatable :: objects
      logical, allocatable :: autoadded(:)
+     ! the atomic properties (results not stamped with the revision)
+     type(atprop_sysdata) :: atprop
      ! scene settings
      type(scene_display), allocatable :: disp ! the Display (masks not stamped)
      real(c_float), allocatable :: bgcolor(:) ! background color
@@ -241,6 +299,8 @@ module systems
      type(cp_anchor_entry), allocatable :: cpanc(:)
      ! special k-points (see skpoints_cache)
      type(skpoints_cache) :: skp
+     ! atomic properties: the last results and the charges (see atprop_sysdata)
+     type(atprop_sysdata) :: atprop
      ! hashes of the species of the first 0..ncel cell atoms, for the atom
      ! measurement anchors (anchor_stamp), cached for the geometry of
      ! timelastchange_geometry

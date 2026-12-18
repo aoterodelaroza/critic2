@@ -187,7 +187,15 @@ output window, a text file or the console.
   there too.
 - "Write JSON..." writes the structure, the reference field, the attractors and the
   integrated properties of the last calculation to a JSON file.
-- The results are dropped when the geometry of the system changes.
+- Warnings that affect the results (a recipe without the core of an atom, a Hirshfeld-I
+  iteration that did not converge) are shown in red above the table.
+- The results and the values of the Charges section are kept with the system: they are
+  still there if the window is closed and opened again. The results are those of a
+  geometry: if the atoms or the cell change they are not shown, and they are back if the
+  change is undone. A new calculation replaces them.
+- "Save Scene..." (File menu) saves the charges and the table, if it is shown, in the
+  scene file, and they are back when the scene is opened. The JSON file is not kept in the
+  scene: calculate again to write it.
 
 # Notes
 
