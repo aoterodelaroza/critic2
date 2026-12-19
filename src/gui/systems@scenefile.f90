@@ -533,6 +533,7 @@ contains
        ap%r%nattr = nat
        ap%r%nprop = np
        ap%r%ireg = -1
+       ap%r%partial = .false.
        allocate(ap%r%x(3,nat),ap%r%icp(nat),ap%r%iz(nat),ap%r%is(nat),ap%r%name(nat),ap%r%basref(nat))
        allocate(ap%r%pname(np),ap%r%pitype(np),ap%r%zdef(nspc,np),ap%r%zdefpsp(nspc,np),ap%r%val(nat,np))
        ap%r%x = unread
@@ -550,6 +551,7 @@ contains
     end if
     call io%xs(q,"method",ap%r%method)
     call io%x(q,"region_kind",ap%r%ireg)
+    call io%x(q,"partial",ap%r%partial)
     call io%xs(q,"field",ap%r%fname)
     call io%x(q,"iso_higher",ap%r%iso_higher)
     call io%x(q,"iso_value",ap%r%iso_value)

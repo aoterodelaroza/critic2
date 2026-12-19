@@ -1223,6 +1223,11 @@ module windows
      logical :: iso_higher = .true. ! isosurface regions: where the reference field is higher (or lower) than the value
      real*8 :: iso_value = 0d0 ! isosurface regions: the value
      character(len=1024) :: iso_discard = "" ! isosurface regions: the points where this expression is not zero are left out
+     integer :: bis_irays = 3 ! bisection: the rays per atom (the entry of the combo of the window, from zero)
+     logical :: bis_gauleg = .false. ! bisection: a Gauss-Legendre grid of rays instead
+     integer(c_int) :: bis_ntheta = 30 ! bisection: its nodes in the polar angle
+     integer(c_int) :: bis_nphi = 30 ! bisection: its nodes in the azimuthal angle (at the equator)
+     logical :: bis_selected = .false. ! bisection: only the atoms selected in the view
      ! the form that adds a property: its kind (the entry of the combo
      ! of the window, from zero; the last is an expression), field,
      ! name and expression (and the error in it)

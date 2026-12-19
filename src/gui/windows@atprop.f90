@@ -21,7 +21,8 @@
 ! structure programs).
 submodule (windows) atprop
   use interfaces_cimgui
-  use integration, only: imtype_yt, imtype_bader, imtype_hirshfeld, imtype_voronoi, imtype_isosurface
+  use integration, only: imtype_yt, imtype_bader, imtype_hirshfeld, imtype_voronoi, imtype_isosurface,&
+     imtype_bisect
   use systems, only: atprop_touch, atprop_reg_basins, atprop_reg_atoms, atprop_reg_iso,&
      zsrc_default => atprop_zsrc_default,&
      zsrc_edited => atprop_zsrc_edited, zsrc_file => atprop_zsrc_file
@@ -141,24 +142,36 @@ submodule (windows) atprop
   ! the methods, in the order of the combo of the form (from zero).
   ! The first two find the basins of the attractors of the reference
   ! field; in the next three the regions are the atoms, whatever the
-  ! reference field is; the last integrates the regions inside the
-  ! isosurfaces of the reference field
+  ! reference field is; the next integrates the regions inside the
+  ! isosurfaces of the reference field. Those work on the grid of the
+  ! reference field. The last finds the basins of the attractors of
+  ! a reference field that is not a grid, by bisection
   integer, parameter :: imethod_yt = 0
   integer, parameter :: imethod_bader = 1
   integer, parameter :: imethod_hirsh = 2
   integer, parameter :: imethod_hirshi = 3
   integer, parameter :: imethod_voronoi = 4
   integer, parameter :: imethod_iso = 5
-  character(len=*), parameter :: method_names(0:5) = [character(len=18) ::&
-     "Yu-Trinkle","Bader (on-grid)","Hirshfeld","Hirshfeld-I","Voronoi","Isosurface regions"]
+  integer, parameter :: imethod_bisect = 6
+  character(len=*), parameter :: method_names(0:6) = [character(len=18) ::&
+     "Yu-Trinkle","Bader (on-grid)","Hirshfeld","Hirshfeld-I","Voronoi","Isosurface regions","Bisection"]
   ! the smallest tolerance of the Hirshfeld-I iteration (electrons)
   real*8, parameter :: hirsh_tol_min = 1d-12
   ! the method of the integration module (imtype_*) for each of them
-  integer, parameter :: method_imtype(0:5) = (/imtype_yt,imtype_bader,imtype_hirshfeld,imtype_hirshfeld,&
-     imtype_voronoi,imtype_isosurface/)
+  integer, parameter :: method_imtype(0:6) = (/imtype_yt,imtype_bader,imtype_hirshfeld,imtype_hirshfeld,&
+     imtype_voronoi,imtype_isosurface,imtype_bisect/)
   ! and what its regions are (atprop_reg_*, systems)
-  integer, parameter :: method_ireg(0:5) = (/atprop_reg_basins,atprop_reg_basins,atprop_reg_atoms,&
-     atprop_reg_atoms,atprop_reg_atoms,atprop_reg_iso/)
+  integer, parameter :: method_ireg(0:6) = (/atprop_reg_basins,atprop_reg_basins,atprop_reg_atoms,&
+     atprop_reg_atoms,atprop_reg_atoms,atprop_reg_iso,atprop_reg_basins/)
+  ! bisection: the rays per atom offered (Lebedev quadratures), and
+  ! the evaluations of the reference field that a ray takes, more or
+  ! less (the gradient path of every step of its bisection), for the
+  ! estimate of the cost
+  integer, parameter :: bisect_nrays(0:6) = (/110,194,302,590,1202,2702,4802/)
+  real*8, parameter :: bisect_evals_ray = 1800d0
+  ! and the most nodes of its Gauss-Legendre grid in each angle (the
+  ! integration has work arrays with the size of their product)
+  integer(c_int), parameter :: bisect_maxnodes = 200_c_int
 
   ! the kinds of integrable property (itype_*, systemmod)
   character(len=22), parameter :: itype_desc(13) = (/&
@@ -182,7 +195,12 @@ submodule (windows) atprop
   ! subroutine recipe_check_structure(isys,irecipe,file,errmsg)
   ! subroutine recipe_field(isys,irecipe,file,anycore,zc,id,errmsg,isnew,iblk)
   ! subroutine read_zval_files(isys,files,keepedited,errmsg,okmsg)
-  ! function run_reason(isys) result(reason)
+  ! function run_reason(isys,imethod,selected) result(reason)
+  ! subroutine method_fit(w,isys)
+  ! function bisect_gauleg_rays(ntheta,nphi) result(n)
+  ! subroutine bisect_quadrature(w,meth,ntheta,nphi,np,nrays,label)
+  ! subroutine bisect_atoms(isys,selected,cplist,rows)
+  ! subroutine bisect_expand(isys,rows,bas0,res0,bas,res)
   ! function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
   ! function cell(icol)
   ! function method_name(imethod) result(str)
@@ -210,12 +228,12 @@ contains
   !> ISOSURFACE), and the properties integrated in them.
   module subroutine draw_atprop(w)
     use systems, only: sys, sysc, sys_init, ok_system, atprop_results, atprop_current, atprop_charge_column,&
-       atprop_region_charge, atprop_names
+       atprop_region_charge, atprop_names, field_cost
     use fieldmod, only: type_grid
     use systemmod, only: itype_v, itype_f, itype_fval, itype_expr
-    use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
+    use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright, duration_string,&
        iw_separatortext, iw_combo_simple, iw_checkbox, iw_field_combo, iw_calcwidth, iw_calcheight,&
-       iw_inputtext, iw_inputint, iw_dragfloat_real8, iw_expression_helper, iw_exprctx_field, iw_table_column,&
+       iw_inputtext, iw_inputint, iw_intstepper, iw_dragfloat_real8, iw_expression_helper, iw_exprctx_field, iw_table_column,&
        iw_table_headers_row, iw_cell_right, iw_close_button, file_name_dir, file_name_base
     use gui_main, only: g
     use tools_io, only: string
@@ -273,7 +291,11 @@ contains
           ! system, if its files are next to it
           w%ap%irecipe = recipe_guess(isys)
           call recipe_find_files(w,isys)
+          ! (a recipe loads grids: the bisection of the last system is
+          ! no reason against it)
+          if (w%ap%irecipe /= irecipe_none .and. w%ap%imethod == imethod_bisect) w%ap%imethod = imethod_yt
           if (len(recipe_reason(w)) > 0) w%ap%irecipe = irecipe_none
+          call method_fit(w,isys)
           w%errmsg = ""
           w%okmsg = ""
           if (allocated(w%oktext)) deallocate(w%oktext)
@@ -303,7 +325,7 @@ contains
        call setup_charges()
        if (w%ap%imethod /= imethod_iso) call draw_charges()
        if (w%ap%irecipe == irecipe_none) then
-          reason = run_reason(isys)
+          reason = run_reason(isys,w%ap%imethod,w%ap%bis_selected)
        else
           reason = recipe_reason(w)
        end if
@@ -313,7 +335,8 @@ contains
        elseif (isores) then
           jreason = "The isosurface regions are not written to a JSON file"
        elseif (.not.allocated(sysc(isys)%atprop%r%json)) then
-          jreason = "There is no JSON file for these results (a scene file does not keep it): calculate again"
+          jreason = "There is no JSON file for these results: the bisection method does not write one, and&
+             & a scene file does not keep that of the other methods (calculate again)"
        end if
        ibasrow = 0
        ibasall = 0
@@ -357,7 +380,8 @@ contains
     else
        call iw_tooltip("Find the regions of the method chosen (the basins of the attractors of the&
           & reference field, the atoms or the regions inside its isosurfaces) and integrate the&
-          & properties of the list in them (Esc cancels the calculation). With a recipe, its files&
+          & properties of the list in them (Esc cancels the calculation; a bisection can take long:&
+          & see its cost in the Method section first). With a recipe, its files&
           & are loaded first and it sets the reference field and the properties. The whole report,&
           & as the keyword of the method writes it, goes to the output console",ttshown)
     end if
@@ -544,15 +568,17 @@ contains
       call iw_text("Field",alignframe=.true.)
       iref = sys(isys)%iref
       if (iw_field_combo("##atpropref",isys,iref,width=iw_calcwidth(30,1),&
-         nonestr="<field not available>",onlygrid=.true.,sameline=.true.)) then
+         nonestr="<field not available>",sameline=.true.)) then
          call sys(isys)%set_reference(iref,.false.)
          call w%ap%pfref%set(sys(isys),sys(isys)%iref)
+         call method_fit(w,isys)
          w%errmsg = ""
          w%okmsg = ""
       end if
       call iw_tooltip("The reference field of the system: the properties are integrated in the basins&
-         & of its attractors (the atoms, for an electron density). Only the fields on a grid are&
-         & listed. Choosing a field here makes it the reference field of the system, as in the tree,&
+         & of its attractors (the atoms, for an electron density). The Bisection method is for a field&
+         & that is not a grid, and the other methods integrate on the grid of a field that is one.&
+         & Choosing a field here makes it the reference field of the system, as in the tree,&
          & and its lists of integrable and point properties start again",ttshown)
       iref = sys(isys)%iref
       if (sys(isys)%goodfield(iref,type=type_grid)) then
@@ -561,7 +587,8 @@ contains
          if (sys(isys)%f(iref)%grid%partial) &
             call iw_text("Does not span the cell",danger=.true.,gap=.true.)
       else
-         call iw_text("Not a grid",danger=.true.,gap=.true.)
+         call iw_text("Not a grid",danger=(w%ap%imethod /= imethod_bisect),&
+            disabled=(w%ap%imethod == imethod_bisect),gap=.true.)
       end if
 
     end subroutine draw_field
@@ -755,7 +782,8 @@ contains
     !> The Method section: the method that divides the cell in regions
     !> on the grid of the reference field, and the regions of the
     !> isosurface method. More: the attractors that are not atoms (YT,
-    !> BADER), or the iteration of Hirshfeld-I.
+    !> BADER), or the iteration of Hirshfeld-I. For a reference field
+    !> that is not a grid, the bisection method and its rays.
     subroutine draw_method()
       logical :: ldum, hasmore
       integer :: k, ihl
@@ -788,9 +816,13 @@ contains
          "The Voronoi partition (VORONOI): every point of the grid belongs to the atom closest to&
          & it. The reference field gives the grid only" // c_null_char //&
          "The regions where the reference field is higher or lower than a value (ISOSURFACE). They&
-         & are not atoms, so there are no charges" // c_null_char,ttshown=ttshown)
-      call iw_tooltip("The method that divides the cell in regions, on the grid of the reference field",&
-         ttshown)
+         & are not atoms, so there are no charges" // c_null_char //&
+         "The basins of the attractors of a reference field that is not a grid (a wavefunction, the&
+         & densities of WIEN2k, elk or FHI-aims), found by bisection (INTEGRALS): the surface of&
+         & every basin is located along rays from its atom, and the properties are integrated&
+         & inside it. Accurate, and slow" // c_null_char,ttshown=ttshown)
+      call iw_tooltip("The method that divides the cell in regions: on the grid of the reference field,&
+         & or by bisection if the reference field is not a grid",ttshown)
 
       ! the regions of the isosurface method
       if (w%ap%imethod == imethod_iso) then
@@ -810,6 +842,11 @@ contains
             & points of the grid: those where it is not zero are not in any region (DISCARD). For&
             & instance, ""@idnuc != 3"" keeps the regions around atom 3 only. Empty: no point is&
             & left out",ttshown)
+      end if
+      ! the rays and the atoms of the bisection method
+      if (w%ap%imethod == imethod_bisect) then
+         call draw_bisect()
+         return
       end if
       ! (the method may have changed in the combo)
       if (.not.w%ap%sec(atprop_sec_method)%more) return
@@ -848,6 +885,93 @@ contains
       end if
 
     end subroutine draw_method
+
+    !> The options of the bisection method in the Method section: the
+    !> rays per atom, the atoms that are integrated and the estimate
+    !> of the cost. More: a Gauss-Legendre grid of rays.
+    subroutine draw_bisect()
+      use types, only: field_evaluation_avail
+      integer :: k, isel, nbas, nrays, iref, meth, ntheta, nphi, np
+      logical :: ldum, measure, okf
+      real*8 :: secs
+      integer, allocatable :: cplist(:), rows(:)
+      character(kind=c_char,len=:), allocatable :: stropt
+      character(len=:), allocatable :: label
+      type(field_evaluation_avail) :: request
+
+      ! the rays
+      call iw_text("Rays per atom",alignframe=.true.)
+      stropt = ""
+      do k = lbound(bisect_nrays,1), ubound(bisect_nrays,1)
+         stropt = stropt // string(bisect_nrays(k)) // c_null_char
+      end do
+      if (w%ap%bis_gauleg) call igBeginDisabled(.true._c_bool)
+      call iw_combo_simple("##atpropbisrays",stropt,w%ap%bis_irays,sameline=.true.)
+      if (w%ap%bis_gauleg) call igEndDisabled()
+      call iw_tooltip("The directions from every atom along which the surface of its basin is located,&
+         & and the nodes of the angular quadrature (INTEGRALS LEBEDEV). The cost is proportional to&
+         & them, and the error of the integrals goes down slowly with them: a few hundred give&
+         & the charges of a molecule to about 0.001 electrons. In a crystal with cubic symmetry&
+         & the convergence is slower: try the Gauss-Legendre grid (More)",ttshown,whendisabled=.true.)
+
+      ! the atoms
+      call iw_text("Atoms",alignframe=.true.,gap=.true.)
+      isel = merge(1,0,w%ap%bis_selected)
+      call iw_combo_simple("##atpropbisatoms","All" // c_null_char // "Selected in the view" // c_null_char,&
+         isel,sameline=.true.,tooltips=&
+         "The basins of all the atoms, and of the maxima that are not atoms in the list of critical&
+         & points of the reference field (find them first with Tools > QTAIM > Critical Points). The&
+         & atoms that are equivalent by symmetry are integrated once" // c_null_char //&
+         "The basins of the atoms selected in the view only. The table has those atoms, and there is&
+         & no check of the total number of electrons" // c_null_char,ttshown=ttshown)
+      w%ap%bis_selected = (isel == 1)
+      call iw_tooltip("The atoms whose basins are integrated",ttshown)
+
+      ! the cost
+      iref = sys(isys)%iref
+      okf = sys(isys)%goodfield(iref) .and. .not.sys(isys)%goodfield(iref,type=type_grid)
+      measure = iw_button("Estimate Cost##atpropbisest",disabled=.not.okf)
+      call iw_tooltip("Estimate how long the calculation takes, from the time that an evaluation of&
+         & the reference field takes (measured now, if it has not been) and the evaluations that a&
+         & ray needs, about " // string(nint(bisect_evals_ray)) // ". It is a rough figure",ttshown,&
+         whendisabled=.true.)
+      if (okf) then
+         call request%field_nder1()
+         secs = field_cost(isys,iref,measure,request)
+         if (secs >= 0d0) then
+            if (w%ap%bis_selected) then
+               call bisect_atoms(isys,.true.,cplist,rows)
+               nbas = size(cplist)
+            else
+               nbas = sys(isys)%c%nneq
+            end if
+            call bisect_quadrature(w,meth,ntheta,nphi,np,nrays,label)
+            if (nbas > 0) &
+               call iw_text("~" // duration_string(secs * real(nbas,8) * real(nrays,8) * bisect_evals_ray) //&
+               " (" // string(nbas) // trim(merge(" basin, "," basins,",nbas == 1)) // " " // string(nrays) //&
+               " rays each)",sameline=.true.,disabled=.true.)
+         end if
+      end if
+      if (.not.w%ap%sec(atprop_sec_method)%more) return
+
+      ! the other grid of rays
+      ldum = iw_checkbox("Gauss-Legendre grid",w%ap%bis_gauleg,labelleft=.true.)
+      call iw_tooltip("Use a product of Gauss-Legendre quadratures in the two angles instead of the&
+         & Lebedev quadrature (INTEGRALS GAULEG). Its rays do not fall on the symmetry directions of&
+         & a cubic crystal, where the surfaces of the basins have ridges, so it converges better&
+         & there",ttshown)
+      if (w%ap%bis_gauleg) then
+         call iw_text("Polar nodes",alignframe=.true.)
+         ldum = iw_intstepper("atpropbisnth",w%ap%bis_ntheta,minval=2_c_int,maxval=bisect_maxnodes,&
+            sameline=.true.)
+         call iw_tooltip("The nodes in the polar angle",ttshown)
+         call iw_text("Azimuthal nodes",alignframe=.true.,gap=.true.)
+         ldum = iw_intstepper("atpropbisnph",w%ap%bis_nphi,minval=2_c_int,maxval=bisect_maxnodes,&
+            sameline=.true.)
+         call iw_tooltip("The nodes in the azimuthal angle at the equator; fewer near the poles",ttshown)
+      end if
+
+    end subroutine draw_bisect
 
     !> The charges, every frame: the electrons of the neutral atoms
     !> of the species, the properties that can be the number of
@@ -1126,8 +1250,14 @@ contains
             qsum = qsum + atprop_region_charge(isys,i,jq)
          end do
          bad = (abs(nint - nexp) > min(nelec_tol_max,max(nelec_tol_abs,nelec_tol_rel * abs(nexp))))
-         call iw_text("Electrons: " // value_str(nint) // " integrated (" // trim(r%pname(jq)) // "), " //&
-            value_str(nexp) // " expected",disabled=.not.bad,danger=bad)
+         what = "Electrons: " // value_str(nint) // " integrated (" // trim(r%pname(jq)) // ")"
+         if (r%partial) then
+            ! (some of the atoms, by choice: no total to compare with)
+            call iw_text(what // " in " // string(r%nattr) // " of the " // string(sys(isys)%c%ncel) //&
+               " atoms",disabled=.true.)
+         else
+            call iw_text(what // ", " // value_str(nexp) // " expected",disabled=.not.bad,danger=bad)
+         end if
          call iw_tooltip("The sum of the property that is the number of electrons, and the electrons&
             & expected: those of the neutral atoms of the cell (the Charges section). If they differ, the&
             & charges do not add up to zero: the valence electrons of a species are not those of its&
@@ -1429,26 +1559,28 @@ contains
   !> the main loop after the frame with the overlay: find the basins
   !> of the attractors of the reference field with the method of the
   !> form and integrate the properties of the system in them. The
-  !> report of the YT and BADER keywords goes to the output console.
+  !> report of the keyword of the method goes to the output console.
   !> The calculation can be cancelled with Esc, and then the results
   !> stay as they were.
   module subroutine run_atprop(w)
     use systems, only: sys, sysc, ok_system, sys_init, lastchange_cplist
-    use systemmod, only: sy
+    use systemmod, only: sy, itype_expr
     use integration, only: intgrid_init, intgrid_compute, int_output_header, int_output_fields,&
        int_output_multipoles, int_output_json
+    use bisect, only: integrals_compute
     use gui_main, only: begin_cancellable, end_cancellable
     use types, only: basindat, int_result
     use tools_io, only: uout
     class(window), intent(inout), target :: w
 
     integer :: isys, ncp0
-    character(len=:), allocatable :: errmsg, note
-    type(basindat) :: bas
-    type(int_result), allocatable :: res(:)
-    logical :: cancelled
+    character(len=:), allocatable :: errmsg, note, mname, label
+    type(basindat) :: bas, bas0
+    type(int_result), allocatable :: res(:), res0(:)
+    logical :: cancelled, isbis
     type(field_ref) :: oldreg
-    integer :: i
+    integer :: i, meth, ntheta, nphi, np, nrays
+    integer, allocatable :: cplist(:), rows(:)
 
     ! the message of a cancelled recipe, which may have changed the system
     character(len=*), parameter :: cancel_msg = "The calculation was cancelled: the results were not&
@@ -1474,32 +1606,55 @@ contains
        end if
        call w%ap%pfref%set(sys(isys),sys(isys)%iref)
     end if
-    errmsg = run_reason(isys)
+    errmsg = run_reason(isys,w%ap%imethod,w%ap%bis_selected)
     if (len(errmsg) > 0) then
        w%errmsg = errmsg
        return
     end if
+    isbis = (w%ap%imethod == imethod_bisect)
+    mname = method_name(w%ap%imethod)
 
     ! the method and the options of the form
-    call intgrid_init(sys(isys),bas,method_imtype(w%ap%imethod))
-    if (method_basins(w%ap%imethod) .and. w%ap%nnm) then
-       bas%ratom = max(w%ap%ratom,0d0)
-       bas%expr = trim(adjustl(w%ap%discard))
-    elseif (w%ap%imethod == imethod_hirshi) then
-       bas%hirsh_iter = .true.
-       bas%hirsh_tol = max(w%ap%hirsh_tol,hirsh_tol_min)
-       bas%hirsh_maxit = max(w%ap%hirsh_maxit,1_c_int)
-    elseif (w%ap%imethod == imethod_iso) then
-       bas%higher = w%ap%iso_higher
-       bas%isov = w%ap%iso_value
-       bas%expr = trim(adjustl(w%ap%iso_discard))
+    if (isbis) then
+       ! the atoms and the rays, and the expressions of the properties,
+       ! which the integration evaluates without a way back
+       call bisect_atoms(isys,w%ap%bis_selected,cplist,rows)
+       call bisect_quadrature(w,meth,ntheta,nphi,np,nrays,label)
+       mname = mname // " (" // label // ")"
+       do i = 1, sys(isys)%npropi
+          if (.not.sys(isys)%propi(i)%used .or. sys(isys)%propi(i)%itype /= itype_expr) cycle
+          call sys(isys)%check_expression(sys(isys)%propi(i)%expr,errmsg)
+          if (len_trim(errmsg) > 0) then
+             w%errmsg = "The expression of property " // trim(sys(isys)%propi(i)%prop_name) //&
+                " can not be evaluated: " // trim(errmsg)
+             return
+          end if
+       end do
+    else
+       call intgrid_init(sys(isys),bas,method_imtype(w%ap%imethod))
+       if (method_basins(w%ap%imethod) .and. w%ap%nnm) then
+          bas%ratom = max(w%ap%ratom,0d0)
+          bas%expr = trim(adjustl(w%ap%discard))
+       elseif (w%ap%imethod == imethod_hirshi) then
+          bas%hirsh_iter = .true.
+          bas%hirsh_tol = max(w%ap%hirsh_tol,hirsh_tol_min)
+          bas%hirsh_maxit = max(w%ap%hirsh_maxit,1_c_int)
+       elseif (w%ap%imethod == imethod_iso) then
+          bas%higher = w%ap%iso_higher
+          bas%isov = w%ap%iso_value
+          bas%expr = trim(adjustl(w%ap%iso_discard))
+       end if
     end if
 
     ! run it (the report of the integration uses the global system)
     sy => sys(isys)
     ncp0 = sys(isys)%f(sys(isys)%iref)%ncpcel
     call begin_cancellable()
-    call intgrid_compute(sys(isys),bas,res,errmsg)
+    if (isbis) then
+       call integrals_compute(meth,ntheta,nphi,np,cplist,.false.,.false.,bas0,res0,errmsg)
+    else
+       call intgrid_compute(sys(isys),bas,res,errmsg)
+    end if
     cancelled = end_cancellable()
 
     ! the attractors that are not atoms are new critical points
@@ -1513,11 +1668,19 @@ contains
        return
     end if
 
-    ! the report, as the keywords write it
-    write (uout,*)
-    call int_output_header(bas,res)
-    call int_output_fields(bas,res)
-    call int_output_multipoles(bas,res)
+    ! the report, as the keywords write it. The bisection integrates
+    ! the atoms that are not equivalent: the results of the window
+    ! have a row for every atom of the cell
+    if (isbis) then
+       call int_output_header(bas0,res0,.true.,.true.)
+       call int_output_fields(bas0,res0,.true.,.true.)
+       call bisect_expand(isys,rows,bas0,res0,bas,res)
+    else
+       write (uout,*)
+       call int_output_header(bas,res)
+       call int_output_fields(bas,res)
+       call int_output_multipoles(bas,res)
+    end if
 
     ! the results of the window, with the text of the JSON file, and
     ! the regions as a field (in place of that of the last results)
@@ -1526,11 +1689,14 @@ contains
        call basin_hide(isys,i,0)
     end do
     call store_results(sysc(isys)%atprop%r,isys,bas,res)
-    sysc(isys)%atprop%r%method = method_name(w%ap%imethod)
+    sysc(isys)%atprop%r%method = mname
     sysc(isys)%atprop%r%ireg = method_ireg(w%ap%imethod)
+    if (isbis) sysc(isys)%atprop%r%partial = (size(rows) > 0 .and. size(rows) < sys(isys)%c%ncel)
     call store_regions(isys,bas,oldreg)
-    ! (the isosurface regions have no JSON: the string comes back empty)
-    call int_output_json("",bas,res,errmsg,sysc(isys)%atprop%r%json)
+    ! (the isosurface regions have no JSON: the string comes back
+    ! empty; the bisection has none either)
+    errmsg = ""
+    if (.not.isbis) call int_output_json("",bas,res,errmsg,sysc(isys)%atprop%r%json)
     if (allocated(sysc(isys)%atprop%r%json)) then
        if (len(errmsg) > 0 .or. len(sysc(isys)%atprop%r%json) == 0) deallocate(sysc(isys)%atprop%r%json)
     end if
@@ -1815,6 +1981,9 @@ contains
     if (w%ap%imethod == imethod_iso) then
        reason = "The isosurface regions are those of a field of your choice, and a recipe is for the&
           & charges of the atoms: choose the recipe None"
+    elseif (w%ap%imethod == imethod_bisect) then
+       reason = "A recipe loads grids, and the bisection method is for a reference field that is not a&
+          & grid: choose another method, or the recipe None"
     elseif (len(w%ap%rfile(islot_val)%s) == 0) then
        reason = "The recipe needs the valence density (" // trim(recipe_val_text(w%ap%irecipe)) // ")"
     elseif (w%ap%irecipe == irecipe_abinit) then
@@ -2500,24 +2669,45 @@ contains
 
   !> Why the atomic properties cannot be calculated in system isys
   !> now: empty if they can.
-  function run_reason(isys) result(reason)
-    use systems, only: sys
+  function run_reason(isys,imethod,selected) result(reason)
+    use systems, only: sys, sysc
     use fieldmod, only: type_grid
     use systemmod, only: itype_deloc_wnr, itype_deloc_psink, itype_deloc_sijchk, itype_deloc_fachk
-    integer, intent(in) :: isys
+    integer, intent(in) :: isys, imethod
+    logical, intent(in) :: selected
     character(len=:), allocatable :: reason
 
-    integer :: k
+    integer :: k, nsel
+    integer, allocatable :: isel(:)
 
     reason = ""
-    if (.not.sys(isys)%goodfield(sys(isys)%iref,type=type_grid)) then
-       reason = "The reference field is not a grid: the methods of this window integrate on the&
-          & grid of the reference field"
-       return
-    end if
-    if (sys(isys)%f(sys(isys)%iref)%grid%partial) then
-       reason = "The grid of the reference field does not span the cell of the system"
-       return
+    if (imethod == imethod_bisect) then
+       if (.not.sys(isys)%goodfield(sys(isys)%iref)) then
+          reason = "The system has no reference field"
+          return
+       end if
+       if (sys(isys)%f(sys(isys)%iref)%type == type_grid) then
+          reason = "The reference field is a grid, and the bisection method is for fields that are not:&
+             & choose one of the other methods, which integrate on the grid"
+          return
+       end if
+       if (selected) then
+          call sysc(isys)%highlighted_atom_list(nsel,isel)
+          if (nsel == 0) then
+             reason = "No atoms are selected in the view"
+             return
+          end if
+       end if
+    else
+       if (.not.sys(isys)%goodfield(sys(isys)%iref,type=type_grid)) then
+          reason = "The reference field is not a grid: this method integrates on the grid of the&
+             & reference field. Choose the Bisection method"
+          return
+       end if
+       if (sys(isys)%f(sys(isys)%iref)%grid%partial) then
+          reason = "The grid of the reference field does not span the cell of the system"
+          return
+       end if
     end if
     if (.not.allocated(sys(isys)%propi) .or. sys(isys)%npropi <= 0) then
        reason = "The system has no integrable properties"
@@ -2534,6 +2724,161 @@ contains
     end do
 
   end function run_reason
+
+  !> Without a recipe, set the method of the form of window w to one
+  !> that fits the reference field of system isys: bisection if it is
+  !> not a grid, and a method on the grid (Yu-Trinkle) if it is one
+  !> and the method was bisection.
+  subroutine method_fit(w,isys)
+    use systems, only: sys
+    use fieldmod, only: type_grid
+    class(window), intent(inout) :: w
+    integer, intent(in) :: isys
+
+    if (w%ap%irecipe /= irecipe_none) return
+    if (.not.sys(isys)%goodfield(sys(isys)%iref)) return
+    if (sys(isys)%f(sys(isys)%iref)%type /= type_grid) then
+       w%ap%imethod = imethod_bisect
+    elseif (w%ap%imethod == imethod_bisect) then
+       w%ap%imethod = imethod_yt
+    end if
+
+  end subroutine method_fit
+
+  !> The rays of the Gauss-Legendre grid of the bisection method with
+  !> ntheta and nphi nodes (nphi of them at the equator and fewer near
+  !> the poles: the rule of gauleg_nodes, surface).
+  function bisect_gauleg_rays(ntheta,nphi) result(n)
+    use tools_math, only: gauleg
+    use param, only: pi
+    integer, intent(in) :: ntheta, nphi
+    integer :: n
+
+    real*8 :: t(max(ntheta,1)), wt(max(ntheta,1))
+
+    n = 0
+    if (ntheta < 1 .or. nphi < 1) return
+    call gauleg(0d0,pi,t,wt,ntheta)
+    n = sum(int(nphi * abs(sin(t(1:ntheta)))) + 1)
+
+  end function bisect_gauleg_rays
+
+  !> The rays of the bisection method in the form of window w, as
+  !> integrals_compute (bisect) takes them: the quadrature meth, the
+  !> nodes of the Gauss-Legendre grid (ntheta, nphi) or of the Lebedev
+  !> quadrature (np); nrays is how many rays every atom has, and label
+  !> a text for the name of the method.
+  subroutine bisect_quadrature(w,meth,ntheta,nphi,np,nrays,label)
+    use global, only: INT_gauleg, INT_lebedev
+    use tools_io, only: string
+    class(window), intent(in) :: w
+    integer, intent(out) :: meth, ntheta, nphi, np, nrays
+    character(len=:), allocatable, intent(out) :: label
+
+    ntheta = 0
+    nphi = 0
+    np = 0
+    if (w%ap%bis_gauleg) then
+       meth = INT_gauleg
+       ntheta = min(max(int(w%ap%bis_ntheta),1),int(bisect_maxnodes))
+       nphi = min(max(int(w%ap%bis_nphi),1),int(bisect_maxnodes))
+       nrays = bisect_gauleg_rays(ntheta,nphi)
+       label = "Gauss-Legendre " // string(ntheta) // "x" // string(nphi)
+    else
+       meth = INT_lebedev
+       np = bisect_nrays(w%ap%bis_irays)
+       nrays = np
+       label = string(np) // " rays"
+    end if
+
+  end subroutine bisect_quadrature
+
+  !> The atoms of a bisection in system isys. With selected, the
+  !> atoms selected in its views: rows has them (complete list, in
+  !> order) and cplist the atoms of the non-equivalent list that they
+  !> are copies of, which are the ones to integrate. Otherwise all the
+  !> atoms, and the maxima that are not atoms in the list of critical
+  !> points of the reference field: cplist and rows have size zero
+  !> (integrals_compute and bisect_expand take that as all of them).
+  subroutine bisect_atoms(isys,selected,cplist,rows)
+    use systems, only: sys, sysc
+    integer, intent(in) :: isys
+    logical, intent(in) :: selected
+    integer, allocatable, intent(out) :: cplist(:), rows(:)
+
+    integer :: i, n
+    integer, allocatable :: iat(:)
+    logical, allocatable :: isneq(:)
+
+    if (.not.selected) then
+       allocate(cplist(0),rows(0))
+       return
+    end if
+    call sysc(isys)%highlighted_atom_list(n,iat)
+    allocate(isneq(sys(isys)%c%nneq))
+    isneq = .false.
+    do i = 1, n
+       isneq(sys(isys)%c%atcel(iat(i))%idx) = .true.
+    end do
+    rows = iat(1:n)
+    cplist = pack((/(i,i=1,sys(isys)%c%nneq)/),isneq)
+
+  end subroutine bisect_atoms
+
+  !> From the results of a bisection in system isys (bas0, res0, from
+  !> integrals_compute: one attractor for every critical point of the
+  !> non-equivalent list that was integrated), those of the window,
+  !> with one attractor for every critical point of the cell: the
+  !> ones in rows (complete list of critical points of the reference
+  !> field, whose first entries are the atoms of the cell), or all the
+  !> copies of those that were integrated if rows has size zero. Each
+  !> one has the integrals of the one it is a copy of.
+  subroutine bisect_expand(isys,rows,bas0,res0,bas,res)
+    use systems, only: sys
+    use types, only: basindat, int_result
+    integer, intent(in) :: isys
+    integer, intent(in) :: rows(:)
+    type(basindat), intent(in) :: bas0
+    type(int_result), intent(in) :: res0(:)
+    type(basindat), intent(out) :: bas
+    type(int_result), allocatable, intent(out) :: res(:)
+
+    integer :: i, j, k, n
+    integer, allocatable :: imap(:), jrow(:)
+
+    associate(f => sys(isys)%f(sys(isys)%iref))
+      ! the attractor of the results for each non-equivalent critical point
+      allocate(imap(f%ncp))
+      imap = 0
+      do n = 1, bas0%nattr
+         j = bas0%icp(n)
+         if (j >= 1 .and. j <= f%ncpcel) imap(f%cpcel(j)%idx) = n
+      end do
+
+      ! the critical points of the cell in the results
+      if (size(rows) > 0) then
+         jrow = pack(rows,rows >= 1 .and. rows <= f%ncpcel)
+      else
+         jrow = (/(j,j=1,f%ncpcel)/)
+      end if
+      jrow = pack(jrow,imap(f%cpcel(jrow)%idx) > 0)
+
+      ! and their integrals
+      bas = bas0
+      bas%nattr = size(jrow)
+      bas%icp = jrow
+      if (allocated(bas%xattr)) deallocate(bas%xattr)
+      allocate(bas%xattr(3,size(jrow)))
+      do i = 1, size(jrow)
+         bas%xattr(:,i) = f%cpcel(jrow(i))%x
+      end do
+      res = res0
+      do k = 1, size(res)
+         if (allocated(res0(k)%psum)) res(k)%psum = res0(k)%psum(imap(f%cpcel(jrow)%idx))
+      end do
+    end associate
+
+  end subroutine bisect_expand
 
   !> The electrons of the neutral atom of species is of system isys in
   !> a property of kind itype (itype_*, systemmod) of field fid, when

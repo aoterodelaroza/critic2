@@ -171,6 +171,7 @@ module systems
      integer :: rev = -1 ! the revision of the geometry of the system they are for (sysconf%rev_geometry)
      character(len=:), allocatable :: method ! the name of the method
      integer :: ireg = atprop_reg_basins ! what the regions are (atprop_reg_*)
+     logical :: partial = .false. ! the regions are those of some of the atoms, by choice: no total to check
      character(len=:), allocatable :: fname ! the reference field ("id: name")
      logical :: iso_higher = .true. ! isosurface regions: where the reference field is higher (or lower) than the value
      real*8 :: iso_value = 0d0 ! isosurface regions: the value

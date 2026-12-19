@@ -5,11 +5,12 @@ cite: yt_2011 bader_2006 bader_2007 bader_2009 hirshfeld_i_2007
 Integrates properties in the basins of the attractors of a field: with the electron density
 as the reference field, the attractors are the atoms, the basins are the atoms of Bader's
 theory (QTAIM), and the integral of the density in each of them is the number of electrons of
-the atom. The basins are found on the grid of the reference field, so the reference field
-has to be a field on a grid (a cube file, CHGCAR, and the like). The window also integrates
+the atom. If the reference field is a field on a grid (a cube file, CHGCAR, and the like),
+the basins are found on its grid; if it is not (a wavefunction, the densities of WIEN2k, elk
+or FHI-aims), by bisection, which is much slower. On a grid, the window also integrates
 in the atoms of the Hirshfeld and Voronoi partitions, and in the regions inside the
-isosurfaces of the reference field. It does what the YT, BADER, HIRSHFELD, VORONOI and
-ISOSURFACE keywords do, and edits the list of the INTEGRABLE keyword.
+isosurfaces of the reference field. It does what the YT, BADER, HIRSHFELD, VORONOI,
+ISOSURFACE and INTEGRALS keywords do, and edits the list of the INTEGRABLE keyword.
 
 # Recipe
 
@@ -80,10 +81,12 @@ see what it set up, or to set the calculation up by hand.
 
 # Reference field
 
-- "Field": the reference field of the system, whose basins are the ones integrated. Only the
-  fields on a grid are listed. Choosing a field here makes it the reference field of the
-  system, as clicking it in the tree does, and the lists of integrable and point properties
-  of the system start again. The size of its grid is shown next to it.
+- "Field": the reference field of the system, whose basins are the ones integrated. Choosing
+  a field here makes it the reference field of the system, as clicking it in the tree does,
+  and the lists of integrable and point properties of the system start again. The size of
+  its grid is shown next to it. A field that is not a grid needs the method "Bisection",
+  which the window sets when such a field is chosen here or is the reference field of the
+  system that the window opens on; the other methods need a field on a grid.
 - In a calculation with pseudopotentials, the valence density has no maxima at some of the
   atoms and its basins are wrong. Use the all-electron (reconstructed) density as the
   reference field and add the valence density to the list of properties: the first gives the
@@ -136,6 +139,21 @@ basin, so its value measures the error of the integration.
   atom 3). The regions are not atoms: there are no charges, and the table has the position
   of the maximum of the reference field in each region (the minimum, with "lower than").
   Regions that touch are one region.
+- "Bisection": the basins of the attractors of a reference field that is not a grid (a
+  wavefunction, the densities of WIEN2k, elk or FHI-aims), by bisection (INTEGRALS). The
+  surface of every basin is located along rays from its atom, and the properties are
+  integrated inside it. It is accurate and slow: "Estimate Cost" gives a rough figure of the
+  time, from the cost of an evaluation of the reference field and the number of rays. "Rays
+  per atom" is the number of rays (a Lebedev quadrature); the cost is proportional to it, and
+  a few hundred give the charges of a molecule to about 0.001 electrons. With More,
+  "Gauss-Legendre grid" uses a product of quadratures in the two angles instead, with "Polar
+  nodes" and "Azimuthal nodes" (up to 200): it converges better in crystals with cubic
+  symmetry, where the Lebedev rays fall on the ridges of the surfaces. "Atoms" chooses
+  between all the atoms (the ones that are equivalent by symmetry are integrated once, and
+  the maxima that are not atoms are integrated if they are in the list of critical points of
+  the field: find them first with Tools > QTAIM > Critical Points) and the atoms selected in
+  the view, for which there is no check of the total number of electrons. The other methods
+  need a grid, and a recipe loads grids, so this method is used with the recipe "None".
 - With More, in "Yu-Trinkle" and "Bader (on-grid)", "Non-nuclear maxima" looks for attractors
   that are not atoms. If unchecked, every maximum of the grid is assigned to the atom closest
   to it. If checked, a maximum farther from the atoms than "Atom distance (Å)" is an attractor
@@ -238,5 +256,5 @@ output window, a text file or the console.
 - The accuracy depends on the grid: check the sum of the populations and the integrals of
   the Laplacian, and use a finer grid in the electronic structure calculation if they are
   not good enough.
-- The other integration methods (bisection, QTREE) and the delocalization indices are
-  available as command-line keywords.
+- The other integration methods (QTREE, the integrals in spheres) and the delocalization
+  indices are available as command-line keywords.
