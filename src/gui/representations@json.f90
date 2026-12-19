@@ -79,7 +79,12 @@ contains
             call io%x(q,'radii_type',r%atoms%radii_type,0,2)
             call io%x(q,'radii_scale',r%atoms%radii_scale,lo=0d0)
             call io%x(q,'radii_value',r%atoms%radii_value,lo=0d0)
-            call io%x(q,'color_type',r%atoms%color_type,0,2)
+            call io%x(q,'color_type',r%atoms%color_type,0,atomcolor_atprop)
+            call io%x(q,'color_property',r%atoms%apname)
+            call io%x(q,'color_icmap',r%atoms%icmap,1,iw_ncmap)
+            call io%x(q,'color_icmap_auto',r%atoms%icmap_auto)
+            call io%x(q,'color_maprange',r%atoms%maprange)
+            call io%x(q,'color_maprange_auto',r%atoms%maprange_auto)
             call io%x(q,'border_size',r%atoms%border_size,lo=0d0)
             call io%x(q,'border_rgb',r%atoms%border_rgb)
             call io%x(q,'occ_sectors',r%atoms%occ_sectors)
@@ -670,6 +675,8 @@ contains
       if (reptype_is_atombased(r%type) .or. r%type == reptype_gpaths) then
          if (allocated(r%atoms%style%rgb)) call io%x(q,'atom_rgb',r%atoms%style%rgb)
          if (allocated(r%atoms%style%rad)) call io%x(q,'atom_rad',r%atoms%style%rad)
+         ! (the colors of an atomic property: made again at the next update)
+         if (io%reading .and. r%atoms%color_type == atomcolor_atprop) r%atoms%style%rev_atprop = -1
       end if
       if (reptype_is_atombased(r%type)) then
          if (allocated(r%mols%style%tint_rgb)) call io%x(q,'mol_tint_rgb',r%mols%style%tint_rgb)

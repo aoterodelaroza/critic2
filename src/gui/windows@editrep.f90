@@ -304,17 +304,21 @@ contains
   !> Draw the editrep window, atoms class. Returns true if the
   !> representation has changed.
   module function draw_editrep_atoms(w,ttshown) result(changed)
-    use systems, only: sys, sysc, atlisttype_species
-    use gui_main, only: ColorHighlightScene, ColorElement
+    use systems, only: sys, sysc, atlisttype_species, atprop_names
+    use gui_main, only: ColorHighlightScene
+    use tools_io, only: string
+    use representations, only: atomcolor_atprop
     use utils, only: iw_text, iw_tooltip, iw_combo_simple, iw_button,&
-       iw_checkbox, iw_coloredit, iw_dragfloat_real8, iw_separatortext
-    use param, only: atmcov, atmvdw, jmlcol, jmlcol2, bohrtoa
+       iw_checkbox, iw_coloredit, iw_dragfloat_real8, iw_separatortext, iw_cmap_optstr, iw_ncmap
+    use param, only: atmcov, atmvdw, bohrtoa
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
     logical :: changed
 
-    integer :: ispc, isys, iz
-    logical :: ch, typechanged
+    integer :: ispc, isys, iz, isc
+    logical :: ch, typechanged, hasprop, chmap
+    real*8 :: maprspeed
+    character(len=10), allocatable :: names(:)
     integer :: i, ihighlight, highlight_type
 
     ! initialize
@@ -324,7 +328,13 @@ contains
     isys = w%isys
 
     ! the style of all atoms
-    call iw_separatortext("Style",w%editrep_sec(1))
+    ! (More: the range of the colormap of an atomic property)
+    hasprop = .false.
+    if (w%rep%atoms%color_type == atomcolor_atprop) then
+       call atprop_names(isys,names)
+       hasprop = (size(names) > 0)
+    end if
+    call iw_separatortext("Style",w%editrep_sec(1),hasmore=hasprop)
     if (w%editrep_sec(1)%open) then
        call iw_text("Radii",alignframe=.true.)
        call iw_combo_simple("##atomradiicombo","Covalent"//c_null_char//"Van der Waals"//c_null_char//&
@@ -367,22 +377,65 @@ contains
        ! style buttons: set color
        call iw_text("Colors",alignframe=.true.)
        call iw_combo_simple("##atomcolorselect","Current defaults" // c_null_char //&
-          "jmol (light)" // c_null_char // "jmol2 (dark)" // c_null_char,&
+          "jmol (light)" // c_null_char // "jmol2 (dark)" // c_null_char // "Atomic property" // c_null_char,&
           w%rep%atoms%color_type,changed=ch,sameline=.true.)
-       call iw_tooltip("Set the color of all atoms to the tabulated values",ttshown)
-       if (ch) then
-          do i = 1, w%rep%atoms%style%ntype
-             ispc = sysc(isys)%attype_species(w%rep%atoms%style%type,i)
-             iz = sys(isys)%c%spc(ispc)%z
-             if (w%rep%atoms%color_type == 0) then
-                w%rep%atoms%style%rgb(:,i) = ColorElement(:,iz)
-             elseif (w%rep%atoms%color_type == 1) then
-                w%rep%atoms%style%rgb(:,i) = real(jmlcol(:,iz),c_float) / 255._c_float
-             else
-                w%rep%atoms%style%rgb(:,i) = real(jmlcol2(:,iz),c_float) / 255._c_float
-             end if
-          end do
+       call iw_tooltip("Set the color of all atoms to the tabulated values, or to the values of a charge or&
+          & another property of the atoms calculated in Tools > Integration > Atomic Properties, through&
+          & a colormap",ttshown)
+       if (ch .and. w%rep%atoms%color_type == atomcolor_atprop) then
+          call w%rep%atoms_atprop_colors()
           changed = .true.
+       elseif (ch) then
+          call w%rep%atoms%style%reset_colors(w%rep)
+          changed = .true.
+       end if
+
+       ! an atomic property: which one, the colormap and its range
+       if (w%rep%atoms%color_type == atomcolor_atprop) then
+          call iw_text("Property",alignframe=.true.)
+          chmap = iw_atprop_combo("##atomcolorprop",isys,w%rep%atoms%apname,sameline=.true.)
+          if (.not.hasprop) then
+             call iw_text("not calculated yet (Atomic Properties tool)",disabled=.true.,sameline=.true.)
+             call iw_tooltip("The system has no atomic properties for the geometry it has now: calculate them&
+                & in Tools > Integration > Atomic Properties. The atoms have the colors of the elements",ttshown)
+          else
+             call iw_tooltip("The property the atoms are colored by: the charge of the atom, or one of the&
+                & properties integrated in the last calculation of the atomic properties of the system. The&
+                & colors of the table, one row per atom, are written again whenever it changes; an atom&
+                & without the property is grey",ttshown)
+             call iw_text("Colormap",alignframe=.true.,gap=.true.)
+             isc = max(min(w%rep%atoms%icmap,iw_ncmap),1)
+             call iw_combo_simple("##atomcolorcmap",iw_cmap_optstr,isc,sameline=.true.,changed=ch,startsatone=.true.)
+             if (ch) then
+                w%rep%atoms%icmap = isc
+                w%rep%atoms%icmap_auto = .false. ! the user has chosen: stop suggesting
+                chmap = .true.
+             end if
+             call iw_tooltip("Colors the values of the property are drawn with",ttshown)
+
+             ! the range the colormap spans, and whether it follows the values
+             if (w%editrep_sec(1)%more) then
+                ch = iw_checkbox("Auto range##atomcolorauto",w%rep%atoms%maprange_auto,labelleft=.true.)
+                chmap = chmap .or. ch
+                call iw_tooltip("Span the colormap over the values of the property on the atoms (a range&
+                   & symmetric about zero if they change sign)",ttshown)
+                call iw_text("Range",alignframe=.true.,gap=.true.)
+                if (.not.w%rep%atoms%maprange_auto) then
+                   maprspeed = max(0.01d0 * maxval(abs(w%rep%atoms%maprange)),1d-6)
+                   ch = iw_dragfloat_real8("##atomcolorrange",x2=w%rep%atoms%maprange,speed=maprspeed,sig=4,&
+                      sameline=.true.)
+                   chmap = chmap .or. ch
+                   call iw_tooltip("Values at the two ends of the colormap",ttshown)
+                else
+                   call iw_text("[" // string(w%rep%atoms%maprange(1),'e',decimal=4) // ", " //&
+                      string(w%rep%atoms%maprange(2),'e',decimal=4) // "]",sameline=.true.)
+                end if
+             end if
+             if (chmap) then
+                call w%rep%atoms_atprop_colors()
+                changed = .true.
+             end if
+          end if
        end if
 
        ! border size and color
@@ -428,6 +481,8 @@ contains
     ch = atom_table_widget(isys,w%rep%atoms%style%type,typechanged,ihighlight,highlight_type,&
        rgb=w%rep%atoms%style%rgb,rad=w%rep%atoms%style%rad)
     if (typechanged) call w%rep%atoms%style%reset(w%rep)
+    ! (the colors of an atomic property are per atom)
+    if (typechanged .and. w%rep%atoms%color_type == atomcolor_atprop) call w%rep%atoms_atprop_colors()
     changed = changed .or. ch
     if (w%rep%mols%style%isinit) then
        ch = mol_table_widget(isys,ihighlight,highlight_type,&

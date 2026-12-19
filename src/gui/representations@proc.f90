@@ -132,6 +132,11 @@ contains
        r%atoms%radii_scale = atomcovradscale_def
        r%atoms%radii_value = atomconstantrad_def
        r%atoms%color_type = 0
+       r%atoms%apname = atprop_charge_name
+       r%atoms%icmap = iso_cmap_div
+       r%atoms%icmap_auto = .true.
+       r%atoms%maprange = (/-1d0,1d0/)
+       r%atoms%maprange_auto = .true.
        r%atoms%border_size = atomborder_def
        r%atoms%border_rgb = ColorAtomBorder_def
        r%atoms%occ_sectors = occ_sectors_def
@@ -1381,6 +1386,71 @@ contains
 
   end subroutine representation_end
 
+  !> The colormap and the range that suit values between vmin and
+  !> vmax, for the ones that are automatic (icmap_auto, maprange_auto):
+  !> values of one sign get the sequential map over their own range,
+  !> values that change sign the diverging map over a range symmetric
+  !> about zero, so the neutral middle sits at zero.
+  module subroutine colormap_auto(vmin,vmax,icmap,icmap_auto,maprange,maprange_auto)
+    real*8, intent(in) :: vmin, vmax
+    integer, intent(inout) :: icmap
+    logical, intent(in) :: icmap_auto
+    real*8, intent(inout) :: maprange(2)
+    logical, intent(in) :: maprange_auto
+
+    logical :: bothsigns
+
+    bothsigns = (vmin < 0d0 .and. vmax > 0d0)
+    if (icmap_auto) then
+       if (bothsigns) then
+          icmap = iso_cmap_div
+       else
+          icmap = iso_cmap_seq
+       end if
+    end if
+    if (maprange_auto) then
+       if (bothsigns) then
+          maprange(2) = max(abs(vmin),abs(vmax))
+          maprange(1) = -maprange(2)
+       else
+          maprange = (/vmin,vmax/)
+       end if
+    end if
+
+  end subroutine colormap_auto
+
+  !> The color of value v in the colormap table lut(3,:), which spans
+  !> the values from lo to hi (values outside take the color of the
+  !> end; a value that is not a number, iso_rgb_invalid).
+  module function colormap_rgb(lut,lo,hi,v) result(rgb)
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    real(c_float), intent(in) :: lut(:,:)
+    real*8, intent(in) :: lo, hi, v
+    real(c_float) :: rgb(3)
+
+    real*8 :: t, x, d
+    integer :: n
+
+    n = size(lut,2)
+    rgb = iso_rgb_invalid
+    if (n < 1) return
+    if (.not.ieee_is_finite(v)) return
+
+    ! halves, and the ends before the division: no overflow with
+    ! huge values or with a degenerate range (both ends together)
+    x = 0.5d0 * v - 0.5d0 * lo
+    d = 0.5d0 * hi - 0.5d0 * lo
+    if (x <= 0d0) then
+       t = 0d0
+    elseif (x >= d) then
+       t = 1d0
+    else
+       t = x / d
+    end if
+    rgb = lut(:,min(1+nint(t*(n-1)),n))
+
+  end function colormap_rgb
+
   !> Update the representation styles to respond to changes in the the
   !> associated system.
   module subroutine update_styles(r)
@@ -1414,6 +1484,12 @@ contains
           doreset = doreset .or. (r%atoms%style%ntype /= sysc(r%id)%attype_number(r%atoms%style%type))
        end if
        if (doreset) call r%atoms%style%reset(r)
+
+       ! colors of an atomic property: if the colors were reset, or the
+       ! results or the charges of the system changed
+       if (r%atoms%color_type == atomcolor_atprop) then
+          if (r%atoms%style%rev_atprop /= sysc(r%id)%atprop%rev) call r%atoms_atprop_colors()
+       end if
     end if
 
     ! legend: one row per species, reset if the species changed
@@ -3688,21 +3764,7 @@ contains
                  vmin = minval(s%mapval,mask=s%mapok)
                  vmax = maxval(s%mapval,mask=s%mapok)
               end if
-              if (s%icmap_auto) then
-                 if (vmin < 0d0 .and. vmax > 0d0) then
-                    s%icmap = iso_cmap_div
-                 else
-                    s%icmap = iso_cmap_seq
-                 end if
-              end if
-              if (s%maprange_auto) then
-                 if (vmin < 0d0 .and. vmax > 0d0) then
-                    s%maprange(2) = max(abs(vmin),abs(vmax))
-                    s%maprange(1) = -s%maprange(2)
-                 else
-                    s%maprange = (/vmin,vmax/)
-                 end if
-              end if
+              call colormap_auto(vmin,vmax,s%icmap,s%icmap_auto,s%maprange,s%maprange_auto)
            end if
 
            ! stage 2: the colors
@@ -3761,16 +3823,10 @@ contains
       real*8, intent(in) :: lo, hi
       real(c_float) :: rgb(3)
 
-      real*8 :: t
-
       if (.not.s%mapok(j)) then
          rgb = iso_rgb_invalid
       else
-         ! clamped before the index arithmetic: a degenerate range
-         ! (both ends dragged together) would otherwise send t to
-         ! 1e30 and overflow the nint
-         t = min(max((s%mapval(j) - lo) / max(hi - lo,1d-30),0d0),1d0)
-         rgb = lut(:,min(1+nint(t*(iso_nlut-1)),iso_nlut))
+         rgb = colormap_rgb(lut,lo,hi,s%mapval(j))
       end if
 
     end function map_color
@@ -4616,8 +4672,9 @@ contains
 
          ! color: of the first cell atom of this species in the atoms object
          rgbl = ColorElement(:,max(min(iz,ubound(ColorElement,2)),0))
+         ! (unless its atoms are colored by a property)
          if (present(ratoms)) then
-            if (ratoms%atoms%style%isinit) then
+            if (ratoms%atoms%style%isinit .and. ratoms%atoms%color_type /= atomcolor_atprop) then
                do iat = 1, c%ncel
                   if (c%atcel(iat)%is /= is) cycle
                   idc = sysc(r%id)%attype_celatom_to_id(ratoms%atoms%style%type,iat)

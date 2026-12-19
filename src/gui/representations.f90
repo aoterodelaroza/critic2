@@ -322,6 +322,8 @@ module representations
   real(c_float), parameter, public :: iso_rgb_invalid(3) = 0.5_c_float ! color of a vertex outside the map field
   real(c_float), parameter, public :: iso_rgb_hl(3) = (/1._c_float,0.5_c_float,0._c_float/) ! highlighted group
 
+  integer, parameter, public :: atomcolor_atprop = 3 ! atom color type: an atomic property, through a colormap
+
   !> Draw style for atoms (geometry-dependent parameters)
   type atom_geom_style
      logical :: isinit = .false. ! whether the style is intialized
@@ -330,10 +332,12 @@ module representations
      integer :: ntype = 0 ! number of entries in the style type (atoms or molecules)
      real(c_float), allocatable :: rgb(:,:) ! color (3,ntype)
      real*8, allocatable :: rad(:) ! radius (ntype)
+     integer :: rev_atprop = -1 ! atomic properties of the system the colors are for (atprop%rev; color type atomcolor_atprop)
    contains
      procedure :: reset => atom_style_reset
      procedure :: reset_colors => atom_style_reset_colors
      procedure :: rows_for => atom_style_rows_for ! the rows of some cell atoms (cell-atom rows if needed)
+     procedure :: split_celatoms => atom_style_split_celatoms ! one row per cell atom
      procedure :: end => atom_style_end
   end type atom_geom_style
   public :: atom_geom_style
@@ -573,7 +577,13 @@ module representations
      integer(c_int) :: radii_type ! option to reset radii: 0=covalent,1=vdw,2=constant
      real*8 :: radii_scale ! reset radii, scale factor
      real*8 :: radii_value ! reset radii, constant value (default: same as bond radius for licorice)
-     integer(c_int) :: color_type ! option to reset colors: 0=current,1=jmlcol,2=jmlcol2
+     integer(c_int) :: color_type ! option to reset colors: 0=current,1=jmlcol,2=jmlcol2,3=an atomic property (atomcolor_atprop)
+     ! color type atomcolor_atprop (see atoms_atprop_colors)
+     character(len=10) :: apname = "Charge" ! the property (systems, atprop_names)
+     integer :: icmap = iso_cmap_div ! colormap (index into iw_cmap_name)
+     logical :: icmap_auto = .true. ! colormap follows the values (sequential/diverging) until the user picks one
+     real*8 :: maprange(2) = (/-1d0,1d0/) ! values at the two ends of the colormap
+     logical :: maprange_auto = .true. ! range follows the values of the atoms until the user sets it
      real*8 :: border_size ! atom border size
      real(c_float) :: border_rgb(3) ! atom border color
      logical :: occ_sectors ! render partial occupancies as sectors
@@ -1625,6 +1635,7 @@ module representations
      procedure :: set_defaults => representation_set_defaults
      procedure :: end => representation_end
      procedure :: update => update_styles
+     procedure :: atoms_atprop_colors => representation_atoms_atprop_colors ! atom colors from an atomic property
      procedure :: add_draw_elements
      procedure :: add_guest_elements
      procedure :: guest_ok => representation_guest_ok ! the guest system of a guest object is there
@@ -2263,6 +2274,21 @@ module representations
      module subroutine representation_end(r)
        class(representation), intent(inout) :: r
      end subroutine representation_end
+     module subroutine representation_atoms_atprop_colors(r)
+       class(representation), intent(inout) :: r
+     end subroutine representation_atoms_atprop_colors
+     module subroutine colormap_auto(vmin,vmax,icmap,icmap_auto,maprange,maprange_auto)
+       real*8, intent(in) :: vmin, vmax
+       integer, intent(inout) :: icmap
+       logical, intent(in) :: icmap_auto
+       real*8, intent(inout) :: maprange(2)
+       logical, intent(in) :: maprange_auto
+     end subroutine colormap_auto
+     module function colormap_rgb(lut,lo,hi,v) result(rgb)
+       real(c_float), intent(in) :: lut(:,:)
+       real*8, intent(in) :: lo, hi, v
+       real(c_float) :: rgb(3)
+     end function colormap_rgb
      module subroutine update_styles(r)
        class(representation), intent(inout) :: r
      end subroutine update_styles
@@ -2442,6 +2468,10 @@ module representations
        integer, intent(in) :: iat(:)
        integer, allocatable, intent(inout) :: irow(:)
      end subroutine atom_style_rows_for
+     module subroutine atom_style_split_celatoms(d,isys)
+       class(atom_geom_style), intent(inout) :: d
+       integer, intent(in) :: isys
+     end subroutine atom_style_split_celatoms
      ! mol_geom_style
      module subroutine mol_style_reset(d,r)
        class(mol_geom_style), intent(inout) :: d

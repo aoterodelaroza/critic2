@@ -1212,58 +1212,82 @@ contains
     end subroutine draw_results
 
     !> The line that shows a property of the results on the atoms of
-    !> the view of the window: the property, and whether the labels
-    !> of the view show it (an option of its labels objects, which this
-    !> line sets).
+    !> the view of the window: the property, whether the labels of the
+    !> view show it and whether its atoms are colored by it (options of
+    !> its labels and atoms objects, which this line sets).
     subroutine draw_onatoms()
       use scenes, only: space_real
-      use representations, only: reptype_labels, repflavor_labels_basic, labeltype_atprop
+      use representations, only: reptype_atoms, reptype_labels, repflavor_labels_basic, labeltype_atprop,&
+         atomcolor_atprop
       integer :: i
-      logical :: okview, lab, lab0, ch
+      logical :: okview, lab, lab0, col, col0, ch, chprop
       character(len=10), allocatable :: names(:)
+      character(len=10) :: colprop
 
       ! nothing to show
       call atprop_names(isys,names)
       if (size(names) == 0) return
 
-      ! the view, and the property its labels show
+      ! the view, and the property its labels show or its atoms are
+      ! colored by
       okview = (iview > 0)
       if (okview) okview = associated(win(iview)%sc)
       if (okview) okview = (win(iview)%sc%space == space_real)
       lab = .false.
+      col = .false.
       if (okview) then
+         ! (the property of the labels, or else that of the colors)
          do i = 1, win(iview)%sc%nrep
-            if (.not.win(iview)%sc%rep(i)%isinit .or. win(iview)%sc%rep(i)%type /= reptype_labels) cycle
-            if (.not.win(iview)%sc%rep(i)%shown .or. win(iview)%sc%rep(i)%labels%type /= labeltype_atprop) cycle
-            lab = .true.
-            w%ap%viewprop = win(iview)%sc%rep(i)%labels%apname
-            exit
+            if (.not.win(iview)%sc%rep(i)%isinit .or. .not.win(iview)%sc%rep(i)%shown) cycle
+            if (win(iview)%sc%rep(i)%type == reptype_labels) then
+               if (lab .or. win(iview)%sc%rep(i)%labels%type /= labeltype_atprop) cycle
+               lab = .true.
+               w%ap%viewprop = win(iview)%sc%rep(i)%labels%apname
+            elseif (win(iview)%sc%rep(i)%type == reptype_atoms) then
+               if (col .or. win(iview)%sc%rep(i)%atoms%color_type /= atomcolor_atprop) cycle
+               col = .true.
+               colprop = win(iview)%sc%rep(i)%atoms%apname
+            end if
          end do
+         if (col .and. .not.lab) w%ap%viewprop = colprop
       end if
-
       ! (the first of the list, if the property of the window is not in it)
-      if (.not.lab .and. all(names /= w%ap%viewprop)) w%ap%viewprop = names(1)
+      if (.not.lab .and. .not.col .and. all(names /= w%ap%viewprop)) w%ap%viewprop = names(1)
 
       call iw_text("Show on atoms",alignframe=.true.)
-      ch = iw_atprop_combo("##atpropviewprop",isys,w%ap%viewprop,sameline=.true.)
+      chprop = iw_atprop_combo("##atpropviewprop",isys,w%ap%viewprop,sameline=.true.)
       call iw_tooltip("The property shown on the atoms of the view: the charge, or one of the properties&
          & of the table",ttshown)
       lab0 = lab
+      col0 = col
       if (.not.okview) call igBeginDisabled(.true._c_bool)
-      if (iw_checkbox("Labels##atpropviewlab",lab,labelleft=.true.,gap=.true.)) ch = .true.
-      if (.not.okview) call igEndDisabled()
+      ch = iw_checkbox("Labels##atpropviewlab",lab,labelleft=.true.,gap=.true.)
       call iw_tooltip("Label the atoms of the view with the property (the Atomic property text of its&
          & labels object, where the labels of each atom and the number of decimals are chosen)",ttshown)
-      if (.not.ch .or. .not.okview) return
+      ch = iw_checkbox("Colors##atpropviewcol",col,labelleft=.true.,gap=.true.)
+      call iw_tooltip("Color the atoms of the view by the property (the Atomic property colors of its&
+         & atoms object, where the colormap and its range are chosen)",ttshown)
+      if (.not.okview) call igEndDisabled()
+      if (.not.okview) return
 
       ! labels switched on or off, or another property while they are on
-      if (lab) then
+      if (lab .and. (chprop .or. .not.lab0)) then
          call win(iview)%sc%set_kind_shown(reptype_labels,repflavor_labels_basic,.true.,&
             labeltype=labeltype_atprop,labelprop=w%ap%viewprop)
          call win(iview)%sc%undo_note("Label atoms with " // trim(w%ap%viewprop))
-      elseif (lab0) then
+      elseif (lab0 .and. .not.lab) then
          call win(iview)%sc%set_kind_shown(reptype_labels,repflavor_labels_basic,.false.)
          call win(iview)%sc%undo_note("Hide labels")
+      end if
+
+      ! the same for the colors
+      if ((col .neqv. col0) .or. (col .and. chprop)) then
+         call win(iview)%sc%set_atprop_colors(col,w%ap%viewprop,ch)
+         if (ch .and. col) then
+            call win(iview)%sc%undo_note("Color atoms by " // trim(w%ap%viewprop))
+         elseif (ch) then
+            call win(iview)%sc%undo_note("Color atoms by element")
+         end if
       end if
 
     end subroutine draw_onatoms

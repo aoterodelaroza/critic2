@@ -206,6 +206,7 @@ module scenes
      procedure :: add_cps_maybe => scene_add_cps_maybe
      procedure :: show_cps => scene_show_cps
      procedure :: set_kind_shown => scene_set_kind_shown
+     procedure :: set_atprop_colors => scene_set_atprop_colors ! color the atoms by an atomic property, or by element
      procedure :: set_style => scene_set_style
      procedure :: reap_transient_representations => scene_reap_transient_representations
      procedure :: show_full_cell => scene_show_full_cell
@@ -408,6 +409,12 @@ module scenes
        integer, intent(in), optional :: labeltype
        character(len=*), intent(in), optional :: labelprop
      end subroutine scene_set_kind_shown
+     module subroutine scene_set_atprop_colors(s,on,apname,changed)
+       class(scene), intent(inout), target :: s
+       logical, intent(in) :: on
+       character(len=*), intent(in) :: apname
+       logical, intent(out) :: changed
+     end subroutine scene_set_atprop_colors
      module subroutine scene_set_style(s,istyle)
        class(scene), intent(inout), target :: s
        integer, intent(in) :: istyle

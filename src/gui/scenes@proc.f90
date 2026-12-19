@@ -3514,6 +3514,42 @@ contains
 
   end subroutine scene_set_kind_shown
 
+  !> Color the atoms of this scene by the atomic property apname of
+  !> its system (on), or by element again (.not.on): the atoms objects
+  !> that are shown, and the bonds objects with them (bonds can be
+  !> drawn in the colors of their atoms). changed = an object was
+  !> changed.
+  module subroutine scene_set_atprop_colors(s,on,apname,changed)
+    use representations, only: reptype_atoms, reptype_bonds, atomcolor_atprop
+    class(scene), intent(inout), target :: s
+    logical, intent(in) :: on
+    character(len=*), intent(in) :: apname
+    logical, intent(out) :: changed
+
+    integer :: i
+
+    changed = .false.
+    if (s%space /= space_real) return
+    if (.not.allocated(s%rep)) return
+    do i = 1, s%nrep
+       if (.not.s%rep(i)%isinit .or. .not.s%rep(i)%shown) cycle
+       if (s%rep(i)%type /= reptype_atoms .and. s%rep(i)%type /= reptype_bonds) cycle
+       if (on) then
+          if (s%rep(i)%atoms%color_type == atomcolor_atprop .and. s%rep(i)%atoms%apname == apname) cycle
+          s%rep(i)%atoms%color_type = atomcolor_atprop
+          s%rep(i)%atoms%apname = apname
+          call s%rep(i)%atoms_atprop_colors()
+       else
+          if (s%rep(i)%atoms%color_type /= atomcolor_atprop) cycle
+          s%rep(i)%atoms%color_type = 0
+          call s%rep(i)%atoms%style%reset_colors(s%rep(i))
+       end if
+       changed = .true.
+    end do
+    if (changed) s%forcebuildlists = .true.
+
+  end subroutine scene_set_atprop_colors
+
   !> Give this scene one of the predefined drawing styles (repstyle_*):
   !> the objects that draw the atoms and the bonds of the structure are
   !> replaced by the ones the style is made of. The objects that draw

@@ -96,8 +96,7 @@ contains
   !> point at by representation r. Uses d%type to fill the arrays.
   module subroutine atom_style_reset(d,r)
     use systems, only: sys, sysc, sys_ready, ok_system, atlisttype_species
-    use gui_main, only: ColorElement
-    use param, only: atmcov, atmvdw, jmlcol, jmlcol2
+    use param, only: atmcov, atmvdw
     class(atom_geom_style), intent(inout) :: d
     type(representation), intent(in) :: r
 
@@ -123,15 +122,6 @@ contains
        ispc = sysc(r%id)%attype_species(d%type,i)
        iz = sys(r%id)%c%spc(ispc)%z
 
-       ! color scheme or GUI colors
-       if (r%atoms%color_type == 0) then
-          d%rgb(:,i) = ColorElement(:,iz)
-       elseif (r%atoms%color_type == 1) then
-          d%rgb(:,i) = real(jmlcol(:,iz),c_float) / 255._c_float
-       else
-          d%rgb(:,i) = real(jmlcol2(:,iz),c_float) / 255._c_float
-       end if
-
        ! scale covalent, vdw, or absolute value
        if (r%atoms%radii_type == 0) then
           d%rad(i) = r%atoms%radii_scale * atmcov(iz)
@@ -141,14 +131,20 @@ contains
           d%rad(i) = r%atoms%radii_value
        endif
     end do
+    call d%reset_colors(r)
     d%isinit = .true.
 
   end subroutine atom_style_reset
 
-  !> Reset colors in an atom style to defaults.
+  !> Reset the colors in an atom style to those of the color type of
+  !> the object (r%atoms%color_type): the GUI colors of the elements
+  !> or a tabulated scheme. The colors of an atomic property
+  !> (atomcolor_atprop) are written over the colors of the elements at
+  !> the next update of the object.
   module subroutine atom_style_reset_colors(d,r)
     use systems, only: sys, sysc, sys_ready, ok_system
     use gui_main, only: ColorElement
+    use param, only: jmlcol, jmlcol2
     class(atom_geom_style), intent(inout) :: d
     type(representation), intent(in) :: r
 
@@ -157,13 +153,72 @@ contains
     ! check the system is sane
     if (.not.ok_system(r%id,sys_ready)) return
 
+    d%rev_atprop = -1
     do i = 1, d%ntype
        ispc = sysc(r%id)%attype_species(d%type,i)
        iz = sys(r%id)%c%spc(ispc)%z
-       d%rgb(:,i) = ColorElement(:,iz)
+       if (r%atoms%color_type == 1) then
+          d%rgb(:,i) = real(jmlcol(:,iz),c_float) / 255._c_float
+       elseif (r%atoms%color_type == 2) then
+          d%rgb(:,i) = real(jmlcol2(:,iz),c_float) / 255._c_float
+       else
+          d%rgb(:,i) = ColorElement(:,iz)
+       end if
     end do
 
   end subroutine atom_style_reset_colors
+
+  !> Color the atoms of object r with the atomic property of its
+  !> system that it shows (color type atomcolor_atprop), as the
+  !> property is now: the rows of the atom style become the cell
+  !> atoms (each with the radius it has), and the color of each is its
+  !> value through the colormap of the object (which follows the
+  !> values while it is automatic, see colormap_auto), or grey if the
+  !> atom has none. If no atom has a value (no results for this
+  !> geometry) the atoms get the colors of the elements.
+  module subroutine representation_atoms_atprop_colors(r)
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    use systems, only: sysc, sys_ready, ok_system, atprop_atom_values
+    class(representation), intent(inout) :: r
+
+    integer :: i
+    real*8, allocatable :: val(:)
+    logical, allocatable :: has(:)
+    real(c_float) :: lut(3,iso_nlut)
+    real*8 :: lo, hi
+
+    if (.not.r%atoms%style%isinit .or. .not.allocated(r%atoms%style%rgb)) return
+    if (.not.ok_system(r%id,sys_ready)) return
+
+    ! the values; without them, the colors of the elements
+    call atprop_atom_values(r%id,r%atoms%apname,val,has)
+    has = has .and. ieee_is_finite(val)
+    if (.not.any(has)) then
+       call r%atoms%style%reset_colors(r)
+       r%atoms%style%rev_atprop = sysc(r%id)%atprop%rev
+       return
+    end if
+
+    ! one row per cell atom
+    call r%atoms%style%split_celatoms(r%id)
+    if (r%atoms%style%ntype /= size(val)) return
+
+    ! the colors
+    call colormap_auto(minval(val,mask=has),maxval(val,mask=has),r%atoms%icmap,r%atoms%icmap_auto,&
+       r%atoms%maprange,r%atoms%maprange_auto)
+    call iw_colormap_lut(r%atoms%icmap,lut)
+    lo = min(r%atoms%maprange(1),r%atoms%maprange(2))
+    hi = max(r%atoms%maprange(1),r%atoms%maprange(2))
+    do i = 1, r%atoms%style%ntype
+       if (has(i)) then
+          r%atoms%style%rgb(:,i) = colormap_rgb(lut,lo,hi,val(i))
+       else
+          r%atoms%style%rgb(:,i) = iso_rgb_invalid
+       end if
+    end do
+    r%atoms%style%rev_atprop = sysc(r%id)%atprop%rev
+
+  end subroutine representation_atoms_atprop_colors
 
   !> The rows of atom style d (system isys) that hold the cell atoms
   !> iat(:), in irow. If the cell atoms are not whole groups of the
@@ -176,18 +231,30 @@ contains
     integer, intent(in) :: iat(:)
     integer, allocatable, intent(inout) :: irow(:)
 
-    integer, allocatable :: k(:)
-
-    if (.not.sysc(isys)%attype_rows_whole(d%type,iat)) then
-       k = sysc(isys)%attype_celatom_ids(d%type)
-       d%rgb = d%rgb(:,k)
-       d%rad = d%rad(k)
-       d%type = sysc(isys)%attype_celatom_type()
-       d%ntype = size(k,1)
-    end if
+    if (.not.sysc(isys)%attype_rows_whole(d%type,iat)) call d%split_celatoms(isys)
     irow = sysc(isys)%attype_rows(d%type,iat)
 
   end subroutine atom_style_rows_for
+
+  !> Make the rows of atom style d (system isys) the cell atoms, each
+  !> with the color and the radius of the row it was in. Nothing to do
+  !> if the style has one row per cell atom already.
+  module subroutine atom_style_split_celatoms(d,isys)
+    use systems, only: sysc, atlisttype_ncel_frac, atlisttype_ncel_bohr, atlisttype_ncel_ang
+    class(atom_geom_style), intent(inout) :: d
+    integer, intent(in) :: isys
+
+    integer, allocatable :: k(:)
+
+    if (d%type == atlisttype_ncel_frac .or. d%type == atlisttype_ncel_bohr .or.&
+       d%type == atlisttype_ncel_ang) return
+    k = sysc(isys)%attype_celatom_ids(d%type)
+    d%rgb = d%rgb(:,k)
+    d%rad = d%rad(k)
+    d%type = sysc(isys)%attype_celatom_type()
+    d%ntype = size(k,1)
+
+  end subroutine atom_style_split_celatoms
 
   !> Deallocate all arrays and end the atom syle.
   module subroutine atom_style_end(d)
