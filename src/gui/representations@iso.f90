@@ -954,9 +954,11 @@ contains
           iso%nti = 0
        end if
     end if
-    ! an MO selection belongs to the previous field
+    ! an MO selection belongs to the previous field, and so does the
+    ! point of the crystal its isosurfaces were drawn at
     iso%imosel = 0
     iso%imoidx = 0
+    iso%anchored = .false.
     ! a field change resets the region to the default for this system
     ! kind. A grid field comes with its own data domain, so the whole
     ! cell shows it right away; a field that has to be sampled gets, in

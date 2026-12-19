@@ -3431,7 +3431,7 @@ contains
     !> r%iso are reused until the field, the isovalue, the applied grid,
     !> or that cell changes.
     subroutine add_isosurface_meshes()
-      integer :: i, l, ncp(3), i1, i2, i3, ioff(3), nd(3)
+      integer :: i, l, ncp(3), i1, i2, i3, ioff(3), nd(3), ish(3)
       logical :: usegrid, resample, rebuild, per0, pereval, okbox, reoff
       real*8 :: xmat(3,3), cmat(3,3), x0c(3)
       real*8, allocatable :: ff(:,:,:)
@@ -3522,18 +3522,28 @@ contains
       ! is drawn once per cell -- the copies are exact periodic images
       ! and tile seamlessly -- with the same cell-count policy as the
       ! other representations. Regions, molecules, and partial-grid
-      ! meshes draw a single copy. The copies are lattice-translation
+      ! meshes draw a single copy, unless they belong to a point of the
+      ! crystal (anchored): then they are drawn once per cell too, moved
+      ! by the lattice vector that takes the point to the first cell
+      ! drawn, where the atom loops draw an atom at it. The copies are
+      ! lattice-translation
       ! offsets applied at draw time (per-copy uniform), so the geometry
       ! is stored and uploaded only once however many cells are shown.
       ncp = 1
-      if (r%iso%per0_built) ncp = disp%ncells(r%disp)
+      ish = 0
+      if (r%iso%per0_built) then
+         ncp = disp%ncells(r%disp)
+      elseif (r%iso%anchored .and. .not.c%ismolecule) then
+         ncp = disp%ncells(r%disp)
+         ish = -floor(r%iso%xanchor - display_cell_window(r%id,disp,r%disp))
+      end if
       allocate(xrep(3,product(ncp)))
       l = 0
       do i1 = 0, ncp(1)-1
          do i2 = 0, ncp(2)-1
             do i3 = 0, ncp(3)-1
                l = l + 1
-               xrep(:,l) = real(c%x2c(real((/i1,i2,i3/),8)),c_float)
+               xrep(:,l) = real(c%x2c(real((/i1,i2,i3/) + ish,8)),c_float)
             end do
          end do
       end do

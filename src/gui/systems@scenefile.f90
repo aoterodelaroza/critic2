@@ -121,7 +121,14 @@ contains
     call write_scene_part(json,p,sysc(isys)%sc)
 
     ! the atomic properties: the charges, and the results if they are
-    ! those of this geometry
+    ! those of this geometry (with the field of their regions, if it
+    ! is still there)
+    if (.not.sysc(isys)%atprop%r%regref%ok(sys(isys))) sysc(isys)%atprop%r%regref = field_ref()
+    if (allocated(sysc(isys)%atprop%r%basref)) then
+       do i = 1, size(sysc(isys)%atprop%r%basref)
+          if (.not.sysc(isys)%atprop%r%basref(i)%ok(sys(isys))) sysc(isys)%atprop%r%basref(i) = field_ref()
+       end do
+    end if
     call xfer_atprop(json,p,.false.,sysc(isys)%atprop,&
        sysc(isys)%atprop%r%done .and. sysc(isys)%atprop%r%rev == sysc(isys)%rev_geometry)
 
@@ -447,6 +454,7 @@ contains
     type(json_value), pointer :: o, q
     integer :: nspc, nat, np
     logical :: found, ok, dores
+    integer, allocatable :: ibas(:)
 
     real*8, parameter :: unread = huge(1d0) ! a real that was not in the file (beyond every limit)
 
@@ -525,7 +533,7 @@ contains
        ap%r%nattr = nat
        ap%r%nprop = np
        ap%r%ireg = -1
-       allocate(ap%r%x(3,nat),ap%r%icp(nat),ap%r%iz(nat),ap%r%is(nat),ap%r%name(nat))
+       allocate(ap%r%x(3,nat),ap%r%icp(nat),ap%r%iz(nat),ap%r%is(nat),ap%r%name(nat),ap%r%basref(nat))
        allocate(ap%r%pname(np),ap%r%pitype(np),ap%r%zdef(nspc,np),ap%r%zdefpsp(nspc,np),ap%r%val(nat,np))
        ap%r%x = unread
        ap%r%icp = -1
@@ -563,6 +571,15 @@ contains
     if (np > 0 .and. nat > 0) call io%x(q,"values",ap%r%val)
     call io%xs(q,"notes",ap%r%notes)
     call io%xs(q,"warnings",ap%r%warn)
+    ! (the slots of the field of the regions and of the fields of the
+    ! regions that are drawn: whether the fields are there is known
+    ! once the system is built)
+    call io%x(q,"region_field",ap%r%regref%id)
+    if (nat > 0) then
+       ibas = ap%r%basref(:)%id
+       call io%x(q,"basin_fields",ibas)
+       if (reading) ap%r%basref(:)%id = ibas
+    end if
     if (.not.reading) return
 
     ! all of it was in the file, and it makes sense
@@ -598,7 +615,7 @@ contains
     ok = allocated(r%method) .and. allocated(r%fname) .and. allocated(r%notes) .and. allocated(r%warn)
     ok = ok .and. allocated(r%x) .and. allocated(r%icp) .and. allocated(r%iz) .and. allocated(r%is)
     ok = ok .and. allocated(r%name) .and. allocated(r%pname) .and. allocated(r%pitype)
-    ok = ok .and. allocated(r%zdef) .and. allocated(r%zdefpsp) .and. allocated(r%val)
+    ok = ok .and. allocated(r%zdef) .and. allocated(r%zdefpsp) .and. allocated(r%val) .and. allocated(r%basref)
     if (.not.ok) return
 
     ! the sizes
@@ -609,7 +626,7 @@ contains
     if (ok) ok = all(shape(r%x) == (/3,r%nattr/)) .and. size(r%icp) == r%nattr .and. size(r%iz) == r%nattr .and.&
        size(r%is) == r%nattr .and. size(r%name) == r%nattr .and. size(r%pname) == r%nprop .and.&
        size(r%pitype) == r%nprop .and. size(r%zdef,2) == r%nprop .and. all(shape(r%zdefpsp) == shape(r%zdef)) .and.&
-       all(shape(r%val) == (/r%nattr,r%nprop/))
+       all(shape(r%val) == (/r%nattr,r%nprop/)) .and. size(r%basref) == r%nattr
     if (.not.ok) return
 
     ! the values
@@ -627,14 +644,17 @@ contains
   !> fit its structure (the species, and the atoms of the regions that
   !> are atoms), as those of its geometry now.
   subroutine apply_atprop(isys,ap)
+    use fieldmod, only: type_grid
     use tools_io, only: uout
     integer, intent(in) :: isys
     type(atprop_sysdata), intent(in) :: ap
 
-    integer :: i, nspc
+    integer :: i, nspc, id
     logical :: ok
 
     sysc(isys)%atprop = ap
+    sysc(isys)%atprop%r%regref = field_ref()
+    if (allocated(sysc(isys)%atprop%r%basref)) sysc(isys)%atprop%r%basref = field_ref()
     call atprop_touch(isys)
     if (.not.ap%r%done) return
 
@@ -651,6 +671,24 @@ contains
     end if
     if (ok) then
        sysc(isys)%atprop%r%rev = sysc(isys)%rev_geometry
+       ! the field of the regions, if the field in its slot is one: a
+       ! grid on the whole cell with the numbers of the regions
+       id = ap%r%regref%id
+       if (sys(isys)%goodfield(id,type=type_grid)) then
+          associate(g => sys(isys)%f(id)%grid)
+            ok = g%isinit .and. .not.g%partial .and. allocated(g%f)
+            if (ok) ok = all(g%f >= 0d0 .and. g%f <= real(ap%r%nattr,8) .and. g%f == anint(g%f))
+          end associate
+          if (ok) call sysc(isys)%atprop%r%regref%set(sys(isys),id)
+       end if
+       ! the fields of the regions that are drawn: grids on a part of
+       ! the cell
+       do i = 1, ap%r%nattr
+          id = ap%r%basref(i)%id
+          if (.not.sys(isys)%goodfield(id,type=type_grid)) cycle
+          if (sys(isys)%f(id)%grid%isinit .and. sys(isys)%f(id)%grid%partial) &
+             call sysc(isys)%atprop%r%basref(i)%set(sys(isys),id)
+       end do
     else
        sysc(isys)%atprop%r = atprop_results()
        write (uout,'("!! Warning !! The results of the atomic properties of the scene do not fit its&

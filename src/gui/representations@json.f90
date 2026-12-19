@@ -463,6 +463,8 @@ contains
          call io%x(q,'iregion',r%iso%iregion,0,iso_region_NUM)
          call io%x(q,'rgn_x',r%iso%rgn_x)
          call io%x(q,'nptsxyz',r%iso%nptsxyz)
+         call io%x(q,'anchored',r%iso%anchored)
+         call io%x(q,'anchor',r%iso%xanchor)
          call io%x(q,'isoval_pending',r%iso%isoval_pending)
          call io%x(q,'iregion_ap',r%iso%iregion_ap,0,iso_region_NUM)
          call io%x(q,'rgn_x_ap',r%iso%rgn_x_ap)

@@ -964,8 +964,10 @@ contains
   !> options: the derived caches of the grid (interpolation
   !> coefficients, smoothing stencil) are dropped and the identifier
   !> of the data (cuid) renewed, so everything keyed on it (costs, GUI
-  !> samples) is redone. ok is false, and nothing changes, if f is not
-  !> an initialized grid field or the dimensions differ.
+  !> samples) is redone. The recipe of the field (set_recipe) is
+  !> dropped: it made the values that are replaced. ok is false, and
+  !> nothing changes, if f is not an initialized grid field or the
+  !> dimensions differ.
   module subroutine replace_grid_data(f,g,ok)
     use global, only: new_uid
     class(field), intent(inout) :: f
@@ -984,6 +986,8 @@ contains
     if (allocated(f%grid%smr_xlist)) deallocate(f%grid%smr_xlist)
     if (allocated(f%grid%smr_phiinv)) deallocate(f%grid%smr_phiinv)
     if (allocated(f%grid%smr_rho0)) deallocate(f%grid%smr_rho0)
+    if (allocated(f%loadcmd)) deallocate(f%loadcmd)
+    if (allocated(f%loadfiles)) deallocate(f%loadfiles)
     f%cuid = new_uid()
     ok = .true.
 

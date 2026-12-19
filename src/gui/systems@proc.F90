@@ -1205,7 +1205,10 @@ contains
     ok = .false.
     if (.not.sys(isys)%goodfield(id)) return
     call sys(isys)%f(id)%replace_grid_data(g,ok)
-    if (ok) call sys(isys)%fieldset_changed()
+    if (.not.ok) return
+    ! (not the file it may have been read from, in a scene)
+    sys(isys)%f(id)%file = "<generated>"
+    call sys(isys)%fieldset_changed()
 
   end function replace_grid_field
 

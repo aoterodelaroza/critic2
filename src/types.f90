@@ -392,7 +392,7 @@ module types
      ! integration results
      integer :: nattr ! number of attractors
      real*8, allocatable :: xattr(:,:) ! coordinates of attractors (cryst. coords.)
-     integer, allocatable :: idg(:,:,:) ! attractor assignment of grid nodes
+     integer, allocatable :: idg(:,:,:) ! attractor assignment of grid nodes (0 = none; YT: of the largest flux, at shared nodes)
      integer, allocatable :: icp(:) ! identify of the attractors in the CP list
      integer :: luw ! YT weights generator, logical unit
   end type basindat

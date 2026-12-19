@@ -120,6 +120,16 @@ submodule (windows) atprop
      & added, its basins are those of the atoms",&
      "",""],(/atprop_nslot,nrecipe/))
 
+  ! the name of the field with the regions of the results (store_regions)
+  character(len=*), parameter :: region_field_name = "atomic regions"
+
+  ! the regions drawn in the view (basin_show): the times the grid of
+  ! a region is smoothed, the grid points of zeros around the region
+  ! in it (more than the first), and the opacity of its surface
+  integer, parameter :: basin_nsmooth = 2
+  integer, parameter :: basin_margin = basin_nsmooth + 1
+  real(c_float), parameter :: basin_alpha = 0.6_c_float
+
   ! the names that Find Files looks for in the Quantum ESPRESSO recipe
   character(len=*), parameter :: qe_name_val = "rho.cube"
   character(len=*), parameter :: qe_name_ae = "rhoae.cube"
@@ -179,6 +189,16 @@ submodule (windows) atprop
   ! function prop_kind_name(itype) result(str)
   ! function value_str(x) result(str)
   ! subroutine store_results(r,isys,bas,res)
+  ! subroutine store_regions(isys,bas,oldref)
+  ! function view_real(iview) result(ok)
+  ! function region_word(isys) result(word)
+  ! function basin_name(isys,i) result(name)
+  ! function basin_object(sc,isys,i) result(irep)
+  ! subroutine region_index(isys,ioff,idx,errmsg)
+  ! subroutine basin_grid(isys,i,ioff,idx,g,x0,x2cl,errmsg)
+  ! subroutine basin_show(isys,iview,i,ioff,idx,errmsg)
+  ! subroutine basin_hide(isys,i,iview)
+  ! subroutine basins_apply(w,isys,iview,irow,on,iall)
 
 contains
 
@@ -214,6 +234,10 @@ contains
     ! the one the window would choose, and the column of the results
     ! with the electrons (0 = none)
     integer :: nc, icand, isel, iauto, jq
+    ! the region whose check box was clicked (0 = none) and its new
+    ! state; all the regions are to be shown (1) or hidden (-1)
+    integer :: ibasrow, ibasall
+    logical :: bason
     character(len=10), allocatable :: cname(:)
     integer, allocatable :: ctype(:), cfid(:)
 
@@ -291,7 +315,11 @@ contains
        elseif (.not.allocated(sysc(isys)%atprop%r%json)) then
           jreason = "There is no JSON file for these results (a scene file does not keep it): calculate again"
        end if
+       ibasrow = 0
+       ibasall = 0
+       bason = .false.
        call draw_results(sysc(isys)%atprop%r)
+       if (ibasrow > 0 .or. ibasall /= 0) call basins_apply(w,isys,iview,ibasrow,bason,ibasall)
 
        ! the messages, whichever section is open
        if (len_trim(w%errmsg) > 0) then
@@ -1037,10 +1065,12 @@ contains
     !> atoms or isosurface regions) with the properties integrated in
     !> them, and their sums.
     subroutine draw_results(r)
+      use utils, only: iw_capture_text
       type(atprop_results), intent(in) :: r
       integer :: i, j, k, np, iwrite, nq, nfix
       real*8 :: nint, nexp, qsum
-      logical :: bad
+      logical :: bad, hasreg, okview, bshown, ch
+      character(len=:), allocatable :: regname
       character(len=:), allocatable :: what, sval
       integer(c_int) :: tflags
       character(kind=c_char,len=:), allocatable, target :: str1, strmsg
@@ -1108,12 +1138,28 @@ contains
       ! the properties on the atoms of the view
       if (.not.isores) call draw_onatoms()
 
+      ! the regions drawn in the view: all of them, or none
+      hasreg = r%regref%ok(sys(isys)) .and. allocated(r%basref)
+      okview = view_real(iview)
+      regname = region_word(isys)
+      if (hasreg) then
+         call iw_text(regname // "s",alignframe=.true.)
+         if (iw_button("Show All##atpropbasall",sameline=.true.,disabled=.not.okview)) ibasall = 1
+         call iw_tooltip("Draw every region of the table in the view: the surface that bounds it, around&
+            & each copy of its atom that the view shows, as an isosurface object (the Objects menu of the&
+            & view) in the color of the atom. The check box of a row draws its region alone",ttshown)
+         if (iw_button("Hide All##atpropbasnone",sameline=.true.,disabled=.not.okview)) ibasall = -1
+         call iw_tooltip("Remove the regions drawn from the view. Their fields stay until the next&
+            & calculation",ttshown)
+      end if
+
       ! the table: the rest of the window (leaving the lines of the
       ! message, one if there is none), but at least a few rows (the
       ! rows beyond them are the ones a window that grows to its
       ! content gives up first)
       np = min(r%nprop,maxcol_prop)
-      nfix = merge(ncol_iso,ncol_attr,isores)
+      ! (the last of the fixed columns is that of the regions drawn)
+      nfix = merge(ncol_iso,ncol_attr,isores) + merge(1,0,hasreg)
       tflags = ImGuiTableFlags_None
       tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
       tflags = ior(tflags,ImGuiTableFlags_RowBg)
@@ -1143,6 +1189,7 @@ contains
             call iw_table_column("Name",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
             call iw_table_column("Z",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
          end if
+         if (hasreg) call iw_table_column(regname,id=int(nfix-1,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          if (jq > 0) call iw_table_column("Charge",id=int(nfix,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          do j = 1, np
             call iw_table_column(trim(r%pname(j)) // "##atprescol" // string(j),&
@@ -1152,7 +1199,9 @@ contains
 
          ! (the last row is the sum over the attractors)
          clipper = ImGuiListClipper_ImGuiListClipper()
-         call ImGuiListClipper_Begin(clipper,int(r%nattr + 1,c_int),igGetTextLineHeightWithSpacing())
+         ! (the rows with a check box are taller: their height is measured)
+         call ImGuiListClipper_Begin(clipper,int(r%nattr + 1,c_int),&
+            merge(-1._c_float,igGetTextLineHeightWithSpacing(),hasreg))
          call w%table_write_begin(itable_results,iwrite,clipper)
          do while (ImGuiListClipper_Step(clipper))
             call c_f_pointer(clipper,clipper_f)
@@ -1178,6 +1227,23 @@ contains
                            call iw_cell_right(string(r%iz(i)))
                         else
                            call iw_cell_right("--")
+                        end if
+                     end if
+                  end if
+                  if (hasreg) then
+                     if (cell(nfix-1)) then
+                        bshown = .false.
+                        if (okview) then
+                           k = basin_object(win(iview)%sc,isys,i)
+                           if (k > 0) bshown = win(iview)%sc%rep(k)%shown
+                        end if
+                        if (.not.okview) call igBeginDisabled(.true._c_bool)
+                        ch = iw_checkbox("##atpropbasin" // string(i),bshown)
+                        if (.not.okview) call igEndDisabled()
+                        call iw_capture_text(merge("yes","no ",bshown))
+                        if (ch) then
+                           ibasrow = i
+                           bason = bshown
                         end if
                      end if
                   end if
@@ -1216,7 +1282,6 @@ contains
     !> view show it and whether its atoms are colored by it (options of
     !> its labels and atoms objects, which this line sets).
     subroutine draw_onatoms()
-      use scenes, only: space_real
       use representations, only: reptype_atoms, reptype_labels, repflavor_labels_basic, labeltype_atprop,&
          atomcolor_atprop
       integer :: i
@@ -1230,9 +1295,7 @@ contains
 
       ! the view, and the property its labels show or its atoms are
       ! colored by
-      okview = (iview > 0)
-      if (okview) okview = associated(win(iview)%sc)
-      if (okview) okview = (win(iview)%sc%space == space_real)
+      okview = view_real(iview)
       lab = .false.
       col = .false.
       if (okview) then
@@ -1384,6 +1447,8 @@ contains
     type(basindat) :: bas
     type(int_result), allocatable :: res(:)
     logical :: cancelled
+    type(field_ref) :: oldreg
+    integer :: i
 
     ! the message of a cancelled recipe, which may have changed the system
     character(len=*), parameter :: cancel_msg = "The calculation was cancelled: the results were not&
@@ -1454,10 +1519,16 @@ contains
     call int_output_fields(bas,res)
     call int_output_multipoles(bas,res)
 
-    ! the results of the window, with the text of the JSON file
+    ! the results of the window, with the text of the JSON file, and
+    ! the regions as a field (in place of that of the last results)
+    oldreg = sysc(isys)%atprop%r%regref
+    do i = 1, sysc(isys)%atprop%r%nattr
+       call basin_hide(isys,i,0)
+    end do
     call store_results(sysc(isys)%atprop%r,isys,bas,res)
     sysc(isys)%atprop%r%method = method_name(w%ap%imethod)
     sysc(isys)%atprop%r%ireg = method_ireg(w%ap%imethod)
+    call store_regions(isys,bas,oldreg)
     ! (the isosurface regions have no JSON: the string comes back empty)
     call int_output_json("",bas,res,errmsg,sysc(isys)%atprop%r%json)
     if (allocated(sysc(isys)%atprop%r%json)) then
@@ -2580,7 +2651,7 @@ contains
 
     ! the attractors
     r%nattr = bas%nattr
-    allocate(r%icp(r%nattr),r%iz(r%nattr),r%is(r%nattr),r%name(r%nattr))
+    allocate(r%icp(r%nattr),r%iz(r%nattr),r%is(r%nattr),r%name(r%nattr),r%basref(r%nattr))
     r%x = bas%xattr(:,1:r%nattr)
     do i = 1, r%nattr
        icp = bas%icp(i)
@@ -2634,5 +2705,460 @@ contains
     end do
 
   end subroutine store_results
+
+  !> Make the regions of the grid calculation that just ended in
+  !> system isys (bas, from intgrid_compute) a grid field of the
+  !> system: the number of the region of each point of the grid, as
+  !> the results of the system number them (0 = none: outside the
+  !> isosurfaces, or in the basin of a maximum that was discarded).
+  !> It takes the place of the field of the previous results (oldref)
+  !> if that one is still there, and the results of the system point
+  !> to it. Hirshfeld has no regions: the field of the previous
+  !> results is unloaded.
+  subroutine store_regions(isys,bas,oldref)
+    use systems, only: sys, sysc, load_grid_field, replace_grid_field
+    use types, only: basindat
+    integer, intent(in) :: isys
+    type(basindat), intent(in) :: bas
+    type(field_ref), intent(in) :: oldref
+
+    integer :: id
+    real*8, allocatable :: g(:,:,:)
+    character(len=:), allocatable :: errmsg, name
+
+    associate(r => sysc(isys)%atprop%r)
+      r%regref = field_ref()
+      if (.not.allocated(bas%idg) .or. bas%imtype == imtype_hirshfeld) then
+         if (oldref%ok(sys(isys))) call sys(isys)%unload_field(oldref%id)
+         return
+      end if
+
+      ! the regions (a point that the Yu-Trinkle method shares
+      ! between basins is in the one that the kernel gives it to)
+      allocate(g(size(bas%idg,1),size(bas%idg,2),size(bas%idg,3)))
+      where (bas%idg < 0 .or. bas%idg > r%nattr)
+         g = 0d0
+      elsewhere
+         g = real(bas%idg,8)
+      end where
+
+      ! the field: the one of the previous results with these values
+      ! if it has this grid, or a new one, which gives the value of
+      ! the nearest grid point
+      name = region_field_name // " (" // r%method // ")"
+      id = -1
+      if (oldref%ok(sys(isys))) then
+         if (replace_grid_field(isys,oldref%id,g)) then
+            id = oldref%id
+            sys(isys)%f(id)%name = "<generated>, grid: " // name
+         else
+            call sys(isys)%unload_field(oldref%id)
+         end if
+      end if
+      if (id < 0) then
+         id = load_grid_field(isys,name,g,(/0d0,0d0,0d0/),sys(isys)%c%m_x2c)
+         if (.not.sys(isys)%goodfield(id)) return
+         call sys(isys)%set_field_options(id,"nearest",errmsg)
+      end if
+      call r%regref%set(sys(isys),id)
+    end associate
+
+  end subroutine store_regions
+
+  !> Whether window iview is a view that shows a system in real space,
+  !> with its scene made: the atoms and the regions of the results are
+  !> drawn in it.
+  function view_real(iview) result(ok)
+    use scenes, only: space_real
+    integer, intent(in) :: iview
+    logical :: ok
+
+    ok = (iview >= 1 .and. iview <= nwin)
+    if (ok) ok = win(iview)%isopen .and. win(iview)%type == wintype_view .and. associated(win(iview)%sc)
+    if (ok) ok = (win(iview)%sc%isinit /= 0 .and. win(iview)%sc%space == space_real)
+
+  end function view_real
+
+  !> What a region of the results of system isys is called: a basin
+  !> (those of the attractors of the reference field) or a region.
+  function region_word(isys) result(word)
+    use systems, only: sysc
+    integer, intent(in) :: isys
+    character(len=:), allocatable :: word
+
+    word = "Region"
+    if (sysc(isys)%atprop%r%ireg == atprop_reg_basins) word = "Basin"
+
+  end function region_word
+
+  !> The name of region i of the results of system isys, for its
+  !> field and its object: "Basin 3 (Mg1)".
+  function basin_name(isys,i) result(name)
+    use systems, only: sysc
+    use tools_io, only: string
+    integer, intent(in) :: isys, i
+    character(len=:), allocatable :: name
+
+    associate(r => sysc(isys)%atprop%r)
+      name = region_word(isys) // " " // string(i)
+      if (r%ireg /= atprop_reg_iso .and. len_trim(r%name(i)) > 0) name = name // " (" // trim(r%name(i)) // ")"
+    end associate
+
+  end function basin_name
+
+  !> The object of scene sc that draws region i of the results of
+  !> system isys: the isosurface object of the field of the region
+  !> (0 = none, or the region has no field).
+  function basin_object(sc,isys,i) result(irep)
+    use systems, only: sys, sysc
+    use scenes, only: scene
+    use representations, only: reptype_isosurface
+    type(scene), intent(in) :: sc
+    integer, intent(in) :: isys, i
+    integer :: irep
+
+    integer :: k
+
+    irep = 0
+    associate(r => sysc(isys)%atprop%r)
+      if (.not.allocated(sc%rep)) return
+      if (.not.r%basref(i)%ok(sys(isys))) return
+      do k = 1, sc%nrep
+         if (.not.sc%rep(k)%isinit .or. sc%rep(k)%type /= reptype_isosurface) cycle
+         if (sc%rep(k)%owner /= 0 .or. sc%rep(k)%iso%isexpr) cycle
+         if (sc%rep(k)%iso%fref%same(r%basref(i))) then
+            irep = k
+            return
+         end if
+      end do
+    end associate
+
+  end function basin_object
+
+  !> The grid points of each region of the results of system isys,
+  !> from the field of the regions, in two passes over the grid:
+  !> those of region i are idx(ioff(i)+1:ioff(i+1)), each one as its
+  !> position in the grid in array element order (from one). errmsg
+  !> is not empty if the field is gone.
+  subroutine region_index(isys,ioff,idx,errmsg)
+    use systems, only: sys, sysc
+    integer, intent(in) :: isys
+    integer, allocatable, intent(out) :: ioff(:), idx(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: i, j, k, l, m, li, nat
+    integer, allocatable :: ipos(:)
+
+    errmsg = "The field with the regions of the results is not there: calculate again"
+    associate(r => sysc(isys)%atprop%r)
+      if (.not.r%regref%ok(sys(isys))) return
+      nat = r%nattr
+      associate(gr => sys(isys)%f(r%regref%id)%grid)
+        allocate(ioff(nat+1),ipos(nat))
+        ioff = 0
+        do l = 1, gr%n(3)
+           do k = 1, gr%n(2)
+              do j = 1, gr%n(1)
+                 m = nint(gr%f(j,k,l))
+                 if (m >= 1 .and. m <= nat) ioff(m+1) = ioff(m+1) + 1
+              end do
+           end do
+        end do
+        do i = 1, nat
+           ioff(i+1) = ioff(i+1) + ioff(i)
+        end do
+        ipos = ioff(1:nat)
+        allocate(idx(ioff(nat+1)))
+        li = 0
+        do l = 1, gr%n(3)
+           do k = 1, gr%n(2)
+              do j = 1, gr%n(1)
+                 li = li + 1
+                 m = nint(gr%f(j,k,l))
+                 if (m < 1 .or. m > nat) cycle
+                 ipos(m) = ipos(m) + 1
+                 idx(ipos(m)) = li
+              end do
+           end do
+        end do
+      end associate
+    end associate
+    errmsg = ""
+
+  end subroutine region_index
+
+  !> The grid of region i of the results of system isys, from the
+  !> grid points of the regions (ioff, idx, from region_index): one at
+  !> the grid points of the region and zero at the others, on the
+  !> points of the grid of the regions in a box of the cell around
+  !> the region, with basin_margin points of zeros around it, and
+  !> then averaged with the neighbors along each axis (weights 1/4,
+  !> 1/2, 1/4) basin_nsmooth times, so that the isosurface at one half
+  !> does not have the steps of the grid. The region is whole: each of
+  !> its points is the copy nearest to the position of the region (the
+  !> attractor, the atom). Returns the origin of the box (cryst.) and
+  !> its matrix (cell-frame Cartesian), as load_grid_field takes them;
+  !> errmsg is not empty if there is no grid.
+  subroutine basin_grid(isys,i,ioff,idx,g,x0,x2cl,errmsg)
+    use systems, only: sys, sysc
+    integer, intent(in) :: isys, i
+    integer, intent(in) :: ioff(:), idx(:)
+    real*8, allocatable, intent(out) :: g(:,:,:)
+    real*8, intent(out) :: x0(3), x2cl(3,3)
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: k, m, li, np, n(3), q0(3), nn(3)
+    integer, allocatable :: q(:,:)
+    real*8 :: xd(3), d2
+    real*8, allocatable :: g0(:,:,:)
+
+    ! the box of a region differs from the cell by more than this
+    ! (bohr): a grid on the cell (to 1d-2, init_geometry in grid3mod)
+    ! is periodic
+    real*8, parameter :: notcell = 2d-2
+
+    x0 = 0d0
+    x2cl = 0d0
+    errmsg = "The field with the regions of the results is not there: calculate again"
+    associate(r => sysc(isys)%atprop%r, c => sys(isys)%c)
+      if (.not.r%regref%ok(sys(isys))) return
+      n = sys(isys)%f(r%regref%id)%grid%n
+
+      ! the points of the region, in grid steps from the origin of
+      ! the cell
+      np = ioff(i+1) - ioff(i)
+      if (np == 0) then
+         errmsg = basin_name(isys,i) // " has no points of the grid"
+         return
+      end if
+      allocate(q(3,np))
+      do m = 1, np
+         li = idx(ioff(i)+m) - 1
+         xd = real((/mod(li,n(1)),mod(li/n(1),n(2)),li/(n(1)*n(2))/),8) / real(n,8) - r%x(:,i)
+         call c%shortest(xd,d2)
+         q(:,m) = nint((r%x(:,i) + c%c2x(xd)) * real(n,8))
+      end do
+
+      ! the box
+      q0 = minval(q,2) - basin_margin
+      nn = maxval(q,2) + basin_margin - q0 + 1
+      if (all(nn == n)) nn(1) = nn(1) + max(1,ceiling(notcell * real(n(1),8) / norm2(c%m_x2c(:,1))))
+      allocate(g(nn(1),nn(2),nn(3)))
+      g = 0d0
+      do m = 1, np
+         g(q(1,m)-q0(1)+1,q(2,m)-q0(2)+1,q(3,m)-q0(3)+1) = 1d0
+      end do
+      do m = 1, basin_nsmooth
+         g0 = g
+         g(2:nn(1)-1,:,:) = 0.25d0 * (g0(1:nn(1)-2,:,:) + g0(3:nn(1),:,:)) + 0.5d0 * g0(2:nn(1)-1,:,:)
+         g0 = g
+         g(:,2:nn(2)-1,:) = 0.25d0 * (g0(:,1:nn(2)-2,:) + g0(:,3:nn(2),:)) + 0.5d0 * g0(:,2:nn(2)-1,:)
+         g0 = g
+         g(:,:,2:nn(3)-1) = 0.25d0 * (g0(:,:,1:nn(3)-2) + g0(:,:,3:nn(3))) + 0.5d0 * g0(:,:,2:nn(3)-1)
+      end do
+      x0 = real(q0,8) / real(n,8)
+      do k = 1, 3
+         x2cl(:,k) = c%m_x2c(:,k) * real(nn(k),8) / real(n(k),8)
+      end do
+    end associate
+    errmsg = ""
+
+  end subroutine basin_grid
+
+  !> Draw region i of the results of system isys in the scene of view
+  !> iview: the surface that bounds it, as the isosurface at one half
+  !> of a grid field that is one inside the region and zero outside
+  !> (basin_grid), in the color of its atom, at the copies of the atom
+  !> that the view draws (an anchored isosurface). The field is made
+  !> if the region has none, from the grid points of the regions
+  !> (ioff, idx, from region_index: needed only then), and the object
+  !> if the scene has none for it; an object that is hidden is shown.
+  !> errmsg is not empty if it could not be drawn.
+  subroutine basin_show(isys,iview,i,ioff,idx,errmsg)
+    use systems, only: sys, sysc, load_grid_field
+    use representations, only: reptype_isosurface, repflavor_isosurface, iso_rgb_palette, iso_npalette
+    use gui_main, only: ColorElement
+    integer, intent(in) :: isys, iview, i
+    integer, allocatable, intent(in) :: ioff(:), idx(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: irep, id
+    real*8 :: x0(3), x2cl(3,3)
+    real*8, allocatable :: g(:,:,:)
+
+    errmsg = ""
+    associate(r => sysc(isys)%atprop%r, sc => win(iview)%sc)
+      ! the object is there
+      irep = basin_object(sc,isys,i)
+      if (irep > 0) then
+         sc%rep(irep)%shown = .true.
+         sc%forcebuildlists = .true.
+         return
+      end if
+
+      ! the field
+      if (.not.r%basref(i)%ok(sys(isys))) then
+         errmsg = "The field of " // basin_name(isys,i) // " could not be made"
+         if (.not.allocated(ioff) .or. .not.allocated(idx)) return
+         call basin_grid(isys,i,ioff,idx,g,x0,x2cl,errmsg)
+         if (len(errmsg) > 0) return
+         id = load_grid_field(isys,basin_name(isys,i),g,x0,x2cl)
+         if (.not.sys(isys)%goodfield(id)) then
+            errmsg = "The field of " // basin_name(isys,i) // " could not be made"
+            return
+         end if
+         call r%basref(i)%set(sys(isys),id)
+      end if
+
+      ! the object
+      call sc%add_representation(reptype_isosurface,repflavor_isosurface,id=irep)
+      if (irep <= 0) then
+         errmsg = basin_name(isys,i) // " could not be added to the view"
+         return
+      end if
+      sc%rep(irep)%name = basin_name(isys,i)
+      call sc%rep(irep)%iso%set_field(isys,r%basref(i)%id,value=.true.)
+      sc%rep(irep)%iso%anchored = .true.
+      sc%rep(irep)%iso%xanchor = r%x(:,i)
+      if (sc%rep(irep)%iso%niso < 1) call sc%rep(irep)%iso%add_iso()
+      sc%rep(irep)%iso%slot(1)%isoval = 0.5d0
+      sc%rep(irep)%iso%slot(1)%shown = .true.
+      sc%rep(irep)%iso%slot(1)%alpha = basin_alpha
+      if (r%iz(i) > 0) then
+         sc%rep(irep)%iso%slot(1)%rgb = ColorElement(:,r%iz(i))
+      else
+         sc%rep(irep)%iso%slot(1)%rgb = iso_rgb_palette(:,mod(i-1,iso_npalette)+1)
+      end if
+      sc%rep(irep)%iso%slot(1)%built = .false.
+      sc%rep(irep)%shown = .true.
+      sc%forcebuildlists = .true.
+    end associate
+
+  end subroutine basin_show
+
+  !> Remove the objects that draw region i of the results of system
+  !> isys from the scene of view iview; the field of the region stays
+  !> (the object can come back: an undo, or the check box of the
+  !> region). With iview = 0, the region is dropped: its objects are
+  !> removed from every scene of the system and its field is
+  !> unloaded (a new calculation).
+  subroutine basin_hide(isys,i,iview)
+    use systems, only: sys, sysc
+    integer, intent(in) :: isys, i, iview
+
+    integer :: k
+
+    associate(r => sysc(isys)%atprop%r)
+      if (iview > 0) then
+         call remove_from(win(iview)%sc)
+         return
+      end if
+      ! (the scene of the system, which no view may show, and those of
+      ! its alternate views)
+      call remove_from(sysc(isys)%sc)
+      do k = 1, nwin
+         if (.not.win(k)%isopen .or. win(k)%type /= wintype_view) cycle
+         if (.not.associated(win(k)%sc)) cycle
+         if (win(k)%sc%id == isys) call remove_from(win(k)%sc)
+      end do
+      if (r%basref(i)%ok(sys(isys))) call sys(isys)%unload_field(r%basref(i)%id)
+      r%basref(i) = field_ref()
+    end associate
+
+  contains
+    !> Remove the objects of the region from scene sc.
+    subroutine remove_from(sc)
+      use scenes, only: scene
+      type(scene), intent(inout) :: sc
+      integer :: irep
+
+      do
+         irep = basin_object(sc,isys,i)
+         if (irep == 0) exit
+         call sc%rep(irep)%end()
+         sc%forcebuildlists = .true.
+      end do
+
+    end subroutine remove_from
+
+  end subroutine basin_hide
+
+  !> Apply what the user asked for in the results of the atomic
+  !> properties window w about the regions of system isys drawn in
+  !> view iview: show (on) or hide region irow, if positive; show
+  !> (iall = 1) or hide (-1) all of them. With all of them, the
+  !> regions without points of the grid (the basin of an atom that is
+  !> not a maximum of the reference field) are left out, and the
+  !> window says how many. What could not be done is the message of
+  !> the window.
+  subroutine basins_apply(w,isys,iview,irow,on,iall)
+    use systems, only: sys, sysc
+    use tools_io, only: string, lower
+    type(window), intent(inout), target :: w
+    integer, intent(in) :: isys, iview, irow, iall
+    logical, intent(in) :: on
+
+    integer :: i, nempty
+    logical :: need
+    integer, allocatable :: ioff(:), idx(:)
+    character(len=:), allocatable :: errmsg, what
+
+    if (.not.view_real(iview)) return
+    w%errmsg = ""
+    w%okmsg = ""
+    errmsg = ""
+    associate(r => sysc(isys)%atprop%r)
+      what = lower(region_word(isys)) // "s"
+
+      ! the grid points of the regions, if a field has to be made
+      need = .false.
+      if (iall > 0) then
+         do i = 1, r%nattr
+            need = need .or. .not.r%basref(i)%ok(sys(isys))
+         end do
+      elseif (iall == 0 .and. on .and. irow >= 1 .and. irow <= r%nattr) then
+         need = .not.r%basref(irow)%ok(sys(isys))
+      end if
+      if (need) then
+         call region_index(isys,ioff,idx,errmsg)
+         if (len(errmsg) > 0) then
+            w%errmsg = errmsg
+            return
+         end if
+      end if
+
+      if (iall > 0) then
+         nempty = 0
+         do i = 1, r%nattr
+            if (.not.r%basref(i)%ok(sys(isys))) then
+               if (ioff(i+1) == ioff(i)) then
+                  nempty = nempty + 1
+                  cycle
+               end if
+            end if
+            call basin_show(isys,iview,i,ioff,idx,errmsg)
+            if (len(errmsg) > 0) exit
+         end do
+         if (nempty > 0) w%okmsg = string(nempty) // " of the " // what // " have no points of the grid:&
+            & not drawn"
+         call win(iview)%sc%undo_note("Show all " // what)
+      elseif (iall < 0) then
+         do i = 1, r%nattr
+            call basin_hide(isys,i,iview)
+         end do
+         call win(iview)%sc%undo_note("Hide all " // what)
+      elseif (irow >= 1 .and. irow <= r%nattr) then
+         if (on) then
+            call basin_show(isys,iview,irow,ioff,idx,errmsg)
+            call win(iview)%sc%undo_note("Show " // basin_name(isys,irow))
+         else
+            call basin_hide(isys,irow,iview)
+            call win(iview)%sc%undo_note("Hide " // basin_name(isys,irow))
+         end if
+      end if
+    end associate
+    w%errmsg = errmsg
+
+  end subroutine basins_apply
 
 end submodule atprop

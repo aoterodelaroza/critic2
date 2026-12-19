@@ -21,7 +21,7 @@ module systems
   use scenes, only: scene, scene_objstate, scene_camera
   use display, only: scene_display
   use dynamics, only: mdrun
-  use systemmod, only: system
+  use systemmod, only: system, field_ref
   use crystalseedmod, only: crystalseed
   use global, only: bondfactor_def, bonddelta_def
   use types, only: thread_info
@@ -189,6 +189,9 @@ module systems
      character(len=:), allocatable :: notes ! the properties that were not integrated, and why
      character(len=:), allocatable :: warn ! what the calculation could not do, which the results depend on (one per line)
      character(len=:), allocatable :: json ! the text of the JSON file of the calculation (not kept in a scene file)
+     ! the regions on the grid (the methods that give each grid point to one region: all but Hirshfeld)
+     type(field_ref) :: regref ! the grid field with the number of the region of each grid point (0 = none)
+     type(field_ref), allocatable :: basref(:) ! the grid field of each region that is drawn: one inside it, zero outside
   end type atprop_results
   public :: atprop_results
 

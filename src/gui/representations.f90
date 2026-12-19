@@ -1323,6 +1323,11 @@ module representations
      integer :: lblgen = 0 ! generation of the grouping, new each time it is set
      integer :: ihighlight = 0 ! group drawn in rgbhl (0 = none)
      real(c_float) :: rgbhl(3) = iso_rgb_hl ! color of the highlighted group
+     logical :: anchored = .false. ! the isosurfaces belong to a point of the crystal (xanchor; the basin of an
+                                   ! atom): if they are not periodic, they are drawn where the view draws the
+                                   ! point (the display cell window), once per cell shown, as an atom is.
+                                   ! Ends with a new field (set_field)
+     real*8 :: xanchor(3) = 0d0 ! that point (cryst. coords.), in the cell the field has the surface in
      integer :: isel = 1 ! isosurface whose options are shown under the table in the editor
      integer :: ihighlight_built = -1 ! highlighted group the vertex colors were made for
      integer*8, allocatable :: qkey_built(:) ! the quantity the samples were taken for (quant_key; unallocated = never)

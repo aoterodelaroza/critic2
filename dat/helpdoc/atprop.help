@@ -200,6 +200,29 @@ output window, a text file or the console.
   without results for the current geometry the atoms have the colors of their elements.
   The "Add Color Bar" button of the atoms object shows the colormap and its values in
   the view.
+- The "Basin" column draws the basin of a row in the view (the "Region" column, with the
+  "Voronoi" and "Isosurface regions" methods): the closed surface that bounds it, around
+  its atom, in the color of the element and partly transparent. It is drawn where the
+  view draws the atom and once per cell shown, so it follows the origin and the number of
+  cells of the Display. "Show All" draws all of them, except those of the atoms that have
+  no points of the grid (an atom that is not a maximum of the reference field), and "Hide
+  All" removes them. Each one is an isosurface object of the view (the
+  Objects menu), where its color and opacity are changed, and it is saved in a scene file
+  and in the 3D model files like any other. The Hirshfeld methods share every point
+  between the atoms, so they have no regions to draw.
+- A basin is drawn from a small field made for it ("Basin 3 (mg)" in the tree), which is
+  one inside the basin and zero outside, on the grid points of the reference field around
+  the atom and smoothed a little: the surface, its isosurface at 0.5, has the resolution of
+  that grid. Unchecking the row removes the object; the field stays, so the change can be
+  undone, until a new calculation unloads the fields of the basins and removes the objects
+  that are left. In "Yu-Trinkle", a grid point shared between basins is drawn in the basin
+  of the neighbor that takes most of its flux, so the volume inside the surface differs a
+  little from the "Volume" of the table.
+- The calculation also makes the field "atomic regions", with the number of the row of the
+  table that each grid point belongs to (zero for a point in no region). It can be used in
+  expressions ("$4 == 2" is one in region 2, if it is field 4) and written with "Write
+  Cube File...".
+  It is replaced by the next calculation.
 - Warnings that affect the results (a recipe without the core of an atom, a Hirshfeld-I
   iteration that did not converge) are shown in red above the table.
 - The results and the values of the Charges section are kept with the system: they are

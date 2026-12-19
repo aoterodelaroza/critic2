@@ -27,8 +27,11 @@ contains
   !> Do the YT integration on system s and field iref. Return the
   !> number of basins (bas%nattr), their coordinates (crystallographic
   !> coordinates, bas%xattr), the integer id that gives the basin for
-  !> each grid point (bas%idg) and the logical unit of an open scratch
-  !> file containing the weights (bas%luw).  If the arithmetic
+  !> each grid point (bas%idg; a point shared between basins has the
+  !> basin of the higher neighbor that takes the most of its flux, and
+  !> a point in the basin of a discarded attractor has zero) and the
+  !> logical unit of an open scratch file containing the weights
+  !> (bas%luw).  If the arithmetic
   !> expression bas%expr is not empty, then apply that expression to
   !> the basin attractors. If the expression is non-zero, discard the
   !> attractor. If bas%atexist is true, then the code is aware of the
@@ -53,7 +56,7 @@ contains
     integer :: i, ii, j, n(3), nn, nvec, ib(3), jb(3), jj, k, kk
     real*8 :: csum
     integer :: nhi
-    integer, allocatable :: ibasin(:), ihi(:), inear(:,:), nlo(:)
+    integer, allocatable :: ibasin(:), ihi(:), inear(:,:), nlo(:), imax(:)
     real*8, allocatable :: chi(:), fnear(:,:), al(:)
     logical :: isias, isassigned, ok
     integer :: nid
@@ -103,8 +106,9 @@ contains
     al = s%f(s%iref)%grid%area(1:nvec)
 
     ! run over grid points in order of decreasing density
-    allocate(ibasin(nn),ihi(nvec),chi(nvec),inear(nvec,nn),fnear(nvec,nn),nlo(nn))
+    allocate(ibasin(nn),ihi(nvec),chi(nvec),inear(nvec,nn),fnear(nvec,nn),nlo(nn),imax(nn))
     ibasin = 0
+    imax = 0
     ihi = 0
     chi = 0d0
     nlo = 0
@@ -191,6 +195,7 @@ contains
           else
              ! ias point, save the neighbor info for later
              ibasin(ii) = 0
+             imax(ii) = imax(ihi(maxloc(chi(1:nhi),1)))
              do k = 1, nhi
                 kk = ihi(k)
                 nlo(kk) = nlo(kk) + 1
@@ -199,6 +204,7 @@ contains
              end do
           end if
        end if
+       if (ibasin(ii) > 0) imax(ii) = ibasin(ii)
     end do
 
     ! clean up a little, we calculate the weights now
@@ -216,12 +222,13 @@ contains
     write (bas%luw) fnear
     call flush(bas%luw)
     rewind(bas%luw)
-    deallocate(inear,fnear,nlo,g,iio)
+    deallocate(inear,fnear,nlo,g,ibasin)
 
-    ! clean up and output
+    ! clean up and output: the basin of each grid point (the weights
+    ! are used for the integrals)
     allocate(bas%idg(n(1),n(2),n(3)))
-    bas%idg = reshape(ibasin,shape(bas%idg))
-    deallocate(ibasin)
+    bas%idg = reshape(imax(iio),shape(bas%idg))
+    deallocate(imax,iio)
     call realloc(bas%xattr,3,bas%nattr)
 
   contains
