@@ -23,11 +23,13 @@ submodule (bisect) proc
   !xx! private procedures
   ! subroutine lim_surf(cpid, xin, xfin, delta, xmed, tstep, nwarn)
   ! subroutine lim_bundle(xup, xdn, xin, xfin, delta, xmed, tstep, nwarn)
-  ! subroutine bisect_msurface(srf,cpid,prec,verbose)
+  ! subroutine bisect_msurface(srf,cpid,prec,verbose,nfail)
   ! subroutine bundle_msurface(srf,prec,verbose)
-  ! subroutine integrals_gauleg(atprop,n1,n2,cpid,usefiles,verbose)
-  ! subroutine integrals_lebedev(atprop,nleb,cpid,usefiles,verbose)
-  ! subroutine integrals_header(meth,ntheta,nphi,np,cpid,usefiles,pname)
+  ! subroutine integrals_gauleg(atprop,n1,n2,cpid,file,ihdr,rhdr,str,verbose,srf,errmsg)
+  ! subroutine integrals_lebedev(atprop,nleb,cpid,file,ihdr,rhdr,str,verbose,srf,errmsg)
+  ! subroutine integrals_header(meth,ntheta,nphi,np,list,isall,intfile,usefiles,pname)
+  ! function integrals_isbasin(i) result(isbasin)
+  ! function intfile_exists(file) result(exists)
   ! subroutine minisurf_write3dmodel(s,fmt,file,expr)
   ! subroutine minisurf_writebasin(s,offfile,doprops)
   ! subroutine minisurf_writedbasin(s,npoint,offfile)
@@ -38,9 +40,6 @@ submodule (bisect) proc
   integer, parameter :: maxpointstr(0:7) =  (/ 6, 18,  66, 258, 1026, 4098, 16386, 66003  /)
   integer, parameter :: maxfacestr(0:7) =   (/ 8, 32, 128, 512, 2048, 8192, 32768, 131072 /)
   integer, parameter :: progressivefactor = 3
-
-  ! IAS representation files, intialized by integrals, uesd by its auxiliary routines
-  character(len=1024), allocatable :: intfile(:)
 
   ! maximum num. of steps in gradient path tracing
   integer, parameter :: BS_mstep = 6000
@@ -84,7 +83,7 @@ contains
     integer :: i, linmin, linmax, iz
     character*(40) :: file
     integer :: cpn
-    integer :: m, nf, j
+    integer :: m, nf, j, nfail
     logical :: neqdone(sy%f(sy%iref)%ncp), ok, verbose
     real*8 :: xnuc(3), prec
 
@@ -308,7 +307,8 @@ contains
        write (uout,'("  Number of faces: ",A)') string(srf%nf)
 
        ! bisect using the tesselated unit sphere
-       call bisect_msurface(srf,cpn,prec,verbose)
+       call bisect_msurface(srf,cpn,prec,verbose,nfail)
+       if (nfail > 0) call ferror('bisect_msurface','Can not find ray limits.',faterr)
        ! a cancelled calculation (the GUI): the surface is incomplete
        if (abort_requested) exit
        call minisurf_transform(srf,sy%f(sy%iref)%cpcel(i)%ir,&
@@ -726,7 +726,7 @@ contains
     end if
 
     do i = linmin, linmax
-       if ((sy%f(sy%iref)%cp(i)%typ /= sy%f(sy%iref)%typnuc .and. i>sy%c%nneq)) cycle
+       if (.not.integrals_isbasin(i)) cycle
        rnn2 = sy%c%get_rnn2(i)
 
        if (nr > 1) then
@@ -857,32 +857,25 @@ contains
 
   end subroutine sphereintegrals_lebedev
 
-  !> Atomic basin integration driver. meth is the angular quadrature
-  !> method with number of nodes n1 and n2, cpid is the cp identifier
-  !> (non-equivalent atom list, 0 = all) and if usefiles is true then
-  !> read and/or write the int files containing the IAS description
-  !> for this method. This routine handles the output and calls the
-  !> low-level integrals_*.
+  !> Atomic basin integration driver: the INTEGRALS keyword. The line
+  !> gives the angular quadrature method with its number of nodes,
+  !> the cp identifier (CP, non-equivalent atom list, 0 = all) and
+  !> whether to read and/or write the int files containing the IAS
+  !> description for this method (RWINT). This routine reads the
+  !> line and handles the output of the results; integrals_compute
+  !> integrates.
   module subroutine integrals(line)
-    use systemmod, only: sy
-    use integration, only: int_output_header, int_output_fields, imtype_bisect
-    use global, only: int_gauleg, eval_next, quiet, int_radquad_errprop,&
-       fileroot, abort_poll, progress_start, progress_set
-    use tools_io, only: lgetword, equal, ferror, faterr, string, uout, tictac
+    use integration, only: int_output_header, int_output_fields
+    use global, only: int_gauleg, eval_next, quiet, abort_requested
+    use tools_io, only: lgetword, equal, ferror, faterr, tictac
     use tools_math, only: good_lebedev
-    use types, only: basindat, int_result, out_field
     character*(*), intent(in) :: line
 
     integer :: meth, cpid, ntheta, nphi, nn, np
     logical :: usefiles, verbose, ok
     integer :: lp
-    integer :: linmin, linmax
-    integer :: i, j, n
-    real*8, allocatable :: atprop(:,:)
-    character(len=:), allocatable :: aux, word
-    character*(10) :: pname
-    integer, allocatable :: icp(:)
-    real*8, allocatable :: xattr(:,:)
+    character(len=:), allocatable :: word, errmsg
+    integer, allocatable :: cplist(:)
     type(basindat) :: bas
     type(int_result), allocatable :: res(:)
 
@@ -934,42 +927,124 @@ contains
 
     if (.not.quiet) call tictac("Start INTEGRALS")
 
+    ! the basins: one, or all of them
+    if (cpid > 0) then
+       cplist = (/cpid/)
+    else
+       allocate(cplist(0))
+    end if
+
+    call integrals_compute(meth,ntheta,nphi,np,cplist,usefiles,verbose,bas,res,errmsg)
+    if (len(errmsg) > 0) then
+       call ferror('integrals',errmsg,faterr)
+       return
+    end if
+    ! a cancelled calculation (the GUI)
+    if (abort_requested) return
+
+    call int_output_header(bas,res,.true.,.true.)
+    call int_output_fields(bas,res,.true.,.true.)
+
+    if (.not.quiet) call tictac("End INTEGRALS")
+
+  end subroutine integrals
+
+  !> Integrate the integrable properties of the current system in
+  !> the basins of the attractors of its reference field by
+  !> bisection. meth is the angular quadrature (INT_gauleg with
+  !> ntheta and nphi nodes, or INT_lebedev with np nodes, or the
+  !> closest number of nodes there is). cplist gives the critical
+  !> points whose basins are integrated (non-equivalent CP list;
+  !> those that do not have a basin are skipped), all the nuclei and
+  !> non-equivalent non-nuclear attractors if it is empty. If
+  !> usefiles, read and/or write the int files containing the IAS
+  !> description for this method. The header and the progress of the
+  !> integration are written to the output (the rays, with verbose),
+  !> not the results: bas and res (1:npropi) come back as
+  !> int_output_header and int_output_fields take them, one attractor
+  !> per basin (with multiplicities). If srf is present, it returns
+  !> the surface of each basin (the nodes of the quadrature and the
+  !> distance to the IAS along each of them, same order as the
+  !> attractors in bas). errmsg is not empty if the integration
+  !> failed; if the calculation is cancelled (the GUI), it returns
+  !> with abort_requested set and no error message. In both cases
+  !> the basins that were not integrated have zeros in res and no
+  !> surface.
+  module subroutine integrals_compute(meth,ntheta,nphi,np,cplist,usefiles,verbose,bas,res,errmsg,srf)
+    use integration, only: imtype_bisect, intgrid_init
+    use global, only: int_gauleg, int_radquad_errprop, int_iasprec, fileroot, abort_poll,&
+       progress_start, progress_set
+    use tools_io, only: string, uout
+    use tools_math, only: good_lebedev
+    use types, only: out_field
+    integer, intent(in) :: meth, ntheta, nphi, np
+    integer, intent(in) :: cplist(:)
+    logical, intent(in) :: usefiles, verbose
+    type(basindat), intent(out) :: bas
+    type(int_result), allocatable, intent(out) :: res(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    type(minisurf), allocatable, intent(inout), optional :: srf(:)
+
+    integer :: i, j, k, n, npl
+    logical :: isall
+    integer, allocatable :: list(:), ihdr(:)
+    real*8, allocatable :: atprop(:), rhdr(:)
+    character(len=:), allocatable :: str
+    character*(10) :: pname
+    character(len=1024), allocatable :: intfile(:)
+    type(minisurf) :: s
+
+    errmsg = ""
+    if (present(srf)) then
+       if (allocated(srf)) deallocate(srf)
+    end if
+    npl = np
+    if (meth == INT_lebedev) then
+       call good_lebedev(npl)
+    elseif (meth /= INT_gauleg) then
+       errmsg = "unknown method"
+       return
+    elseif (ntheta < 1 .or. nphi < 1) then
+       errmsg = "the number of nodes of the Gauss-Legendre quadrature must be positive"
+       return
+    end if
+    if (sy%f(sy%iref)%ncp <= 0) then
+       errmsg = "the reference field has no list of critical points"
+       return
+    end if
+
     if (INT_radquad_errprop > 0 .and. INT_radquad_errprop <= sy%npropi) then
        pname = sy%propi(INT_radquad_errprop)%prop_name
     else
        pname = "max       "
     end if
 
-    if (sy%f(sy%iref)%ncp > 0) then
-       if (cpid <= 0) then
-          linmin = 1
-          linmax = sy%f(sy%iref)%ncp
-       else
-          linmin = cpid
-          linmax = cpid
-       end if
+    ! the critical points requested
+    isall = (size(cplist) == 0)
+    if (isall) then
+       list = (/(i,i=1,sy%f(sy%iref)%ncp)/)
     else
-       if (cpid <= 0) then
-          linmin = 1
-          linmax = sy%c%nneq
-       else
-          linmin = cpid
-          linmax = cpid
-       end if
+       list = cplist
+       do k = 1, size(list)
+          if (list(k) < 1 .or. list(k) > sy%f(sy%iref)%ncp) then
+             errmsg = "critical point " // string(list(k)) // " is not in the list of non-equivalent&
+                & critical points of the reference field"
+             return
+          end if
+       end do
     end if
 
-    ! allocate space for results
+    ! allocate space for results, and the attractors of the basins
     n = 0
-    do i = linmin, linmax
-       if ((sy%f(sy%iref)%cp(i)%typ /= sy%f(sy%iref)%typnuc .and. i>sy%c%nneq)) cycle
-       n = n + 1
+    do k = 1, size(list)
+       if (integrals_isbasin(list(k))) n = n + 1
     end do
-    allocate(atprop(sy%npropi,n))
-    atprop = 0d0
-    bas%imtype = imtype_bisect
+    allocate(atprop(sy%npropi))
+    call intgrid_init(sy,bas,imtype_bisect)
     bas%nattr = n
-    allocate(res(sy%npropi),bas%icp(bas%nattr),bas%xattr(3,bas%nattr),bas%docelatom(0:sy%f(sy%iref)%ncpcel))
-    bas%docelatom = .true.
+    allocate(res(sy%npropi),bas%icp(bas%nattr),bas%xattr(3,bas%nattr))
+    bas%icp = 0
+    bas%xattr = 0d0
     do i = 1, sy%npropi
        res(i)%done = .true.
        res(i)%reason = ""
@@ -977,76 +1052,64 @@ contains
        res(i)%psum = 0d0
        res(i)%outmode = out_field
     end do
-
-    ! define the int files
-    if (usefiles) then
-       if (.not.allocated(intfile)) allocate(intfile(linmin:linmax))
-       do i = linmin, linmax
-          aux = string(i)
-          write (intfile(i),'(A,"-",A,".int")') trim(fileroot), string(aux)
-       end do
-    end if
-
-    call integrals_header(meth,ntheta,nphi,np,cpid,usefiles,pname)
-
-    call progress_start(count((/(isbasin(i),i=linmin,linmax)/)),"basins")
+    if (present(srf)) allocate(srf(n))
     n = 0
-    do i = linmin, linmax
-       if (.not.isbasin(i)) cycle
-       call progress_set(n)
+    do k = 1, size(list)
+       if (.not.integrals_isbasin(list(k))) cycle
        n = n + 1
-       write (uout,'("+ Integrating CP: ",A)') string(i)
-       if (meth == INT_gauleg) then
-          call integrals_gauleg(atprop(:,n),ntheta,nphi,i,usefiles,verbose)
-       else if (meth == INT_lebedev) then
-          call integrals_lebedev(atprop(:,n),np,i,usefiles,verbose)
-       else
-          call ferror('integrals','unknown method',faterr)
-       end if
-
-       ! a cancelled calculation (the GUI)
-       if (abort_poll()) then
-          if (allocated(intfile)) deallocate(intfile)
-          return
-       end if
-
-       ! arrange results for int_output
        do j = 1, sy%f(sy%iref)%ncpcel
-          if (sy%f(sy%iref)%cpcel(j)%idx == i) then
+          if (sy%f(sy%iref)%cpcel(j)%idx == list(k)) then
              bas%icp(n) = j
              bas%xattr(:,n) = sy%f(sy%iref)%cpcel(j)%x
              exit
           end if
        end do
     end do
+
+    ! define the int files (empty = none), and what the surfaces in
+    ! them are for: the structure, the field and the precision
+    allocate(intfile(size(list)),ihdr(0),rhdr(0))
+    intfile = ""
+    str = ""
+    if (usefiles) then
+       do k = 1, size(list)
+          write (intfile(k),'(A,"-",A,".int")') trim(fileroot), string(list(k))
+       end do
+       call sy%f(sy%iref)%chk_fingerprint(ihdr,rhdr,str)
+       rhdr = (/rhdr,INT_iasprec/)
+       str = str // "|" // trim(sy%f(sy%iref)%file)
+    end if
+
+    call integrals_header(meth,ntheta,nphi,npl,list,isall,intfile,usefiles,pname)
+
+    call progress_start(n,"basins")
+    n = 0
+    do k = 1, size(list)
+       i = list(k)
+       if (.not.integrals_isbasin(i)) cycle
+       call progress_set(n)
+       n = n + 1
+       write (uout,'("+ Integrating CP: ",A)') string(i)
+       if (meth == INT_gauleg) then
+          call integrals_gauleg(atprop,ntheta,nphi,i,trim(intfile(k)),ihdr,rhdr,str,verbose,s,errmsg)
+       else
+          call integrals_lebedev(atprop,npl,i,trim(intfile(k)),ihdr,rhdr,str,verbose,s,errmsg)
+       end if
+
+       ! the integration failed, or a cancelled calculation (the GUI)
+       if (len(errmsg) > 0 .or. abort_poll()) then
+          call s%end()
+          return
+       end if
+       if (present(srf)) srf(n) = s
+       call s%end()
+       do j = 1, sy%npropi
+          res(j)%psum(n) = atprop(j)
+       end do
+    end do
     write (uout,*)
 
-    do i = 1, sy%npropi
-       res(i)%psum = atprop(i,:)
-    end do
-
-    call int_output_header(bas,res,.true.,.true.)
-    call int_output_fields(bas,res,.true.,.true.)
-    deallocate(bas%icp,bas%xattr,bas%docelatom,res)
-
-    ! Cleanup files
-    if (allocated(intfile)) deallocate(intfile)
-    if (allocated(icp)) deallocate(icp)
-    if (allocated(xattr)) deallocate(xattr)
-    if (allocated(atprop)) deallocate(atprop)
-
-    if (.not.quiet) call tictac("End INTEGRALS")
-
-  contains
-    !> Whether CP i of the list generates a basin that is integrated:
-    !> the nuclei and the non-equivalent non-nuclear maxima.
-    logical function isbasin(i)
-      integer, intent(in) :: i
-
-      isbasin = .not.(sy%f(sy%iref)%cp(i)%typ /= sy%f(sy%iref)%typnuc .and. i > sy%c%nneq)
-
-    end function isbasin
-  end subroutine integrals
+  end subroutine integrals_compute
 
   !xx! private procedures
 
@@ -1225,19 +1288,22 @@ contains
 
   !> The rays contained in the input minisurface srf are lim_surfed up
   !> to the IAS of the CP cpid (non-equivalent CP list). Adaptive
-  !> bracketing + bisection.
-  subroutine bisect_msurface(srf,cpid,prec,verbose)
+  !> bracketing + bisection. nfail is the number of rays whose
+  !> limits could not be found (their distance to the IAS is not
+  !> set).
+  subroutine bisect_msurface(srf,cpid,prec,verbose,nfail)
     use systemmod, only: sy
     use fieldmod, only: type_grid
     use global, only: iunit, iunitname0, dunit0, abort_poll
     use surface, only: minisurf
     use tools, only: qcksort
-    use tools_io, only: uout, string, ferror, faterr
+    use tools_io, only: uout, string
     use param, only: vbig
     type(minisurf), intent(inout) :: srf
     integer, intent(in) :: cpid
     real*8, intent(in) :: prec
     logical, intent(in) :: verbose
+    integer, intent(out) :: nfail
 
     integer, parameter :: ntries = 7
 
@@ -1249,7 +1315,7 @@ contains
     integer :: iup, nstep, id1, id2
     integer :: j, k, idone
     real*8  :: rnearsum, rfarsum, rzfssum, rnearmin, rfarmax, rlim
-    integer :: ier, nwarn, nwarn0
+    integer :: ier, nwarn, nwarn0, nf
     real*8 :: bsr
 
     ! define the close-to-nucleus condition
@@ -1303,11 +1369,16 @@ contains
     idone = 0
     nwarn = 0
     nwarn0 = 0
+    nfail = 0
     !$omp parallel do private(unit,raprox,rother,riaprox,rtry,itry,id1,id2,&
-    !$omp xin,xtemp,ier,rr2,xfin,nstep,xmed,rlim,nwarn,plen) schedule(dynamic)
+    !$omp xin,xtemp,ier,rr2,xfin,nstep,xmed,rlim,nwarn,plen,nf) schedule(dynamic)
     do j = 1, srf%nv
        ! a cancelled calculation (the GUI): the caller stops
        if (abort_poll()) cycle
+       ! a ray without limits: the surface is of no use, the caller stops
+       !$omp atomic read
+       nf = nfail
+       if (nf > 0) cycle
        nwarn = 0
        ! skip surfed points
        if (srf%r(j) > 0d0) cycle
@@ -1421,11 +1492,12 @@ contains
 
        ! Use final riaprox and raprox
        if (raprox == VBIG .or. riaprox == 0d0) then
-          call ferror('bisect_msurface','Can not find ray limits.',faterr)
-       else
-          xin = xcar + riaprox * unit
-          xfin = xcar + raprox * unit
+          !$omp atomic
+          nfail = nfail + 1
+          cycle
        end if
+       xin = xcar + riaprox * unit
+       xfin = xcar + raprox * unit
 
        call lim_surf(cpid,xin,xfin,prec,xmed,nstep,nwarn)
        xmed = xmed - xcar
@@ -1656,9 +1728,12 @@ contains
 
   !> Integrate the atomic basin of the non-equivalent CP cpid
   !> using a fixed 2d Gauss-Legendre quadrature with n1 = ntheta
-  !> and n2 = nphi. If usefiles, read and/or write the .int files
-  !> containing the ZFS description for each atom.
-  subroutine integrals_gauleg(atprop,n1,n2,cpid,usefiles,verbose)
+  !> and n2 = nphi. If file is not empty, read and/or write that
+  !> .int file, containing the IAS description for the atom; ihdr,
+  !> rhdr and str identify the calculation in it (readint). srf
+  !> returns the surface of the basin (the caller ends it); errmsg is
+  !> not empty if the surface could not be found.
+  subroutine integrals_gauleg(atprop,n1,n2,cpid,file,ihdr,rhdr,str,verbose,srf,errmsg)
     use systemmod, only: sy
     use surface, only: minisurf
     use integration, only: gauleg_mquad
@@ -1666,24 +1741,24 @@ contains
     use tools_io, only: uout
     real*8, intent(out) :: atprop(sy%npropi)
     integer, intent(in) :: n1, n2, cpid
-    logical, intent(in) :: usefiles
+    character*(*), intent(in) :: file
+    integer, intent(in) :: ihdr(:)
+    real*8, intent(in) :: rhdr(:)
+    character*(*), intent(in) :: str
     logical, intent(in) :: verbose
-
-    type(minisurf) :: srf
+    type(minisurf), intent(inout) :: srf
+    character(len=:), allocatable, intent(out) :: errmsg
 
     real*8 :: xnuc(3)
-    integer :: ierr
+    integer :: ierr, nfail
     integer :: ntheta, nphi, m
     integer :: j
     logical :: existfile
     real*8 :: sprop(sy%npropi)
     real*8 :: r_betaint, abserr, iaserr(sy%npropi)
     integer :: neval, meaneval
-    integer :: smin, smax
 
-    smin = 1
-    smax = sy%c%nneq
-
+    errmsg = ""
     ntheta = n1
     nphi = n2
     m = 3 * ntheta * nphi + 1
@@ -1699,30 +1774,26 @@ contains
     srf%r = -1d0
 
     ! Read the input file
-    if (usefiles .and. allocated(intfile)) then
-       inquire(file=intfile(cpid),exist=existfile)
-       if (existfile) then
-          call srf%readint(ntheta,nphi,INT_gauleg,intfile(cpid),ierr)
-          ! The reading was not successful -> bisect
-          if (ierr > 0) then
-             existfile = .false.
-             srf%r = -1d0
-          end if
-       end if
+    existfile = .false.
+    if (len(file) > 0) then
+       call srf%readint(ntheta,nphi,INT_gauleg,file,ihdr,rhdr,str,ierr)
+       ! The reading was not successful -> bisect
+       existfile = (ierr == 0)
+       if (.not.existfile) srf%r = -1d0
     end if
 
-    ! bisect the surface
-    if (.not.(usefiles .and. existfile)) then
-       ! bisect the surface
-       call bisect_msurface(srf,cpid,INT_iasprec,verbose)
+    ! bisect the surface, if it is not loaded from an int file
+    if (.not.existfile) then
+       call bisect_msurface(srf,cpid,INT_iasprec,verbose,nfail)
+       if (nfail > 0) then
+          errmsg = "Can not find ray limits."
+          return
+       end if
     end if
 
     ! a cancelled calculation (the GUI): the surface is incomplete,
     ! do not integrate or save it
-    if (abort_requested) then
-       call srf%end()
-       return
-    end if
+    if (abort_requested) return
 
     ! beta-sphere... skip:
     ! 1. by user's request
@@ -1773,22 +1844,23 @@ contains
     ! sum
     atprop = atprop + sprop
 
-    if (usefiles) then
+    if (len(file) > 0) then
        ! write the surface
-       write (uout,'(" Writing basin in file : ",A)') trim(intfile(cpid))
+       write (uout,'(" Writing basin in file : ",A)') trim(file)
        write (uout,*)
-       call srf%writeint(ntheta,nphi,INT_gauleg,intfile(cpid))
+       call srf%writeint(ntheta,nphi,INT_gauleg,file,ihdr,rhdr,str)
     end if
-
-    call srf%end()
 
   end subroutine integrals_gauleg
 
-  !> Integrate the atomic basin of the non-equivalent CP cpid (0 for
-  !> all) using a fixed Lebedev quadrature with nleb points If
-  !> usefiles, read and/or write the .int files containing the ZFS
-  !> description for each atom.
-  subroutine integrals_lebedev(atprop,nleb,cpid,usefiles,verbose)
+  !> Integrate the atomic basin of the non-equivalent CP cpid using
+  !> a fixed Lebedev quadrature with nleb points. If file is not
+  !> empty, read and/or write that .int file, containing the IAS
+  !> description for the atom; ihdr, rhdr and str identify the
+  !> calculation in it (readint). srf returns the surface of the
+  !> basin (the caller ends it); errmsg is not empty if the surface
+  !> could not be found.
+  subroutine integrals_lebedev(atprop,nleb,cpid,file,ihdr,rhdr,str,verbose,srf,errmsg)
     use systemmod, only: sy
     use integration, only: lebedev_mquad
     use surface, only: minisurf
@@ -1797,23 +1869,23 @@ contains
 
     real*8, intent(out) :: atprop(sy%npropi)
     integer, intent(in) :: nleb, cpid
-    logical, intent(in) :: usefiles
+    character*(*), intent(in) :: file
+    integer, intent(in) :: ihdr(:)
+    real*8, intent(in) :: rhdr(:)
+    character*(*), intent(in) :: str
     logical, intent(in) :: verbose
-
-    type(minisurf) :: srf
+    type(minisurf), intent(inout) :: srf
+    character(len=:), allocatable, intent(out) :: errmsg
 
     real*8 :: xnuc(3)
-    integer :: ierr
+    integer :: ierr, nfail
     integer :: j
     logical :: existfile
     real*8 :: sprop(sy%npropi)
     real*8 :: r_betaint, abserr, iaserr(sy%npropi)
     integer :: neval, meaneval
-    integer :: smin, smax
 
-    smin = 1
-    smax = sy%c%nneq
-
+    errmsg = ""
     call srf%init(nleb,0)
     call srf%clean()
     call srf%lebedev_nodes(nleb)
@@ -1826,33 +1898,26 @@ contains
     srf%r = -1d0
 
     ! Read the input file
-    if (usefiles .and. allocated(intfile)) then
-       ! Name of the input / output file
-       inquire(file=intfile(cpid),exist=existfile)
-       if (existfile) then
-          call srf%readint(nleb,0,INT_lebedev,intfile(cpid),ierr)
-          ! The reading was not successful -> bisect
-          if (ierr > 0) then
-             existfile = .false.
-             srf%r = -1d0
-          end if
-       end if
+    existfile = .false.
+    if (len(file) > 0) then
+       call srf%readint(nleb,0,INT_lebedev,file,ihdr,rhdr,str,ierr)
+       ! The reading was not successful -> bisect
+       existfile = (ierr == 0)
+       if (.not.existfile) srf%r = -1d0
     end if
 
-    ! bisect the surface
-    ! 1. It is not loaded from an int file
-    ! 2. This is not a 'spheres-only' block run
-    if (.not.(usefiles .and. existfile)) then
-       ! bisect the surface
-       call bisect_msurface(srf,cpid,INT_iasprec,verbose)
+    ! bisect the surface, if it is not loaded from an int file
+    if (.not.existfile) then
+       call bisect_msurface(srf,cpid,INT_iasprec,verbose,nfail)
+       if (nfail > 0) then
+          errmsg = "Can not find ray limits."
+          return
+       end if
     end if
 
     ! a cancelled calculation (the GUI): the surface is incomplete,
     ! do not integrate or save it
-    if (abort_requested) then
-       call srf%end()
-       return
-    end if
+    if (abort_requested) return
 
     ! beta-sphere integration
     r_betaint = 0.95d0 * minval(srf%r(1:srf%nv))
@@ -1902,31 +1967,32 @@ contains
     ! sum
     atprop = atprop + sprop
 
-    if (usefiles) then
+    if (len(file) > 0) then
        ! write the surface
-       write (uout,'(" Writing basin in file : ",A)') trim(intfile(cpid))
+       write (uout,'(" Writing basin in file : ",A)') trim(file)
        write (uout,*)
-       call srf%writeint(nleb,0,INT_lebedev,intfile(cpid))
+       call srf%writeint(nleb,0,INT_lebedev,file,ihdr,rhdr,str)
     end if
-
-    call srf%end()
 
   end subroutine integrals_lebedev
 
   !> Header output for the integrals subroutine.
-  subroutine integrals_header(meth,ntheta,nphi,np,cpid,usefiles,pname)
+  subroutine integrals_header(meth,ntheta,nphi,np,list,isall,intfile,usefiles,pname)
     use systemmod, only: sy
     use global, only: int_gauleg, int_radquad_type, int_radquad_nr,&
        int_qags, int_radquad_abserr, int_radquad_relerr, int_qng, int_qag,&
        int_iasprec
     use tools_io, only: uout, string, ioj_left
 
-    integer, intent(in) :: meth, ntheta, nphi, np, cpid
+    integer, intent(in) :: meth, ntheta, nphi, np
+    integer, intent(in) :: list(:)
+    logical, intent(in) :: isall
+    character*(*), intent(in) :: intfile(:)
     logical, intent(in) :: usefiles
     character(10), intent(in) :: pname
 
-    logical :: existfile
-    integer :: i, linmin, linmax
+    integer :: i, k
+    character(len=:), allocatable :: tgt
 
     write (uout,'("* Integration of basin properties by bisection")')
     write (uout,'("  Basins of the scalar field: ",A)') string(sy%iref)
@@ -1941,7 +2007,16 @@ contains
        write (uout,'("  Method: Lebedev, non-adaptive quadrature ")')
        write (uout,'("  Number of nodes: ",A)') string(np)
     end if
-    write (uout,'("  Target attractors (0 = all): ",A)') string(cpid)
+    if (isall) then
+       tgt = "0"
+    else
+       tgt = ""
+       do k = 1, size(list)
+          tgt = tgt // string(list(k))
+          if (k < size(list)) tgt = tgt // " "
+       end do
+    end if
+    write (uout,'("  Target attractors (0 = all): ",A)') tgt
     !
     write (uout,'("+ RADIAL integration")')
     if (INT_radquad_type == INT_gauleg) then
@@ -1984,30 +2059,46 @@ contains
        write (uout,'("  Number of nodes: ",A)') string(bs_spherequad_nleb)
     end if
 
-    if (usefiles .and. allocated(intfile)) then
+    if (usefiles) then
        write (uout,'("+ FILES connected for integration")')
        write (uout,'(A3,A25)') "CP", "       INT file (exists?) "
-       if (cpid /= 0) then
-          inquire(file=intfile(cpid),exist=existfile)
-          write (uout,'(A,A20," (",L1,")")') string(cpid,length=3,justify=ioj_left), trim(intfile(cpid)), existfile
-       else
-          if (sy%f(sy%iref)%ncp > 0) then
-             linmin = 1
-             linmax = sy%f(sy%iref)%ncp
-          else
-             linmin = 1
-             linmax = sy%c%nneq
-          end if
-          do i = linmin, linmax
-             if ((sy%f(sy%iref)%cp(i)%typ /= sy%f(sy%iref)%typnuc .and. i>sy%c%nneq)) cycle
-             inquire(file=intfile(i),exist=existfile)
-             write (uout,'(A,A20," (",L1,")")') string(i,length=3,justify=ioj_left), trim(intfile(i)), existfile
-          end do
-       end if
+       do k = 1, size(list)
+          i = list(k)
+          if (isall .and. .not.integrals_isbasin(i)) cycle
+          write (uout,'(A,A20," (",L1,")")') string(i,length=3,justify=ioj_left), trim(intfile(k)),&
+             intfile_exists(trim(intfile(k)))
+       end do
     end if
     write (uout,*)
 
   end subroutine integrals_header
+
+  !> Whether CP i of the non-equivalent CP list of the reference
+  !> field generates a basin that is integrated: the nuclei and the
+  !> non-equivalent non-nuclear maxima.
+  function integrals_isbasin(i) result(isbasin)
+    use systemmod, only: sy
+    integer, intent(in) :: i
+    logical :: isbasin
+
+    isbasin = .not.(sy%f(sy%iref)%cp(i)%typ /= sy%f(sy%iref)%typnuc .and. i > sy%c%nneq)
+
+  end function integrals_isbasin
+
+  !> Whether there is an int file with this name where the files of
+  !> the run are read and written (the rule of fopen_read).
+  function intfile_exists(file) result(exists)
+    use tools_io, only: fopen_read, fclose
+    character*(*), intent(in) :: file
+    logical :: exists
+
+    integer :: lu
+
+    lu = fopen_read(file,errstop=.false.)
+    exists = (lu >= 0)
+    if (exists) call fclose(lu)
+
+  end function intfile_exists
 
   !> Write the minisurface s to the OFF file offfile.
   subroutine minisurf_write3dmodel(s,fmt,file,expr)

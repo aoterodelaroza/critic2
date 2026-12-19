@@ -802,18 +802,33 @@ contains
   !> Write the radii of the rays of the minisurface s to an INT file.
   !> These files are used to write and read the IAS information
   !> for a particular quadrature method (meth) with n1 / n2 nodes.
-  module subroutine writeint (s,n1,n2,meth,offfile)
-    use tools_io, only: fopen_write, fclose
+  !> ihdr, rhdr and str identify the calculation the radii belong to
+  !> (the structure, the field, the precision): they are written to
+  !> the file and readint checks them. A file that can not be written
+  !> is a warning.
+  module subroutine writeint (s,n1,n2,meth,offfile,ihdr,rhdr,str)
+    use tools_io, only: fopen_write, fclose, ferror, warning, string
     class(minisurf), intent(inout) :: s
     integer, intent(in) :: n1, n2, meth
     character*(*), intent(in) :: offfile
+    integer, intent(in) :: ihdr(:)
+    real*8, intent(in) :: rhdr(:)
+    character*(*), intent(in) :: str
 
     integer :: lud
     integer :: i
 
-    lud = fopen_write(offfile)
+    lud = fopen_write(offfile,errstop=.false.)
+    if (lud < 0) then
+       call ferror ('writeint','Can not write the integrals file',warning,string(offfile))
+       return
+    end if
 
     write (lud,'(I10," ",I10," ",I2)') n1, n2, meth
+    write (lud,'(3(I10,1X))') size(ihdr), size(rhdr), len(str)
+    write (lud,'(6(I12,1X))') ihdr
+    write (lud,'(3(E23.15,1X))') rhdr
+    write (lud,'(A)') str
     write (lud,'(3(E23.15," "))') s%n(1), s%n(2), s%n(3)
     write (lud,'(3(E23.15," "))') (s%r(i),i=1,s%nv)
 
@@ -822,39 +837,77 @@ contains
   end subroutine writeint
 
   !> Read the IAS radii of the rays in the INT file into the
-  !> minisurface s. The method fingerprint (meth, n1, n2) must match
-  !> the one contained in the file.
-  module subroutine readint (s,n1,n2,meth,offfile,ierr)
+  !> minisurface s. The method fingerprint (meth, n1, n2), the
+  !> fingerprint of the calculation (ihdr, rhdr, str, as given to
+  !> writeint) and the position of the center must match those
+  !> contained in the file. ierr is zero if the radii were read, one
+  !> if there is no file to read, and two (with a warning) if the file
+  !> is for something else or can not be read; the radii are not
+  !> valid then.
+  module subroutine readint (s,n1,n2,meth,offfile,ihdr,rhdr,str,ierr)
     use global, only: int_gauleg
     use tools_io, only: fopen_read, ferror, warning, string, fclose
     class(minisurf), intent(inout) :: s
     integer, intent(in) :: n1, n2, meth
     character*(*), intent(in) :: offfile
+    integer, intent(in) :: ihdr(:)
+    real*8, intent(in) :: rhdr(:)
+    character*(*), intent(in) :: str
     integer, intent(out) :: ierr
 
-    integer :: lud
-    integer :: n1_, n2_, method_
+    integer :: lud, ios
+    integer :: n1_, n2_, method_, ni, nr, ns
     real*8 :: xn(3)
     integer :: i
+    logical :: ok
+    integer, allocatable :: ihdr_(:)
+    real*8, allocatable :: rhdr_(:)
+    character(len=:), allocatable :: str_, reason
 
-    ierr = 0
-    lud = fopen_read(offfile)
+    ! tolerance for the real data in the fingerprint
+    real*8, parameter :: eps = 1d-10
 
-    read (lud,'(I10," ",I10," ",I2)') n1_, n2_, method_
-    if (n1 /= n1_ .or. meth /= method_ .or. (meth == INT_gauleg .and. n2 /= n2_)) then
-       call ferror ('readint', 'Wrong ntheta, nphi or method',warning,string(offfile))
-       ierr = 1
-       return
-    end if
-    read (lud,'(3(E23.15," "))') xn
-    if (any(abs(xn - s%n) > 1d-13)) then
-       call ferror ('readint', 'Wrong CP position in integrals file',warning,string(offfile))
-       ierr = 1
-       return
-    end if
-    read (lud,'(3(E23.15," "))') (s%r(i),i=1,s%nv)
+    ierr = 1
+    lud = fopen_read(offfile,errstop=.false.)
+    if (lud < 0) return
 
+    ! (the formats of writeint, with blanks instead of the strings: a
+    ! string is not allowed in an input format)
+    ierr = 2
+    rd: block
+      reason = 'Can not read the integrals file'
+      read (lud,'(I10,1X,I10,1X,I2)',iostat=ios) n1_, n2_, method_
+      if (ios /= 0) exit rd
+      if (n1 /= n1_ .or. meth /= method_ .or. (meth == INT_gauleg .and. n2 /= n2_)) then
+         reason = 'Wrong ntheta, nphi or method'
+         exit rd
+      end if
+
+      reason = 'The integrals file is for another structure, field or precision'
+      read (lud,'(3(I10,1X))',iostat=ios) ni, nr, ns
+      if (ios /= 0) exit rd
+      if (ni /= size(ihdr) .or. nr /= size(rhdr) .or. ns /= len(str)) exit rd
+      allocate(ihdr_(ni),rhdr_(nr))
+      allocate(character(len=ns) :: str_)
+      read (lud,'(6(I12,1X))',iostat=ios) ihdr_
+      if (ios == 0) read (lud,'(3(E23.15,1X))',iostat=ios) rhdr_
+      if (ios == 0) read (lud,'(A)',iostat=ios) str_
+      if (ios /= 0) exit rd
+      ok = all(ihdr_ == ihdr) .and. all(abs(rhdr_ - rhdr) <= eps) .and. (str_ == str)
+      if (.not.ok) exit rd
+
+      reason = 'Wrong CP position in integrals file'
+      read (lud,'(3(E23.15,1X))',iostat=ios) xn
+      if (ios /= 0) exit rd
+      if (any(abs(xn - s%n) > 1d-13)) exit rd
+
+      reason = 'Can not read the integrals file'
+      read (lud,'(3(E23.15,1X))',iostat=ios) (s%r(i),i=1,s%nv)
+      if (ios /= 0) exit rd
+      ierr = 0
+    end block rd
     call fclose(lud)
+    if (ierr /= 0) call ferror ('readint',reason,warning,string(offfile))
 
   end subroutine readint
 

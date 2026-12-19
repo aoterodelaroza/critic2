@@ -80,15 +80,21 @@ module surface
        real*8, dimension(3), intent(in) :: xnuc
        integer, intent(in) :: level
      end subroutine spherecub
-     module subroutine writeint (s,n1,n2,meth,offfile)
+     module subroutine writeint (s,n1,n2,meth,offfile,ihdr,rhdr,str)
        class(minisurf), intent(inout) :: s
        integer, intent(in) :: n1, n2, meth
        character*(*), intent(in) :: offfile
+       integer, intent(in) :: ihdr(:)
+       real*8, intent(in) :: rhdr(:)
+       character*(*), intent(in) :: str
      end subroutine writeint
-     module subroutine readint (s,n1,n2,meth,offfile,ierr)
+     module subroutine readint (s,n1,n2,meth,offfile,ihdr,rhdr,str,ierr)
        class(minisurf), intent(inout) :: s
        integer, intent(in) :: n1, n2, meth
        character*(*), intent(in) :: offfile
+       integer, intent(in) :: ihdr(:)
+       real*8, intent(in) :: rhdr(:)
+       character*(*), intent(in) :: str
        integer, intent(out) :: ierr
      end subroutine readint
      module subroutine gauleg_nodes(srf,ntheta,nphi)

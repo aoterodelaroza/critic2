@@ -19,6 +19,7 @@
 module bisect
   use surface, only: minisurf
   use systemmod, only: sy
+  use types, only: basindat, int_result
   implicit none
 
   private
@@ -29,6 +30,7 @@ module bisect
   public :: sphereintegrals_gauleg
   public :: sphereintegrals_lebedev
   public :: integrals
+  public :: integrals_compute
 
   interface
      module subroutine basinplot(line)
@@ -57,6 +59,15 @@ module bisect
      module subroutine integrals(line)
        character*(*), intent(in) :: line
      end subroutine integrals
+     module subroutine integrals_compute(meth,ntheta,nphi,np,cplist,usefiles,verbose,bas,res,errmsg,srf)
+       integer, intent(in) :: meth, ntheta, nphi, np
+       integer, intent(in) :: cplist(:)
+       logical, intent(in) :: usefiles, verbose
+       type(basindat), intent(out) :: bas
+       type(int_result), allocatable, intent(out) :: res(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       type(minisurf), allocatable, intent(inout), optional :: srf(:)
+     end subroutine integrals_compute
   end interface
 
 end module bisect
