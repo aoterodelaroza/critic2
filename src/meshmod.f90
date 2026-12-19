@@ -83,11 +83,12 @@ module meshmod
        integer, intent(in), optional :: zpsp(:)
        logical, intent(in), optional :: nopart
      end subroutine genmesh
-     module subroutine fillmesh(m,ff,prop,periodic)
+     module subroutine fillmesh(m,ff,prop,periodic,errmsg)
        class(mesh), intent(inout) :: m
        type(field), intent(inout) :: ff
        integer, intent(in) :: prop(:)
        logical, intent(in) :: periodic
+       character(len=:), allocatable, intent(out), optional :: errmsg
      end subroutine fillmesh
      module function spherical_average(m,iat,f) result(fr)
        class(mesh), intent(in) :: m

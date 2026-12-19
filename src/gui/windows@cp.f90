@@ -60,9 +60,7 @@ submodule (windows) cp
   character(kind=c_char,len=:), allocatable :: expformat_combostr
 
   ! levels of the mesh of a MESH seed (the order of mlevel and
-  ! mesh_level_kw), and their descriptions
-  character(len=*), parameter :: meshlevel_names = "Small" // c_null_char // "Normal" // c_null_char //&
-     "Good" // c_null_char // "Very good" // c_null_char // "Amazing" // c_null_char
+  ! mesh_level_kw: meshlevel_names, windows), their descriptions
   character(len=*), parameter :: meshlevel_tooltips = &
      "The coarsest atomic grids: the fewest seeds (default)" // c_null_char //&
      "Finer atomic grids: about twice the seeds of Small" // c_null_char //&

@@ -145,7 +145,9 @@ submodule (windows) atprop
   ! reference field is; the next integrates the regions inside the
   ! isosurfaces of the reference field. Those work on the grid of the
   ! reference field. The last finds the basins of the attractors of
-  ! a reference field that is not a grid, by bisection
+  ! a reference field that is not a grid, by bisection. The two
+  ! Hirshfeld methods take a reference field that is not a grid too,
+  ! which they integrate on a mesh of points around the atoms
   integer, parameter :: imethod_yt = 0
   integer, parameter :: imethod_bader = 1
   integer, parameter :: imethod_hirsh = 2
@@ -197,6 +199,8 @@ submodule (windows) atprop
   ! subroutine read_zval_files(isys,files,keepedited,errmsg,okmsg)
   ! function run_reason(isys,imethod,selected) result(reason)
   ! subroutine method_fit(w,isys)
+  ! function method_onmesh(isys,imethod) result(onmesh)
+  ! subroutine mesh_results(isys,acc,bas,res)
   ! function bisect_gauleg_rays(ntheta,nphi) result(n)
   ! subroutine bisect_quadrature(w,meth,ntheta,nphi,np,nrays,label)
   ! subroutine bisect_atoms(isys,selected,cplist,rows)
@@ -335,8 +339,9 @@ contains
        elseif (isores) then
           jreason = "The isosurface regions are not written to a JSON file"
        elseif (.not.allocated(sysc(isys)%atprop%r%json)) then
-          jreason = "There is no JSON file for these results: the bisection method does not write one, and&
-             & a scene file does not keep that of the other methods (calculate again)"
+          jreason = "There is no JSON file for these results: the bisection method and the Hirshfeld&
+             & methods on a mesh do not write one, and a scene file does not keep that of the other&
+             & methods (calculate again)"
        end if
        ibasrow = 0
        ibasall = 0
@@ -561,6 +566,7 @@ contains
     !> system, whose attractors and basins are the ones integrated.
     subroutine draw_field()
       integer :: iref
+      logical :: okmethod
 
       call iw_separatortext("Reference field",w%ap%sec(atprop_sec_field))
       if (.not.w%ap%sec(atprop_sec_field)%open) return
@@ -577,7 +583,8 @@ contains
       end if
       call iw_tooltip("The reference field of the system: the properties are integrated in the basins&
          & of its attractors (the atoms, for an electron density). The Bisection method is for a field&
-         & that is not a grid, and the other methods integrate on the grid of a field that is one.&
+         & that is not a grid, the Hirshfeld methods take both, and the other methods integrate on&
+         & the grid of a field that is one.&
          & Choosing a field here makes it the reference field of the system, as in the tree,&
          & and its lists of integrable and point properties start again",ttshown)
       iref = sys(isys)%iref
@@ -587,8 +594,9 @@ contains
          if (sys(isys)%f(iref)%grid%partial) &
             call iw_text("Does not span the cell",danger=.true.,gap=.true.)
       else
-         call iw_text("Not a grid",danger=(w%ap%imethod /= imethod_bisect),&
-            disabled=(w%ap%imethod == imethod_bisect),gap=.true.)
+         ! (the bisection and the Hirshfeld methods on a mesh take it)
+         okmethod = (w%ap%imethod == imethod_bisect) .or. method_onmesh(isys,w%ap%imethod)
+         call iw_text("Not a grid",danger=.not.okmethod,disabled=okmethod,gap=.true.)
       end if
 
     end subroutine draw_field
@@ -785,11 +793,14 @@ contains
     !> BADER), or the iteration of Hirshfeld-I. For a reference field
     !> that is not a grid, the bisection method and its rays.
     subroutine draw_method()
-      logical :: ldum, hasmore
+      logical :: ldum, hasmore, onmesh
       integer :: k, ihl
       character(kind=c_char,len=:), allocatable :: stropt
 
-      hasmore = method_basins(w%ap%imethod) .or. w%ap%imethod == imethod_hirshi
+      ! (a recipe makes its grid the reference field: no mesh)
+      onmesh = (w%ap%irecipe == irecipe_none)
+      if (onmesh) onmesh = method_onmesh(isys,w%ap%imethod)
+      hasmore = method_basins(w%ap%imethod) .or. w%ap%imethod == imethod_hirshi .or. onmesh
       call iw_separatortext("Method",w%ap%sec(atprop_sec_method),hasmore=hasmore)
       if (.not.w%ap%sec(atprop_sec_method)%open) return
 
@@ -808,11 +819,14 @@ contains
          & Uses less memory" // c_null_char //&
          "The Hirshfeld partition (HIRSHFELD): every point of the grid is shared between the atoms&
          & in proportion to the densities of the free neutral atoms at the point. The reference&
-         & field gives the grid only" // c_null_char //&
+         & field gives the grid only. If the reference field is not a grid, it is the electron&
+         & density, and it is integrated on a mesh of points around the atoms: only its integral&
+         & and the volume" // c_null_char //&
          "The iterative Hirshfeld partition (HIRSHFELD ITERATIVE): as Hirshfeld, but the free atoms&
          & have the populations that the partition of the reference field gives them, found by&
          & iteration. The reference field has to be the electron density; if it is a valence&
-         & density, with its pseudopotential charges (ZPSP)" // c_null_char //&
+         & density, with its pseudopotential charges (ZPSP). If it is not a grid, it is integrated&
+         & on a mesh of points around the atoms: only its integral and the volume" // c_null_char //&
          "The Voronoi partition (VORONOI): every point of the grid belongs to the atom closest to&
          & it. The reference field gives the grid only" // c_null_char //&
          "The regions where the reference field is higher or lower than a value (ISOSURFACE). They&
@@ -822,7 +836,14 @@ contains
          & every basin is located along rays from its atom, and the properties are integrated&
          & inside it. Accurate, and slow" // c_null_char,ttshown=ttshown)
       call iw_tooltip("The method that divides the cell in regions: on the grid of the reference field,&
-         & or by bisection if the reference field is not a grid",ttshown)
+         & or by bisection or with the Hirshfeld methods on a mesh if the reference field is not a&
+         & grid",ttshown)
+      ! (the method may have changed in the combo)
+      onmesh = (w%ap%irecipe == irecipe_none)
+      if (onmesh) onmesh = method_onmesh(isys,w%ap%imethod)
+      if (onmesh) &
+         call iw_text("The reference field is not a grid: it is integrated on a mesh of points around the&
+         & atoms, which gives its integral and the volume of the atoms only.",disabled=.true.,wrap=.true.)
 
       ! the regions of the isosurface method
       if (w%ap%imethod == imethod_iso) then
@@ -860,8 +881,16 @@ contains
          call iw_text("Iterations",alignframe=.true.,gap=.true.)
          ldum = iw_inputint("##atprophimaxit",w%ap%hirsh_maxit,sameline=.true.,width=4)
          w%ap%hirsh_maxit = max(w%ap%hirsh_maxit,1_c_int)
-         call iw_tooltip("The most iterations (MAXIT); every one is an integration over the grid. If&
-            & the populations have not converged by then, the window says so",ttshown)
+         call iw_tooltip("The most iterations (MAXIT); every one is an integration over the grid (or&
+            & the mesh). If the populations have not converged by then, the window says so",ttshown)
+      end if
+      if (onmesh) then
+         call iw_text("Mesh quality",alignframe=.true.)
+         call iw_combo_simple("##atprophimesh",meshlevel_names,w%ap%hirsh_mlevel,startsatone=.true.,&
+            sameline=.true.)
+         call iw_tooltip("The level of the mesh of points around every atom (MESHTYPE): more points&
+            & give more accurate integrals and take longer. Check the sum of the populations&
+            & against the electrons of the system",ttshown)
       end if
       if (.not.method_basins(w%ap%imethod)) return
 
@@ -1227,7 +1256,7 @@ contains
             r%fname // trim(merge(" higher"," lower ",r%iso_higher)) //&
             " than " // sval
       elseif (r%ireg == atprop_reg_atoms) then
-         what = " atoms, on the grid of field " // r%fname
+         what = " atoms, reference field " // r%fname
       else
          what = " attractors of field " // r%fname
       end if
@@ -1568,6 +1597,8 @@ contains
     use integration, only: intgrid_init, intgrid_compute, int_output_header, int_output_fields,&
        int_output_multipoles, int_output_json
     use bisect, only: integrals_compute
+    use hirshfeld, only: hirsh_mesh
+    use global, only: mesh_type
     use gui_main, only: begin_cancellable, end_cancellable
     use types, only: basindat, int_result
     use tools_io, only: uout
@@ -1577,7 +1608,8 @@ contains
     character(len=:), allocatable :: errmsg, note, mname, label
     type(basindat) :: bas, bas0
     type(int_result), allocatable :: res(:), res0(:)
-    logical :: cancelled, isbis
+    logical :: cancelled, isbis, ismesh
+    real*8, allocatable :: acc(:,:)
     type(field_ref) :: oldreg
     integer :: i, meth, ntheta, nphi, np, nrays
     integer, allocatable :: cplist(:), rows(:)
@@ -1612,9 +1644,11 @@ contains
        return
     end if
     isbis = (w%ap%imethod == imethod_bisect)
+    ismesh = method_onmesh(isys,w%ap%imethod)
     mname = method_name(w%ap%imethod)
 
     ! the method and the options of the form
+    if (ismesh) mname = mname // " (mesh)"
     if (isbis) then
        ! the atoms and the rays, and the expressions of the properties,
        ! which the integration evaluates without a way back
@@ -1650,7 +1684,10 @@ contains
     sy => sys(isys)
     ncp0 = sys(isys)%f(sys(isys)%iref)%ncpcel
     call begin_cancellable()
-    if (isbis) then
+    if (ismesh) then
+       call hirsh_mesh(sys(isys),bas%hirsh_iter,bas%hirsh_tol,bas%hirsh_maxit,mesh_type,w%ap%hirsh_mlevel,&
+          acc,errmsg,bas%hirsh_warn)
+    elseif (isbis) then
        call integrals_compute(meth,ntheta,nphi,np,cplist,.false.,.false.,bas0,res0,errmsg)
     else
        call intgrid_compute(sys(isys),bas,res,errmsg)
@@ -1671,7 +1708,13 @@ contains
     ! the report, as the keywords write it. The bisection integrates
     ! the atoms that are not equivalent: the results of the window
     ! have a row for every atom of the cell
-    if (isbis) then
+    if (ismesh) then
+       if (.not.allocated(acc)) then
+          w%errmsg = "The calculation failed: no results"
+          return
+       end if
+       call mesh_results(isys,acc,bas,res)
+    elseif (isbis) then
        call int_output_header(bas0,res0,.true.,.true.)
        call int_output_fields(bas0,res0,.true.,.true.)
        call bisect_expand(isys,rows,bas0,res0,bas,res)
@@ -1694,9 +1737,9 @@ contains
     if (isbis) sysc(isys)%atprop%r%partial = (size(rows) > 0 .and. size(rows) < sys(isys)%c%ncel)
     call store_regions(isys,bas,oldreg)
     ! (the isosurface regions have no JSON: the string comes back
-    ! empty; the bisection has none either)
+    ! empty; the bisection and the mesh have none either)
     errmsg = ""
-    if (.not.isbis) call int_output_json("",bas,res,errmsg,sysc(isys)%atprop%r%json)
+    if (.not.isbis .and. .not.ismesh) call int_output_json("",bas,res,errmsg,sysc(isys)%atprop%r%json)
     if (allocated(sysc(isys)%atprop%r%json)) then
        if (len(errmsg) > 0 .or. len(sysc(isys)%atprop%r%json) == 0) deallocate(sysc(isys)%atprop%r%json)
     end if
@@ -2681,11 +2724,11 @@ contains
     integer, allocatable :: isel(:)
 
     reason = ""
+    if (.not.sys(isys)%goodfield(sys(isys)%iref)) then
+       reason = "The system has no reference field"
+       return
+    end if
     if (imethod == imethod_bisect) then
-       if (.not.sys(isys)%goodfield(sys(isys)%iref)) then
-          reason = "The system has no reference field"
-          return
-       end if
        if (sys(isys)%f(sys(isys)%iref)%type == type_grid) then
           reason = "The reference field is a grid, and the bisection method is for fields that are not:&
              & choose one of the other methods, which integrate on the grid"
@@ -2698,16 +2741,15 @@ contains
              return
           end if
        end if
-    else
-       if (.not.sys(isys)%goodfield(sys(isys)%iref,type=type_grid)) then
-          reason = "The reference field is not a grid: this method integrates on the grid of the&
-             & reference field. Choose the Bisection method"
-          return
-       end if
+    elseif (sys(isys)%f(sys(isys)%iref)%type == type_grid) then
        if (sys(isys)%f(sys(isys)%iref)%grid%partial) then
           reason = "The grid of the reference field does not span the cell of the system"
           return
        end if
+    elseif (.not.method_onmesh(isys,imethod)) then
+       reason = "The reference field is not a grid: this method integrates on the grid of the&
+          & reference field. Choose the Bisection method or one of the Hirshfeld methods"
+       return
     end if
     if (.not.allocated(sys(isys)%propi) .or. sys(isys)%npropi <= 0) then
        reason = "The system has no integrable properties"
@@ -2726,9 +2768,10 @@ contains
   end function run_reason
 
   !> Without a recipe, set the method of the form of window w to one
-  !> that fits the reference field of system isys: bisection if it is
-  !> not a grid, and a method on the grid (Yu-Trinkle) if it is one
-  !> and the method was bisection.
+  !> that fits the reference field of system isys: if it is not a
+  !> grid, bisection, unless the method is one of the Hirshfeld
+  !> methods, which integrate it on a mesh; if it is a grid and the
+  !> method was bisection, a method on the grid (Yu-Trinkle).
   subroutine method_fit(w,isys)
     use systems, only: sys
     use fieldmod, only: type_grid
@@ -2738,12 +2781,88 @@ contains
     if (w%ap%irecipe /= irecipe_none) return
     if (.not.sys(isys)%goodfield(sys(isys)%iref)) return
     if (sys(isys)%f(sys(isys)%iref)%type /= type_grid) then
-       w%ap%imethod = imethod_bisect
+       if (.not.method_onmesh(isys,w%ap%imethod)) w%ap%imethod = imethod_bisect
     elseif (w%ap%imethod == imethod_bisect) then
        w%ap%imethod = imethod_yt
     end if
 
   end subroutine method_fit
+
+  !> Whether method imethod of the window integrates the reference
+  !> field of system isys on a mesh of points around the atoms: the
+  !> Hirshfeld methods, if the reference field is not a grid.
+  function method_onmesh(isys,imethod) result(onmesh)
+    use systems, only: sys
+    use fieldmod, only: type_grid
+    integer, intent(in) :: isys, imethod
+    logical :: onmesh
+
+    onmesh = (imethod == imethod_hirsh .or. imethod == imethod_hirshi)
+    if (onmesh) onmesh = sys(isys)%goodfield(sys(isys)%iref)
+    if (onmesh) onmesh = (sys(isys)%f(sys(isys)%iref)%type /= type_grid)
+
+  end function method_onmesh
+
+  !> From the populations and the volumes of the atoms of system isys
+  !> integrated on a mesh (acc, from hirsh_mesh), the results as the
+  !> integration on a grid gives them: the atoms of the cell as the
+  !> attractors of bas (already initialized: intgrid_init), and res,
+  !> where the volume and the properties that are the reference field
+  !> have their integrals; the rest of the integrable properties are
+  !> not integrated, with the reason.
+  subroutine mesh_results(isys,acc,bas,res)
+    use systems, only: sys
+    use systemmod, only: itype_v, itype_f, itype_fval
+    use fieldmod, only: type_wfn
+    use types, only: basindat, int_result, out_field
+    integer, intent(in) :: isys
+    real*8, intent(in) :: acc(:,:)
+    type(basindat), intent(inout) :: bas
+    type(int_result), allocatable, intent(out) :: res(:)
+
+    integer :: i, k, n, iref
+    logical :: hascore
+
+    ! the atoms: the first critical points of the reference field
+    iref = sys(isys)%iref
+    n = sys(isys)%c%ncel
+    bas%nattr = n
+    if (allocated(bas%icp)) deallocate(bas%icp)
+    if (allocated(bas%xattr)) deallocate(bas%xattr)
+    allocate(bas%icp(n),bas%xattr(3,n))
+    do i = 1, n
+       bas%icp(i) = i
+       bas%xattr(:,i) = sys(isys)%f(iref)%cpcel(i)%x
+    end do
+
+    ! the mesh has the field with its core electrons, if it has them
+    ! (the core of a pseudopotential, or that of a wavefunction file)
+    hascore = sys(isys)%f(iref)%usecore
+    if (sys(isys)%f(iref)%type == type_wfn) hascore = hascore .or. (sys(isys)%f(iref)%wfn%nedf > 0)
+
+    allocate(res(sys(isys)%npropi))
+    do k = 1, sys(isys)%npropi
+       if (.not.sys(isys)%propi(k)%used) cycle
+       if (sys(isys)%propi(k)%itype == itype_v) then
+          res(k)%psum = acc(1:n,2)
+       elseif (sys(isys)%propi_field(k) /= iref) then
+          res(k)%reason = "the mesh integrates only the reference field and the volume"
+          cycle
+       elseif (sys(isys)%propi(k)%itype == itype_f .or.&
+          (sys(isys)%propi(k)%itype == itype_fval .and. .not.hascore)) then
+          res(k)%psum = acc(1:n,1)
+       elseif (sys(isys)%propi(k)%itype == itype_fval) then
+          res(k)%reason = "the mesh has the field with its core, not the valence"
+          cycle
+       else
+          res(k)%reason = "the mesh integrates only the reference field and the volume"
+          cycle
+       end if
+       res(k)%done = .true.
+       res(k)%outmode = out_field
+    end do
+
+  end subroutine mesh_results
 
   !> The rays of the Gauss-Legendre grid of the bisection method with
   !> ntheta and nphi nodes (nphi of them at the equator and fewer near

@@ -235,7 +235,7 @@ contains
   !> molecular wavefunction).  If periodic, assume the mesh is for a
   !> crystal (calculate the properties by moving the points back to
   !> the main cell.
-  module subroutine fillmesh(m,ff,prop,periodic)
+  module subroutine fillmesh(m,ff,prop,periodic,errmsg)
     use fieldmod, only: field
     use global, only: abort_poll, progress_start, progress_step
     use tools_io, only: faterr, ferror
@@ -248,17 +248,25 @@ contains
     type(field), intent(inout) :: ff
     integer, intent(in) :: prop(:)
     logical, intent(in) :: periodic
+    character(len=:), allocatable, intent(out), optional :: errmsg
 
     type(scalar_value) :: res
     integer :: i, j, n, nder
+    logical :: failed
     real*8 :: fval, rhos, laps, tau, drhos2, dsigs, quads, br_b, br_alf, br_a
 
     integer, parameter :: mpollstep = 1024 ! mesh points per progress step
     character*10 :: fder
     type(field_evaluation_avail) :: request, requestmo
 
-    if (.not.ff%isinit) &
+    if (present(errmsg)) errmsg = ""
+    if (.not.ff%isinit) then
+       if (present(errmsg)) then
+          errmsg = "field not initialized"
+          return
+       end if
        call ferror("fillmesh","field not initialized",faterr)
+    end if
 
     n = size(prop)
     if (allocated(m%f)) then
@@ -292,6 +300,7 @@ contains
        end select
     end do
 
+    failed = .false.
     call progress_start(m%n,"mesh points")
     !$omp parallel do private(fval,res,fder,rhos,laps,tau,drhos2,dsigs,quads,br_b,br_alf,br_a) schedule(dynamic)
     do i = 1, m%n
@@ -300,8 +309,14 @@ contains
        if (mod(i,mpollstep) == 0) call progress_step(mpollstep)
        if (nder >= 0) then
           call ff%grd(m%x(:,i),request,res,periodic=periodic)
-          if (.not.res%satisfied) &
-             call ferror("fillmesh","field unable to provide requested properties",faterr)
+          if (.not.res%satisfied) then
+             if (.not.present(errmsg)) &
+                call ferror("fillmesh","field unable to provide requested properties",faterr)
+             ! the caller takes the error: the values are not used
+             !$omp atomic write
+             failed = .true.
+             cycle
+          end if
        end if
 
        do j = 1, n
@@ -338,6 +353,7 @@ contains
        end do
     end do
     !$omp end parallel do
+    if (failed .and. present(errmsg)) errmsg = "field unable to provide requested properties"
 
   end subroutine fillmesh
 

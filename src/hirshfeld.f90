@@ -23,6 +23,7 @@ module hirshfeld
 
   public :: hirsh_grid
   public :: hirsh_nogrid
+  public :: hirsh_mesh
   public :: hirsh_weights
   public :: hirsh_cutoffs
   public :: hirsh_rho
@@ -80,6 +81,18 @@ module hirshfeld
      module subroutine hirsh_nogrid(line)
        character*(*), intent(in) :: line
      end subroutine hirsh_nogrid
+     module subroutine hirsh_mesh(s,iter,tol,maxit,mtype,mlvl,acc,errmsg,warn)
+       use systemmod, only: system
+       type(system), intent(inout) :: s
+       logical, intent(in) :: iter
+       real*8, intent(in) :: tol
+       integer, intent(in) :: maxit
+       integer, intent(in) :: mtype
+       integer, intent(in) :: mlvl
+       real*8, allocatable, intent(inout) :: acc(:,:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       character(len=:), allocatable, intent(inout), optional :: warn
+     end subroutine hirsh_mesh
   end interface
 
 end module hirshfeld

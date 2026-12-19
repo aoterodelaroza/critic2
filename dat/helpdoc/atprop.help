@@ -7,8 +7,9 @@ as the reference field, the attractors are the atoms, the basins are the atoms o
 theory (QTAIM), and the integral of the density in each of them is the number of electrons of
 the atom. If the reference field is a field on a grid (a cube file, CHGCAR, and the like),
 the basins are found on its grid; if it is not (a wavefunction, the densities of WIEN2k, elk
-or FHI-aims), by bisection, which is much slower. On a grid, the window also integrates
-in the atoms of the Hirshfeld and Voronoi partitions, and in the regions inside the
+or FHI-aims), by bisection, which is much slower. The window also integrates in the atoms of
+the Hirshfeld partitions (on the grid, or on a mesh if the reference field is not a grid)
+and, on a grid, in those of the Voronoi partition and in the regions inside the
 isosurfaces of the reference field. It does what the YT, BADER, HIRSHFELD, VORONOI,
 ISOSURFACE and INTEGRALS keywords do, and edits the list of the INTEGRABLE keyword.
 
@@ -86,7 +87,8 @@ see what it set up, or to set the calculation up by hand.
   and the lists of integrable and point properties of the system start again. The size of
   its grid is shown next to it. A field that is not a grid needs the method "Bisection",
   which the window sets when such a field is chosen here or is the reference field of the
-  system that the window opens on; the other methods need a field on a grid.
+  system that the window opens on, or one of the Hirshfeld methods; the other methods need a
+  field on a grid.
 - In a calculation with pseudopotentials, the valence density has no maxima at some of the
   atoms and its basins are wrong. Use the all-electron (reconstructed) density as the
   reference field and add the valence density to the list of properties: the first gives the
@@ -154,6 +156,18 @@ basin, so its value measures the error of the integration.
   the field: find them first with Tools > QTAIM > Critical Points) and the atoms selected in
   the view, for which there is no check of the total number of electrons. The other methods
   need a grid, and a recipe loads grids, so this method is used with the recipe "None".
+- "Hirshfeld" and "Hirshfeld-I" also take a reference field that is not a grid (a
+  wavefunction, the densities of WIEN2k, elk or FHI-aims). The reference field is then the
+  electron density, and it is integrated on a mesh of points around the atoms, as the
+  HIRSHFELD keyword does without a grid. The results have the integral of the reference field
+  and the volume of the atoms only: the other properties of the list are not integrated, and
+  the window says so. With More, "Mesh quality" is the level of the mesh, from "Small" to
+  "Amazing": more points give more accurate integrals and take longer, so check the sum of
+  the populations against the electrons of the system. If the reference field has core
+  electrons added to it (pseudopotential charges, or the core densities of a wavefunction
+  file), the mesh integrates it with them: a "Valence field" property is then not integrated,
+  so add a "Field value" property of the reference field. There is no JSON file for these
+  results.
 - With More, in "Yu-Trinkle" and "Bader (on-grid)", "Non-nuclear maxima" looks for attractors
   that are not atoms. If unchecked, every maximum of the grid is assigned to the atom closest
   to it. If checked, a maximum farther from the atoms than "Atom distance (Å)" is an attractor

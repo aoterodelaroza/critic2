@@ -33,7 +33,7 @@ module windows
   use interfaces_cimgui, only: ImVec2
   use utils, only: iw_section, iw_plotcurve, iw_cmap_hot
   use global, only: rborder_def
-  use meshmod, only: mesh_level_small
+  use meshmod, only: mesh_level_small, mesh_level_good
   use hirshfeld, only: hirsh_tol_def, hirsh_maxit_def
   use crystalseedmod, only: crystalseed
   use types, only: pointpropable, vstring
@@ -303,6 +303,10 @@ module windows
   integer, parameter :: gpjob_trace = 0 ! trace the paths of the selected CPs
   integer, parameter :: gpjob_estimate = 1 ! time a sample of that trace
   integer, parameter :: gpjob_point = 2 ! single shot: the paths up and down from pending_x
+  ! The levels of an atomic mesh (meshmod), in the order of the
+  ! mesh_level_* parameters: the entries of a combo that starts at one
+  character(len=*), parameter :: meshlevel_names = "Small" // c_null_char // "Normal" // c_null_char //&
+     "Good" // c_null_char // "Very good" // c_null_char // "Amazing" // c_null_char
   type cp_seed_ui
      integer :: typ = cpseed_ws ! seed kind
      integer(c_int) :: depth = 1 ! WS/OH subdivision level (0-7)
@@ -1220,6 +1224,7 @@ module windows
      character(len=1024) :: discard = "" ! with nnm, the maxima where this expression is not zero are dropped
      real*8 :: hirsh_tol = hirsh_tol_def ! Hirshfeld-I: the iteration ends when no population changes by more than this (electrons)
      integer(c_int) :: hirsh_maxit = hirsh_maxit_def ! Hirshfeld-I: the most iterations
+     integer :: hirsh_mlevel = mesh_level_good ! Hirshfeld on a mesh: the level of the mesh (mesh_level_*, meshmod)
      logical :: iso_higher = .true. ! isosurface regions: where the reference field is higher (or lower) than the value
      real*8 :: iso_value = 0d0 ! isosurface regions: the value
      character(len=1024) :: iso_discard = "" ! isosurface regions: the points where this expression is not zero are left out

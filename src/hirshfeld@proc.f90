@@ -286,21 +286,16 @@ contains
   !> Calculate hirshfeld populations and volumes using a mesh. The
   !> input line is HIRSHFELD [ITERATIVE] [TOL t.r] [MAXIT n.i].
   module subroutine hirsh_nogrid(line)
-    use meshmod, only: mesh
-    use global, only: mesh_type, mesh_level, abort_requested
+    use global, only: mesh_type, mesh_level
     use systemmod, only: sy
-    use tools_io, only: uout, string, ioj_center, lgetword, ferror, faterr
-    use param, only: im_rho
+    use tools_io, only: lgetword, ferror, faterr
     character*(*), intent(in) :: line
 
-    type(mesh) :: m
-    integer :: i, lp, iat, maxit
+    integer :: lp, maxit
     real*8 :: tol
     logical :: iter, found
-    character(len=:), allocatable :: word
-    real*8, allocatable :: xn(:), acc(:,:)
-    integer, allocatable :: irep(:)
-    integer :: prop(1)
+    character(len=:), allocatable :: word, errmsg
+    real*8, allocatable :: acc(:,:)
 
     ! parse the options
     iter = .false.
@@ -320,40 +315,106 @@ contains
        end if
     end do
 
+    ! integrate and write the report
+    call hirsh_mesh(sy,iter,tol,maxit,mesh_type,mesh_level,acc,errmsg)
+    if (len(errmsg) > 0) call ferror("hirsh_nogrid",errmsg,faterr)
+
+  end subroutine hirsh_nogrid
+
+  !> Hirshfeld populations and volumes of the atoms of system s, with
+  !> its reference field as the electron density, integrated on a
+  !> mesh of type mtype and level mlvl (meshmod): acc(i,1) is the
+  !> population and acc(i,2) the volume of atom i of the complete
+  !> list, including its periodic copies. If iter, the reference
+  !> populations are those of the iterative method (Hirshfeld-I),
+  !> with convergence threshold tol and at most maxit iterations;
+  !> their warnings go to warn, if present, one per line. Writes the
+  !> report of the HIRSHFELD keyword. If there is an error, return a
+  !> non-empty errmsg. If the calculation is cancelled (the GUI:
+  !> abort_requested), return without the results, acc not allocated.
+  module subroutine hirsh_mesh(s,iter,tol,maxit,mtype,mlvl,acc,errmsg,warn)
+    use meshmod, only: mesh, mesh_type_becke, mesh_type_franchini, mesh_level_small, mesh_level_amazing
+    use global, only: abort_requested
+    use systemmod, only: system
+    use tools_io, only: uout, string, ioj_center
+    use param, only: im_rho
+    type(system), intent(inout) :: s
+    logical, intent(in) :: iter
+    real*8, intent(in) :: tol
+    integer, intent(in) :: maxit
+    integer, intent(in) :: mtype
+    integer, intent(in) :: mlvl
+    real*8, allocatable, intent(inout) :: acc(:,:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    character(len=:), allocatable, intent(inout), optional :: warn
+
+    type(mesh) :: m
+    integer :: i, iat
+    real*8, allocatable :: xn(:)
+    integer, allocatable :: irep(:)
+    integer :: prop(1)
+
+    errmsg = ""
+    if (present(warn)) warn = ""
+    if (allocated(acc)) deallocate(acc)
+
+    ! consistency checks
+    if (.not.s%isinit .or. .not.allocated(s%c)) then
+       errmsg = "system not initialized"
+       return
+    end if
+    if (.not.s%goodfield(s%iref)) then
+       errmsg = "reference field not available"
+       return
+    end if
+    if (s%c%ncel <= 0) then
+       errmsg = "the system has no atoms"
+       return
+    end if
+    if (mtype /= mesh_type_becke .and. mtype /= mesh_type_franchini) then
+       errmsg = "unknown mesh type"
+       return
+    end if
+    if (mlvl < mesh_level_small .or. mlvl > mesh_level_amazing) then
+       errmsg = "unknown mesh level"
+       return
+    end if
+
     ! header
     write (uout,'("* Hirshfeld atomic electron populations (using mesh integration)")')
-    write (uout,'("  Reference field: ",A)') string(sy%iref)
+    write (uout,'("  Reference field: ",A)') string(s%iref)
 
     ! generate the mesh
-    call m%gen(sy%c,mesh_type,mesh_level,sy%f(sy%iref)%zpsp)
+    call m%gen(s%c,mtype,mlvl,s%f(s%iref)%zpsp)
     write (uout,'("+ Mesh details")')
     call m%report()
 
     ! density on the mesh and reference populations
     prop(1) = im_rho
-    call m%fill(sy%f(sy%iref),prop,.not.sy%c%ismolecule)
-    call hirsh_register(sy%c)
-    allocate(xn(sy%c%ncel))
-    do i = 1, sy%c%ncel
-       xn(i) = sy%c%spc(sy%c%atcel(i)%is)%z
+    call m%fill(s%f(s%iref),prop,.not.s%c%ismolecule,errmsg)
+    if (abort_requested .or. len(errmsg) > 0) return
+    call hirsh_register(s%c)
+    allocate(xn(s%c%ncel))
+    do i = 1, s%c%ncel
+       xn(i) = s%c%spc(s%c%atcel(i)%is)%z
     end do
-    if (iter) call hirsh_iterate(sy%c,xn,tol,maxit,mx=m%x,mw=m%w,mf=m%f(:,1))
+    if (iter) call hirsh_iterate(s%c,xn,tol,maxit,mx=m%x,mw=m%w,mf=m%f(:,1),warn=warn)
     if (abort_requested) return
 
     ! populations and volumes of the complete-cell atoms (including their periodic copies)
-    allocate(acc(sy%c%ncel,2))
-    call hirsh_accumulate(sy%c,xn,acc,mx=m%x,mw=m%w,mf=m%f(:,1))
+    allocate(acc(s%c%ncel,2))
+    call hirsh_accumulate(s%c,xn,acc,mx=m%x,mw=m%w,mf=m%f(:,1))
 
     ! write the results
-    irep = hirsh_irep(sy%c)
+    irep = hirsh_irep(s%c)
     write (uout,'("+ Hirshfeld integration results")')
     write (uout,'("# N_hirsh = atomic electron populations")')
     write (uout,'("# V_hirsh = atomic volumes ")')
     write (uout,'("#nneq mult name   N_hirsh          V_hirsh")')
-    do iat = 1, sy%c%nneq
+    do iat = 1, s%c%nneq
        write (uout,'(5(A," "))') string(iat,length=4,justify=ioj_center), &
-          string(sy%c%at(iat)%mult,length=4,justify=ioj_center), &
-          string(sy%c%at(iat)%name,length=5,justify=ioj_center), &
+          string(s%c%at(iat)%mult,length=4,justify=ioj_center), &
+          string(s%c%at(iat)%name,length=5,justify=ioj_center), &
           string(acc(irep(iat),1),'f',length=16,decimal=10,justify=3), &
           string(acc(irep(iat),2),'f',length=16,decimal=10,justify=3)
     end do
@@ -361,7 +422,7 @@ contains
     write (uout,'("# total volume: ",A)') string(sum(acc(:,2)),'e',decimal=10)
     write (uout,*)
 
-  end subroutine hirsh_nogrid
+  end subroutine hirsh_mesh
 
   !xx! private procedures
 
