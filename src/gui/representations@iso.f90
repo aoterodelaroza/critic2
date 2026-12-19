@@ -102,25 +102,70 @@ contains
 
   end function iso_slot_hascolors
 
-  !> The isosurface object, among the nrep objects in rep, whose colors
-  !> the color bar cb shows: the object with unique identifier
-  !> cb%isouid, or the first shown isosurface object with a colored
-  !> isosurface if cb%isouid is zero or that object is gone (an undo
-  !> brings the object back with its own). Returns 0 if there is none.
+  !> Whether r is an atoms object colored by an atomic property of its
+  !> system, with the colors of the colormap in its style (the
+  !> property has values for the geometry of the system).
+  module function atoms_hascolors(r) result(ok)
+    type(representation), intent(in) :: r
+    logical :: ok
+
+    ok = (r%type == reptype_atoms .and. r%atoms%color_type == atomcolor_atprop)
+    if (ok) ok = r%atoms%style%isinit .and. r%atoms%style%mapped
+
+  end function atoms_hascolors
+
+  !> Whether an object of the kind of r can be shown by a color bar:
+  !> an isosurface object, or an atoms object.
+  module function colorbar_source(r) result(ok)
+    type(representation), intent(in) :: r
+    logical :: ok
+
+    ok = (r%type == reptype_isosurface .or. r%type == reptype_atoms)
+
+  end function colorbar_source
+
+  !> Whether the color bar cb has colors to show from object r: r is
+  !> shown and has the isosurface the bar shows, with its colors
+  !> (colorbar_slot), or is an atoms object colored by an atomic
+  !> property (atoms_hascolors).
+  module function colorbar_hascolors(cb,r) result(ok)
+    type(rep_colorbar), intent(in) :: cb
+    type(representation), intent(in) :: r
+    logical :: ok
+
+    if (r%type == reptype_isosurface) then
+       ok = (colorbar_slot(cb,r) > 0)
+    else
+       ok = r%shown .and. atoms_hascolors(r)
+    end if
+
+  end function colorbar_hascolors
+
+  !> The object, among the nrep objects in rep, whose colors the color
+  !> bar cb shows: the isosurface object or the atoms object with
+  !> unique identifier cb%srcuid. If cb%srcuid is zero or that object
+  !> is gone (an undo brings the object back with its own), the first
+  !> isosurface object with colors to show (colorbar_hascolors), else
+  !> the first such atoms object. Returns 0 if there is none.
   module function colorbar_rep(cb,rep,nrep) result(irep)
     type(rep_colorbar), intent(in) :: cb
     type(representation), intent(in) :: rep(:)
     integer, intent(in) :: nrep
     integer :: irep
 
-    irep = rep_slot_of(rep,nrep,cb%isouid)
+    integer :: k
+
+    integer, parameter :: kinds(2) = (/reptype_isosurface,reptype_atoms/)
+
+    irep = rep_slot_of(rep,nrep,cb%srcuid)
     if (irep > 0) then
-       if (rep(irep)%type == reptype_isosurface) return
+       if (colorbar_source(rep(irep))) return
     end if
-    do irep = 1, nrep
-       if (.not.rep(irep)%isinit .or. rep(irep)%type /= reptype_isosurface) cycle
-       if (.not.rep(irep)%shown) cycle
-       if (colorbar_slot(cb,rep(irep)) > 0) return
+    do k = 1, size(kinds)
+       do irep = 1, nrep
+          if (.not.rep(irep)%isinit .or. rep(irep)%type /= kinds(k)) cycle
+          if (colorbar_hascolors(cb,rep(irep))) return
+       end do
     end do
     irep = 0
 
@@ -141,7 +186,7 @@ contains
 
     islot = 0
     if (.not.riso%shown) return
-    if (cb%isouid > 0 .and. cb%isouid == riso%uid) &
+    if (cb%srcuid > 0 .and. cb%srcuid == riso%uid) &
        islot = iso_slot_index(riso%iso,cb%slotuid)
     if (islot > 0) then
        if (.not.riso%iso%slot(islot)%shown .or. .not.iso_slot_hascolors(riso%iso%slot(islot),riso%id)) &

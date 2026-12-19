@@ -1994,7 +1994,8 @@ contains
   !> of cells and the data from representation r. If doanim, use qpt
   !> iqpt and frequency ifreq to animate the representation. A legend
   !> takes the atom colors from the atoms object ratoms (the element
-  !> colors if not given). With fullcell, a unit cell object draws the
+  !> colors if not given). A color bar shows the colors of the object
+  !> riso (colorbar_rep). With fullcell, a unit cell object draws the
   !> whole cell in the vacuum directions, whatever its own setting.
   module subroutine add_draw_elements(r,disp,obj,doanim,iqpt,ifreq,noghost,ratoms,riso,fullcell,novacwrap)
     use systems, only: sys, sysc
@@ -2768,7 +2769,7 @@ contains
        !!! scale bar, laid out at render time !!!
        call append_scalebar()
     elseif (r%type == reptype_colorbar) then
-       !!! color bar of a colored isosurface, laid out at render time !!!
+       !!! color bar of a colored isosurface or of colored atoms, laid out at render time !!!
        if (present(riso)) call append_colorbar()
     elseif (r%type == reptype_slice) then
        !!! map of a field on a plane !!!
@@ -4732,46 +4733,59 @@ contains
 
     end subroutine append_scalebar
 
-    !> Append the color bar of this object, for the colored isosurface
-    !> of the isosurface object riso it shows (colorbar_slot): the
-    !> colormap sampled from the low to the high end of the range,
-    !> evenly spaced tick values, and the title: none, the user's text,
-    !> or the field or the expression the colors come from.
+    !> Append the color bar of this object, for the object riso it
+    !> shows (colorbar_rep): the colored isosurface of an isosurface
+    !> object (colorbar_slot), or the atoms of an atoms object colored
+    !> by an atomic property. The bar has the colormap sampled from the
+    !> low to the high end of the range, evenly spaced tick values, and
+    !> the title: none, the user's text, or the field, the expression
+    !> or the property the colors come from.
     subroutine append_colorbar()
       use utils, only: iw_colormap_lut
       type(dl_colorbar) :: dcb
-      integer :: islot, k, nt
-      real*8 :: lo, hi, v, step, vmax
+      integer :: islot, k, nt, icmap
+      real*8 :: lo, hi, v, step, vmax, maprange(2)
 
-      islot = colorbar_slot(r%colorbar,riso)
-      if (islot == 0) return
-      associate(s => riso%iso%slot(islot))
-        lo = min(s%maprange(1),s%maprange(2))
-        hi = max(s%maprange(1),s%maprange(2))
-        allocate(dcb%rgb(3,colorbar_ncol))
-        call iw_colormap_lut(s%icmap,dcb%rgb)
+      ! the colormap, its range and the automatic title (the property,
+      ! or the field or the expression the colors come from)
+      if (.not.colorbar_hascolors(r%colorbar,riso)) return
+      if (riso%type == reptype_atoms) then
+         icmap = riso%atoms%icmap
+         maprange = riso%atoms%maprange
+         dcb%title = trim(riso%atoms%apname)
+      else
+         islot = colorbar_slot(r%colorbar,riso)
+         associate(s => riso%iso%slot(islot))
+           icmap = s%icmap
+           maprange = s%maprange
+           if (s%imap_mode == iso_map_expr) then
+              dcb%title = trim(s%mapexpr)
+           else
+              dcb%title = trim(sys(riso%id)%f(s%mapref%id)%name)
+           end if
+         end associate
+      end if
+      lo = min(maprange(1),maprange(2))
+      hi = max(maprange(1),maprange(2))
+      allocate(dcb%rgb(3,colorbar_ncol))
+      call iw_colormap_lut(icmap,dcb%rgb)
 
-        ! the title
-        if (.not.r%colorbar%showtitle) then
-           dcb%title = ""
-        elseif (r%colorbar%customtitle) then
-           dcb%title = trim(r%colorbar%title)
-        elseif (s%imap_mode == iso_map_expr) then
-           dcb%title = trim(s%mapexpr)
-        else
-           dcb%title = trim(sys(riso%id)%f(s%mapref%id)%name)
-        end if
-        ! the on-scene text buffer holds text_maxvert/6 glyphs: a long
-        ! field name (a file path) or expression is cut, without
-        ! splitting a UTF-8 character
-        if (len(dcb%title) > colorbar_title_max) then
-           k = colorbar_title_max - 3
-           do while (k > 1 .and. iachar(dcb%title(k+1:k+1)) >= 128 .and. iachar(dcb%title(k+1:k+1)) < 192)
-              k = k - 1
-           end do
-           dcb%title = dcb%title(1:k) // "..."
-        end if
-      end associate
+      ! no title, or the user's instead of the automatic one
+      if (.not.r%colorbar%showtitle) then
+         dcb%title = ""
+      elseif (r%colorbar%customtitle) then
+         dcb%title = trim(r%colorbar%title)
+      end if
+      ! the on-scene text buffer holds text_maxvert/6 glyphs: a long
+      ! title (a field name can be a file path) is cut, without
+      ! splitting a UTF-8 character
+      if (len(dcb%title) > colorbar_title_max) then
+         k = colorbar_title_max - 3
+         do while (k > 1 .and. iachar(dcb%title(k+1:k+1)) >= 128 .and. iachar(dcb%title(k+1:k+1)) < 192)
+            k = k - 1
+         end do
+         dcb%title = dcb%title(1:k) // "..."
+      end if
 
       ! evenly spaced ticks, with the two ends; a degenerate range has one
       nt = max(min(r%colorbar%nticks,colorbar_nticks_max),2)

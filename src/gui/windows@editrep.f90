@@ -307,7 +307,7 @@ contains
     use systems, only: sys, sysc, atlisttype_species, atprop_names
     use gui_main, only: ColorHighlightScene
     use tools_io, only: string
-    use representations, only: atomcolor_atprop
+    use representations, only: atomcolor_atprop, atoms_hascolors
     use utils, only: iw_text, iw_tooltip, iw_combo_simple, iw_button,&
        iw_checkbox, iw_coloredit, iw_dragfloat_real8, iw_separatortext, iw_cmap_optstr, iw_ncmap
     use param, only: atmcov, atmvdw, bohrtoa
@@ -316,7 +316,7 @@ contains
     logical :: changed
 
     integer :: ispc, isys, iz, isc
-    logical :: ch, typechanged, hasprop, chmap
+    logical :: ch, typechanged, hasprop, chmap, addcb
     real*8 :: maprspeed
     character(len=10), allocatable :: names(:)
     integer :: i, ihighlight, highlight_type
@@ -325,6 +325,7 @@ contains
     ihighlight = 0
     highlight_type = atlisttype_species
     changed = .false.
+    addcb = .false.
     isys = w%isys
 
     ! the style of all atoms
@@ -435,6 +436,13 @@ contains
                 call w%rep%atoms_atprop_colors()
                 changed = .true.
              end if
+
+             ! a color bar object in the view for these colors (made at
+             ! the end: adding an object to the scene can move the objects)
+             addcb = iw_button("Add Color Bar##atomaddcolorbar",disabled=.not.atoms_hascolors(w%rep))
+             call iw_tooltip("Show the colormap of the atoms in the view with a color bar object: one&
+                & already showing this object, or one that follows no object in particular, is reused;&
+                & otherwise a new one is made",ttshown,whendisabled=.true.)
           end if
        end if
 
@@ -495,6 +503,9 @@ contains
        call sysc(isys)%highlight_atoms(.true.,(/ihighlight/),highlight_type,&
           reshape(ColorHighlightScene,(/4,1/)))
     end if
+
+    ! the color bar of the colors of an atomic property
+    if (addcb) call editrep_add_colorbar(w,w%anchor_view())
 
   end function draw_editrep_atoms
 
@@ -2508,14 +2519,14 @@ contains
     use utils, only: iw_text, iw_tooltip, iw_coloredit, iw_dragfloat_real8, iw_combo_simple,&
        iw_checkbox, iw_radiobutton, iw_inputtext, iw_button, iw_inputint, iw_separatortext
     use representations, only: scalepos_combostr, scalepos_custom, colorbar_text_len,&
-       colorbar_nticks_max, reptype_isosurface, iso_slot_hascolors, colorbar_rep, colorbar_slot,&
-       iso_slot_index
+       colorbar_nticks_max, reptype_isosurface, iso_slot_hascolors, colorbar_rep,&
+       iso_slot_index, reptype_atoms, atomcolor_atprop, colorbar_hascolors
     use tools_io, only: string
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
     logical :: changed
 
-    logical :: ch
+    logical :: ch, isiso
     integer :: iview, istat, i, n, irep, isel
     integer(c_int) :: nticks
     integer*8, allocatable :: uids(:)
@@ -2542,42 +2553,54 @@ contains
        end if
     end if
 
-    ! the isosurface object and the isosurface whose colors are shown
-    call iw_separatortext("Isosurface",w%editrep_sec(1))
+    ! the object whose colors are shown (and the isosurface, in an
+    ! isosurface object)
+    call iw_separatortext("Source",w%editrep_sec(1))
     if (iview > 0 .and. w%editrep_sec(1)%open) then
        associate(sc => win(iview)%sc)
-         ! the isosurface objects of the scene, by unique identifier
+         ! the isosurface objects of the scene and the atoms objects
+         ! colored by a property, by unique identifier
          allocate(uids(sc%nrep))
          stropt = "Automatic" // c_null_char
          n = 0
          isel = 0
          do i = 1, sc%nrep
-            if (.not.sc%rep(i)%isinit .or. sc%rep(i)%type /= reptype_isosurface) cycle
+            if (.not.sc%rep(i)%isinit) cycle
+            if (sc%rep(i)%type == reptype_atoms) then
+               if (sc%rep(i)%atoms%color_type /= atomcolor_atprop .and.&
+                  sc%rep(i)%uid /= w%rep%colorbar%srcuid) cycle
+            elseif (sc%rep(i)%type /= reptype_isosurface) then
+               cycle
+            end if
             n = n + 1
             uids(n) = sc%rep(i)%uid
             stropt = stropt // trim(sc%rep(i)%name) // c_null_char
-            if (uids(n) == w%rep%colorbar%isouid) isel = n
+            if (uids(n) == w%rep%colorbar%srcuid) isel = n
          end do
          ! the chosen object is gone: show and store the automatic choice
          ! (an undo of the deletion brings back the link with the object)
-         if (isel == 0 .and. w%rep%colorbar%isouid > 0) then
-            w%rep%colorbar%isouid = 0
+         if (isel == 0 .and. w%rep%colorbar%srcuid > 0) then
+            w%rep%colorbar%srcuid = 0
             w%rep%colorbar%slotuid = 0
          end if
          call iw_text("Object",alignframe=.true.)
          call iw_combo_simple("##colorbarobject",stropt,isel,changed=ch,sameline=.true.)
-         call iw_tooltip("Isosurface object whose colors are shown. Automatic: the first shown &
-            &isosurface object with an isosurface colored by a field or an expression",ttshown)
+         call iw_tooltip("Object whose colors are shown: an isosurface object, or an atoms object &
+            &colored by an atomic property. Automatic: the first shown isosurface object with an &
+            &isosurface colored by a field or an expression, else the first shown atoms object &
+            &colored by a property",ttshown)
          if (ch) then
-            w%rep%colorbar%isouid = 0
-            if (isel > 0) w%rep%colorbar%isouid = uids(isel)
+            w%rep%colorbar%srcuid = 0
+            if (isel > 0) w%rep%colorbar%srcuid = uids(isel)
             w%rep%colorbar%slotuid = 0
             changed = .true.
          end if
 
          ! the isosurface of the chosen object
          irep = colorbar_rep(w%rep%colorbar,sc%rep,sc%nrep)
-         if (isel > 0 .and. irep > 0) then
+         isiso = .false.
+         if (irep > 0) isiso = (sc%rep(irep)%type == reptype_isosurface)
+         if (isel > 0 .and. isiso) then
             associate(ri => sc%rep(irep))
               stropt = "First colored" // c_null_char
               do i = 1, ri%iso%niso
@@ -2599,9 +2622,14 @@ contains
 
          ! why nothing is drawn
          if (irep == 0) then
-            call iw_text("No shown isosurface colored by a field or an expression",danger=.true.)
-         elseif (colorbar_slot(w%rep%colorbar,sc%rep(irep)) == 0) then
-            call iw_text("Hidden, or not colored by a field or an expression",danger=.true.)
+            call iw_text("No shown object colored by a field, an expression or a property",&
+               danger=.true.,wrap=.true.)
+         elseif (.not.colorbar_hascolors(w%rep%colorbar,sc%rep(irep))) then
+            if (isiso) then
+               call iw_text("Hidden, or not colored by a field or an expression",danger=.true.)
+            else
+               call iw_text("Hidden, or not colored by a calculated property",danger=.true.)
+            end if
          end if
        end associate
     end if
@@ -2699,10 +2727,10 @@ contains
        call iw_tooltip("Draw a title over the strip",ttshown)
        changed = changed .or. ch
        if (w%rep%colorbar%showtitle) then
-          ch = iw_radiobutton("Field##colorbarfieldtitle",bool=w%rep%colorbar%customtitle,boolval=.false.,&
+          ch = iw_radiobutton("Automatic##colorbarfieldtitle",bool=w%rep%colorbar%customtitle,boolval=.false.,&
              sameline=.true.)
-          call iw_tooltip("The title is the name of the field or the expression that colors the isosurface",&
-             ttshown)
+          call iw_tooltip("The title is the name of the field or the expression that colors the isosurface,&
+             & or the property that colors the atoms",ttshown)
           changed = changed .or. ch
           ch = iw_radiobutton("Custom##colorbarcustomtitle",bool=w%rep%colorbar%customtitle,boolval=.true.,&
              sameline=.true.)
@@ -3432,39 +3460,48 @@ contains
 
   end function editrep_resolve
 
-  !> Show the colormap of the selected isosurface of the isosurface
-  !> object edited in w with a color bar object in the scene of view
-  !> iview, and open its editor. The color bar is the first one that
-  !> already shows this object, else the first one that is not tied to
-  !> an existing object (automatic, or tied to one that was deleted)
-  !> and is not showing another object automatically, else a new one.
-  !> It is linked to this object and isosurface, and shown. Adding an
-  !> object can move the objects of the scene, so this is called
-  !> outside any alias to w%rep.
-  subroutine isosurface_add_colorbar(w,iview)
+  !> Show the colormap of the object edited in w with a color bar
+  !> object in the scene of view iview, and open its editor: the
+  !> selected isosurface of an isosurface object, or the atoms of an
+  !> atoms object colored by a property. The color bar is the first
+  !> one that already shows this object, else the first one that is
+  !> not tied to an existing object (automatic, or tied to one that
+  !> was deleted) and is not showing another object automatically,
+  !> else a new one. It is linked to this object (and isosurface), and
+  !> shown. Adding an object can move the objects of the scene, so
+  !> this is called outside any alias to w%rep.
+  subroutine editrep_add_colorbar(w,iview)
     use representations, only: reptype_colorbar, repflavor_colorbar, reptype_isosurface,&
-       colorbar_rep, rep_slot_of
+       colorbar_rep, colorbar_source, rep_slot_of, legcorner_bottomright, legcorner_topright,&
+       legcorner_bottomleft, legcorner_topleft
     class(window), intent(inout), target :: w
     integer, intent(in) :: iview
 
     integer :: i, k, irep, ifree, idw
     integer*8 :: uid, cuid, slotuid
-    logical :: isnew, attached
+    logical :: isnew, attached, used(0:3)
+
+    ! the corners a new bar is tried in (the other side first: two
+    ! bars on one side overlap)
+    integer, parameter :: corners(4) = (/legcorner_bottomright,legcorner_bottomleft,&
+       legcorner_topright,legcorner_topleft/)
 
     if (iview < 1 .or. .not.associated(w%rep)) return
     uid = w%rep%uid
     slotuid = 0
-    if (w%rep%iso%isel >= 1 .and. w%rep%iso%isel <= w%rep%iso%niso) &
-       slotuid = w%rep%iso%slot(w%rep%iso%isel)%uid
+    if (w%rep%type == reptype_isosurface) then
+       if (w%rep%iso%isel >= 1 .and. w%rep%iso%isel <= w%rep%iso%niso) &
+          slotuid = w%rep%iso%slot(w%rep%iso%isel)%uid
+    end if
 
     ! a color bar showing this object, else the first one not tied to
-    ! an existing isosurface object
+    ! an existing isosurface or atoms object
     irep = 0
     ifree = 0
     associate(sc => win(iview)%sc)
       do i = 1, sc%nrep
          if (.not.sc%rep(i)%isinit .or. sc%rep(i)%type /= reptype_colorbar) cycle
-         cuid = sc%rep(i)%colorbar%isouid
+         cuid = sc%rep(i)%colorbar%srcuid
          if (cuid == uid) then
             irep = i
             exit
@@ -3472,9 +3509,9 @@ contains
          if (ifree > 0) cycle
          attached = .false.
          k = rep_slot_of(sc%rep,sc%nrep,cuid)
-         if (k > 0) attached = (sc%rep(k)%type == reptype_isosurface)
+         if (k > 0) attached = colorbar_source(sc%rep(k))
          if (attached) cycle
-         ! an unattached bar follows the first colored isosurface: take
+         ! an unattached bar follows the first colored object: take
          ! it only if that is none or this object
          k = colorbar_rep(sc%rep(i)%colorbar,sc%rep,sc%nrep)
          if (k == 0) then
@@ -3491,15 +3528,33 @@ contains
     if (isnew) call win(iview)%sc%add_representation(reptype_colorbar,repflavor_colorbar,id=irep)
     if (irep < 1) return
 
-    ! a bar already linked to this isosurface and shown: only raise its editor
-    if (.not.isnew .and. win(iview)%sc%rep(irep)%shown .and. win(iview)%sc%rep(irep)%colorbar%isouid == uid&
+    ! a new bar goes to the first corner with no other shown color bar
+    if (isnew) then
+       associate(sc => win(iview)%sc)
+         used = .false.
+         do i = 1, sc%nrep
+            if (i == irep .or. .not.sc%rep(i)%isinit) cycle
+            if (sc%rep(i)%type /= reptype_colorbar .or. .not.sc%rep(i)%shown) cycle
+            if (sc%rep(i)%colorbar%corner >= 0 .and. sc%rep(i)%colorbar%corner <= 3) &
+               used(sc%rep(i)%colorbar%corner) = .true.
+         end do
+         do i = 1, size(corners)
+            if (used(corners(i))) cycle
+            sc%rep(irep)%colorbar%corner = corners(i)
+            exit
+         end do
+       end associate
+    end if
+
+    ! a bar already linked to this object (and isosurface) and shown: only raise its editor
+    if (.not.isnew .and. win(iview)%sc%rep(irep)%shown .and. win(iview)%sc%rep(irep)%colorbar%srcuid == uid&
        .and. win(iview)%sc%rep(irep)%colorbar%slotuid == slotuid) then
        idw = stack_create_window(wintype_editrep,.true.,isys=w%isys,irep=irep,idparent=iview,orraise=-1)
        return
     end if
 
-    ! link it to this object and isosurface, and show it
-    win(iview)%sc%rep(irep)%colorbar%isouid = uid
+    ! link it to this object (and isosurface), and show it
+    win(iview)%sc%rep(irep)%colorbar%srcuid = uid
     win(iview)%sc%rep(irep)%colorbar%slotuid = slotuid
     win(iview)%sc%rep(irep)%shown = .true.
     win(iview)%sc%forcebuildlists = .true.
@@ -3510,7 +3565,7 @@ contains
     end if
     idw = stack_create_window(wintype_editrep,.true.,isys=w%isys,irep=irep,idparent=iview,orraise=-1)
 
-  end subroutine isosurface_add_colorbar
+  end subroutine editrep_add_colorbar
 
   !> NDC of the render buffer per screen pixel in view window iview:
   !> the render buffer spans the longest side of the view image.
@@ -6260,7 +6315,7 @@ contains
           end if
        end if
     end associate
-    if (addcb) call isosurface_add_colorbar(w,iview)
+    if (addcb) call editrep_add_colorbar(w,iview)
 
   contains
     !> A "nice" step (1, 2 or 5 times a power of ten) that divides span

@@ -333,6 +333,7 @@ module representations
      real(c_float), allocatable :: rgb(:,:) ! color (3,ntype)
      real*8, allocatable :: rad(:) ! radius (ntype)
      integer :: rev_atprop = -1 ! atomic properties of the system the colors are for (atprop%rev; color type atomcolor_atprop)
+     logical :: mapped = .false. ! the colors are the values of an atomic property through the colormap of the object
    contains
      procedure :: reset => atom_style_reset
      procedure :: reset_colors => atom_style_reset_colors
@@ -458,7 +459,7 @@ module representations
   integer, parameter, public :: reptype_planar = 14 ! list of planar shapes (screen coordinates)
   integer, parameter, public :: reptype_legend = 15 ! legend of the atomic species
   integer, parameter, public :: reptype_scalebar = 16 ! scale bar
-  integer, parameter, public :: reptype_colorbar = 17 ! color bar of a colored isosurface
+  integer, parameter, public :: reptype_colorbar = 17 ! color bar of a colored isosurface or of atoms colored by a property
   integer, parameter, public :: reptype_slice = 18 ! colored map of a field on a plane ("Plane Map" in
                                                    ! the UI, "planemap" in the scene files)
   integer, parameter, public :: reptype_wscell = 19 ! Wigner-Seitz cell of the lattice
@@ -970,12 +971,14 @@ module representations
 
   !> Color bar options (reptype_colorbar; accessed as r%colorbar%...).
   !> A strip with the colormap of an isosurface colored by the values
-  !> of a field or an expression, with tick values along it and a
+  !> of a field or an expression, or of the atoms of an atoms object
+  !> colored by an atomic property, with tick values along it and a
   !> title, in a corner of the view.
   type rep_colorbar
-     integer*8 :: isouid = 0 ! isosurface object whose colors are shown, by its uid (0 = the
-                             ! first shown one with a colored isosurface)
-     integer*8 :: slotuid = 0 ! isosurface of that object, by its uid (0 = its first shown colored isosurface)
+     integer*8 :: srcuid = 0 ! object whose colors are shown, by its uid: an isosurface object, or an
+                             ! atoms object colored by an atomic property (0 = the first shown
+                             ! isosurface object with a colored isosurface, else the first such atoms object)
+     integer*8 :: slotuid = 0 ! isosurface of an isosurface object, by its uid (0 = its first shown colored isosurface)
      integer :: corner = legcorner_bottomright ! corner of the view (legcorner_*), or scalepos_custom
      real*8 :: winpos(2) = colorbar_winpos_def ! scalepos_custom: center of the strip (fractions from left/bottom)
      logical :: vertical = .true. ! vertical (low values at the bottom) or horizontal (low on the left)
@@ -1649,7 +1652,10 @@ module representations
 
   public :: iso_default_isovalue
   public :: iso_slot_hascolors
+  public :: atoms_hascolors
   public :: colorbar_rep
+  public :: colorbar_source
+  public :: colorbar_hascolors
   public :: colorbar_slot
   public :: iso_slot_index
   public :: rep_slot_of
@@ -2424,12 +2430,25 @@ module representations
        class(representation), intent(inout) :: r
        type(scene_objects), intent(inout) :: obj
      end subroutine slice_draw
+     module function atoms_hascolors(r) result(ok)
+       type(representation), intent(in) :: r
+       logical :: ok
+     end function atoms_hascolors
      module function colorbar_rep(cb,rep,nrep) result(irep)
        type(rep_colorbar), intent(in) :: cb
        type(representation), intent(in) :: rep(:)
        integer, intent(in) :: nrep
        integer :: irep
      end function colorbar_rep
+     module function colorbar_source(r) result(ok)
+       type(representation), intent(in) :: r
+       logical :: ok
+     end function colorbar_source
+     module function colorbar_hascolors(cb,r) result(ok)
+       type(rep_colorbar), intent(in) :: cb
+       type(representation), intent(in) :: r
+       logical :: ok
+     end function colorbar_hascolors
      module function colorbar_slot(cb,riso) result(islot)
        type(rep_colorbar), intent(in) :: cb
        type(representation), intent(in) :: riso

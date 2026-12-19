@@ -150,6 +150,8 @@ contains
 
     integer :: i, ispc, iz
 
+    d%mapped = .false.
+
     ! check the system is sane
     if (.not.ok_system(r%id,sys_ready)) return
 
@@ -217,6 +219,7 @@ contains
        end if
     end do
     r%atoms%style%rev_atprop = sysc(r%id)%atprop%rev
+    r%atoms%style%mapped = .true.
 
   end subroutine representation_atoms_atprop_colors
 

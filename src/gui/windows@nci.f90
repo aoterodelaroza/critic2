@@ -1640,7 +1640,7 @@ contains
          call sc%undo_note("Add " // trim(sc%rep(icb)%name))
       end if
       icb = w%nc%cbref%id
-      sc%rep(icb)%colorbar%isouid = sc%rep(irep)%uid
+      sc%rep(icb)%colorbar%srcuid = sc%rep(irep)%uid
       sc%rep(icb)%colorbar%slotuid = sc%rep(irep)%iso%slot(1)%uid
       sc%rep(icb)%colorbar%customtitle = .true.
       sc%rep(icb)%colorbar%title = "sign(λ2)ρ (a.u.)"

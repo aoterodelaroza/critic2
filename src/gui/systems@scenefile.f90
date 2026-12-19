@@ -863,14 +863,15 @@ contains
 
   !> Write the objects of scene sc (not the transient ones) to the
   !> json object p, in the order of the object list, with the kinds
-  !> added to the scene. A color bar names its isosurface object by its
-  !> position in the file (from 1), and the isosurface by its position
-  !> in that object (colorbar_link).
+  !> added to the scene. A color bar names the object it shows (an
+  !> isosurface object, or an atoms object) by its position in the
+  !> file (from 1), and the isosurface by its position in that object
+  !> (colorbar_link; 0 for an atoms object).
   subroutine write_objects(json,p,sc)
     use json_module, only: json_value, json_core
     use jsonxfer, only: json_xfer
     use representations, only: reptype_colorbar, reptype_isosurface, rep_slot_of, iso_slot_index,&
-       reptype_guest
+       reptype_guest, colorbar_source
     use tools, only: mergesort
     use tools_io, only: uout, string
     type(json_core), intent(inout), target :: json
@@ -924,13 +925,15 @@ contains
        call sc%rep(i)%xfer_json(io,q,.false.)
        call sc%rep(i)%xfer_json(io,q,.true.)
 
-       ! the isosurface of a color bar (none = automatic)
+       ! the object a color bar shows (none = automatic)
        if (sc%rep(i)%type == reptype_colorbar) then
-          irep = rep_slot_of(sc%rep,sc%nrep,sc%rep(i)%colorbar%isouid)
+          irep = rep_slot_of(sc%rep,sc%nrep,sc%rep(i)%colorbar%srcuid)
           if (irep > 0) then
-             if (ifile(irep) > 0 .and. sc%rep(irep)%type == reptype_isosurface) then
+             if (ifile(irep) > 0 .and. colorbar_source(sc%rep(irep))) then
                 iobj = ifile(irep)
-                islot = iso_slot_index(sc%rep(irep)%iso,sc%rep(i)%colorbar%slotuid)
+                islot = 0
+                if (sc%rep(irep)%type == reptype_isosurface) &
+                   islot = iso_slot_index(sc%rep(irep)%iso,sc%rep(i)%colorbar%slotuid)
                 call io%obj(q,'colorbar_link',r,found)
                 call io%x(r,'object',iobj)
                 call io%x(r,'isosurface',islot)
@@ -957,7 +960,7 @@ contains
     use jsonxfer, only: json_xfer
     use tools_io, only: uout
     use representations, only: representation, reptype_NUM, repflavor_NUM, repflavor_type,&
-       reptype_colorbar, reptype_isosurface, reptype_guest
+       reptype_colorbar, reptype_isosurface, reptype_guest, colorbar_source
     type(scene), intent(inout) :: sc
     character*(*), intent(in) :: str
     logical, allocatable, intent(in) :: autoadded(:)
@@ -1026,7 +1029,7 @@ contains
        idnew(i) = id
     end do
 
-    ! the isosurfaces of the color bars
+    ! the objects the color bars show
     do i = 1, n
        if (idnew(i) == 0) cycle
        if (sc%rep(idnew(i))%type /= reptype_colorbar) cycle
@@ -1039,8 +1042,9 @@ contains
        call io%x(r,'isosurface',islot,0,huge(1))
        if (k == 0) cycle
        if (idnew(k) == 0) cycle
+       if (.not.colorbar_source(sc%rep(idnew(k)))) cycle
+       sc%rep(idnew(i))%colorbar%srcuid = sc%rep(idnew(k))%uid
        if (sc%rep(idnew(k))%type /= reptype_isosurface) cycle
-       sc%rep(idnew(i))%colorbar%isouid = sc%rep(idnew(k))%uid
        if (islot >= 1 .and. islot <= sc%rep(idnew(k))%iso%niso) &
           sc%rep(idnew(i))%colorbar%slotuid = sc%rep(idnew(k))%iso%slot(islot)%uid
     end do
