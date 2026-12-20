@@ -1774,6 +1774,7 @@ contains
     use hirshfeld, only: hirsh_cutoffs, hirsh_rho
     use systemmod, only: system, itype_hirshfeld_ovpop
     use fieldmod, only: type_grid
+    use global, only: abort_poll
     use tools_io, only: uout, string
     use types, only: basindat, int_result, realloc, out_hirsh_ovpop
     use param, only: icrd_crys, VSMALL
@@ -1786,9 +1787,8 @@ contains
     integer, allocatable :: idmap(:)
     real*8, allocatable :: fmap(:,:,:,:)
     real*8 :: x(3), x2(3), x0(3), xdelta(3,3), tosum
-    real*8 :: lprop(s%npropi), fac
+    real*8 :: fac
     integer :: lb(3), ub(3), nat, lt(3), nmap
-    logical :: plmask(s%npropi)
     integer, allocatable :: nid(:), lvec(:,:)
     real*8, allocatable :: dist(:), rcutmax(:,:), rhoat(:)
 
@@ -1823,7 +1823,7 @@ contains
        ! copy the grid if it is available
        fillgrd = .false.
        ok = (s%f(fid)%type == type_grid)
-       if (ok) ok = all(s%f(fid)%grid%n == bas%n)
+       if (ok) ok = all(s%f(fid)%grid%n == bas%n) .and. .not.s%f(fid)%grid%partial
        if (ok) then
           if (.not.s%f(fid)%usecore) then
              fmap(:,:,:,nmap) = s%f(fid)%grid%f
@@ -1834,24 +1834,25 @@ contains
           fillgrd = .true.
        endif
 
-       ! otherwise generate the field on the grid
+       ! otherwise generate the field on the grid (its value: grdall
+       ! does not know this property and gives zero)
        if (fillgrd) then
-          plmask = .false.
-          plmask(l) = .true.
-          !$omp parallel do private(x,x2,lprop)
+          !$omp parallel do private(x,x2)
           do i1 = 1, bas%n(1)
              x(1) = real(i1-1,8) / bas%n(1)
              do i2 = 1, bas%n(2)
+                ! a cancelled calculation (the GUI): skip the rest
+                if (abort_poll()) cycle
                 x(2) = real(i2-1,8) / bas%n(2)
                 do i3 = 1, bas%n(3)
                    x(3) = real(i3-1,8) / bas%n(3)
                    x2 = s%c%x2c(x)
-                   call s%grdall(x2,lprop,plmask)
-                   fmap(i1,i2,i3,nmap) = lprop(l)
+                   fmap(i1,i2,i3,nmap) = s%f(fid)%grd0(x2)
                 end do
              end do
           end do
           !$omp end parallel do
+          if (abort_poll()) return
        end if
 
        ! prepare the output array
@@ -1880,6 +1881,7 @@ contains
     !$omp parallel do private(x0,nat) firstprivate(nid,dist,lvec) reduction(max:ub) schedule(dynamic)
     do i3 = 1, bas%n(3)
        do i2 = 1, bas%n(2)
+          if (abort_poll()) cycle
           do i1 = 1, bas%n(1)
              x0 = (i1-1) * xdelta(:,1) + (i2-1) * xdelta(:,2) + (i3-1) * xdelta(:,3)
              call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
@@ -1891,6 +1893,7 @@ contains
        end do
     end do
     !$omp end parallel do
+    if (abort_poll()) return
     lb = -ub
 
     ! preallocate the overlap accumulators at the final (fixed) bounds
@@ -1906,6 +1909,7 @@ contains
     !$omp schedule(dynamic)
     do i3 = 1, bas%n(3)
        do i2 = 1, bas%n(2)
+          if (abort_poll()) cycle
           do i1 = 1, bas%n(1)
              x0 = (i1-1) * xdelta(:,1) + (i2-1) * xdelta(:,2) + (i3-1) * xdelta(:,3)
              call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
@@ -1951,6 +1955,7 @@ contains
        end do ! i2
     end do ! i3
     !$omp end parallel do
+    if (abort_poll()) return
 
     ! wrap up
     do l = 1, s%npropi
@@ -4126,7 +4131,8 @@ contains
        write (uout,'("  Distances are in ",A,".")') iunitname0(iunit)
        write (uout,*)
 
-       n = bas%nattr * size(res(l)%hirsh_op,1) * size(res(l)%hirsh_op,2) * size(res(l)%hirsh_op,3)
+       ! (the most pairs of an atom: every atom in every lattice vector)
+       n = bas%nattr * size(res(l)%hirsh_op,3) * size(res(l)%hirsh_op,4) * size(res(l)%hirsh_op,5)
        allocate(dist(n),io(n),ovout(n),ilvec(3,n),idat(n))
 
        ! two-body indices table

@@ -180,6 +180,21 @@ module systems
   end type atprop_mpoles
   public :: atprop_mpoles
 
+  !> The overlap populations (bond orders) of a property between the
+  !> regions of the results of the atomic properties of a system: the
+  !> integral of its field times the Hirshfeld weights of the two
+  !> atoms of each pair. A pair is there once, and only if its
+  !> overlap is not negligible.
+  type atprop_overlap
+     character(len=10) :: name = "" ! the name of the property
+     integer :: npair = 0 ! the number of pairs
+     integer, allocatable :: ia(:), ja(:) ! (npair) the two regions of each pair (the first is not after the second)
+     integer, allocatable :: lvec(:,:) ! (3,npair) the lattice vector of the second (the first is in the main cell)
+     real*8, allocatable :: dist(:) ! (npair) the distance between them (bohr)
+     real*8, allocatable :: ov(:) ! (npair) the overlap population
+  end type atprop_overlap
+  public :: atprop_overlap
+
   !> The results of a calculation of the atomic properties of a system
   !> (the atomic properties window): the regions (the attractors of
   !> the reference field, the atoms or its isosurface regions) and the
@@ -208,6 +223,7 @@ module systems
      logical, allocatable :: zdefpsp(:,:) ! whether they are pseudopotential charges
      real*8, allocatable :: val(:,:) ! their values (region,property)
      type(atprop_mpoles), allocatable :: mp(:) ! the multipoles of the properties that are multipoles (not allocated = none)
+     type(atprop_overlap), allocatable :: ov(:) ! the overlap populations of the properties that are (not allocated = none)
      character(len=:), allocatable :: notes ! the properties that were not integrated, and why
      character(len=:), allocatable :: warn ! what the calculation could not do, which the results depend on (one per line)
      character(len=:), allocatable :: json ! the text of the JSON file of the calculation (not kept in a scene file)

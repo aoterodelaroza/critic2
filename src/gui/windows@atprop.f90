@@ -34,16 +34,21 @@ submodule (windows) atprop
   ! the tables of results, for the write menu
   integer, parameter :: itable_results = 1
   integer, parameter :: itable_mpoles = 2
+  integer, parameter :: itable_overlap = 3
 
   ! the kinds of property the form adds, in the order of its combo
-  ! (from zero): the keywords of INTEGRABLE for a field (the last of
-  ! them, the multipoles, takes the highest l), and an arithmetic
-  ! expression (the last)
-  integer, parameter :: nkind = 7
+  ! (from zero): the keywords of INTEGRABLE for a field (the
+  ! multipoles take the highest l), and an arithmetic expression (the
+  ! last)
+  integer, parameter :: nkind = 8
   integer, parameter :: ikind_expr = nkind - 1
-  integer, parameter :: ikind_mpoles = nkind - 2
+  integer, parameter :: ikind_mpoles = 5
   character(len=10), parameter :: kind_key(0:nkind-2) = (/"f         ","fval      ","gmod      ",&
-     "lap       ","lapval    ","multipoles"/)
+     "lap       ","lapval    ","multipoles","overlap   "/)
+
+  ! the smallest overlap population between two atoms that the
+  ! results keep
+  real*8, parameter :: overlap_minkeep = 1d-4
 
   ! the highest l of the multipoles that the table of multipoles
   ! shows, and that the form adds (a table has a limited number of
@@ -214,6 +219,7 @@ submodule (windows) atprop
   ! function method_name(imethod) result(str)
   ! function prop_kind_name(itype) result(str)
   ! subroutine bisect_skip(isys,res)
+  ! subroutine overlap_pairs(isys,x,res,o)
   ! function value_str(x) result(str)
   ! subroutine store_results(r,isys,bas,res)
   ! function view_real(iview) result(ok)
@@ -682,13 +688,17 @@ contains
       call iw_text("New",alignframe=.true.)
       call iw_combo_simple("##atpropkind","Field value" // c_null_char // "Valence field" // c_null_char //&
          "Gradient norm" // c_null_char // "Laplacian" // c_null_char // "Valence Laplacian" // c_null_char //&
-         "Multipoles" // c_null_char // "Expression" // c_null_char,w%ap%pkind,sameline=.true.,tooltips=&
+         "Multipoles" // c_null_char // "Overlap populations" // c_null_char // "Expression" // c_null_char,&
+         w%ap%pkind,sameline=.true.,tooltips=&
          "The value of the field, with the core density if the field has one (F)" // c_null_char //&
          "The value of the field, without the core density (FVAL)" // c_null_char //&
          "The norm of the gradient of the field (GMOD)" // c_null_char //&
          "The Laplacian of the field (LAP)" // c_null_char //&
          "The Laplacian of the field, without the core density (LAPVAL)" // c_null_char //&
          "The multipole moments of the field in each basin, about its attractor (MULTIPOLES)" // c_null_char //&
+         "The Hirshfeld overlap populations (bond orders) of the pairs of atoms: the integral of the field&
+         & times the weights of both atoms. Only the Hirshfeld methods on a grid calculate them&
+         & (OVERLAP)" // c_null_char //&
          "An arithmetic expression of the fields of the system" // c_null_char,ttshown=ttshown)
       call iw_tooltip("The kind of property to add: a function of a field, or an arithmetic&
          & expression of the fields of the system. The property is integrated in the basins of the&
@@ -1234,7 +1244,7 @@ contains
       type(atprop_results), intent(in) :: r
       integer :: i, k
       real*8 :: nint, nexp, qsum
-      logical :: bad, hasreg, okview, hasmp
+      logical :: bad, hasreg, okview, hasmp, hasov
       character(len=:), allocatable :: regname
       character(len=:), allocatable :: what, sval
       character(kind=c_char,len=:), allocatable, target :: str1
@@ -1322,7 +1332,9 @@ contains
       ! other results if there are any
       hasmp = allocated(r%mp)
       if (hasmp) hasmp = (size(r%mp) > 0)
-      if (.not.hasmp) then
+      hasov = allocated(r%ov)
+      if (hasov) hasov = (size(r%ov) > 0)
+      if (.not.hasmp .and. .not.hasov) then
          call table_props(r,qsum,hasreg,okview,regname)
          return
       end if
@@ -1332,9 +1344,17 @@ contains
             call table_props(r,qsum,hasreg,okview,regname)
             call igEndTabItem()
          end if
-         if (iw_begintabitem("Multipoles##atpropmpolestab")) then
-            call table_mpoles(r)
-            call igEndTabItem()
+         if (hasmp) then
+            if (iw_begintabitem("Multipoles##atpropmpolestab")) then
+               call table_mpoles(r)
+               call igEndTabItem()
+            end if
+         end if
+         if (hasov) then
+            if (iw_begintabitem("Overlap Populations##atpropoverlaptab")) then
+               call table_overlap(r)
+               call igEndTabItem()
+            end if
          end if
          call igEndTabBar()
       end if
@@ -1343,13 +1363,15 @@ contains
 
     !> Begin a table of the results with identifier id and ncol
     !> columns, the first nfreeze of which stay in view, with the
-    !> header, when it scrolls. Its size is the rest of the window
+    !> header, when it scrolls. If sortable, a click on a header
+    !> sorts it by that column. Its size is the rest of the window
     !> (leaving the lines of the message, one if there is none), but
     !> at least a few rows (the rows beyond them are the ones a window
     !> that grows to its content gives up first).
-    function results_table_begin(id,ncol,nfreeze) result(ok)
+    function results_table_begin(id,ncol,nfreeze,sortable) result(ok)
       character(len=*), intent(in) :: id
       integer, intent(in) :: ncol, nfreeze
+      logical, intent(in), optional :: sortable
       logical :: ok
       integer(c_int) :: tflags
       character(kind=c_char,len=:), allocatable, target :: str1, strmsg
@@ -1375,6 +1397,9 @@ contains
       tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
       tflags = ior(tflags,ImGuiTableFlags_ScrollX)
       tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+      if (present(sortable)) then
+         if (sortable) tflags = ior(tflags,ImGuiTableFlags_Sortable)
+      end if
       str1 = id // c_null_char
       ok = igBeginTable(c_loc(str1),int(ncol,c_int),tflags,sz0,0._c_float)
       if (ok) call igTableSetupScrollFreeze(int(nfreeze,c_int),1_c_int)
@@ -1529,24 +1554,14 @@ contains
     !> that the columns of a table have room for.
     subroutine table_mpoles(r)
       type(atprop_results), intent(in) :: r
-      integer :: i, j, k, isel, nm, lshow, nq, nfix, iwrite
-      character(kind=c_char,len=:), allocatable :: stropt
+      integer :: i, j, isel, lshow, nq, nfix, iwrite
       type(c_ptr) :: clipper
       type(ImGuiListClipper), pointer :: clipper_f
 
       ! the property
-      nm = size(r%mp)
-      isel = max(1,min(w%ap%imp,nm)) - 1
-      stropt = ""
-      do k = 1, nm
-         if (len_trim(r%mp(k)%name) > 0) then
-            stropt = stropt // trim(r%mp(k)%name) // c_null_char
-         else
-            stropt = stropt // "--" // c_null_char
-         end if
-      end do
+      isel = max(1,min(w%ap%imp,size(r%mp))) - 1
       call iw_text("Property",alignframe=.true.)
-      call iw_combo_simple("##atpropmpsel",stropt,isel,sameline=.true.)
+      call iw_combo_simple("##atpropmpsel",name_options(r,.false.),isel,sameline=.true.)
       call iw_tooltip("The property whose multipoles the table shows: the integrals of its field times&
          & the real solid harmonics of the position relative to the attractor of each region, in&
          & atomic units",ttshown)
@@ -1588,6 +1603,159 @@ contains
       end associate
 
     end subroutine table_mpoles
+
+    !> The table of the overlap populations of the results r: those
+    !> of one of its properties, which a combo chooses, with one row
+    !> per pair of atoms whose overlap is at least a value, sorted by
+    !> the column whose header is clicked.
+    subroutine table_overlap(r)
+      use utils, only: iw_table_sort_specs
+      type(atprop_results), intent(in) :: r
+      integer :: i, ip, isel, iwrite
+      logical :: ch, redo
+      integer(c_int) :: cflags
+      type(c_ptr) :: clipper
+      type(ImGuiListClipper), pointer :: clipper_f
+
+      ! the property and the pairs that are shown
+      isel = max(1,min(w%ap%iov,size(r%ov))) - 1
+      call iw_text("Property",alignframe=.true.)
+      call iw_combo_simple("##atpropovsel",name_options(r,.true.),isel,sameline=.true.,changed=redo)
+      call iw_tooltip("The property whose overlap populations the table shows: for each pair of atoms, the&
+         & integral of its field times the Hirshfeld weights of both. With the electron density, it&
+         & measures the electrons the two atoms share (a bond order)",ttshown)
+      w%ap%iov = isel + 1
+      call iw_text("Minimum overlap",alignframe=.true.,gap=.true.)
+      ch = iw_dragfloat_real8("##atpropovmin",x1=w%ap%ovmin,speed=1d-3,min=0d0,decimal=4,sameline=.true.)
+      call iw_tooltip("The pairs with a smaller overlap population (in absolute value) are not shown. The&
+         & results keep the pairs above " // string(overlap_minkeep,'e',decimal=0),ttshown)
+      redo = redo .or. ch
+      ch = iw_checkbox("Self overlaps##atpropovself",w%ap%ovself,labelleft=.true.,gap=.true.)
+      call iw_tooltip("Show also the overlap of each atom with itself: the part of its population that it&
+         & shares with no other atom",ttshown)
+      redo = redo .or. ch
+      ! (the list of pairs is made again when the table is next drawn)
+      if (redo .and. allocated(w%ap%ovidx)) deallocate(w%ap%ovidx)
+
+      associate(o => r%ov(w%ap%iov))
+        if (results_table_begin("##atpropoverlap",5,0,sortable=.true.)) then
+           call iw_table_column("Atom 1",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+           call iw_table_column("Atom 2",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+           cflags = ior(ImGuiTableColumnFlags_WidthFixed,ImGuiTableColumnFlags_NoSort)
+           call iw_table_column("Lattice vector",id=2_c_int,flags=cflags)
+           call iw_table_column("Distance (Å)",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+           cflags = ior(ImGuiTableColumnFlags_WidthFixed,ImGuiTableColumnFlags_DefaultSort)
+           cflags = ior(cflags,ImGuiTableColumnFlags_PreferSortDescending)
+           call iw_table_column("Overlap",id=4_c_int,flags=cflags)
+           call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown)
+
+           ! the pairs shown, in order: made again if the form, the
+           ! order or the results changed
+           ch = iw_table_sort_specs(w%sortcid,w%sortdir,4_c_int,.true.)
+           if (ch .or. .not.allocated(w%ap%ovidx) .or. w%ap%ovrev /= sysc(isys)%atprop%rev) &
+              call overlap_order(o)
+
+           clipper = ImGuiListClipper_ImGuiListClipper()
+           call ImGuiListClipper_Begin(clipper,int(size(w%ap%ovidx),c_int),igGetTextLineHeightWithSpacing())
+           call w%table_write_begin(itable_overlap,iwrite,clipper)
+           do while (ImGuiListClipper_Step(clipper))
+              call c_f_pointer(clipper,clipper_f)
+              do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
+                 ip = w%ap%ovidx(i)
+                 if (ip < 1 .or. ip > o%npair) cycle
+                 call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+                 if (cell(0)) call iw_text(string(o%ia(ip)) // " " // trim(r%name(o%ia(ip))))
+                 if (cell(1)) call iw_text(string(o%ja(ip)) // " " // trim(r%name(o%ja(ip))))
+                 if (cell(2)) call iw_text(string(o%lvec(1,ip)) // " " // string(o%lvec(2,ip)) // " " //&
+                    string(o%lvec(3,ip)))
+                 if (cell(3)) call iw_cell_right(string(o%dist(ip) * bohrtoa,'f',decimal=4))
+                 if (cell(4)) call iw_cell_right(value_str(o%ov(ip)))
+              end do
+           end do
+           call ImGuiListClipper_End(clipper)
+           call ImGuiListClipper_destroy(clipper)
+           call w%table_write_end(itable_overlap,table_title("Overlap populations of " // trim(o%name) //&
+              " (" // r%method // ", field " // r%fname // ")",isys))
+           call igEndTable()
+        end if
+      end associate
+
+    end subroutine table_overlap
+
+    !> Make the list of the pairs of the overlap populations o that
+    !> the table of the window shows, in its order: those with an
+    !> overlap of at least the value of the form, with or without the
+    !> overlap of an atom with itself, sorted by the column and in the
+    !> direction of the table (the pairs with the same value stay in
+    !> the order of the results: by first atom, then by second).
+    subroutine overlap_order(o)
+      use systems, only: atprop_overlap
+      use tools, only: mergesort
+      type(atprop_overlap), intent(in) :: o
+      integer :: i, n
+      integer, allocatable :: ip(:), io(:)
+      real*8, allocatable :: key(:)
+
+      allocate(ip(o%npair),key(o%npair))
+      n = 0
+      do i = 1, o%npair
+         if (abs(o%ov(i)) < w%ap%ovmin) cycle
+         if (.not.w%ap%ovself .and. o%ia(i) == o%ja(i)) then
+            if (all(o%lvec(:,i) == 0)) cycle
+         end if
+         n = n + 1
+         ip(n) = i
+         if (w%sortcid == 0) then
+            key(n) = real(o%ia(i),8)
+         elseif (w%sortcid == 1) then
+            key(n) = real(o%ja(i),8)
+         elseif (w%sortcid == 3) then
+            key(n) = o%dist(i)
+         else
+            key(n) = o%ov(i)
+         end if
+      end do
+      allocate(io(n))
+      do i = 1, n
+         io(i) = i
+      end do
+      if (n > 1) call mergesort(key(1:n),io,1,n)
+      if (w%sortdir == ImGuiSortDirection_Descending) io = io(n:1:-1)
+      w%ap%ovidx = ip(io)
+      w%ap%ovrev = sysc(isys)%atprop%rev
+
+    end subroutine overlap_order
+
+    !> The options of a combo of the properties of the results r that
+    !> have multipoles or, if overlap, overlap populations: their
+    !> names (a blank name is shown as two hyphens).
+    function name_options(r,overlap) result(str)
+      type(atprop_results), intent(in) :: r
+      logical, intent(in) :: overlap
+      character(kind=c_char,len=:), allocatable :: str
+      integer :: k, n
+      character(len=len(r%pname)) :: name
+
+      if (overlap) then
+         n = size(r%ov)
+      else
+         n = size(r%mp)
+      end if
+      str = ""
+      do k = 1, n
+         if (overlap) then
+            name = r%ov(k)%name
+         else
+            name = r%mp(k)%name
+         end if
+         if (len_trim(name) > 0) then
+            str = str // trim(name) // c_null_char
+         else
+            str = str // "--" // c_null_char
+         end if
+      end do
+
+    end function name_options
 
     !> The line that shows a property of the results on the atoms of
     !> the view of the window: the property, whether the labels of the
@@ -2969,7 +3137,7 @@ contains
   !> not integrated, with the reason.
   subroutine mesh_results(isys,acc,bas,res)
     use systems, only: sys
-    use systemmod, only: itype_v, itype_f, itype_fval, itype_mpoles
+    use systemmod, only: itype_v, itype_f, itype_fval, itype_mpoles, itype_hirshfeld_ovpop
     use fieldmod, only: type_wfn
     use types, only: basindat, int_result, out_field
     integer, intent(in) :: isys
@@ -3004,6 +3172,9 @@ contains
           res(k)%psum = acc(1:n,2)
        elseif (sys(isys)%propi(k)%itype == itype_mpoles) then
           res(k)%reason = "the mesh does not calculate multipoles"
+          cycle
+       elseif (sys(isys)%propi(k)%itype == itype_hirshfeld_ovpop) then
+          res(k)%reason = "the mesh does not calculate overlap populations"
           cycle
        elseif (sys(isys)%propi_field(k) /= iref) then
           res(k)%reason = "the mesh integrates only the reference field and the volume"
@@ -3236,11 +3407,11 @@ contains
 
   !> Leave out of the results res of a bisection in system isys the
   !> properties that it does not calculate, which it integrates as
-  !> the value of their field (the multipoles): they are not done,
-  !> with the reason.
+  !> the value of their field (the multipoles and the overlap
+  !> populations): they are not done, with the reason.
   subroutine bisect_skip(isys,res)
     use systems, only: sys
-    use systemmod, only: itype_mpoles
+    use systemmod, only: itype_mpoles, itype_hirshfeld_ovpop
     use types, only: int_result, out_none
     integer, intent(in) :: isys
     type(int_result), intent(inout) :: res(:)
@@ -3248,13 +3419,72 @@ contains
     integer :: k
 
     do k = 1, min(size(res),sys(isys)%npropi)
-       if (.not.sys(isys)%propi(k)%used .or. sys(isys)%propi(k)%itype /= itype_mpoles) cycle
+       if (.not.sys(isys)%propi(k)%used) cycle
+       if (sys(isys)%propi(k)%itype == itype_mpoles) then
+          res(k)%reason = "the bisection does not calculate multipoles"
+       elseif (sys(isys)%propi(k)%itype == itype_hirshfeld_ovpop) then
+          res(k)%reason = "the bisection does not calculate overlap populations"
+       else
+          cycle
+       end if
        res(k)%done = .false.
        res(k)%outmode = out_none
-       res(k)%reason = "the bisection does not calculate multipoles"
     end do
 
   end subroutine bisect_skip
+
+  !> The overlap populations o of a property of system isys between
+  !> the regions at x (cryst. coords.), from the results res of its
+  !> integration (hirsh_op: the overlap of every pair of atoms of the
+  !> cell, for each lattice vector of the second): the pairs with an
+  !> overlap that is not negligible, each one once (the pair of two
+  !> atoms and that of the second with the first at minus the lattice
+  !> vector are the same). The overlaps of res must be allocated,
+  !> with all the regions.
+  subroutine overlap_pairs(isys,x,res,o)
+    use systems, only: sys, atprop_overlap
+    use types, only: int_result
+    integer, intent(in) :: isys
+    real*8, intent(in) :: x(:,:)
+    type(int_result), intent(in) :: res
+    type(atprop_overlap), intent(inout) :: o
+
+    integer :: i, j, l1, l2, l3, n, nat, ipass
+    real*8 :: v
+
+    nat = size(x,2)
+
+    ! count them, then take them
+    do ipass = 1, 2
+       n = 0
+       do i = 1, nat
+          do j = i, nat
+             do l3 = lbound(res%hirsh_op,5), ubound(res%hirsh_op,5)
+                do l2 = lbound(res%hirsh_op,4), ubound(res%hirsh_op,4)
+                   do l1 = lbound(res%hirsh_op,3), ubound(res%hirsh_op,3)
+                      v = res%hirsh_op(i,j,l1,l2,l3)
+                      if (.not.(abs(v) >= overlap_minkeep)) cycle
+                      ! (an atom and its copy: one of the two lattice vectors)
+                      if (i == j) then
+                         if (l1 < 0 .or. (l1 == 0 .and. (l2 < 0 .or. (l2 == 0 .and. l3 < 0)))) cycle
+                      end if
+                      n = n + 1
+                      if (ipass == 1) cycle
+                      o%ia(n) = i
+                      o%ja(n) = j
+                      o%lvec(:,n) = (/l1,l2,l3/)
+                      o%dist(n) = sys(isys)%c%distance(x(:,i),x(:,j) + real((/l1,l2,l3/),8))
+                      o%ov(n) = v
+                   end do
+                end do
+             end do
+          end do
+       end do
+       if (ipass == 1) allocate(o%ia(n),o%ja(n),o%lvec(3,n),o%dist(n),o%ov(n))
+    end do
+    o%npair = n
+
+  end subroutine overlap_pairs
 
   !> An integrated property in the table of results: fixed point with
   !> six decimals, or exponential if it would not show or fit that way.
@@ -3277,6 +3507,7 @@ contains
   !> geometry of the system now. The caller sets the method.
   subroutine store_results(r,isys,bas,res)
     use systems, only: sys, sysc, atprop_results
+    use systemmod, only: itype_hirshfeld_ovpop
     use types, only: basindat, int_result, out_field, out_mpoles, out_hirsh_ovpop
     use tools_io, only: string
     type(atprop_results), intent(inout) :: r
@@ -3284,9 +3515,9 @@ contains
     type(basindat), intent(in) :: bas
     type(int_result), intent(in) :: res(:)
 
-    integer :: i, k, n, iref, idx, icp, is, nspc, nmp, lmax
-    integer, allocatable :: imap(:), imapm(:)
-    logical :: ismp
+    integer :: i, k, n, iref, idx, icp, is, nspc, nmp, nov, lmax
+    integer, allocatable :: imap(:), imapm(:), imapo(:)
+    logical :: ismp, isov
 
     r = atprop_results()
     iref = sys(isys)%iref
@@ -3318,9 +3549,10 @@ contains
 
     ! the properties that were integrated, and the ones that were not
     n = sys(isys)%npropi
-    allocate(imap(n),imapm(n))
+    allocate(imap(n),imapm(n),imapo(n))
     r%nprop = 0
     nmp = 0
+    nov = 0
     r%notes = ""
     do k = 1, n
        if (.not.sys(isys)%propi(k)%used) cycle
@@ -3331,19 +3563,26 @@ contains
           ismp = (lmax >= 0 .and. size(res(k)%mpole,2) >= r%nattr)
           if (ismp) ismp = (size(res(k)%mpole,1) == (lmax+1)**2)
        end if
+       ! (the overlap populations, if they are those of all the regions)
+       isov = (res(k)%done .and. res(k)%outmode == out_hirsh_ovpop .and. allocated(res(k)%hirsh_op))
+       if (isov) isov = (size(res(k)%hirsh_op,1) >= r%nattr .and. size(res(k)%hirsh_op,2) >= r%nattr)
        if (res(k)%done .and. res(k)%outmode == out_field .and. allocated(res(k)%psum)) then
           r%nprop = r%nprop + 1
           imap(r%nprop) = k
        elseif (ismp) then
           nmp = nmp + 1
           imapm(nmp) = k
-       elseif (res(k)%done .and. res(k)%outmode == out_hirsh_ovpop) then
-          if (len(r%notes) > 0) r%notes = r%notes // "; "
-          r%notes = r%notes // trim(sys(isys)%propi(k)%prop_name) // ": not shown by this window"
+       elseif (isov) then
+          nov = nov + 1
+          imapo(nov) = k
        else
           if (len(r%notes) > 0) r%notes = r%notes // "; "
           r%notes = r%notes // trim(sys(isys)%propi(k)%prop_name) // ": not integrated"
-          if (len_trim(res(k)%reason) > 0) r%notes = r%notes // " (" // trim(res(k)%reason) // ")"
+          if (len_trim(res(k)%reason) > 0) then
+             r%notes = r%notes // " (" // trim(res(k)%reason) // ")"
+          elseif (sys(isys)%propi(k)%itype == itype_hirshfeld_ovpop) then
+             r%notes = r%notes // " (only the Hirshfeld methods on a grid calculate overlap populations)"
+          end if
        end if
     end do
     nspc = sys(isys)%c%nspc
@@ -3363,6 +3602,13 @@ contains
           r%mp(k)%name = adjustl(sys(isys)%propi(imapm(k))%prop_name)
           r%mp(k)%lmax = sys(isys)%propi(imapm(k))%lmax
           r%mp(k)%q = res(imapm(k))%mpole(:,1:r%nattr)
+       end do
+    end if
+    if (nov > 0) then
+       allocate(r%ov(nov))
+       do k = 1, nov
+          r%ov(k)%name = adjustl(sys(isys)%propi(imapo(k))%prop_name)
+          call overlap_pairs(isys,r%x,res(imapo(k)),r%ov(k))
        end do
     end if
 

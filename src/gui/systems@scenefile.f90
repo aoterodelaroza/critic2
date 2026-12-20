@@ -43,6 +43,8 @@ submodule (systems) scenefile
   real*8, parameter :: atprop_maxelec = 1d3 ! the most electrons of a neutral atom
   real*8, parameter :: atprop_maxray = 1d4 ! the longest ray of the surface of a region (bohr)
   integer, parameter :: atprop_maxlmax = 50 ! the highest l of the multipoles
+  integer, parameter :: atprop_maxpair = 1000000 ! the most pairs of the overlap populations of a property
+  integer, parameter :: atprop_maxlvec = 100000 ! the largest component of the lattice vector of a pair
 
   !xx! private procedures
   ! subroutine write_fields(json,p,isys,file)
@@ -454,7 +456,7 @@ contains
 
     type(json_xfer) :: io
     type(json_value), pointer :: o, q, a, b
-    integer :: i, nspc, nat, np, ns, nm
+    integer :: i, nspc, nat, np, ns, nm, no, npair
     logical :: found, ok, dores
     integer, allocatable :: ibas(:)
 
@@ -622,6 +624,42 @@ contains
           end do
        end if
     end if
+    ! (the overlap populations of the properties that are: the pairs
+    ! of each one)
+    no = 0
+    if (allocated(ap%r%ov)) no = size(ap%r%ov)
+    if (reading .or. (no > 0 .and. nat > 0)) then
+       call io%list(q,"overlaps",a,no)
+       if (associated(a) .and. no > 0 .and. nat > 0) then
+          if (reading) allocate(ap%r%ov(no))
+          do i = 1, no
+             call io%item(a,i,b)
+             if (.not.associated(b)) cycle
+             call io%x(b,"property",ap%r%ov(i)%name)
+             npair = merge(-1,ap%r%ov(i)%npair,reading)
+             call io%x(b,"npairs",npair,lo=0,hi=atprop_maxpair)
+             if (reading) then
+                ! (not read: left without its arrays, which is not valid)
+                if (npair < 0) cycle
+                ap%r%ov(i)%npair = npair
+                allocate(ap%r%ov(i)%ia(npair),ap%r%ov(i)%ja(npair),ap%r%ov(i)%lvec(3,npair))
+                allocate(ap%r%ov(i)%dist(npair),ap%r%ov(i)%ov(npair))
+                ap%r%ov(i)%ia = -1
+                ap%r%ov(i)%ja = -1
+                ap%r%ov(i)%lvec = 0
+                ap%r%ov(i)%dist = unread
+                ap%r%ov(i)%ov = unread
+             end if
+             if (npair > 0) then
+                call io%x(b,"first",ap%r%ov(i)%ia)
+                call io%x(b,"second",ap%r%ov(i)%ja)
+                call io%x(b,"lattice_vectors",ap%r%ov(i)%lvec)
+                call io%x(b,"distances",ap%r%ov(i)%dist)
+                call io%x(b,"values",ap%r%ov(i)%ov)
+             end if
+          end do
+       end if
+    end if
     if (.not.reading) return
 
     ! all of it was in the file, and it makes sense
@@ -682,15 +720,36 @@ contains
     if (.not.ok) return
 
     ! the multipoles, if there are any
+    nval = 0d0
     if (allocated(r%mp)) then
        ok = (size(r%mp) <= atprop_maxprop)
-       nval = 0d0
        do i = 1, size(r%mp)
           if (.not.ok) exit
           ok = (r%mp(i)%lmax >= 0 .and. r%mp(i)%lmax <= atprop_maxlmax .and. allocated(r%mp(i)%q))
           if (ok) ok = all(shape(r%mp(i)%q) == (/(r%mp(i)%lmax+1)**2,r%nattr/))
           if (ok) ok = all(abs(r%mp(i)%q) <= atprop_maxreal)
           if (ok) nval = nval + real(size(r%mp(i)%q),8)
+       end do
+       ok = ok .and. (nval <= atprop_maxnval)
+       if (.not.ok) return
+    end if
+
+    ! the overlap populations, if there are any
+    if (allocated(r%ov)) then
+       ok = (size(r%ov) <= atprop_maxprop)
+       do i = 1, size(r%ov)
+          if (.not.ok) exit
+          associate(o => r%ov(i))
+            ok = (o%npair >= 0 .and. o%npair <= atprop_maxpair)
+            ok = ok .and. allocated(o%ia) .and. allocated(o%ja) .and. allocated(o%lvec) .and.&
+               allocated(o%dist) .and. allocated(o%ov)
+            if (ok) ok = (size(o%ia) == o%npair .and. size(o%ja) == o%npair .and.&
+               all(shape(o%lvec) == (/3,o%npair/)) .and. size(o%dist) == o%npair .and. size(o%ov) == o%npair)
+            if (ok) ok = all(o%ia >= 1 .and. o%ia <= r%nattr) .and. all(o%ja >= 1 .and. o%ja <= r%nattr)
+            if (ok) ok = all(abs(o%lvec) <= atprop_maxlvec) .and. all(abs(o%ov) <= atprop_maxreal)
+            if (ok) ok = all(o%dist >= 0d0 .and. o%dist <= atprop_maxreal)
+            if (ok) nval = nval + 7d0 * real(o%npair,8)
+          end associate
        end do
        ok = ok .and. (nval <= atprop_maxnval)
        if (.not.ok) return

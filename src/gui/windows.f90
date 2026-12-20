@@ -1246,6 +1246,17 @@ module windows
      integer :: jsys = 0 ! the system of the job requested (run_atprop)
      character(len=10) :: viewprop = "Charge" ! the property shown on the atoms of the view (systems, atprop_names)
      integer :: imp = 1 ! the property whose multipoles the table of the results shows (an entry of the multipoles of the results)
+     ! the table of overlap populations of the results: the property
+     ! (an entry of the overlaps of the results), the smallest overlap
+     ! shown, whether the overlap of an atom with itself is, and the
+     ! pairs shown, in the order of the table (sortcid and sortdir
+     ! of the window; a cache, made when it is not allocated or is
+     ! not for the atomic properties of revision ovrev)
+     integer :: iov = 1
+     real*8 :: ovmin = 1d-2
+     logical :: ovself = .false.
+     integer, allocatable :: ovidx(:)
+     integer :: ovrev = -1
   end type atprop_state
   public :: atprop_state
 

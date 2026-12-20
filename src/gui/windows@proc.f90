@@ -1126,6 +1126,9 @@ contains
        ! the curves of the plot, made again from the reflections (not
        ! the reflections: they can take long to calculate)
        if (allocated(w%pw%pc)) deallocate(w%pw%pc)
+    elseif (w%type == wintype_atprop) then
+       ! the pairs shown by the table of overlap populations, in order
+       if (allocated(w%ap%ovidx)) deallocate(w%ap%ovidx)
     end if
 
   end subroutine window_drop_caches
