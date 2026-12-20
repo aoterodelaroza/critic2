@@ -22,7 +22,7 @@
 submodule (windows) atprop
   use interfaces_cimgui
   use integration, only: imtype_yt, imtype_bader, imtype_hirshfeld, imtype_voronoi, imtype_isosurface,&
-     imtype_bisect
+     imtype_bisect, int_multipole_label
   use systems, only: atprop_touch, atprop_reg_basins, atprop_reg_atoms, atprop_reg_iso,&
      atprop_store_regions, atprop_store_surfaces, atprop_region_word, atprop_basin_name,&
      atprop_basin_fields,&
@@ -31,15 +31,24 @@ submodule (windows) atprop
   use param, only: bohrtoa
   implicit none
 
-  ! the table of results, for the write menu
+  ! the tables of results, for the write menu
   integer, parameter :: itable_results = 1
+  integer, parameter :: itable_mpoles = 2
 
   ! the kinds of property the form adds, in the order of its combo
-  ! (from zero): the keywords of INTEGRABLE for a field, and an
-  ! arithmetic expression (the last)
-  integer, parameter :: nkind = 6
+  ! (from zero): the keywords of INTEGRABLE for a field (the last of
+  ! them, the multipoles, takes the highest l), and an arithmetic
+  ! expression (the last)
+  integer, parameter :: nkind = 7
   integer, parameter :: ikind_expr = nkind - 1
-  character(len=6), parameter :: kind_key(0:nkind-2) = (/"f     ","fval  ","gmod  ","lap   ","lapval"/)
+  integer, parameter :: ikind_mpoles = nkind - 2
+  character(len=10), parameter :: kind_key(0:nkind-2) = (/"f         ","fval      ","gmod      ",&
+     "lap       ","lapval    ","multipoles"/)
+
+  ! the highest l of the multipoles that the table of multipoles
+  ! shows, and that the form adds (a table has a limited number of
+  ! columns: 64, less those of the regions)
+  integer(c_int), parameter :: maxl_table = 6_c_int
 
   ! the columns of the table of results before the properties, and
   ! the most properties it shows (a table has a limited number of columns)
@@ -204,6 +213,7 @@ submodule (windows) atprop
   ! function cell(icol)
   ! function method_name(imethod) result(str)
   ! function prop_kind_name(itype) result(str)
+  ! subroutine bisect_skip(isys,res)
   ! function value_str(x) result(str)
   ! subroutine store_results(r,isys,bas,res)
   ! function view_real(iview) result(ok)
@@ -224,9 +234,9 @@ contains
     use systems, only: sys, sysc, sys_init, ok_system, atprop_results, atprop_current, atprop_charge_column,&
        atprop_region_charge, atprop_names, field_cost
     use fieldmod, only: type_grid
-    use systemmod, only: itype_v, itype_f, itype_fval, itype_expr
+    use systemmod, only: itype_v, itype_f, itype_fval, itype_expr, itype_mpoles
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright, duration_string,&
-       iw_separatortext, iw_combo_simple, iw_checkbox, iw_field_combo, iw_calcwidth, iw_calcheight,&
+       iw_separatortext, iw_combo_simple, iw_checkbox, iw_field_combo, iw_calcwidth, iw_calcheight, iw_begintabitem,&
        iw_inputtext, iw_inputint, iw_intstepper, iw_dragfloat_real8, iw_expression_helper, iw_exprctx_field, iw_table_column,&
        iw_table_headers_row, iw_cell_right, iw_close_button, file_name_dir, file_name_base
     use gui_main, only: g
@@ -598,7 +608,7 @@ contains
       integer :: k, idel, fid, ifield, n0
       integer(c_int) :: tflags
       character(kind=c_char,len=:), allocatable, target :: str1
-      character(len=:), allocatable :: suffix, sfield, lexpr, lname, line, lerr
+      character(len=:), allocatable :: suffix, sfield, skind, lexpr, lname, line, lerr
       type(ImVec2) :: sz0
       logical :: ldum, echanged, clicked
 
@@ -632,8 +642,12 @@ contains
             call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
             if (igTableSetColumnIndex(0_c_int)) &
                call iw_text(trim(sys(isys)%propi(k)%prop_name),alignframe=.true.)
-            if (igTableSetColumnIndex(1_c_int)) &
-               call iw_text(prop_kind_name(sys(isys)%propi(k)%itype),alignframe=.true.)
+            if (igTableSetColumnIndex(1_c_int)) then
+               skind = prop_kind_name(sys(isys)%propi(k)%itype)
+               if (sys(isys)%propi(k)%itype == itype_mpoles) &
+                  skind = skind // " (Lmax " // string(sys(isys)%propi(k)%lmax) // ")"
+               call iw_text(skind,alignframe=.true.)
+            end if
             if (igTableSetColumnIndex(2_c_int)) then
                if (sys(isys)%propi(k)%itype == itype_v) then
                   call iw_text("--",disabled=.true.,alignframe=.true.)
@@ -668,12 +682,13 @@ contains
       call iw_text("New",alignframe=.true.)
       call iw_combo_simple("##atpropkind","Field value" // c_null_char // "Valence field" // c_null_char //&
          "Gradient norm" // c_null_char // "Laplacian" // c_null_char // "Valence Laplacian" // c_null_char //&
-         "Expression" // c_null_char,w%ap%pkind,sameline=.true.,tooltips=&
+         "Multipoles" // c_null_char // "Expression" // c_null_char,w%ap%pkind,sameline=.true.,tooltips=&
          "The value of the field, with the core density if the field has one (F)" // c_null_char //&
          "The value of the field, without the core density (FVAL)" // c_null_char //&
          "The norm of the gradient of the field (GMOD)" // c_null_char //&
          "The Laplacian of the field (LAP)" // c_null_char //&
          "The Laplacian of the field, without the core density (LAPVAL)" // c_null_char //&
+         "The multipole moments of the field in each basin, about its attractor (MULTIPOLES)" // c_null_char //&
          "An arithmetic expression of the fields of the system" // c_null_char,ttshown=ttshown)
       call iw_tooltip("The kind of property to add: a function of a field, or an arithmetic&
          & expression of the fields of the system. The property is integrated in the basins of the&
@@ -695,6 +710,13 @@ contains
       ldum = iw_inputtext("##atpropname",bufsize=11,textf=w%ap%pname,width=10,sameline=.true.)
       call iw_tooltip("Name of the new property in the tables (at most 10 characters, no spaces).&
          & If empty, the property is named after its field and kind, or its expression",ttshown)
+      if (w%ap%pkind == ikind_mpoles) then
+         call iw_text("Lmax",alignframe=.true.,gap=.true.)
+         ldum = iw_intstepper("atproplmax",w%ap%plmax,minval=0_c_int,maxval=maxl_table,sameline=.true.)
+         call iw_tooltip("The highest order l of the multipoles: 0 is the integral of the field, 1 adds&
+            & the dipole, 2 the quadrupole. The Yu-Trinkle, Bader, Voronoi and isosurface methods&
+            & calculate them; the Hirshfeld methods and the bisection do not",ttshown)
+      end if
       if (w%ap%pkind == ikind_expr) then
          call iw_text("Expression",alignframe=.true.,gap=.true.)
          echanged = iw_inputtext("##atpropexpr",bufsize=mlen-1,textf=w%ap%pexpr,width=26,sameline=.true.)
@@ -757,6 +779,7 @@ contains
             return
          end if
          line = string(ifield) // " " // trim(kind_key(w%ap%pkind))
+         if (w%ap%pkind == ikind_mpoles) line = line // " " // string(max(0_c_int,min(w%ap%plmax,maxl_table)))
       end if
 
       ! add it, with its name
@@ -1208,19 +1231,13 @@ contains
     !> atoms or isosurface regions) with the properties integrated in
     !> them, and their sums.
     subroutine draw_results(r)
-      use utils, only: iw_capture_text
       type(atprop_results), intent(in) :: r
-      integer :: i, j, k, np, iwrite, nq, nfix
+      integer :: i, k
       real*8 :: nint, nexp, qsum
-      logical :: bad, hasreg, okview, bshown, ch
+      logical :: bad, hasreg, okview, hasmp
       character(len=:), allocatable :: regname
       character(len=:), allocatable :: what, sval
-      integer(c_int) :: tflags
-      character(kind=c_char,len=:), allocatable, target :: str1, strmsg
-      type(ImVec2) :: sz0, szmsg
-      real(c_float) :: hmsg
-      type(c_ptr) :: clipper
-      type(ImGuiListClipper), pointer :: clipper_f
+      character(kind=c_char,len=:), allocatable, target :: str1
 
       call iw_separatortext("Results",w%ap%sec(atprop_sec_results))
       if (.not.w%ap%sec(atprop_sec_results)%open) return
@@ -1257,7 +1274,6 @@ contains
 
       ! the charges: the electrons integrated, against those of the
       ! neutral atoms of the cell
-      nq = merge(1,0,jq > 0)
       qsum = 0d0
       if (jq > 0) then
          nint = sum(r%val(1:r%nattr,jq))
@@ -1302,21 +1318,44 @@ contains
             & calculation",ttshown)
       end if
 
-      ! the table: the rest of the window (leaving the lines of the
-      ! message, one if there is none), but at least a few rows (the
-      ! rows beyond them are the ones a window that grows to its
-      ! content gives up first)
-      np = min(r%nprop,maxcol_prop)
-      ! (the last of the fixed columns is that of the regions drawn)
-      nfix = merge(ncol_iso,ncol_attr,isores) + merge(1,0,hasreg)
-      tflags = ImGuiTableFlags_None
-      tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
-      tflags = ior(tflags,ImGuiTableFlags_RowBg)
-      tflags = ior(tflags,ImGuiTableFlags_Borders)
-      tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
-      tflags = ior(tflags,ImGuiTableFlags_ScrollX)
-      tflags = ior(tflags,ImGuiTableFlags_ScrollY)
-      str1 = "##atpropresults" // c_null_char
+      ! the tables: that of the properties and, in tabs, those of the
+      ! other results if there are any
+      hasmp = allocated(r%mp)
+      if (hasmp) hasmp = (size(r%mp) > 0)
+      if (.not.hasmp) then
+         call table_props(r,qsum,hasreg,okview,regname)
+         return
+      end if
+      str1 = "##atpropresultstabs" // c_null_char
+      if (igBeginTabBar(c_loc(str1),ImGuiTabBarFlags_None)) then
+         if (iw_begintabitem("Properties##atpropresultstab")) then
+            call table_props(r,qsum,hasreg,okview,regname)
+            call igEndTabItem()
+         end if
+         if (iw_begintabitem("Multipoles##atpropmpolestab")) then
+            call table_mpoles(r)
+            call igEndTabItem()
+         end if
+         call igEndTabBar()
+      end if
+
+    end subroutine draw_results
+
+    !> Begin a table of the results with identifier id and ncol
+    !> columns, the first nfreeze of which stay in view, with the
+    !> header, when it scrolls. Its size is the rest of the window
+    !> (leaving the lines of the message, one if there is none), but
+    !> at least a few rows (the rows beyond them are the ones a window
+    !> that grows to its content gives up first).
+    function results_table_begin(id,ncol,nfreeze) result(ok)
+      character(len=*), intent(in) :: id
+      integer, intent(in) :: ncol, nfreeze
+      logical :: ok
+      integer(c_int) :: tflags
+      character(kind=c_char,len=:), allocatable, target :: str1, strmsg
+      type(ImVec2) :: sz0, szmsg
+      real(c_float) :: hmsg
+
       call igGetContentRegionAvail(sz0)
       hmsg = igGetTextLineHeightWithSpacing()
       strmsg = trim(w%errmsg) // c_null_char
@@ -1328,23 +1367,102 @@ contains
       sz0%x = 0._c_float
       sz0%y = max(sz0%y - hmsg,iw_calcheight(minrow_results,0,.false.))
       w%heightslack = sz0%y - iw_calcheight(minrow_results,0,.false.)
-      if (igBeginTable(c_loc(str1),int(nfix + nq + np,c_int),tflags,sz0,0._c_float)) then
-         call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-         if (isores) then
-            call iw_table_column(merge("Maximum","Minimum",r%iso_higher) // " (cryst.)",id=1_c_int,&
-               flags=ImGuiTableColumnFlags_WidthFixed)
-         else
-            call iw_table_column("CP",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-            call iw_table_column("Name",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
-            call iw_table_column("Z",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+
+      tflags = ImGuiTableFlags_None
+      tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+      tflags = ior(tflags,ImGuiTableFlags_RowBg)
+      tflags = ior(tflags,ImGuiTableFlags_Borders)
+      tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+      tflags = ior(tflags,ImGuiTableFlags_ScrollX)
+      tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+      str1 = id // c_null_char
+      ok = igBeginTable(c_loc(str1),int(ncol,c_int),tflags,sz0,0._c_float)
+      if (ok) call igTableSetupScrollFreeze(int(nfreeze,c_int),1_c_int)
+
+    end function results_table_begin
+
+    !> The first columns of a table of the regions of the results r:
+    !> the number of the region and, if it is an attractor or an
+    !> atom, its critical point, name and atomic number; if it is an
+    !> isosurface region, the position of its maximum.
+    subroutine region_columns(r)
+      type(atprop_results), intent(in) :: r
+
+      call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+      if (isores) then
+         call iw_table_column(merge("Maximum","Minimum",r%iso_higher) // " (cryst.)",id=1_c_int,&
+            flags=ImGuiTableColumnFlags_WidthFixed)
+      else
+         call iw_table_column("CP",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Name",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+         call iw_table_column("Z",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+      end if
+
+    end subroutine region_columns
+
+    !> The cells of region i of the results r in the first columns of
+    !> a table (region_columns).
+    subroutine region_cells(r,i)
+      type(atprop_results), intent(in) :: r
+      integer, intent(in) :: i
+
+      if (cell(0)) call iw_cell_right(string(i))
+      if (isores) then
+         if (cell(1)) call iw_text(string(r%x(1,i),'f',decimal=4) // " " //&
+            string(r%x(2,i),'f',decimal=4) // " " //&
+            string(r%x(3,i),'f',decimal=4))
+      else
+         if (cell(1)) then
+            if (r%icp(i) > 0) then
+               call iw_cell_right(string(r%icp(i)))
+            else
+               call iw_cell_right("--")
+            end if
          end if
+         if (cell(2)) call iw_text(trim(r%name(i)))
+         if (cell(3)) then
+            if (r%iz(i) > 0) then
+               call iw_cell_right(string(r%iz(i)))
+            else
+               call iw_cell_right("--")
+            end if
+         end if
+      end if
+
+    end subroutine region_cells
+
+    !> The table of the properties of the results r: one row per
+    !> region, with the check box that draws it in the view (hasreg:
+    !> the regions can be drawn, and are called regname; okview: there
+    !> is a view to draw them in), its charge and the properties
+    !> integrated in it, and a last row with their sums (qsum: that
+    !> of the charges).
+    subroutine table_props(r,qsum,hasreg,okview,regname)
+      use utils, only: iw_capture_text
+      type(atprop_results), intent(in) :: r
+      real*8, intent(in) :: qsum
+      logical, intent(in) :: hasreg, okview
+      character(len=*), intent(in) :: regname
+      integer :: i, j, k, np, iwrite, nq, nfix, nreg
+      logical :: bshown, ch
+      type(c_ptr) :: clipper
+      type(ImGuiListClipper), pointer :: clipper_f
+
+      nq = merge(1,0,jq > 0)
+      np = min(r%nprop,maxcol_prop)
+      ! (the last of the fixed columns is that of the regions drawn;
+      ! those of the regions stay in view)
+      nreg = merge(ncol_iso,ncol_attr,isores)
+      nfix = nreg + merge(1,0,hasreg)
+      if (results_table_begin("##atpropresults",nfix + nq + np,nreg)) then
+         call region_columns(r)
          if (hasreg) call iw_table_column(regname,id=int(nfix-1,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          if (jq > 0) call iw_table_column("Charge",id=int(nfix,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          do j = 1, np
             call iw_table_column(trim(r%pname(j)) // "##atprescol" // string(j),&
                id=int(nfix + nq + j - 1,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          end do
-         call iw_table_headers_row(freezetop=.true.,writemenu=iwrite,ttshown=ttshown)
+         call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown)
 
          ! (the last row is the sum over the attractors)
          clipper = ImGuiListClipper_ImGuiListClipper()
@@ -1357,28 +1475,7 @@ contains
             do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
                call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
                if (i <= r%nattr) then
-                  if (cell(0)) call iw_cell_right(string(i))
-                  if (isores) then
-                     if (cell(1)) call iw_text(string(r%x(1,i),'f',decimal=4) // " " //&
-                        string(r%x(2,i),'f',decimal=4) // " " //&
-                        string(r%x(3,i),'f',decimal=4))
-                  else
-                     if (cell(1)) then
-                        if (r%icp(i) > 0) then
-                           call iw_cell_right(string(r%icp(i)))
-                        else
-                           call iw_cell_right("--")
-                        end if
-                     end if
-                     if (cell(2)) call iw_text(trim(r%name(i)))
-                     if (cell(3)) then
-                        if (r%iz(i) > 0) then
-                           call iw_cell_right(string(r%iz(i)))
-                        else
-                           call iw_cell_right("--")
-                        end if
-                     end if
-                  end if
+                  call region_cells(r,i)
                   if (hasreg) then
                      if (cell(nfix-1)) then
                         bshown = .false.
@@ -1424,7 +1521,73 @@ contains
          call igEndTable()
       end if
 
-    end subroutine draw_results
+    end subroutine table_props
+
+    !> The table of the multipoles of the results r: those of one of
+    !> its properties that are multipoles, which a combo chooses, with
+    !> one row per region and one column per multipole, up to the l
+    !> that the columns of a table have room for.
+    subroutine table_mpoles(r)
+      type(atprop_results), intent(in) :: r
+      integer :: i, j, k, isel, nm, lshow, nq, nfix, iwrite
+      character(kind=c_char,len=:), allocatable :: stropt
+      type(c_ptr) :: clipper
+      type(ImGuiListClipper), pointer :: clipper_f
+
+      ! the property
+      nm = size(r%mp)
+      isel = max(1,min(w%ap%imp,nm)) - 1
+      stropt = ""
+      do k = 1, nm
+         if (len_trim(r%mp(k)%name) > 0) then
+            stropt = stropt // trim(r%mp(k)%name) // c_null_char
+         else
+            stropt = stropt // "--" // c_null_char
+         end if
+      end do
+      call iw_text("Property",alignframe=.true.)
+      call iw_combo_simple("##atpropmpsel",stropt,isel,sameline=.true.)
+      call iw_tooltip("The property whose multipoles the table shows: the integrals of its field times&
+         & the real solid harmonics of the position relative to the attractor of each region, in&
+         & atomic units",ttshown)
+      w%ap%imp = isel + 1
+
+      associate(mp => r%mp(w%ap%imp))
+        lshow = min(mp%lmax,int(maxl_table))
+        if (lshow < mp%lmax) call iw_text("l up to " // string(lshow) // " of " // string(mp%lmax) //&
+           " shown",disabled=.true.,sameline=.true.)
+        nq = (lshow + 1)**2
+        nfix = merge(ncol_iso,ncol_attr,isores)
+        if (results_table_begin("##atpropmpoles",nfix + nq,nfix)) then
+           call region_columns(r)
+           do j = 1, nq
+              call iw_table_column(int_multipole_label(j),id=int(nfix + j - 1,c_int),&
+                 flags=ImGuiTableColumnFlags_WidthFixed)
+           end do
+           call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown)
+
+           clipper = ImGuiListClipper_ImGuiListClipper()
+           call ImGuiListClipper_Begin(clipper,int(r%nattr,c_int),igGetTextLineHeightWithSpacing())
+           call w%table_write_begin(itable_mpoles,iwrite,clipper)
+           do while (ImGuiListClipper_Step(clipper))
+              call c_f_pointer(clipper,clipper_f)
+              do i = clipper_f%DisplayStart+1, clipper_f%DisplayEnd
+                 call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+                 call region_cells(r,i)
+                 do j = 1, nq
+                    if (cell(nfix + j - 1)) call iw_cell_right(value_str(mp%q(j,i)))
+                 end do
+              end do
+           end do
+           call ImGuiListClipper_End(clipper)
+           call ImGuiListClipper_destroy(clipper)
+           call w%table_write_end(itable_mpoles,table_title("Multipoles of " // trim(mp%name) // " (" //&
+              r%method // ", field " // r%fname // ")",isys))
+           call igEndTable()
+        end if
+      end associate
+
+    end subroutine table_mpoles
 
     !> The line that shows a property of the results on the atoms of
     !> the view of the window: the property, whether the labels of the
@@ -1707,6 +1870,7 @@ contains
        end if
        call mesh_results(isys,acc,bas,res)
     elseif (isbis) then
+       call bisect_skip(isys,res0)
        call int_output_header(bas0,res0,.true.,.true.)
        call int_output_fields(bas0,res0,.true.,.true.)
        call bisect_expand(isys,rows,bas0,res0,bas,res)
@@ -2805,7 +2969,7 @@ contains
   !> not integrated, with the reason.
   subroutine mesh_results(isys,acc,bas,res)
     use systems, only: sys
-    use systemmod, only: itype_v, itype_f, itype_fval
+    use systemmod, only: itype_v, itype_f, itype_fval, itype_mpoles
     use fieldmod, only: type_wfn
     use types, only: basindat, int_result, out_field
     integer, intent(in) :: isys
@@ -2838,6 +3002,9 @@ contains
        if (.not.sys(isys)%propi(k)%used) cycle
        if (sys(isys)%propi(k)%itype == itype_v) then
           res(k)%psum = acc(1:n,2)
+       elseif (sys(isys)%propi(k)%itype == itype_mpoles) then
+          res(k)%reason = "the mesh does not calculate multipoles"
+          cycle
        elseif (sys(isys)%propi_field(k) /= iref) then
           res(k)%reason = "the mesh integrates only the reference field and the volume"
           cycle
@@ -3067,6 +3234,28 @@ contains
 
   end function prop_kind_name
 
+  !> Leave out of the results res of a bisection in system isys the
+  !> properties that it does not calculate, which it integrates as
+  !> the value of their field (the multipoles): they are not done,
+  !> with the reason.
+  subroutine bisect_skip(isys,res)
+    use systems, only: sys
+    use systemmod, only: itype_mpoles
+    use types, only: int_result, out_none
+    integer, intent(in) :: isys
+    type(int_result), intent(inout) :: res(:)
+
+    integer :: k
+
+    do k = 1, min(size(res),sys(isys)%npropi)
+       if (.not.sys(isys)%propi(k)%used .or. sys(isys)%propi(k)%itype /= itype_mpoles) cycle
+       res(k)%done = .false.
+       res(k)%outmode = out_none
+       res(k)%reason = "the bisection does not calculate multipoles"
+    end do
+
+  end subroutine bisect_skip
+
   !> An integrated property in the table of results: fixed point with
   !> six decimals, or exponential if it would not show or fit that way.
   function value_str(x) result(str)
@@ -3095,8 +3284,9 @@ contains
     type(basindat), intent(in) :: bas
     type(int_result), intent(in) :: res(:)
 
-    integer :: i, k, n, iref, idx, icp, is, nspc
-    integer, allocatable :: imap(:)
+    integer :: i, k, n, iref, idx, icp, is, nspc, nmp, lmax
+    integer, allocatable :: imap(:), imapm(:)
+    logical :: ismp
 
     r = atprop_results()
     iref = sys(isys)%iref
@@ -3128,19 +3318,26 @@ contains
 
     ! the properties that were integrated, and the ones that were not
     n = sys(isys)%npropi
-    allocate(imap(n))
+    allocate(imap(n),imapm(n))
     r%nprop = 0
+    nmp = 0
     r%notes = ""
     do k = 1, n
        if (.not.sys(isys)%propi(k)%used) cycle
+       ! (the multipoles, if they are all there)
+       ismp = (res(k)%done .and. res(k)%outmode == out_mpoles .and. allocated(res(k)%mpole))
+       if (ismp) then
+          lmax = sys(isys)%propi(k)%lmax
+          ismp = (lmax >= 0 .and. size(res(k)%mpole,2) >= r%nattr)
+          if (ismp) ismp = (size(res(k)%mpole,1) == (lmax+1)**2)
+       end if
        if (res(k)%done .and. res(k)%outmode == out_field .and. allocated(res(k)%psum)) then
           r%nprop = r%nprop + 1
           imap(r%nprop) = k
-       elseif (res(k)%done .and. res(k)%outmode == out_mpoles .and. bas%imtype /= imtype_isosurface) then
-          if (len(r%notes) > 0) r%notes = r%notes // "; "
-          r%notes = r%notes // trim(sys(isys)%propi(k)%prop_name) // ": the multipoles are in the output&
-             & console"
-       elseif (res(k)%done .and. (res(k)%outmode == out_mpoles .or. res(k)%outmode == out_hirsh_ovpop)) then
+       elseif (ismp) then
+          nmp = nmp + 1
+          imapm(nmp) = k
+       elseif (res(k)%done .and. res(k)%outmode == out_hirsh_ovpop) then
           if (len(r%notes) > 0) r%notes = r%notes // "; "
           r%notes = r%notes // trim(sys(isys)%propi(k)%prop_name) // ": not shown by this window"
        else
@@ -3160,6 +3357,14 @@ contains
        end do
        r%val(:,k) = res(imap(k))%psum(1:r%nattr)
     end do
+    if (nmp > 0) then
+       allocate(r%mp(nmp))
+       do k = 1, nmp
+          r%mp(k)%name = adjustl(sys(isys)%propi(imapm(k))%prop_name)
+          r%mp(k)%lmax = sys(isys)%propi(imapm(k))%lmax
+          r%mp(k)%q = res(imapm(k))%mpole(:,1:r%nattr)
+       end do
+    end if
 
   end subroutine store_results
 

@@ -74,6 +74,7 @@ module integration
   public :: int_output_header
   public :: int_output_fields
   public :: int_output_multipoles
+  public :: int_multipole_label
   public :: int_output_json
 
   ! integration types
@@ -139,6 +140,10 @@ module integration
        type(basindat), intent(in) :: bas
        type(int_result), intent(in) :: res(:)
      end subroutine int_output_multipoles
+     module function int_multipole_label(i) result(lbl)
+       integer, intent(in) :: i
+       character(len=:), allocatable :: lbl
+     end function int_multipole_label
      module subroutine int_output_json(file,bas,res,errmsg,str)
        use types, only: basindat, int_result
        character*(*), intent(in) :: file

@@ -103,8 +103,12 @@ basin, so its value measures the error of the integration.
 
 - The cross at the end of a row removes the property.
 - "New": the kind of property to add, a function of a field ("Field value", "Valence field",
-  "Gradient norm", "Laplacian", "Valence Laplacian") or an "Expression" of the fields of the
-  system, such as "$1 - $2".
+  "Gradient norm", "Laplacian", "Valence Laplacian"), its "Multipoles", or an "Expression" of
+  the fields of the system, such as "$1 - $2".
+- "Lmax" (multipoles): the highest order of the multipoles, 0 for the integral of the field
+  alone, 1 for the dipole, 2 for the quadrupole. The Yu-Trinkle, Bader, Voronoi and
+  isosurface methods calculate them; with the Hirshfeld methods and the bisection the
+  property is left out, and the results say so.
 - "Field": the field of the new property. A grid with the same number of points as the
   reference field is integrated as it is; any other field is evaluated at the points of
   the grid of the reference field, which can take long.
@@ -214,9 +218,15 @@ The sum of the volumes is the volume of the cell, and the sum of the populations
 number of electrons of the density. Right-click the header of the table to write it to the
 output window, a text file or the console.
 
+- If the list has multipoles, the table is in the "Properties" tab and the "Multipoles" tab
+  has theirs: one row per region and one column per multipole of the property chosen in
+  "Property". The multipole Q(l,m) of a basin is the integral in it of the field times a real
+  solid harmonic of the position relative to its attractor, in atomic units. The columns up
+  to l = 2 are named after the polynomial ("1" is the integral of the field; "x", "z" and "y"
+  give the dipole, which for an electron density is minus those), and "C(l,m)" and "S(l,m)"
+  are the cosine and sine harmonics of the higher orders. The table shows up to l = 6.
 - The whole report, as the keywords write it, goes to the output console, with all the
-  digits. The multipoles of a MULTIPOLES property defined with the INTEGRABLE keyword are
-  there too.
+  digits.
 - "Write JSON..." writes the structure, the reference field, the attractors and the
   integrated properties of the last calculation to a JSON file.
 - "Show on atoms" chooses the charge or one of the properties of the table, and "Labels"

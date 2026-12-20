@@ -57,7 +57,7 @@ contains
   !> Driver for the integration in grids
   module subroutine intgrid_driver(line)
     use hirshfeld, only: hirsh_option
-    use systemmod, only: sy
+    use systemmod, only: sy, itype_mpoles
     use global, only: eval_next, dunit0, iunit, abort_requested
     use tools_io, only: ferror, faterr, lgetword, equal, isexpression_or_word, uout,&
        isinteger, getword
@@ -226,6 +226,15 @@ contains
        bas%ratom = ratom_def
     end if
 
+    ! the hirshfeld integration does not calculate multipoles (it
+    ! leaves them out)
+    if (bas%imtype == imtype_hirshfeld) then
+       if (any(sy%propi(1:sy%npropi)%used .and. sy%propi(1:sy%npropi)%itype == itype_mpoles)) then
+          call ferror("intgrid_driver","multipoles not implemented with hirshfeld",faterr,line,syntax=.true.)
+          return
+       end if
+    end if
+
     ! run the integration
     call intgrid_compute(sy,bas,res,errmsg)
     if (abort_requested) return
@@ -315,7 +324,7 @@ contains
     use hirshfeld, only: hirsh_grid, voronoi_grid
     use bader, only: bader_integrate
     use yt, only: yt_integrate, yt_isosurface
-    use systemmod, only: system, itype_mpoles
+    use systemmod, only: system
     use global, only: iunit, iunitname0, abort_requested
     use tools_io, only: uout, string, fclose
     use types, only: basindat, int_result
@@ -355,12 +364,6 @@ contains
     if (.not.bas%atexist .and. (bas%imtype == imtype_hirshfeld .or. bas%imtype == imtype_voronoi)) then
        errmsg = "the attractors of a Hirshfeld or Voronoi integration are the atoms"
        return
-    end if
-    if (bas%imtype == imtype_hirshfeld) then
-       if (any(s%propi(1:s%npropi)%used .and. s%propi(1:s%npropi)%itype == itype_mpoles)) then
-          errmsg = "multipoles not implemented with hirshfeld"
-          return
-       end if
     end if
 
     ! number of grid points
@@ -1474,9 +1477,12 @@ contains
                 w = 0d0
                 !$omp parallel do private(p,dv,r,tp) firstprivate(w,rrlm)
                 do m = 1, bas%nattr
+                   ! a cancelled calculation (the GUI): skip the rest
+                   if (abort_poll()) cycle
                    if (.not.bas%docelatom(bas%icp(m))) cycle
                    call yt_weights(din=dat,idb=m,w=w)
                    do i1 = 1, bas%n(1)
+                      if (abort_poll()) exit
                       do i2 = 1, bas%n(2)
                          do i3 = 1, bas%n(3)
                             if (abs(w(i1,i2,i3)) < 1d-15) cycle
@@ -1498,6 +1504,8 @@ contains
                 do i1 = 1, bas%n(1)
                    p(1) = real(i1-1,8)
                    do i2 = 1, bas%n(2)
+                      ! a cancelled calculation (the GUI): skip the rest
+                      if (abort_poll()) cycle
                       p(2) = real(i2-1,8)
                       do i3 = 1, bas%n(3)
                          p(3) = real(i3-1,8)
@@ -1516,6 +1524,7 @@ contains
                 end do
                 !$omp end parallel do
              endif
+             if (abort_poll()) return
              res(k)%outmode = out_mpoles
              res(k)%mpole = res(k)%mpole * s%c%omega / real(ntot,8)
              deallocate(rrlm)
@@ -1561,7 +1570,7 @@ contains
     use grid3mod, only: grid3
     use fieldmod, only: type_grid
     use global, only: abort_poll
-    use tools_io, only: uout, string, ferror, faterr
+    use tools_io, only: uout, string
     use types, only: basindat, int_result, out_field, realloc
     use param, only: ifformat_as_ft_lap, ifformat_as_ft_grad, icrd_crys, VSMALL
     type(system), intent(inout) :: s
@@ -1601,8 +1610,9 @@ contains
           write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(s%propi(k)%prop_name)
 
        elseif (s%propi(k)%itype == itype_mpoles) then
-          ! multipoles (not implemented) yet
-          call ferror('intgrid_hirshfeld_fields','multipoles not implemented with hirshfeld',faterr)
+          ! multipoles: not implemented, left out
+          res(k)%reason = "Hirshfeld does not calculate multipoles"
+          cycle
 
        elseif (s%propi(k)%itype == itype_f.or.s%propi(k)%itype == itype_fval.or.&
           s%propi(k)%itype == itype_gmod.or.s%propi(k)%itype == itype_lap .or.&
@@ -3539,18 +3549,14 @@ contains
     type(basindat), intent(in) :: bas
     type(int_result), intent(in) :: res(:)
 
-    integer :: i, j, k, l, nn, fid, lmax
-    ! integer :: i, j, k, nn, n, l, lmax, fid
-    integer, allocatable :: l_(:), m_(:)
+    integer :: i, j, k, l, nn, lmax
     character(len=:), allocatable :: lbl
-    character*3 :: ls, ms
     character(len=:), allocatable :: sncp, scp, sname, sz, smult
 
     if (bas%imtype == imtype_isosurface) return
 
     do l = 1, sy%npropi
        if (.not.res(l)%done .or. res(l)%outmode /= out_mpoles) cycle
-       fid = sy%propi(l)%fid
        write (uout,'("* Basin multipole moments (using real solid harmonics)")')
        write (uout,'("+ Integrated property (number ",A,"): ",A)') string(l), string(sy%propi(l)%prop_name)
        write (uout,'("+ The calculated multipoles are: ")')
@@ -3560,52 +3566,15 @@ contains
        write (uout,'("  in atomic units.")')
        write (uout,*)
 
-       ! figure out the indices for the labels
-       lmax = sy%propi(l)%lmax
-       allocate(l_((lmax+1)*(lmax+1)),m_((lmax+1)*(lmax+1)))
-       nn = 0
-       do i = 0, lmax
-          do j = -i, i
-             nn = nn + 1
-             l_(nn) = i
-             m_(nn) = j
-          end do
-       end do
-
        ! pretty output
+       lmax = sy%propi(l)%lmax
        nn = (lmax+1)**2/5
        if (mod((lmax+1)**2,5) /= 0) nn = nn + 1
        do i = 1, nn
           ! header
           lbl = "# Id   cp   ncp   Name  Z   "
           do j = (i-1)*5+1,min(5*i,(lmax+1)**2)
-             if (j == 1) then
-                lbl = lbl // " " // string("1",15,justify=ioj_center)
-             elseif (j == 2) then
-                lbl = lbl // " " // string("x",15,justify=ioj_center)
-             elseif (j == 3) then
-                lbl = lbl // " " // string("z",15,justify=ioj_center)
-             elseif (j == 4) then
-                lbl = lbl // " " // string("y",15,justify=ioj_center)
-             elseif (j == 5) then
-                lbl = lbl // " " // string("sq(3)/2(x^2-y^2)",15,justify=ioj_center)
-             elseif (j == 6) then
-                lbl = lbl // " " // string("sq(3)xz",15,justify=ioj_center)
-             elseif (j == 7) then
-                lbl = lbl // " " // string("(3z^2-r^2)/2",15,justify=ioj_center)
-             elseif (j == 8) then
-                lbl = lbl // " " // string("sq(3)yz",15,justify=ioj_center)
-             elseif (j == 9) then
-                lbl = lbl // " " // string("sq(3)xy",15,justify=ioj_center)
-             else
-                write (ls,'(I3)') l_(j)
-                write (ms,'(I3)') abs(m_(j))
-                if (m_(j) <= 0) then
-                   lbl = lbl // " " // string("C("//string(ls)//","//string(ms)//")",15,justify=ioj_center)
-                else
-                   lbl = lbl // " " // string("S("//string(ls)//","//string(ms)//")",15,justify=ioj_center)
-                end if
-             endif
+             lbl = lbl // " " // string(int_multipole_label(j),15,justify=ioj_center)
           end do
           write (uout,'(A)') lbl
 
@@ -3623,11 +3592,44 @@ contains
              write (uout,'(32("-"),99(A))') ("----------------",j=1,5)
           end if
        end do
-       deallocate(l_,m_)
        write (uout,*)
     end do
 
   end subroutine int_output_multipoles
+
+  !> The label of multipole number i in the order of the real solid
+  !> harmonics (genrlm_real, tools_math: l from zero and, for each l,
+  !> the cosine harmonics from m = l to 0 and then the sine harmonics
+  !> from m = 1 to l): the polynomial up to l = 2, and C(l,m) or
+  !> S(l,m) from there.
+  module function int_multipole_label(i) result(lbl)
+    use tools_io, only: string
+    integer, intent(in) :: i
+    character(len=:), allocatable :: lbl
+
+    integer :: l, m
+
+    character(len=16), parameter :: lowlbl(9) = (/&
+       "1               ","x               ","z               ","y               ",&
+       "sq(3)/2(x^2-y^2)","sq(3)xz         ","(3z^2-r^2)/2    ","sq(3)yz         ",&
+       "sq(3)xy         "/)
+
+    if (i >= 1 .and. i <= size(lowlbl)) then
+       lbl = trim(lowlbl(i))
+       return
+    end if
+    l = 0
+    do while ((l+1)*(l+1) < i)
+       l = l + 1
+    end do
+    m = i - 1 - l*l - l
+    if (m <= 0) then
+       lbl = "C(" // string(l) // "," // string(abs(m)) // ")"
+    else
+       lbl = "S(" // string(l) // "," // string(m) // ")"
+    end if
+
+  end function int_multipole_label
 
   !> Output the delocalization indices.  bas = integration driver
   !> data, res(1:npropi) = results.

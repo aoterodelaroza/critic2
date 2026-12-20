@@ -170,6 +170,16 @@ module systems
   end type atprop_surface
   public :: atprop_surface
 
+  !> The multipoles of a property integrated in the regions of the
+  !> results of the atomic properties of a system.
+  type atprop_mpoles
+     character(len=10) :: name = "" ! the name of the property
+     integer :: lmax = -1 ! the highest l
+     real*8, allocatable :: q(:,:) ! ((lmax+1)**2,nattr) the multipoles of each region about its position, with the real
+                                   ! solid harmonics, in atomic units, in the order of int_multipole_label (integration)
+  end type atprop_mpoles
+  public :: atprop_mpoles
+
   !> The results of a calculation of the atomic properties of a system
   !> (the atomic properties window): the regions (the attractors of
   !> the reference field, the atoms or its isosurface regions) and the
@@ -197,6 +207,7 @@ module systems
      real*8, allocatable :: zdef(:,:) ! electrons of the neutral atom the window gives (species,property)
      logical, allocatable :: zdefpsp(:,:) ! whether they are pseudopotential charges
      real*8, allocatable :: val(:,:) ! their values (region,property)
+     type(atprop_mpoles), allocatable :: mp(:) ! the multipoles of the properties that are multipoles (not allocated = none)
      character(len=:), allocatable :: notes ! the properties that were not integrated, and why
      character(len=:), allocatable :: warn ! what the calculation could not do, which the results depend on (one per line)
      character(len=:), allocatable :: json ! the text of the JSON file of the calculation (not kept in a scene file)

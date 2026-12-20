@@ -1339,7 +1339,15 @@ contains
              s%propi(s%npropi)%itype = itype_mpoles
              str = trim(str) // "#mpol"
              ok = isinteger(idum,line,lp)
-             if (ok) s%propi(s%npropi)%lmax = idum
+             if (ok) then
+                ! (the limits of the spherical harmonics: genylm, tools_math)
+                if (idum < 0 .or. idum > 50) then
+                   errmsg = "Wrong MULTIPOLES lmax (it must be between 0 and 50)"
+                   s%npropi = s%npropi - 1
+                   return
+                end if
+                s%propi(s%npropi)%lmax = idum
+             end if
           elseif (equal(word,"deloc")) then
              ok = s%f(id)%type == type_grid
              if (ok) ok = s%f(id)%grid%iswan

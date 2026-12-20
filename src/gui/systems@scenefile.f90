@@ -42,6 +42,7 @@ submodule (systems) scenefile
   real*8, parameter :: atprop_maxpos = 1d3 ! the largest coordinate of a region (cryst.)
   real*8, parameter :: atprop_maxelec = 1d3 ! the most electrons of a neutral atom
   real*8, parameter :: atprop_maxray = 1d4 ! the longest ray of the surface of a region (bohr)
+  integer, parameter :: atprop_maxlmax = 50 ! the highest l of the multipoles
 
   !xx! private procedures
   ! subroutine write_fields(json,p,isys,file)
@@ -453,7 +454,7 @@ contains
 
     type(json_xfer) :: io
     type(json_value), pointer :: o, q, a, b
-    integer :: i, nspc, nat, np, ns
+    integer :: i, nspc, nat, np, ns, nm
     logical :: found, ok, dores
     integer, allocatable :: ibas(:)
 
@@ -604,6 +605,23 @@ contains
           call io%x(q,"surface_rotations",ap%r%srfrot)
        end if
     end if
+    ! (the multipoles of the properties that are multipoles: the
+    ! number of values of each one follows from its highest l)
+    nm = 0
+    if (allocated(ap%r%mp)) nm = size(ap%r%mp)
+    if (reading .or. (nm > 0 .and. nat > 0)) then
+       call io%list(q,"multipoles",a,nm)
+       if (associated(a) .and. nm > 0 .and. nat > 0) then
+          if (reading) allocate(ap%r%mp(nm))
+          do i = 1, nm
+             call io%item(a,i,b)
+             if (.not.associated(b)) cycle
+             call io%x(b,"property",ap%r%mp(i)%name)
+             call io%x(b,"lmax",ap%r%mp(i)%lmax,lo=0,hi=atprop_maxlmax)
+             if (ap%r%mp(i)%lmax >= 0) call io%xa(b,"values",(ap%r%mp(i)%lmax+1)**2,ap%r%mp(i)%q)
+          end do
+       end if
+    end if
     if (.not.reading) return
 
     ! all of it was in the file, and it makes sense
@@ -635,6 +653,7 @@ contains
     logical :: ok
 
     integer :: i, nspc
+    real*8 :: nval
 
     ok = allocated(r%method) .and. allocated(r%fname) .and. allocated(r%notes) .and. allocated(r%warn)
     ok = ok .and. allocated(r%x) .and. allocated(r%icp) .and. allocated(r%iz) .and. allocated(r%is)
@@ -661,6 +680,21 @@ contains
     ok = ok .and. all(r%icp >= 0) .and. all(r%iz >= 0 .and. r%iz <= maxzat0)
     ok = ok .and. all(r%is >= 0 .and. r%is <= nspc) .and. all(r%pitype >= 0)
     if (.not.ok) return
+
+    ! the multipoles, if there are any
+    if (allocated(r%mp)) then
+       ok = (size(r%mp) <= atprop_maxprop)
+       nval = 0d0
+       do i = 1, size(r%mp)
+          if (.not.ok) exit
+          ok = (r%mp(i)%lmax >= 0 .and. r%mp(i)%lmax <= atprop_maxlmax .and. allocated(r%mp(i)%q))
+          if (ok) ok = all(shape(r%mp(i)%q) == (/(r%mp(i)%lmax+1)**2,r%nattr/))
+          if (ok) ok = all(abs(r%mp(i)%q) <= atprop_maxreal)
+          if (ok) nval = nval + real(size(r%mp(i)%q),8)
+       end do
+       ok = ok .and. (nval <= atprop_maxnval)
+       if (.not.ok) return
+    end if
 
     ! the surfaces of the regions, if there are any
     ok = (allocated(r%srf) .eqv. allocated(r%isrf)) .and. (allocated(r%srf) .eqv. allocated(r%srfrot))

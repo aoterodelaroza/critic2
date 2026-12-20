@@ -1751,11 +1751,14 @@ contains
        do i = 1, nword
           str2 = stropt1(idx(i)+1:idx(i+1)-1) // c_null_char
           selected = (i == ival0+1)
+          ! (two options with the same text are two items)
+          call igPushID_Int(int(i,c_int))
           if (igSelectable_Bool(c_loc(str2),selected,ImGuiSelectableFlags_None,szero)) &
              iselect = i-1
           if (present(tooltips)) call option_tooltip(i)
           if (selected) &
              call igSetItemDefaultFocus()
+          call igPopID()
        end do
        call igEndCombo()
     elseif (present(tooltips)) then

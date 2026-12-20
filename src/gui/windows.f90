@@ -1235,14 +1235,17 @@ module windows
      logical :: bis_selected = .false. ! bisection: only the atoms selected in the view
      ! the form that adds a property: its kind (the entry of the combo
      ! of the window, from zero; the last is an expression), field,
-     ! name and expression (and the error in it)
+     ! name, the highest l of its multipoles and its expression (and
+     ! the error in it)
      integer :: pkind = 0
      type(field_ref) :: pfref
      character(len=10) :: pname = ""
+     integer(c_int) :: plmax = 2_c_int
      character(len=mlen) :: pexpr = "" ! (an integrable property keeps mlen characters)
      character(len=1024) :: pexprerr = ""
      integer :: jsys = 0 ! the system of the job requested (run_atprop)
      character(len=10) :: viewprop = "Charge" ! the property shown on the atoms of the view (systems, atprop_names)
+     integer :: imp = 1 ! the property whose multipoles the table of the results shows (an entry of the multipoles of the results)
   end type atprop_state
   public :: atprop_state
 
