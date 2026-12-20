@@ -683,7 +683,6 @@ contains
   !> fit its structure (the species, and the atoms of the regions that
   !> are atoms), as those of its geometry now.
   subroutine apply_atprop(isys,ap)
-    use fieldmod, only: type_grid
     use tools_io, only: uout
     integer, intent(in) :: isys
     type(atprop_sysdata), intent(in) :: ap
@@ -713,20 +712,12 @@ contains
        ! the field of the regions, if the field in its slot is one: a
        ! grid on the whole cell with the numbers of the regions
        id = ap%r%regref%id
-       if (sys(isys)%goodfield(id,type=type_grid)) then
-          associate(g => sys(isys)%f(id)%grid)
-            ok = g%isinit .and. .not.g%partial .and. allocated(g%f)
-            if (ok) ok = all(g%f >= 0d0 .and. g%f <= real(ap%r%nattr,8) .and. g%f == anint(g%f))
-          end associate
-          if (ok) call sysc(isys)%atprop%r%regref%set(sys(isys),id)
-       end if
+       if (atprop_region_field_ok(isys,id,ap%r%nattr)) call sysc(isys)%atprop%r%regref%set(sys(isys),id)
        ! the fields of the regions that are drawn: grids on a part of
        ! the cell
        do i = 1, ap%r%nattr
           id = ap%r%basref(i)%id
-          if (.not.sys(isys)%goodfield(id,type=type_grid)) cycle
-          if (sys(isys)%f(id)%grid%isinit .and. sys(isys)%f(id)%grid%partial) &
-             call sysc(isys)%atprop%r%basref(i)%set(sys(isys),id)
+          if (atprop_basin_field_ok(isys,id)) call sysc(isys)%atprop%r%basref(i)%set(sys(isys),id)
        end do
     else
        sysc(isys)%atprop%r = atprop_results()

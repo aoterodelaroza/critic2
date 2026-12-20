@@ -160,12 +160,6 @@ module systems
   integer, parameter, public :: atprop_zsrc_file = 2 ! a file
   character(len=*), parameter, public :: atprop_charge_name = "Charge" ! the charge, among the properties of the atoms
 
-  !> The results of a calculation of the atomic properties of a system
-  !> (the atomic properties window): the regions (the attractors of
-  !> the reference field, the atoms or its isosurface regions) and the
-  !> properties integrated in them, as the table of the window shows
-  !> them, and the text of the JSON file of the calculation. They are
-  !> those of the geometry of revision rev.
   !> The surface of a basin found by bisection: the rays from its
   !> attractor to the surface.
   type atprop_surface
@@ -176,6 +170,12 @@ module systems
   end type atprop_surface
   public :: atprop_surface
 
+  !> The results of a calculation of the atomic properties of a system
+  !> (the atomic properties window): the regions (the attractors of
+  !> the reference field, the atoms or its isosurface regions) and the
+  !> properties integrated in them, as the table of the window shows
+  !> them, and the text of the JSON file of the calculation. They are
+  !> those of the geometry of revision rev.
   type atprop_results
      logical :: done = .false. ! there are results
      integer :: rev = -1 ! the revision of the geometry of the system they are for (sysconf%rev_geometry)
@@ -519,6 +519,11 @@ module systems
   public :: atprop_region_charge
   public :: atprop_names
   public :: atprop_atom_values
+  public :: atprop_region_word
+  public :: atprop_basin_name
+  public :: atprop_store_regions
+  public :: atprop_store_surfaces
+  public :: atprop_basin_fields
   public :: scene_file_load_fields
   public :: paste_clipboard
   public :: clipboard_clear
@@ -741,6 +746,41 @@ module systems
        real*8, allocatable, intent(inout) :: val(:)
        logical, allocatable, intent(inout) :: has(:)
      end subroutine atprop_atom_values
+     module function atprop_region_word(isys) result(word)
+       integer, intent(in) :: isys
+       character(len=:), allocatable :: word
+     end function atprop_region_word
+     module function atprop_basin_name(isys,i) result(name)
+       integer, intent(in) :: isys, i
+       character(len=:), allocatable :: name
+     end function atprop_basin_name
+     module subroutine atprop_store_regions(isys,bas,oldref)
+       use types, only: basindat
+       integer, intent(in) :: isys
+       type(basindat), intent(in) :: bas
+       type(field_ref), intent(in) :: oldref
+     end subroutine atprop_store_regions
+     module subroutine atprop_store_surfaces(isys,bas0,srf,bas)
+       use surface, only: minisurf
+       use types, only: basindat
+       integer, intent(in) :: isys
+       type(basindat), intent(in) :: bas0, bas
+       type(minisurf), intent(in) :: srf(:)
+     end subroutine atprop_store_surfaces
+     module subroutine atprop_basin_fields(isys,list,nempty,errmsg)
+       integer, intent(in) :: isys
+       integer, intent(in) :: list(:)
+       integer, intent(out) :: nempty
+       character(len=:), allocatable, intent(out) :: errmsg
+     end subroutine atprop_basin_fields
+     module function atprop_region_field_ok(isys,id,nat) result(ok)
+       integer, intent(in) :: isys, id, nat
+       logical :: ok
+     end function atprop_region_field_ok
+     module function atprop_basin_field_ok(isys,id) result(ok)
+       integer, intent(in) :: isys, id
+       logical :: ok
+     end function atprop_basin_field_ok
      module subroutine reload_field_with_virtuals(isys,ifield,errmsg)
        integer, intent(in) :: isys
        integer, intent(in) :: ifield
