@@ -166,6 +166,16 @@ module systems
   !> properties integrated in them, as the table of the window shows
   !> them, and the text of the JSON file of the calculation. They are
   !> those of the geometry of revision rev.
+  !> The surface of a basin found by bisection: the rays from its
+  !> attractor to the surface.
+  type atprop_surface
+     real*8, allocatable :: ray(:,:) ! (4,nray) the direction of each ray (a unit vector, cell-frame Cartesian) and
+                                     ! its length (bohr), to the surface or to where the field falls below a value
+     real*8, allocatable :: tab(:,:) ! (0:nth,0:nph) the distance to the surface in the directions of a table of the
+                                     ! polar and azimuthal angles, made from the rays when a region is first drawn
+  end type atprop_surface
+  public :: atprop_surface
+
   type atprop_results
      logical :: done = .false. ! there are results
      integer :: rev = -1 ! the revision of the geometry of the system they are for (sysconf%rev_geometry)
@@ -193,6 +203,11 @@ module systems
      ! the regions on the grid (the methods that give each grid point to one region: all but Hirshfeld)
      type(field_ref) :: regref ! the grid field with the number of the region of each grid point (0 = none)
      type(field_ref), allocatable :: basref(:) ! the grid field of each region that is drawn: one inside it, zero outside
+     ! the regions as surfaces (the bisection: no grid). The attractors that are equivalent by symmetry share one
+     type(atprop_surface), allocatable :: srf(:) ! the surface of each attractor that was integrated
+     integer, allocatable :: isrf(:) ! (nattr) the surface of each region: an entry of srf (0 = none)
+     real*8, allocatable :: srfrot(:,:) ! (9,nattr) the rotation (Cartesian, a 3x3 matrix by columns) that takes the
+                                        ! rays of the surface to those of the region
   end type atprop_results
   public :: atprop_results
 

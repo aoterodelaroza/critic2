@@ -41,6 +41,7 @@ submodule (systems) scenefile
   real*8, parameter :: atprop_maxreal = 1d300 ! the largest integrated value
   real*8, parameter :: atprop_maxpos = 1d3 ! the largest coordinate of a region (cryst.)
   real*8, parameter :: atprop_maxelec = 1d3 ! the most electrons of a neutral atom
+  real*8, parameter :: atprop_maxray = 1d4 ! the longest ray of the surface of a region (bohr)
 
   !xx! private procedures
   ! subroutine write_fields(json,p,isys,file)
@@ -451,8 +452,8 @@ contains
     logical, intent(in) :: withres
 
     type(json_xfer) :: io
-    type(json_value), pointer :: o, q
-    integer :: nspc, nat, np
+    type(json_value), pointer :: o, q, a, b
+    integer :: i, nspc, nat, np, ns
     logical :: found, ok, dores
     integer, allocatable :: ibas(:)
 
@@ -582,6 +583,27 @@ contains
        call io%x(q,"basin_fields",ibas)
        if (reading) ap%r%basref(:)%id = ibas
     end if
+    ! (the surfaces of the regions, if the method gives them: the
+    ! rays of each one, and the surface and the rotation of each
+    ! region)
+    ns = 0
+    if (allocated(ap%r%srf)) ns = size(ap%r%srf)
+    if (reading .or. (ns > 0 .and. nat > 0)) then
+       call io%list(q,"surfaces",a,ns)
+       if (associated(a) .and. ns > 0 .and. nat > 0) then
+          if (reading) then
+             allocate(ap%r%srf(ns),ap%r%isrf(nat),ap%r%srfrot(9,nat))
+             ap%r%isrf = -1
+             ap%r%srfrot = unread
+          end if
+          do i = 1, ns
+             call io%item(a,i,b)
+             if (associated(b)) call io%xa(b,"rays",4,ap%r%srf(i)%ray)
+          end do
+          call io%x(q,"surface_of",ap%r%isrf)
+          call io%x(q,"surface_rotations",ap%r%srfrot)
+       end if
+    end if
     if (.not.reading) return
 
     ! all of it was in the file, and it makes sense
@@ -612,7 +634,7 @@ contains
     type(atprop_results), intent(in) :: r
     logical :: ok
 
-    integer :: nspc
+    integer :: i, nspc
 
     ok = allocated(r%method) .and. allocated(r%fname) .and. allocated(r%notes) .and. allocated(r%warn)
     ok = ok .and. allocated(r%x) .and. allocated(r%icp) .and. allocated(r%iz) .and. allocated(r%is)
@@ -638,6 +660,21 @@ contains
     ok = ok .and. all(r%zdef >= 0d0 .and. r%zdef <= atprop_maxelec)
     ok = ok .and. all(r%icp >= 0) .and. all(r%iz >= 0 .and. r%iz <= maxzat0)
     ok = ok .and. all(r%is >= 0 .and. r%is <= nspc) .and. all(r%pitype >= 0)
+    if (.not.ok) return
+
+    ! the surfaces of the regions, if there are any
+    ok = (allocated(r%srf) .eqv. allocated(r%isrf)) .and. (allocated(r%srf) .eqv. allocated(r%srfrot))
+    if (.not.ok .or. .not.allocated(r%srf)) return
+    ok = (size(r%srf) <= xfer_maxlist .and. size(r%isrf) == r%nattr .and. all(shape(r%srfrot) == (/9,r%nattr/)))
+    if (.not.ok) return
+    ! (the rotations are those of a lattice that has the symmetry to a tolerance)
+    ok = all(r%isrf >= 0 .and. r%isrf <= size(r%srf)) .and. all(abs(r%srfrot) <= 2d0)
+    do i = 1, size(r%srf)
+       if (.not.ok) exit
+       ok = allocated(r%srf(i)%ray)
+       if (ok) ok = (size(r%srf(i)%ray,1) == 4 .and. size(r%srf(i)%ray,2) <= xfer_maxlist)
+       if (ok) ok = all(abs(r%srf(i)%ray(1:3,:)) <= 1d0 + 1d-6) .and. all(abs(r%srf(i)%ray(4,:)) <= atprop_maxray)
+    end do
 
   end function atprop_results_ok
 

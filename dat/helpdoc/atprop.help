@@ -242,19 +242,27 @@ output window, a text file or the console.
   Objects menu), where its color and opacity are changed, and it is saved in a scene file
   and in the 3D model files like any other. The Hirshfeld methods share every point
   between the atoms, so they have no regions to draw.
-- A basin is drawn from a small field made for it ("Basin 3 (mg)" in the tree), which is
-  one inside the basin and zero outside, on the grid points of the reference field around
-  the atom and smoothed a little: the surface, its isosurface at 0.5, has the resolution of
-  that grid. Unchecking the row removes the object; the field stays, so the change can be
-  undone, until a new calculation unloads the fields of the basins and removes the objects
-  that are left. In "Yu-Trinkle", a grid point shared between basins is drawn in the basin
-  of the neighbor that takes most of its flux, so the volume inside the surface differs a
-  little from the "Volume" of the table.
-- The calculation also makes the field "atomic regions", with the number of the row of the
-  table that each grid point belongs to (zero for a point in no region). It can be used in
-  expressions ("$4 == 2" is one in region 2, if it is field 4) and written with "Write
-  Cube File...".
-  It is replaced by the next calculation.
+- A basin is drawn from a small field made for it ("Basin 3 (mg)" in the tree), which is one
+  inside the basin and zero outside: the surface is its isosurface at 0.5. With the methods
+  that use a grid, the field is on the grid points of the reference field around the atom,
+  smoothed a little, so the surface has the resolution of that grid. Unchecking the row
+  removes the object; the field stays, so the change can be undone, until a new calculation
+  unloads the fields of the basins and removes the objects that are left. In "Yu-Trinkle", a
+  grid point shared between basins is drawn in the basin of the neighbor that takes most of
+  its flux, so the volume inside the surface differs a little from the "Volume" of the table.
+- With "Bisection", the surface of a basin comes from the rays of the integration: the
+  distance from the atom to the surface in a direction is the average of the lengths of the
+  rays around it, so more rays give a finer surface, and an atom that is equivalent to
+  another by symmetry has the same surface, rotated. A ray that ends where the reference
+  field is below 0.001 a.u. is cut back to where the field reaches that value: the basin of
+  an atom of a molecule has no end, and it is drawn up to that envelope. A ray along which
+  the field never reaches that value is left whole. The cut is for the drawing only: the
+  integrals are those of the whole basin.
+- The methods that give each grid point to one region (all but "Bisection" and the Hirshfeld
+  methods) also make the field "atomic regions", with the number of the row of the table that
+  each grid point belongs to (zero for a point in no region). It can be used in expressions
+  ("$4 == 2" is one in region 2, if it is field 4) and written with "Write Cube File...". It
+  is replaced by the next calculation.
 - Warnings that affect the results (a recipe without the core of an atom, a Hirshfeld-I
   iteration that did not converge) are shown in red above the table.
 - The results and the values of the Charges section are kept with the system: they are
