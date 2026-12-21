@@ -119,9 +119,10 @@ basin, so its value measures the error of the integration.
 
 - "Yu-Trinkle": the method of Yu and Trinkle (YT). Every point of the grid is shared between
   the basins with weights calculated from the flux of the gradient to its neighbors. It is
-  more accurate than "Bader (on-grid)" for a given grid.
-- "Bader (on-grid)": the method of Henkelman et al. (BADER). Every point of the grid belongs
-  to the basin of the maximum that the gradient path from it reaches. It uses less memory.
+  more accurate than "Bader (Henkelman et al.)" for a given grid.
+- "Bader (Henkelman et al.)": the on-grid method of Henkelman et al. (BADER). Every point of
+  the grid belongs to the basin of the maximum that the gradient path from it reaches. It
+  uses less memory.
 - "Hirshfeld": every point of the grid is shared between the atoms in proportion to the
   densities of the free neutral atoms at the point (HIRSHFELD). The regions are the atoms,
   and the reference field gives only the grid. The fields that are integrated have to be
@@ -173,12 +174,12 @@ basin, so its value measures the error of the integration.
   file), the mesh integrates it with them: a "Valence field" property is then not integrated,
   so add a "Field value" property of the reference field. There is no JSON file for these
   results.
-- With More, in "Yu-Trinkle" and "Bader (on-grid)", "Non-nuclear maxima" looks for attractors
-  that are not atoms. If unchecked, every maximum of the grid is assigned to the atom closest
-  to it. If checked, a maximum farther from the atoms than "Atom distance (Å)" is an attractor
-  on its own, with its own basin, and it is added to the critical points of the reference
-  field. "Discard" is an expression evaluated at those maxima: the ones where it is not zero
-  are dropped ("$1 < 1e-2" drops the maxima with low density).
+- With More, in "Yu-Trinkle" and "Bader (Henkelman et al.)", "Non-nuclear maxima" looks for
+  attractors that are not atoms. If unchecked, every maximum of the grid is assigned to the
+  atom closest to it. If checked, a maximum farther from the atoms than "Atom distance (Å)"
+  is an attractor on its own, with its own basin, and it is added to the critical points of
+  the reference field. "Discard" is an expression evaluated at those maxima: the ones where
+  it is not zero are dropped ("$1 < 1e-2" drops the maxima with low density).
 
 # Charges
 
@@ -247,13 +248,15 @@ output window, a text file or the console.
   that are labeled are chosen. The labels follow the results and the values of the Charges
   section; an atom that is not in the table has none.
 - "Colors", on the same line, colors the atoms of the view by the property (the "Atomic
-  property" colors of the atoms object, where the colormap and its range are chosen).
-  Values of both signs get a red-blue map symmetric about zero (negative red, positive
-  blue), values of one sign a sequential map over their range. The colors follow the
-  results and replace the ones set by hand; an atom without the value is grey, and
-  without results for the current geometry the atoms have the colors of their elements.
-  The "Add Color Bar" button of the atoms object shows the colormap and its values in
-  the view.
+  property" colors of the atoms object). While it is checked, the line below has the
+  "Colormap" and its range: with "Auto range" the colormap spans the values of the atoms, and
+  without it "Range" has the values at its two ends. They are those of the atoms object,
+  where they can be changed too. Until another colormap is chosen and while the range is
+  automatic, values of both signs get a red-blue map symmetric about zero (negative red,
+  positive blue), and values of one sign a sequential map over their range. The colors follow
+  the results and replace the ones set by hand; an atom without the value is grey, and
+  without results for the current geometry the atoms have the colors of their elements. The
+  "Add Color Bar" button of the atoms object shows the colormap and its values in the view.
 - The "Basin" column draws the basin of a row in the view (the "Region" column, with the
   "Voronoi" and "Isosurface regions" methods): the closed surface that bounds it, around
   its atom, in the color of the element and partly transparent. It is drawn where the

@@ -164,8 +164,9 @@ submodule (windows) atprop
   integer, parameter :: imethod_voronoi = 4
   integer, parameter :: imethod_iso = 5
   integer, parameter :: imethod_bisect = 6
-  character(len=*), parameter :: method_names(0:6) = [character(len=18) ::&
-     "Yu-Trinkle","Bader (on-grid)","Hirshfeld","Hirshfeld-I","Voronoi","Isosurface regions","Bisection"]
+  character(len=*), parameter :: method_names(0:6) = [character(len=24) ::&
+     "Yu-Trinkle","Bader (Henkelman et al.)","Hirshfeld","Hirshfeld-I","Voronoi","Isosurface regions",&
+     "Bisection"]
   ! the smallest tolerance of the Hirshfeld-I iteration (electrons)
   real*8, parameter :: hirsh_tol_min = 1d-12
   ! the method of the integration module (imtype_*) for each of them
@@ -835,8 +836,8 @@ contains
       call iw_combo_simple("##atpropmethod",stropt,w%ap%imethod,sameline=.true.,tooltips=&
          "The method of Yu and Trinkle (YT): every point of the grid is shared between the basins&
          & of the attractors of the reference field, with weights calculated from the flux of its&
-         & gradient to the neighbors of the point. More accurate than Bader (on-grid) for a&
-         & given grid" // c_null_char //&
+         & gradient to the neighbors of the point. More accurate than the method of Henkelman et&
+         & al. for a given grid" // c_null_char //&
          "The on-grid method of Henkelman et al. (BADER): every point of the grid belongs to the&
          & basin of the maximum of the reference field that the gradient path from it reaches.&
          & Uses less memory" // c_null_char //&
@@ -1760,12 +1761,17 @@ contains
     !> The line that shows a property of the results on the atoms of
     !> the view of the window: the property, whether the labels of the
     !> view show it and whether its atoms are colored by it (options of
-    !> its labels and atoms objects, which this line sets).
+    !> its labels and atoms objects, which this line sets). While the
+    !> atoms are colored, a second line has the colormap and its range
+    !> (those of the first atoms object that is colored, set in all the
+    !> objects colored by the same property).
     subroutine draw_onatoms()
       use representations, only: reptype_atoms, reptype_labels, repflavor_labels_basic, labeltype_atprop,&
          atomcolor_atprop
-      integer :: i
-      logical :: okview, lab, lab0, col, col0, ch, chprop
+      use utils, only: iw_cmap_optstr, iw_ncmap
+      integer :: i, icol, icmap
+      logical :: okview, lab, lab0, col, col0, ch, chprop, chmap, cauto, rauto
+      real*8 :: rng(2)
       character(len=10), allocatable :: names(:)
       character(len=10) :: colprop
 
@@ -1778,6 +1784,7 @@ contains
       okview = view_real(iview)
       lab = .false.
       col = .false.
+      icol = 0
       if (okview) then
          ! (the property of the labels, or else that of the colors)
          do i = 1, win(iview)%sc%nrep
@@ -1789,6 +1796,7 @@ contains
             elseif (win(iview)%sc%rep(i)%type == reptype_atoms) then
                if (col .or. win(iview)%sc%rep(i)%atoms%color_type /= atomcolor_atprop) cycle
                col = .true.
+               icol = i
                colprop = win(iview)%sc%rep(i)%atoms%apname
             end if
          end do
@@ -1809,7 +1817,7 @@ contains
          & labels object, where the labels of each atom and the number of decimals are chosen)",ttshown)
       ch = iw_checkbox("Colors##atpropviewcol",col,labelleft=.true.,gap=.true.)
       call iw_tooltip("Color the atoms of the view by the property (the Atomic property colors of its&
-         & atoms object, where the colormap and its range are chosen)",ttshown)
+         & atoms object). The colormap and its range are chosen in the line below",ttshown)
       if (.not.okview) call igEndDisabled()
       if (.not.okview) return
 
@@ -1831,6 +1839,43 @@ contains
          elseif (ch) then
             call win(iview)%sc%undo_note("Color atoms by element")
          end if
+      end if
+
+      ! the colormap of the atoms and its range, while they are colored
+      ! (those of the property the atoms have, which is not the one of
+      ! the combo if the labels show another)
+      if (.not.col .or. icol == 0) return
+      colprop = win(iview)%sc%rep(icol)%atoms%apname
+      icmap = max(min(win(iview)%sc%rep(icol)%atoms%icmap,iw_ncmap),1)
+      cauto = win(iview)%sc%rep(icol)%atoms%icmap_auto
+      rng = win(iview)%sc%rep(icol)%atoms%maprange
+      rauto = win(iview)%sc%rep(icol)%atoms%maprange_auto
+      call iw_text("Colormap",alignframe=.true.)
+      call iw_combo_simple("##atpropviewcmap",iw_cmap_optstr,icmap,sameline=.true.,changed=chmap,&
+         startsatone=.true.)
+      call iw_tooltip("The colors the values of the property are drawn with. Until another is chosen, it&
+         & is a red-blue map for values of both signs and a sequential map for values of one sign",ttshown)
+      if (chmap) cauto = .false. ! the user has chosen: stop suggesting
+      ch = iw_checkbox("Auto range##atpropviewauto",rauto,labelleft=.true.,gap=.true.)
+      chmap = chmap .or. ch
+      call iw_tooltip("Span the colormap over the values of the property on the atoms (a range symmetric&
+         & about zero if they change sign). Uncheck it to set the range",ttshown)
+      call iw_text("Range",alignframe=.true.,gap=.true.)
+      if (rauto) then
+         ! (few digits, to fit the line: the numbers are those of the table)
+         call iw_text("[" // string(rng(1),'e',decimal=2) // ", " // string(rng(2),'e',decimal=2) // "]",&
+            sameline=.true.)
+      else
+         ch = iw_dragfloat_real8("##atpropviewrange",x2=rng,speed=max(0.01d0 * maxval(abs(rng)),1d-6),sig=4,&
+            sameline=.true.)
+         chmap = chmap .or. ch
+         call iw_tooltip("The values at the two ends of the colormap. Drag, or double click to type a&
+            & value",ttshown)
+      end if
+      if (chmap) then
+         call win(iview)%sc%set_atprop_colors(.true.,colprop,ch,icmap=icmap,icmap_auto=cauto,maprange=rng,&
+            maprange_auto=rauto)
+         if (ch) call win(iview)%sc%undo_note("Change the colormap of the atoms")
       end if
 
     end subroutine draw_onatoms

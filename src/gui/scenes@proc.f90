@@ -3518,24 +3518,44 @@ contains
   !> Color the atoms of this scene by the atomic property apname of
   !> its system (on), or by element again (.not.on): the atoms objects
   !> that are shown, and the bonds objects with them (bonds can be
-  !> drawn in the colors of their atoms). changed = an object was
-  !> changed.
-  module subroutine scene_set_atprop_colors(s,on,apname,changed)
+  !> drawn in the colors of their atoms). With on and the four options
+  !> of the colormap (all of them or none), the objects that are
+  !> colored by apname get them instead, and no other object changes:
+  !> the colormap icmap and whether it follows the values (icmap_auto),
+  !> its range maprange and whether it follows them (maprange_auto).
+  !> changed = an object was changed.
+  module subroutine scene_set_atprop_colors(s,on,apname,changed,icmap,icmap_auto,maprange,maprange_auto)
     use representations, only: reptype_atoms, reptype_bonds, atomcolor_atprop
     class(scene), intent(inout), target :: s
     logical, intent(in) :: on
     character(len=*), intent(in) :: apname
     logical, intent(out) :: changed
+    integer, intent(in), optional :: icmap
+    logical, intent(in), optional :: icmap_auto
+    real*8, intent(in), optional :: maprange(2)
+    logical, intent(in), optional :: maprange_auto
 
     integer :: i
+    logical :: setmap
 
     changed = .false.
+    setmap = present(icmap) .and. present(icmap_auto) .and. present(maprange) .and. present(maprange_auto)
     if (s%space /= space_real) return
     if (.not.allocated(s%rep)) return
     do i = 1, s%nrep
        if (.not.s%rep(i)%isinit .or. .not.s%rep(i)%shown) cycle
        if (s%rep(i)%type /= reptype_atoms .and. s%rep(i)%type /= reptype_bonds) cycle
-       if (on) then
+       if (on .and. setmap) then
+          if (s%rep(i)%atoms%color_type /= atomcolor_atprop .or. s%rep(i)%atoms%apname /= apname) cycle
+          if (s%rep(i)%atoms%icmap == icmap .and. (s%rep(i)%atoms%icmap_auto .eqv. icmap_auto) .and.&
+             all(s%rep(i)%atoms%maprange == maprange) .and.&
+             (s%rep(i)%atoms%maprange_auto .eqv. maprange_auto)) cycle
+          s%rep(i)%atoms%icmap = icmap
+          s%rep(i)%atoms%icmap_auto = icmap_auto
+          s%rep(i)%atoms%maprange = maprange
+          s%rep(i)%atoms%maprange_auto = maprange_auto
+          call s%rep(i)%atoms_atprop_colors()
+       elseif (on) then
           if (s%rep(i)%atoms%color_type == atomcolor_atprop .and. s%rep(i)%atoms%apname == apname) cycle
           s%rep(i)%atoms%color_type = atomcolor_atprop
           s%rep(i)%atoms%apname = apname

@@ -409,11 +409,15 @@ module scenes
        integer, intent(in), optional :: labeltype
        character(len=*), intent(in), optional :: labelprop
      end subroutine scene_set_kind_shown
-     module subroutine scene_set_atprop_colors(s,on,apname,changed)
+     module subroutine scene_set_atprop_colors(s,on,apname,changed,icmap,icmap_auto,maprange,maprange_auto)
        class(scene), intent(inout), target :: s
        logical, intent(in) :: on
        character(len=*), intent(in) :: apname
        logical, intent(out) :: changed
+       integer, intent(in), optional :: icmap
+       logical, intent(in), optional :: icmap_auto
+       real*8, intent(in), optional :: maprange(2)
+       logical, intent(in), optional :: maprange_auto
      end subroutine scene_set_atprop_colors
      module subroutine scene_set_style(s,istyle)
        class(scene), intent(inout), target :: s
