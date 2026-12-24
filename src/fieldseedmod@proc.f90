@@ -772,11 +772,11 @@ contains
        field_detect_format = ifformat_fchk
     else if (equal(extdot,'molden')) then
        field_detect_format = ifformat_molden
-       molden_type = molden_type_unknown
+       if (present(molden_type)) molden_type = molden_type_unknown
     else if (equal(extdot2,'molden.input')) then
        ! orca or xtb; the dialect is detected from the contents
        field_detect_format = ifformat_molden
-       molden_type = molden_type_unknown
+       if (present(molden_type)) molden_type = molden_type_unknown
     else if (equal(extdot,'clmsum').or.equal(extdot,'clmup').or.equal(extdot,'clmdn')) then
        field_detect_format = ifformat_wien
     else if (equal(extdot,'grid')) then

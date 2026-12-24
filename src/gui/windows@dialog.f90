@@ -33,16 +33,15 @@ contains
     use c_interface_module, only: C_F_string_alloc, c_free
     use tools_io, only: ferror, faterr, string, fopen_write, fclose, uout
     use param, only: dirsep, bohrtoa
+    use interfaces_glfw, only: glfwGetTime
+    use utils, only: pop_file
     class(window), intent(inout), target :: w
 
     type(ImVec2) :: minsize, maxsize
-    type(IGFD_Selection_Pair), pointer :: s(:)
-    type(IGFD_Selection) :: sel
     type(c_ptr) :: cstr
-    integer(c_size_t) :: i
     character(len=:), allocatable :: name, path, str, errmsg
     logical :: readlastonly, doquit
-    integer :: lu, ios, idx, idp, iv
+    integer :: lu, ios, idp, iv
 
     ! set initial, minimum, and maximum sizes
     minsize%x = 0._c_float
@@ -58,8 +57,8 @@ contains
     if (w%purpose == wpurp_dialog_openvibfile) then
        ! open vibrations file dialog => quit if the system is gone
        doquit = (.not.ok_system(w%isys,sys_init))
-    elseif (w%purpose == wpurp_dialog_savescenefile) then
-       ! save scene dialog => quit if its system is gone
+    elseif (w%purpose == wpurp_dialog_savescenefile .or. w%purpose == wpurp_dialog_openfieldfiles) then
+       ! save scene and load fields dialogs => quit if their system is gone
        doquit = (.not.ok_system(w%isys,sys_init,uid=w%isys_uid))
     elseif (w%purpose == wpurp_dialog_openlibraryfile.or.w%purpose == wpurp_dialog_saveimagefile.or.&
        w%purpose == wpurp_dialog_openfieldfile.or.w%purpose == wpurp_dialog_openonefilemodal.or.&
@@ -80,27 +79,14 @@ contains
           if (w%purpose == wpurp_dialog_openfiles) then
              !! open files dialog !!
              ! open all files selected and add the new systems
-             sel = IGFD_GetSelection(w%dptr)
-             call c_f_pointer(sel%table,s,(/sel%count/))
-             cstr = IGFD_GetCurrentPath(w%dptr)
-             call C_F_string_alloc(cstr,path)
-             call c_free(cstr)
-             do i = 1, sel%count
-                call C_F_string_alloc(s(i)%fileName,name)
-                name = trim(path) // dirsep // trim(name)
+             str = selected_files()
+             call pop_file(str,name)
+             do while (len(name) > 0)
                 readlastonly = w%dialog_data%readlastonly
                 call add_systems_from_name(name,w%dialog_data%mol,w%dialog_data%isformat,&
                    readlastonly,w%dialog_data%rborder/bohrtoa,logical(w%dialog_data%molcubic))
+                call pop_file(str,name)
              end do
-             if (sel%count == 0) then
-                ! nothing clicked in the list: use the typed file name
-                name = typed_filename()
-                if (len(name) > 0) then
-                   readlastonly = w%dialog_data%readlastonly
-                   call add_systems_from_name(name,w%dialog_data%mol,w%dialog_data%isformat,&
-                      readlastonly,w%dialog_data%rborder/bohrtoa,logical(w%dialog_data%molcubic))
-                end if
-             end if
 
              ! initialize
              call launch_initialization_thread()
@@ -137,59 +123,40 @@ contains
              ! w%okfile = trim(name)
              win(idp)%okfile_set = .true.
              win(idp)%okfile_read = .true.
-             win(idp)%okfile = ""
              win(idp)%itoken = w%itoken
-
-             ! open all files selected and add the new systems
-             sel = IGFD_GetSelection(w%dptr)
-             call c_f_pointer(sel%table,s,(/sel%count/))
-             cstr = IGFD_GetCurrentPath(w%dptr)
-             call C_F_string_alloc(cstr,path)
-             call c_free(cstr)
-             do i = 1, sel%count
-                call C_F_string_alloc(s(i)%fileName,name)
-                name = trim(path) // dirsep // trim(name)
-                win(idp)%okfile = win(idp)%okfile // name
-                if (i < sel%count) &
-                   win(idp)%okfile = win(idp)%okfile // c_null_char
-             end do
-             if (sel%count == 0) then
-                ! nothing clicked in the list: use the typed file name
-                win(idp)%okfile = typed_filename()
-             end if
+             win(idp)%okfile = selected_files()
              win(idp)%okfile_format = w%dialog_data%isformat
 
-          elseif (w%purpose == wpurp_dialog_openvibfile) then
-             w%okfile = ""
-
-             ! open all files selected and add the new systems
-             sel = IGFD_GetSelection(w%dptr)
-             call c_f_pointer(sel%table,s,(/sel%count/))
-             cstr = IGFD_GetCurrentPath(w%dptr)
-             call C_F_string_alloc(cstr,path)
-             call c_free(cstr)
-             do i = 1, sel%count
-                call C_F_string_alloc(s(i)%fileName,name)
-                name = trim(path) // dirsep // trim(name)
-                w%okfile = w%okfile // name // c_null_char
-             end do
-             if (sel%count == 0) then
-                ! nothing clicked in the list: use the typed file name
-                name = typed_filename()
-                if (len(name) > 0) w%okfile = name // c_null_char
+          elseif (w%purpose == wpurp_dialog_openfieldfiles) then
+             !! load fields from files dialog !!
+             ! the tree loads one field from each file, with the default
+             ! options, after this frame (run_load_field)
+             str = selected_files()
+             if (len(str) > 0) then
+                ! (the job is the tree's, and so are the new fields and
+                ! the messages: a tree that is closed runs no job)
+                win(iwin_tree)%isopen = .true.
+                if (win(iwin_tree)%request_block()) then
+                   win(iwin_tree)%lf%pending_files = str
+                   win(iwin_tree)%lf%pending_format = w%dialog_data%isformat
+                   win(iwin_tree)%lf%pending_isys = w%isys
+                else
+                   win(iwin_tree)%errmsg = "The fields were not loaded: another calculation is starting"
+                   win(iwin_tree)%timelast_errmsg = glfwGetTime()
+                end if
              end if
 
-             ! open the vibrations file
+          elseif (w%purpose == wpurp_dialog_openvibfile) then
+             ! read the vibrations from all files selected
              if (ok_system(w%isys,sys_init)) then
                 call sys(w%isys)%c%vib%end()
-                str = w%okfile
-                do while (.true.)
-                   idx = index(str,c_null_char)
-                   if (idx == 0) exit
-                   call sys(w%isys)%c%vib%read_file(sys(w%isys)%c,str(1:idx-1),"",w%dialog_data%isformat,errmsg)
+                str = selected_files()
+                call pop_file(str,name)
+                do while (len(name) > 0)
+                   call sys(w%isys)%c%vib%read_file(sys(w%isys)%c,name,"",w%dialog_data%isformat,errmsg)
                    if (len_trim(errmsg) > 0) &
                       write (uout,'(A)') "WARNING : " // trim(errmsg)
-                   str = str(idx+1:)
+                   call pop_file(str,name)
                 end do
 
                 ! the mode selected in the scenes of this system (and the
@@ -308,6 +275,37 @@ contains
        call IGFD_ForceOK(w%dptr)
 
   contains
+    !> The files selected in the dialog, with their paths, separated by
+    !> null characters; if no row was clicked in the list, the file
+    !> name typed in the dialog (typed_filename). Empty if there is
+    !> none.
+    function selected_files() result(files)
+      character(len=:), allocatable :: files
+
+      type(IGFD_Selection_Pair), pointer :: s_(:)
+      type(IGFD_Selection) :: sel_
+      type(c_ptr) :: cstr_
+      integer(c_size_t) :: i_
+      character(len=:), allocatable :: name_, path_
+
+      files = ""
+      sel_ = IGFD_GetSelection(w%dptr)
+      if (sel_%count == 0) then
+         files = typed_filename()
+         return
+      end if
+      call c_f_pointer(sel_%table,s_,(/sel_%count/))
+      cstr_ = IGFD_GetCurrentPath(w%dptr)
+      call C_F_string_alloc(cstr_,path_)
+      call c_free(cstr_)
+      do i_ = 1, sel_%count
+         call C_F_string_alloc(s_(i_)%fileName,name_)
+         if (i_ > 1) files = files // c_null_char
+         files = files // trim(path_) // dirsep // trim(name_)
+      end do
+
+    end function selected_files
+
     !> The file name typed in the dialog's File Name box, for when the
     !> selection is empty (no row was clicked in the list), with its
     !> path: the dialog composes a relative name with the current

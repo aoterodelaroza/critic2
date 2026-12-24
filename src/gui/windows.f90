@@ -1904,7 +1904,6 @@ module windows
   !> Per-window state of the load-field window
   type loadfield_state
      type(sys_ref) :: sys_last ! system the per-system widgets were last initialized for
-     logical :: gotofile = .false. ! request: select the From File tab and pop the file dialog
      ! from a file
      character(len=:,kind=c_char), allocatable :: file1 ! first (main) file
      integer :: file1_format = 0
@@ -1957,6 +1956,12 @@ module windows
      ! blocking job: the LOAD options and the system to load the field into
      character(len=:), allocatable :: pending_line
      integer :: pending_isys = 0
+     ! blocking job of the tree (Load Fields from Files...): the files
+     ! to load one field from each with the default options (separated
+     ! by null characters; allocated = this is the job) and their
+     ! format (ifformat_*, 0 = detect)
+     character(len=:), allocatable :: pending_files
+     integer :: pending_format = 0
      ! the sections: the source (the contents of the tab), and the
      ! options (more = the advanced options)
      type(iw_section) :: secsource, secoptions
@@ -2692,6 +2697,7 @@ module windows
   integer, parameter, public :: wpurp_dialog_savegridfile = 18
   integer, parameter, public :: wpurp_dialog_savencifiles = 19
   integer, parameter, public :: wpurp_dialog_savestmfiles = 20
+  integer, parameter, public :: wpurp_dialog_openfieldfiles = 21
   ! largest size of the font atlas glyphs of an image for print (pixels; ipPrintContextCreate)
   real(c_float), parameter :: print_bakemax = 128._c_float
 

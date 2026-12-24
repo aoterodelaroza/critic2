@@ -16,7 +16,8 @@ are given in parentheses (changeable in Edit > Preferences).
 - "Save" (Ctrl+S) writes the current system back to its input file, "Save As..."
   (Ctrl+Shift+S) in a chosen format, "Save Multiple..." several systems at once and
   "Save Scene..." the system as shown.
-- "Load Field..." and "Load Field from File..." load a scalar field.
+- "Load Field..." loads a scalar field, with all its options. "Load Fields from Files..."
+  loads one from each of the files chosen, with the default options.
 - "Demonstrations": "Water Cluster" and "Metal Melting".
 - "Quit" (Ctrl+Q).
 

@@ -1815,6 +1815,12 @@ contains
              w%name = "Open Field File(s)##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose)  // c_null_char
              call IGFD_OpenPaneDialog2(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(dialogstr_openfieldfile),&
                 c_loc(str2),c_funloc(dialog_user_callback),panewidth,1_c_int,c_loc(w%dialog_data),dflags)
+          elseif (w%purpose == wpurp_dialog_openfieldfiles) then
+             ! (any number of files, one field of system w%isys from each)
+             if (ok_system(w%isys,sys_init)) w%isys_uid = sysc(w%isys)%uid
+             w%name = "Load Fields from Files##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose)  // c_null_char
+             call IGFD_OpenPaneDialog2(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(dialogstr_openfieldfile),&
+                c_loc(str2),c_funloc(dialog_user_callback),panewidth,0_c_int,c_loc(w%dialog_data),dflags)
           elseif (w%purpose == wpurp_dialog_openvibfile) then
              w%name = "Open Vibration Data File(s)##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose)  // c_null_char
              call IGFD_OpenPaneDialog2(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(dialogstr_openvibfile),&
@@ -2649,13 +2655,13 @@ contains
        call igNewLine()
        data%isformat = isperm_openfiles(data%isformat)
 
-    elseif (data%purpose == wpurp_dialog_openfieldfile) then
+    elseif (data%purpose == wpurp_dialog_openfieldfile .or. data%purpose == wpurp_dialog_openfieldfiles) then
        ! Input field format (ifformat)
        call iw_separatortext("File format")
        data%isformat = isperm_inv_openfieldfile(data%isformat)
        call iw_combo_simple("##formatcombo",combostr_openfieldfile,data%isformat)
        call iw_tooltip("Force the new field to be read with the given file format, or auto-detect&
-          &from the extension",ttshown)
+          & from the extension",ttshown)
        call igNewLine()
        data%isformat = isperm_openfieldfile(data%isformat)
 

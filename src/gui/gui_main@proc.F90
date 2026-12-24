@@ -1322,7 +1322,8 @@ contains
        kill_initialization_thread, can_write_system, write_system, sysclip, paste_clipboard, clipboard_clear
     use windows, only: win, objedit_cancel_views, iwin_tree, iwin_view, iwin_console_input, wintype_display,&
        iwin_console_output, iwin_about, help_open, stack_create_window, wintype_dialog,&
-       wpurp_dialog_openfiles, wpurp_dialog_savescenefile, wpurp_dialog_saveobjfile, wintype_new_struct, wintype_new_struct_library,&
+       wpurp_dialog_openfiles, wpurp_dialog_openfieldfiles, wpurp_dialog_savescenefile, wpurp_dialog_saveobjfile,&
+       wintype_new_struct, wintype_new_struct_library,&
        wintype_preferences, wintype_view, wpurp_view_alternate, wintype_load_field,&
        wintype_about, wintype_geometry, wintype_water_cluster, wintype_melting, wintype_exportimage,&
        wintype_saveas, wintype_save_multiple, wintype_builder, paste_clipboard_fragment,&
@@ -1528,13 +1529,11 @@ contains
              idum = stack_create_window(wintype_load_field,.true.,isys=isys,orraise=-1)
           call iw_tooltip("Load a scalar field for the current system",ttshown)
 
-          ! File -> Load Field from File
-          if (iw_menuitem("Load Field from File...",enabled=isysok)) then
-             idum = stack_create_window(wintype_load_field,.true.,isys=isys,orraise=-1)
-             win(idum)%lf%gotofile = .true.
-          end if
-          call iw_tooltip("Load a scalar field for the current system from a file,&
-             & choosing the file first",ttshown)
+          ! File -> Load Fields from Files
+          if (iw_menuitem("Load Fields from Files...",enabled=isysok)) &
+             idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openfieldfiles,isys=isys)
+          call iw_tooltip("Choose one or more files and load a scalar field for the current system&
+             & from each, with the default options (Load Field... has all the options)",ttshown)
 
           ! File -> Separator
           call igSeparator()

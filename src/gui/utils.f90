@@ -195,6 +195,7 @@ module utils
   public :: get_current_working_dir
   public :: file_name_root
   public :: file_name_base
+  public :: pop_file
   public :: file_name_dir
   public :: file_name_abs
   public :: string_nozeros
@@ -697,6 +698,10 @@ module utils
        character(len=*), intent(in) :: file
        character(len=:), allocatable :: base
      end function file_name_base
+     module subroutine pop_file(list,file)
+       character(len=:), allocatable, intent(inout) :: list
+       character(len=:), allocatable, intent(out) :: file
+     end subroutine pop_file
      module function file_name_root(file) result(root)
        character(len=*), intent(in) :: file
        character(len=:), allocatable :: root

@@ -3587,6 +3587,28 @@ contains
 
   end function file_name_base
 
+  !> Take the first file off a list of files separated by null
+  !> characters, as the file dialogs give them: file is the first name
+  !> of the list that is not blank, and the list is left with the
+  !> names after it. file is empty when there are no more.
+  module subroutine pop_file(list,file)
+    character(len=:), allocatable, intent(inout) :: list
+    character(len=:), allocatable, intent(out) :: file
+
+    integer :: idx
+
+    file = ""
+    if (.not.allocated(list)) return
+    do while (len(list) > 0 .and. len_trim(file) == 0)
+       idx = index(list,c_null_char)
+       if (idx == 0) idx = len(list) + 1
+       file = list(1:idx-1)
+       list = list(min(idx+1,len(list)+1):)
+    end do
+    if (len_trim(file) == 0) file = ""
+
+  end subroutine pop_file
+
   !> (x.scf.in, x.alm.in), remove the double extension (similar to the
   !> rule in struct_detect_write_format in crystalmod). If the base
   !> name has no extension, return file unchanged (trimmed).

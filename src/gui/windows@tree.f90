@@ -1133,13 +1133,11 @@ contains
                iaux = stack_create_window(wintype_load_field,.true.,isys=isys,orraise=-1)
             call iw_tooltip("Load a scalar field for this system",ttshown)
 
-            ! load field from file
-            if (iw_menuitem("Load Field from File...",enabled=enabled)) then
-               iaux = stack_create_window(wintype_load_field,.true.,isys=isys,orraise=-1)
-               win(iaux)%lf%gotofile = .true.
-            end if
-            call iw_tooltip("Load a scalar field for this system from a file,&
-               & choosing the file first",ttshown)
+            ! load fields from files
+            if (iw_menuitem("Load Fields from Files...",enabled=enabled)) &
+               iaux = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openfieldfiles,isys=isys)
+            call iw_tooltip("Choose one or more files and load a scalar field for this system&
+               & from each, with the default options (Load Field... has all the options)",ttshown)
 
             ! remove all fields, destructive
             ok = enabled
@@ -1978,6 +1976,8 @@ contains
          line = "as fft " // line // " " // string(k)
       end if
       if (.not.w%request_block()) return
+      ! (this job, not a list of files that was left without its own)
+      if (allocated(w%lf%pending_files)) deallocate(w%lf%pending_files)
       w%lf%pending_line = line
       w%lf%pending_isys = i
 

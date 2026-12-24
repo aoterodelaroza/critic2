@@ -19,6 +19,11 @@
 submodule (windows) load_field
   use interfaces_cimgui
   implicit none
+
+  !xx! private procedures
+  ! subroutine run_load_files(w)
+  ! subroutine load_file_default(isys,file,iformat,errmsg)
+
 contains
 
   !> Draw the contents of the load field window.
@@ -39,7 +44,7 @@ contains
     use tools_io, only: string, nameguess, quoteword
     class(window), intent(inout), target :: w
 
-    logical :: oksys, ok, doquit, disabled, resetsys, gotofile
+    logical :: oksys, ok, doquit, disabled, resetsys
     integer :: isys, i, j, ll, idx, iaux, sourceopt
     character(len=:,kind=c_char), allocatable :: reason
     integer(c_int) :: tabflags
@@ -162,19 +167,10 @@ contains
     end if
     w%okfile_set = .false.
 
-    ! an external request (Load Field from File...) selects the From File
-    ! tab and pops the file dialog, as if the File button had been pressed
-    gotofile = w%lf%gotofile
-    w%lf%gotofile = .false.
-    if (gotofile) then
-       iaux = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openfieldfile,&
-          idparent=w%id,itoken=itoken_file1)
-    end if
-
     ! the source tabs, each a section
     str1 = "##loadfieldtabbar" // c_null_char
     tabflags = ImGuiTabItemFlags_None
-    if (gotofile .or. w%firstpass) tabflags = ImGuiTabItemFlags_SetSelected
+    if (w%firstpass) tabflags = ImGuiTabItemFlags_SetSelected
     if (igBeginTabBar(c_loc(str1),ImGuiTabBarFlags_None)) then
        if (iw_begintabitem("From File##loadfieldtab_file",flags=tabflags)) then
           sourceopt = 0
@@ -1060,8 +1056,9 @@ contains
     end subroutine init_state
   end subroutine draw_load_field
 
-  !> Draw the overlay of the blocking job of the load field window:
-  !> the load of a field (run_load_field).
+  !> Draw the overlay of the blocking job of the load field window
+  !> and of the tree: the load of a field, or of a field from each of
+  !> several files (run_load_field).
   module subroutine block_load_field(w)
     use systems, only: sysc, sys_init, ok_system
     use utils, only: iw_wait_overlay
@@ -1076,6 +1073,11 @@ contains
     isys = w%lf%pending_isys
     if (ok_system(isys,sys_init)) &
        info = "System: " // string(isys) // ": " // trim(sysc(isys)%seed%name)
+    if (allocated(w%lf%pending_files)) then
+       ! (the files of Load Fields from Files...: reading them cannot be cancelled)
+       call iw_wait_overlay("Loading the fields...",info,.false.)
+       return
+    end if
     cancellable = .false.
     if (allocated(w%lf%pending_line)) then
        ! only the grids evaluated point by point can be cancelled (not
@@ -1093,7 +1095,8 @@ contains
   !> (which closes if the load succeeds) or the tree (FFT and
   !> resample of a field), called by the main loop after the frame
   !> with the overlay. It can be cancelled with Esc if the load
-  !> evaluates a grid (the field is not loaded).
+  !> evaluates a grid (the field is not loaded). The files of Load
+  !> Fields from Files... are another job of the tree (run_load_files).
   module subroutine run_load_field(w)
     use systems, only: sys, sysc, sys_init, ok_system, lastchange_cplist
     use gui_main, only: begin_cancellable, end_cancellable
@@ -1103,6 +1106,10 @@ contains
     integer :: isys, iff
     logical :: cancelled
 
+    if (allocated(w%lf%pending_files)) then
+       call run_load_files(w)
+       return
+    end if
     isys = w%lf%pending_isys
     if (.not.ok_system(isys,sys_init) .or. .not.allocated(w%lf%pending_line)) then
        w%errmsg = "The system is no longer available"
@@ -1127,5 +1134,98 @@ contains
     if (w%type == wintype_tree .and. len_trim(w%errmsg) > 0) w%timelast_errmsg = glfwGetTime()
 
   end subroutine run_load_field
+
+  !xx! private procedures
+
+  !> Run the blocking job of the tree that loads a field of system
+  !> pending_isys from each of the files of Load Fields from Files...
+  !> (pending_files, which it takes), with the default options. The
+  !> files that give no field are in the message of the tree and in
+  !> the output console.
+  subroutine run_load_files(w)
+    use systems, only: sysc, sys_init, ok_system, lastchange_cplist
+    use interfaces_glfw, only: glfwGetTime
+    use utils, only: pop_file, file_name_base
+    use tools_io, only: uout
+    use param, only: newline
+    class(window), intent(inout) :: w
+
+    integer :: isys, nload
+    character(len=:), allocatable :: files, file, errmsg
+
+    call move_alloc(w%lf%pending_files,files)
+    isys = w%lf%pending_isys
+    w%errmsg = ""
+    if (.not.ok_system(isys,sys_init)) then
+       w%errmsg = "The system is no longer available"
+       w%timelast_errmsg = glfwGetTime()
+       return
+    end if
+
+    nload = 0
+    call pop_file(files,file)
+    do while (len(file) > 0)
+       call load_file_default(isys,file,w%lf%pending_format,errmsg)
+       if (len_trim(errmsg) == 0) then
+          nload = nload + 1
+       else
+          errmsg = file_name_base(file) // ": " // trim(errmsg)
+          write (uout,'("WARNING : field not loaded from ",A)') errmsg
+          if (len(w%errmsg) > 0) w%errmsg = w%errmsg // newline
+          w%errmsg = w%errmsg // "Not loaded from " // errmsg
+       end if
+       call pop_file(files,file)
+    end do
+    if (nload > 0) then
+       ! the new fields may come with a CP list (checkpoint file)
+       call sysc(isys)%post_event(lastchange_cplist)
+       ! expand the field list so the new fields are visible
+       sysc(isys)%showfields = .true.
+    end if
+    if (len(w%errmsg) > 0) w%timelast_errmsg = glfwGetTime()
+
+  end subroutine run_load_files
+
+  !> Load a field of system isys from a file with the default options,
+  !> as the systems that come with a field load it: the format iformat
+  !> (ifformat_*), or that of the name of the file if it is zero, the
+  !> automatic interpolation of a grid, and the virtual orbitals if
+  !> the preferences ask for them. errmsg = why the field was not
+  !> loaded (empty = it was).
+  subroutine load_file_default(isys,file,iformat,errmsg)
+    use systems, only: sys, always_read_virtuals
+    use fieldseedmod, only: field_detect_format, field_format_string
+    use tools_io, only: quoteword
+    use param, only: ifformat_wien, ifformat_elk, ifformat_dftb, ifformat_pi, ifformat_molden, ifformat_fchk
+    integer, intent(in) :: isys, iformat
+    character(len=*), intent(in) :: file
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: jff, iff
+    logical :: isgrid
+    character(len=:), allocatable :: fmtkey, fmtdesc, qf, line
+
+    errmsg = ""
+    jff = iformat
+    if (jff == 0) then
+       jff = field_detect_format(file=file)
+       if (jff == ifformat_pi) jff = 0 ! (aiPI deactivated for now, as in the window)
+    end if
+    call field_format_string(jff,fmtkey,fmtdesc,isgrid)
+    qf = quoteword(file)
+    if (len(fmtkey) == 0) then
+       errmsg = "unknown field file extension"
+    elseif (jff == ifformat_wien .or. jff == ifformat_elk .or. jff == ifformat_dftb) then
+       errmsg = "this format needs more files (use Load Field...)"
+    elseif (index(qf," ") > 0 .and. qf(1:1) /= '"' .and. qf(1:1) /= "'") then
+       errmsg = "a file path cannot contain blanks and both quote characters"
+    else
+       line = fmtkey // " " // qf
+       if (always_read_virtuals .and. (jff == ifformat_molden .or. jff == ifformat_fchk)) &
+          line = line // " readvirtual"
+       call sys(isys)%load_field_string(line,.false.,iff,errmsg,readchk=.true.,autointerp=.true.)
+    end if
+
+  end subroutine load_file_default
 
 end submodule load_field
