@@ -217,8 +217,13 @@ zero, because the valence electrons of a species are not those of its pseudopote
 cell is charged, the grid is too coarse for the density, or maxima that are not atoms were
 discarded. An attractor that is not an atom has the charge of the electrons in its basin.
 The sum of the volumes is the volume of the cell, and the sum of the populations is the
-number of electrons of the density. Right-click the header of the table to write it to the
-output window, a text file or the console.
+number of electrons of the density. Right-click the header of the table to choose the
+columns it shows (all but "Id" can be hidden) and to write it, with the columns shown, to
+the output window, a text file or the console. The choice is kept while the table has the
+same columns, and it is not saved with the scene. The first columns, which name the
+region, stay in view when the table is scrolled sideways, up to the first one that is
+hidden. The tables of the other tabs have the same menu ("Overlap" cannot be hidden in
+that of the overlap populations).
 
 - If the list has multipoles, the table is in the "Properties" tab and the "Multipoles" tab
   has theirs: one row per region and one column per multipole of the property chosen in

@@ -1363,8 +1363,9 @@ contains
     end subroutine draw_results
 
     !> Begin a table of the results with identifier id and ncol
-    !> columns, the first nfreeze of which stay in view, with the
-    !> header, when it scrolls. If sortable, a click on a header
+    !> columns, which can be hidden; the first nfreeze of them stay in
+    !> view, with the header, when it scrolls (up to the first one
+    !> that is hidden). If sortable, a click on a header
     !> sorts it by that column. Its size is the rest of the window
     !> (leaving the lines of the message, one if there is none), but
     !> at least a few rows (the rows beyond them are the ones a window
@@ -1374,6 +1375,7 @@ contains
       integer, intent(in) :: ncol, nfreeze
       logical, intent(in), optional :: sortable
       logical :: ok
+      integer :: i, nf
       integer(c_int) :: tflags
       character(kind=c_char,len=:), allocatable, target :: str1, strmsg
       type(ImVec2) :: sz0, szmsg
@@ -1398,12 +1400,24 @@ contains
       tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
       tflags = ior(tflags,ImGuiTableFlags_ScrollX)
       tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+      tflags = ior(tflags,ImGuiTableFlags_Hideable)
       if (present(sortable)) then
          if (sortable) tflags = ior(tflags,ImGuiTableFlags_Sortable)
       end if
       str1 = id // c_null_char
       ok = igBeginTable(c_loc(str1),int(ncol,c_int),tflags,sz0,0._c_float)
-      if (ok) call igTableSetupScrollFreeze(int(nfreeze,c_int),1_c_int)
+      if (.not.ok) return
+
+      ! (the frozen columns are the first ones up to a hidden one, as of
+      ! the last frame: imgui counts them among the columns shown when
+      ! it places them but by position when it draws them, and the two
+      ! agree only if none of them is hidden)
+      nf = 0
+      do i = 0, nfreeze-1
+         if (iand(igTableGetColumnFlags(int(i,c_int)),ImGuiTableColumnFlags_IsEnabled) == 0) exit
+         nf = nf + 1
+      end do
+      call igTableSetupScrollFreeze(int(nf,c_int),1_c_int)
 
     end function results_table_begin
 
@@ -1414,7 +1428,10 @@ contains
     subroutine region_columns(r)
       type(atprop_results), intent(in) :: r
 
-      call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+      ! (the number of the region cannot be hidden: its column has the
+      ! label of the row of the sums)
+      call iw_table_column("Id",id=0_c_int,flags=ior(ImGuiTableColumnFlags_WidthFixed,&
+         ImGuiTableColumnFlags_NoHide))
       if (isores) then
          call iw_table_column(merge("Maximum","Minimum",r%iso_higher) // " (cryst.)",id=1_c_int,&
             flags=ImGuiTableColumnFlags_WidthFixed)
@@ -1470,6 +1487,7 @@ contains
       logical, intent(in) :: hasreg, okview
       character(len=*), intent(in) :: regname
       integer :: i, j, k, np, iwrite, nq, nfix, nreg
+      character(len=:), allocatable :: tid
       logical :: bshown, ch
       type(c_ptr) :: clipper
       type(ImGuiListClipper), pointer :: clipper_f
@@ -1480,7 +1498,13 @@ contains
       ! those of the regions stay in view)
       nreg = merge(ncol_iso,ncol_attr,isores)
       nfix = nreg + merge(1,0,hasreg)
-      if (results_table_begin("##atpropresults",nfix + nq + np,nreg)) then
+      ! (a table for each set of columns: imgui keeps the hidden columns
+      ! by their position)
+      tid = "##atpropresults" // merge("i","a",isores) // merge("b","-",hasreg) // merge("q","-",jq > 0)
+      do j = 1, np
+         tid = tid // "|" // trim(r%pname(j))
+      end do
+      if (results_table_begin(tid,nfix + nq + np,nreg)) then
          call region_columns(r)
          if (hasreg) call iw_table_column(regname,id=int(nfix-1,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
          if (jq > 0) call iw_table_column("Charge",id=int(nfix,c_int),flags=ImGuiTableColumnFlags_WidthFixed)
@@ -1574,7 +1598,7 @@ contains
            " shown",disabled=.true.,sameline=.true.)
         nq = (lshow + 1)**2
         nfix = merge(ncol_iso,ncol_attr,isores)
-        if (results_table_begin("##atpropmpoles",nfix + nq,nfix)) then
+        if (results_table_begin("##atpropmpoles" // merge("i","a",isores),nfix + nq,nfix)) then
            call region_columns(r)
            do j = 1, nq
               call iw_table_column(int_multipole_label(j),id=int(nfix + j - 1,c_int),&
@@ -1647,6 +1671,8 @@ contains
            call iw_table_column("Distance (Å)",id=3_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
            cflags = ior(ImGuiTableColumnFlags_WidthFixed,ImGuiTableColumnFlags_DefaultSort)
            cflags = ior(cflags,ImGuiTableColumnFlags_PreferSortDescending)
+           ! (it cannot be hidden: a table always has a column to sort by)
+           cflags = ior(cflags,ImGuiTableColumnFlags_NoHide)
            call iw_table_column("Overlap",id=4_c_int,flags=cflags)
            call iw_table_headers_row(writemenu=iwrite,ttshown=ttshown)
 
