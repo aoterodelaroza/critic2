@@ -167,6 +167,11 @@ module systems
                                      ! its length (bohr), to the surface or to where the field falls below a value
      real*8, allocatable :: tab(:,:) ! (0:nth,0:nph) the distance to the surface in the directions of a table of the
                                      ! polar and azimuthal angles, made from the rays when a region is first drawn
+     integer, allocatable :: tri(:,:) ! (3,nf) the triangles of the surface: the rays at the corners of each one,
+                                      ! numbered over the rays that found the surface (positive length) in their
+                                      ! order, counterclockwise seen from outside; made from the rays when a
+                                      ! region is first triangulated (atprop_region_mesh), with no triangles
+                                      ! (nf = 0) if they could not be made
   end type atprop_surface
   public :: atprop_surface
 
@@ -553,6 +558,7 @@ module systems
   public :: atprop_store_regions
   public :: atprop_store_surfaces
   public :: atprop_basin_fields
+  public :: atprop_region_mesh
   public :: scene_file_load_fields
   public :: paste_clipboard
   public :: clipboard_clear
@@ -806,6 +812,12 @@ module systems
        integer, intent(out) :: nempty
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine atprop_basin_fields
+     module subroutine atprop_region_mesh(isys,i,x,idx,errmsg)
+       integer, intent(in) :: isys, i
+       real*8, allocatable, intent(out) :: x(:,:)
+       integer, allocatable, intent(out) :: idx(:,:)
+       character(len=:), allocatable, intent(out) :: errmsg
+     end subroutine atprop_region_mesh
      module function atprop_region_field_ok(isys,id,nat) result(ok)
        integer, intent(in) :: isys, id, nat
        logical :: ok

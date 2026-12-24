@@ -64,6 +64,7 @@ submodule (systems) atprop
   ! function basin_rays(isys,i) result(ok)
   ! subroutine basin_grid(isys,i,ioff,idx,g,x0,x2cl,errmsg)
   ! subroutine surface_table(s)
+  ! subroutine surface_triangles(s)
   ! subroutine basin_grid_rays(isys,i,g,x0,x2cl,errmsg)
 
 contains
@@ -299,6 +300,64 @@ contains
     end associate
 
   end subroutine atprop_basin_fields
+
+  !> The surface of region i of the results of system isys as a mesh
+  !> of triangles, for the regions that have one: those of a bisection
+  !> (basin_rays), whose mesh has the end of each ray that found the
+  !> surface as a vertex, with the triangles of the directions of the
+  !> rays on the sphere (surface_triangles, made here the first time).
+  !> x(3,nv) are the vertices (cell-frame Cartesian) and idx(3,nf) the
+  !> vertices of each triangle (from one), counterclockwise seen from
+  !> outside; a vertex may be in no triangle. errmsg is not empty, and
+  !> x and idx are not allocated, if the region has no surface, it
+  !> could not be made into triangles or it is too small to draw. Not
+  !> for several threads at once: the triangles are kept in the
+  !> surface, which the equivalent regions share.
+  module subroutine atprop_region_mesh(isys,i,x,idx,errmsg)
+    use tools_math, only: det3
+    integer, intent(in) :: isys, i
+    real*8, allocatable, intent(out) :: x(:,:)
+    integer, allocatable, intent(out) :: idx(:,:)
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: j, nv
+    real*8 :: rot(3,3), xa(3)
+
+    errmsg = "The surface of " // atprop_basin_name(isys,i) // " is not there: calculate again"
+    if (.not.basin_rays(isys,i)) return
+    associate(r => sysc(isys)%atprop%r, c => sys(isys)%c, s => sysc(isys)%atprop%r%srf(sysc(isys)%atprop%r%isrf(i)))
+      if (.not.allocated(s%ray)) return
+      if (.not.allocated(s%tri)) call surface_triangles(s)
+      if (size(s%tri,2) == 0) then
+         errmsg = "The surface of " // atprop_basin_name(isys,i) // " could not be made into triangles"
+         return
+      end if
+
+      ! the vertices: the ends of the rays that found the surface, as
+      ! the region has them (the surface is that of an equivalent
+      ! attractor, rotated)
+      rot = reshape(r%srfrot(:,i),(/3,3/))
+      xa = c%x2c(r%x(:,i))
+      allocate(x(3,count(s%ray(4,:) > 0d0)))
+      nv = 0
+      do j = 1, size(s%ray,2)
+         if (.not.(s%ray(4,j) > 0d0)) cycle
+         nv = nv + 1
+         x(:,nv) = xa + s%ray(4,j) * matmul(rot,s%ray(1:3,j))
+      end do
+      if (maxval(maxval(x,2) - minval(x,2)) < basin_minside) then
+         deallocate(x)
+         errmsg = "The surface of " // atprop_basin_name(isys,i) // " is too small to draw"
+         return
+      end if
+
+      ! the triangles (an improper rotation turns them over)
+      idx = s%tri
+      if (det3(rot) < 0d0) idx((/2,3/),:) = idx((/3,2/),:)
+    end associate
+    errmsg = ""
+
+  end subroutine atprop_region_mesh
 
   !> Whether field id of system isys can be the field of the regions
   !> of results with nat regions (atprop_store_regions): a grid on the
@@ -539,6 +598,69 @@ contains
     !$omp end parallel do
 
   end subroutine surface_table
+
+  !> Make the triangles of surface s, which has rays: those of the
+  !> convex hull of the directions of its rays that found the surface,
+  !> which are points of the unit sphere, so the hull has them all and
+  !> its faces are their triangulation on the sphere. Each triangle
+  !> has the rays at its corners, numbered over those that found the
+  !> surface, counterclockwise seen from outside. No triangles (a list
+  !> of none, so that it is not tried again) if the rays are too few
+  !> or the hull could not be made.
+  subroutine surface_triangles(s)
+    use iso_c_binding, only: c_int, c_double, c_ptr
+    type(atprop_surface), intent(inout) :: s
+
+    integer :: j, nv
+    real(c_double), allocatable :: u(:,:)
+    real(c_double) :: x0(3)
+    integer(c_int), allocatable :: iface(:,:)
+    integer(c_int) :: nf, ier
+    type(c_ptr) :: ctx
+
+    interface
+       ! The definitions and documentation for these functions are in doqhull.c
+       subroutine runqhull_basintriangulate_step1(n,x0,xvert,nf,ctx,ier) bind(c)
+         use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr
+         integer(c_int), value :: n
+         real(c_double) :: x0(3)
+         real(c_double) :: xvert(3,n)
+         integer(c_int) :: nf
+         type(c_ptr) :: ctx
+         integer(c_int) :: ier
+       end subroutine runqhull_basintriangulate_step1
+       subroutine runqhull_basintriangulate_step2(nf,iface,ctx) bind(c)
+         use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr
+         integer(c_int), value :: nf
+         integer(c_int) :: iface(3,nf)
+         type(c_ptr), value :: ctx
+       end subroutine runqhull_basintriangulate_step2
+    end interface
+
+    if (allocated(s%tri)) deallocate(s%tri)
+    nf = 0
+    nv = count(s%ray(4,:) > 0d0)
+    if (nv >= 4) then
+       ! the directions of the rays that found the surface
+       allocate(u(3,nv))
+       nv = 0
+       do j = 1, size(s%ray,2)
+          if (.not.(s%ray(4,j) > 0d0)) cycle
+          nv = nv + 1
+          u(:,nv) = s%ray(1:3,j)
+       end do
+
+       ! their hull (step 2 frees what step 1 made, so it always runs)
+       x0 = 0d0
+       call runqhull_basintriangulate_step1(int(nv,c_int),x0,u,nf,ctx,ier)
+       allocate(iface(3,max(nf,1)))
+       call runqhull_basintriangulate_step2(nf,iface,ctx)
+       if (ier /= 0 .or. nf < 4) nf = 0
+    end if
+    allocate(s%tri(3,nf))
+    if (nf > 0) s%tri = iface(:,1:nf)
+
+  end subroutine surface_triangles
 
   !> The grid of region i of the results of system isys from the rays
   !> of its surface (a bisection: basin_rays): one inside the surface
