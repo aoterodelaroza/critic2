@@ -40,6 +40,7 @@ submodule (systems) proc
   ! subroutine objstate_move(a,b)
   ! subroutine md_drop_stale(sysc)
   ! function is_scene_file(file)
+  ! subroutine atprop_species_electrons(isys,is,jq,zv,guess)
 
   ! degenerate-distance threshold shared by the geometry helpers (bohr)
   real*8, parameter :: eps_dzero = 1d-10
@@ -47,6 +48,11 @@ submodule (systems) proc
   ! tolerance for finding a critical point measurement anchor by its
   ! position (bohr; cp_anchor_make, cp_anchor_resolve)
   real*8, parameter :: eps_cpanchor = 1d-3
+
+  ! the electrons a density has to lack, against the atomic numbers of
+  ! its atoms, to be taken for a valence density (atprop_charges_unset):
+  ! less than the two electrons of the smallest core
+  real*8, parameter :: atprop_core_deficit = 1.5d0
 
 contains
 
@@ -1293,9 +1299,7 @@ contains
   !> with the electrons in column jq of the results: the electrons of
   !> the neutral atom of its species (none if the region is not an
   !> atom) less the electrons integrated in it. The electrons of the
-  !> neutral atom are those of the calculation, or those the user gave
-  !> for that species, if they were given for the species the system
-  !> has now (as the atomic properties window takes them). The results
+  !> neutral atom are those of atprop_species_electrons. The results
   !> have to be those of this geometry, and i and jq in range.
   module function atprop_region_charge(isys,i,jq) result(q)
     integer, intent(in) :: isys, i, jq
@@ -1303,22 +1307,53 @@ contains
 
     integer :: is
     real*8 :: zv
+    logical :: guess
 
     associate(ap => sysc(isys)%atprop)
       q = -ap%r%val(i,jq)
       is = ap%r%is(i)
       if (is < 1 .or. is > size(ap%r%zdef,1)) return
-      zv = ap%r%zdef(is,jq)
-      if (allocated(ap%zval) .and. allocated(ap%zsrc) .and. allocated(ap%zspc) .and. is <= sys(isys)%c%nspc) then
-         if (size(ap%zval) == sys(isys)%c%nspc .and. size(ap%zsrc) == size(ap%zval) .and.&
-            size(ap%zspc) == size(ap%zval)) then
-            if (ap%zsrc(is) /= atprop_zsrc_default .and. ap%zspc(is) == sys(isys)%c%spc(is)%z) zv = ap%zval(is)
-         end if
-      end if
+      call atprop_species_electrons(isys,is,jq,zv,guess)
       q = q + zv
     end associate
 
   end function atprop_region_charge
+
+  !> Whether the charges of the atomic properties of system isys, with
+  !> the electrons in column jq of its results, cannot be given yet:
+  !> the electrons of the neutral atom of some atom of the cell are a
+  !> guess (the atomic number for lack of anything else, see
+  !> atprop_species_electrons), and the electrons integrated are fewer
+  !> than those of the neutral atoms of the cell by more than a core,
+  !> as they are in a valence density. The atoms are those of the
+  !> cell, not those of the regions: an atom may have no region (no
+  !> maximum of a valence density). Never with the regions of some of
+  !> the atoms (no total to compare with). The results have to be
+  !> those of this geometry, and jq in range.
+  module function atprop_charges_unset(isys,jq) result(unset)
+    integer, intent(in) :: isys, jq
+    logical :: unset
+
+    integer :: i, is
+    real*8 :: zv, nexp
+    logical :: guess, anyguess
+
+    unset = .false.
+    associate(r => sysc(isys)%atprop%r)
+      if (r%partial) return
+      nexp = 0d0
+      anyguess = .false.
+      do i = 1, sys(isys)%c%ncel
+         is = sys(isys)%c%atcel(i)%is
+         if (is < 1 .or. is > size(r%zdef,1)) cycle
+         call atprop_species_electrons(isys,is,jq,zv,guess)
+         nexp = nexp + zv
+         anyguess = anyguess .or. guess
+      end do
+      unset = anyguess .and. (nexp - sum(r%val(1:r%nattr,jq)) > atprop_core_deficit)
+    end associate
+
+  end function atprop_charges_unset
 
   !> The atomic properties of system isys that can be shown on its
   !> atoms, in names: the charge (atprop_charge_name), if there is a
@@ -1343,9 +1378,10 @@ contains
   !> The value of the atomic property name (one of atprop_names) on
   !> each atom of the cell of system isys, in val, and whether the
   !> atom has one, in has (it has not if the property is not in the
-  !> results, the results are not those of this geometry, or the atom
-  !> is not one of their regions). Both are allocated to the number of
-  !> atoms in the cell.
+  !> results, the results are not those of this geometry, the atom
+  !> is not one of their regions, or it is the charge and the charges
+  !> cannot be given, atprop_charges_unset). Both are allocated to the
+  !> number of atoms in the cell.
   module subroutine atprop_atom_values(isys,name,val,has)
     integer, intent(in) :: isys
     character(len=*), intent(in) :: name
@@ -1372,6 +1408,10 @@ contains
       ischarge = (trim(name) == atprop_charge_name)
       if (ischarge) then
          jq = atprop_charge_column(isys)
+         ! (no charges without the electrons of the neutral atoms)
+         if (jq > 0) then
+            if (atprop_charges_unset(isys,jq)) return
+         end if
       else
          do j = 1, r%nprop
             if (trim(r%pname(j)) == trim(name)) then
@@ -6076,5 +6116,35 @@ contains
     call sysc%post_event(lastchange_geometry,label="Delete atoms")
 
   end subroutine remove_atom_list
+
+  !> The electrons of the neutral atom of species is of system isys
+  !> for column jq of the results of its atomic properties (zv): those
+  !> of the calculation, or those the user gave for that species, if
+  !> they were given for the species the system has now (as the
+  !> atomic properties window takes them). guess = they are the
+  !> atomic number for lack of anything else: nobody gave them, they
+  !> are not a pseudopotential charge, and nothing says the field has
+  !> all the electrons. is and jq have to be in the range of the
+  !> results.
+  subroutine atprop_species_electrons(isys,is,jq,zv,guess)
+    integer, intent(in) :: isys, is, jq
+    real*8, intent(out) :: zv
+    logical, intent(out) :: guess
+
+    associate(ap => sysc(isys)%atprop)
+      zv = ap%r%zdef(is,jq)
+      guess = ap%r%zdefguess(is,jq)
+      if (allocated(ap%zval) .and. allocated(ap%zsrc) .and. allocated(ap%zspc) .and. is <= sys(isys)%c%nspc) then
+         if (size(ap%zval) == sys(isys)%c%nspc .and. size(ap%zsrc) == size(ap%zval) .and.&
+            size(ap%zspc) == size(ap%zval)) then
+            if (ap%zsrc(is) /= atprop_zsrc_default .and. ap%zspc(is) == sys(isys)%c%spc(is)%z) then
+               zv = ap%zval(is)
+               guess = .false.
+            end if
+         end if
+      end if
+    end associate
+
+  end subroutine atprop_species_electrons
 
 end submodule proc

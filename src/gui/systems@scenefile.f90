@@ -539,7 +539,8 @@ contains
        ap%r%ireg = -1
        ap%r%partial = .false.
        allocate(ap%r%x(3,nat),ap%r%icp(nat),ap%r%iz(nat),ap%r%is(nat),ap%r%name(nat),ap%r%basref(nat))
-       allocate(ap%r%pname(np),ap%r%pitype(np),ap%r%zdef(nspc,np),ap%r%zdefpsp(nspc,np),ap%r%val(nat,np))
+       allocate(ap%r%pname(np),ap%r%pitype(np),ap%r%zdef(nspc,np),ap%r%zdefpsp(nspc,np),&
+          ap%r%zdefguess(nspc,np),ap%r%val(nat,np))
        ap%r%x = unread
        ap%r%icp = -1
        ap%r%iz = -1
@@ -549,6 +550,7 @@ contains
        ap%r%pitype = -1
        ap%r%zdef = unread
        ap%r%zdefpsp = .false.
+       ap%r%zdefguess = .false.
        ap%r%val = unread
        ap%r%notes = ""
        ap%r%warn = ""
@@ -573,6 +575,7 @@ contains
     if (np > 0 .and. nspc > 0) then
        call io%x(q,"default_electrons",ap%r%zdef)
        call io%x(q,"default_from_psp",ap%r%zdefpsp)
+       call io%x(q,"default_is_guess",ap%r%zdefguess)
     end if
     if (np > 0 .and. nat > 0) call io%x(q,"values",ap%r%val)
     call io%xs(q,"notes",ap%r%notes)
@@ -696,7 +699,8 @@ contains
     ok = allocated(r%method) .and. allocated(r%fname) .and. allocated(r%notes) .and. allocated(r%warn)
     ok = ok .and. allocated(r%x) .and. allocated(r%icp) .and. allocated(r%iz) .and. allocated(r%is)
     ok = ok .and. allocated(r%name) .and. allocated(r%pname) .and. allocated(r%pitype)
-    ok = ok .and. allocated(r%zdef) .and. allocated(r%zdefpsp) .and. allocated(r%val) .and. allocated(r%basref)
+    ok = ok .and. allocated(r%zdef) .and. allocated(r%zdefpsp) .and. allocated(r%zdefguess) .and.&
+       allocated(r%val) .and. allocated(r%basref)
     if (.not.ok) return
 
     ! the sizes
@@ -707,6 +711,7 @@ contains
     if (ok) ok = all(shape(r%x) == (/3,r%nattr/)) .and. size(r%icp) == r%nattr .and. size(r%iz) == r%nattr .and.&
        size(r%is) == r%nattr .and. size(r%name) == r%nattr .and. size(r%pname) == r%nprop .and.&
        size(r%pitype) == r%nprop .and. size(r%zdef,2) == r%nprop .and. all(shape(r%zdefpsp) == shape(r%zdef)) .and.&
+       all(shape(r%zdefguess) == shape(r%zdef)) .and.&
        all(shape(r%val) == (/r%nattr,r%nprop/)) .and. size(r%basref) == r%nattr
     if (.not.ok) return
 

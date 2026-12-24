@@ -215,7 +215,14 @@ table compares the electrons integrated with those expected, the electrons of th
 atoms of the cell. It is shown in red if they differ: then the charges do not add up to
 zero, because the valence electrons of a species are not those of its pseudopotential, the
 cell is charged, the grid is too coarse for the density, or maxima that are not atoms were
-discarded. An attractor that is not an atom has the charge of the electrons in its basin.
+discarded. A density on a grid with fewer electrons than the atomic numbers of the atoms
+of the cell (by more than 1.5), when nothing says how many electrons each species has in
+it (no pseudopotential charges or core density in the field, none typed or read from a
+file), is taken for a valence density: the line says so, not in red, and there are no
+charges until the valence electrons are set in the Charges section (the "Charge" column
+and the labels of the charge are empty, and the atoms colored by it have the colors of
+their elements).
+An attractor that is not an atom has the charge of the electrons in its basin.
 The sum of the volumes is the volume of the cell, and the sum of the populations is the
 number of electrons of the density. Right-click the header of the table to choose the
 columns it shows (all but "Id" can be hidden) and to write it, with the columns shown, to

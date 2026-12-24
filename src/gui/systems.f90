@@ -221,6 +221,7 @@ module systems
      integer, allocatable :: pitype(:) ! their kinds (itype_*, systemmod)
      real*8, allocatable :: zdef(:,:) ! electrons of the neutral atom the window gives (species,property)
      logical, allocatable :: zdefpsp(:,:) ! whether they are pseudopotential charges
+     logical, allocatable :: zdefguess(:,:) ! whether they are atomic numbers for lack of anything else (zval_default)
      real*8, allocatable :: val(:,:) ! their values (region,property)
      type(atprop_mpoles), allocatable :: mp(:) ! the multipoles of the properties that are multipoles (not allocated = none)
      type(atprop_overlap), allocatable :: ov(:) ! the overlap populations of the properties that are (not allocated = none)
@@ -544,6 +545,7 @@ module systems
   public :: atprop_current
   public :: atprop_charge_column
   public :: atprop_region_charge
+  public :: atprop_charges_unset
   public :: atprop_names
   public :: atprop_atom_values
   public :: atprop_region_word
@@ -763,6 +765,10 @@ module systems
        integer, intent(in) :: isys, i, jq
        real*8 :: q
      end function atprop_region_charge
+     module function atprop_charges_unset(isys,jq) result(unset)
+       integer, intent(in) :: isys, jq
+       logical :: unset
+     end function atprop_charges_unset
      module subroutine atprop_names(isys,names)
        integer, intent(in) :: isys
        character(len=10), allocatable, intent(inout) :: names(:)

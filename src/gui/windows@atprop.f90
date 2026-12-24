@@ -215,7 +215,7 @@ submodule (windows) atprop
   ! subroutine bisect_quadrature(w,meth,ntheta,nphi,np,nrays,label)
   ! subroutine bisect_atoms(isys,selected,cplist,rows)
   ! subroutine bisect_expand(isys,rows,bas0,res0,bas,res)
-  ! function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
+  ! function zval_default(isys,itype,fid,is,fromzpsp,guess) result(zval)
   ! function cell(icol)
   ! function method_name(imethod) result(str)
   ! function prop_kind_name(itype) result(str)
@@ -239,7 +239,7 @@ contains
   !> ISOSURFACE), and the properties integrated in them.
   module subroutine draw_atprop(w)
     use systems, only: sys, sysc, sys_init, ok_system, atprop_results, atprop_current, atprop_charge_column,&
-       atprop_region_charge, atprop_names, field_cost
+       atprop_region_charge, atprop_charges_unset, atprop_names, field_cost
     use fieldmod, only: type_grid
     use systemmod, only: itype_v, itype_f, itype_fval, itype_expr, itype_mpoles
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright, duration_string,&
@@ -1245,7 +1245,7 @@ contains
       type(atprop_results), intent(in) :: r
       integer :: i, k
       real*8 :: nint, nexp, qsum
-      logical :: bad, hasreg, okview, hasmp, hasov
+      logical :: bad, qunset, hasreg, okview, hasmp, hasov
       character(len=:), allocatable :: regname
       character(len=:), allocatable :: what, sval
       character(kind=c_char,len=:), allocatable, target :: str1
@@ -1286,6 +1286,7 @@ contains
       ! the charges: the electrons integrated, against those of the
       ! neutral atoms of the cell
       qsum = 0d0
+      qunset = .false.
       if (jq > 0) then
          nint = sum(r%val(1:r%nattr,jq))
          nexp = 0d0
@@ -1297,10 +1298,17 @@ contains
          end do
          bad = (abs(nint - nexp) > min(nelec_tol_max,max(nelec_tol_abs,nelec_tol_rel * abs(nexp))))
          what = "Electrons: " // value_str(nint) // " integrated (" // trim(r%pname(jq)) // ")"
+         qunset = atprop_charges_unset(isys,jq)
          if (r%partial) then
             ! (some of the atoms, by choice: no total to compare with)
             call iw_text(what // " in " // string(r%nattr) // " of the " // string(sys(isys)%c%ncel) //&
                " atoms",disabled=.true.)
+         elseif (qunset) then
+            ! (a valence density whose valence electrons nobody gave:
+            ! nothing is wrong with the integral, and there are no charges)
+            call iw_text(what // ", fewer than those of the atoms (" // value_str(nexp) // "). If this is a&
+               & valence density, set the valence electrons of the species in Charges to get the charges",&
+               wrap=.true.)
          else
             call iw_text(what // ", " // value_str(nexp) // " expected",disabled=.not.bad,danger=bad)
          end if
@@ -1308,7 +1316,10 @@ contains
             & expected: those of the neutral atoms of the cell (the Charges section). If they differ, the&
             & charges do not add up to zero: the valence electrons of a species are not those of its&
             & pseudopotential, the cell is charged, the grid is too coarse for this density, or&
-            & maxima that are not atoms were discarded",ttshown)
+            & maxima that are not atoms were discarded. A density on a grid with fewer electrons than the&
+            & atomic numbers of its atoms, when nothing says how many each species has in it, is taken&
+            & for a valence density: it has no charges until the valence electrons are set in the&
+            & Charges section (typed, or read from the pseudopotential files)",ttshown)
       end if
 
       ! the properties on the atoms of the view
@@ -1336,13 +1347,13 @@ contains
       hasov = allocated(r%ov)
       if (hasov) hasov = (size(r%ov) > 0)
       if (.not.hasmp .and. .not.hasov) then
-         call table_props(r,qsum,hasreg,okview,regname)
+         call table_props(r,qsum,qunset,hasreg,okview,regname)
          return
       end if
       str1 = "##atpropresultstabs" // c_null_char
       if (igBeginTabBar(c_loc(str1),ImGuiTabBarFlags_None)) then
          if (iw_begintabitem("Properties##atpropresultstab")) then
-            call table_props(r,qsum,hasreg,okview,regname)
+            call table_props(r,qsum,qunset,hasreg,okview,regname)
             call igEndTabItem()
          end if
          if (hasmp) then
@@ -1479,12 +1490,13 @@ contains
     !> the regions can be drawn, and are called regname; okview: there
     !> is a view to draw them in), its charge and the properties
     !> integrated in it, and a last row with their sums (qsum: that
-    !> of the charges).
-    subroutine table_props(r,qsum,hasreg,okview,regname)
+    !> of the charges; qunset: there are no charges, and their column
+    !> is empty).
+    subroutine table_props(r,qsum,qunset,hasreg,okview,regname)
       use utils, only: iw_capture_text
       type(atprop_results), intent(in) :: r
       real*8, intent(in) :: qsum
-      logical, intent(in) :: hasreg, okview
+      logical, intent(in) :: qunset, hasreg, okview
       character(len=*), intent(in) :: regname
       integer :: i, j, k, np, iwrite, nq, nfix, nreg
       character(len=:), allocatable :: tid
@@ -1544,7 +1556,7 @@ contains
                      end if
                   end if
                   if (jq > 0) then
-                     if (cell(nfix)) call iw_cell_right(value_str(atprop_region_charge(isys,i,jq)))
+                     if (cell(nfix)) call charge_cell(atprop_region_charge(isys,i,jq),qunset)
                   end if
                   do j = 1, np
                      if (cell(nfix + nq + j - 1)) call iw_cell_right(value_str(r%val(i,j)))
@@ -1555,7 +1567,7 @@ contains
                      if (cell(k)) call iw_text("")
                   end do
                   if (jq > 0) then
-                     if (cell(nfix)) call iw_cell_right(value_str(qsum))
+                     if (cell(nfix)) call charge_cell(qsum,qunset)
                   end if
                   do j = 1, np
                      if (cell(nfix + nq + j - 1)) &
@@ -1572,6 +1584,21 @@ contains
       end if
 
     end subroutine table_props
+
+    !> A cell of the column of the charges of the table of the
+    !> results: the charge q, or nothing if there are no charges
+    !> (unset).
+    subroutine charge_cell(q,unset)
+      real*8, intent(in) :: q
+      logical, intent(in) :: unset
+
+      if (unset) then
+         call iw_text("")
+      else
+         call iw_cell_right(value_str(q))
+      end if
+
+    end subroutine charge_cell
 
     !> The table of the multipoles of the results r: those of one of
     !> its properties that are multipoles, which a combo chooses, with
@@ -3406,19 +3433,26 @@ contains
   !> nobody set them: the pseudopotential charge (ZPSP) of the field
   !> or, if it has none, of the reference field; and the atomic number
   !> if there is none or the property has the core density added. If
-  !> fromzpsp is present, whether it is a pseudopotential charge.
-  function zval_default(isys,itype,fid,is,fromzpsp) result(zval)
+  !> fromzpsp is present, whether it is a pseudopotential charge. If
+  !> guess is present, whether it is the atomic number for lack of
+  !> anything else, of a density that may have the valence electrons
+  !> only: nothing says the field has all the electrons (a core
+  !> density added, or a field that is not a grid).
+  function zval_default(isys,itype,fid,is,fromzpsp,guess) result(zval)
     use systems, only: sys
     use systemmod, only: itype_f
+    use fieldmod, only: type_grid
     use param, only: maxzat
     integer, intent(in) :: isys, itype, fid, is
     logical, intent(out), optional :: fromzpsp
+    logical, intent(out), optional :: guess
     real*8 :: zval
 
     integer :: k, id(2)
     logical :: ok
 
     if (present(fromzpsp)) fromzpsp = .false.
+    if (present(guess)) guess = .false.
     zval = 0d0
     if (sys(isys)%c%spc(is)%z < 1 .or. sys(isys)%c%spc(is)%z > maxzat) return
     zval = real(sys(isys)%c%spc(is)%z,8)
@@ -3439,6 +3473,12 @@ contains
        if (present(fromzpsp)) fromzpsp = .true.
        return
     end do
+
+    ! (the atomic number: a field that is not a grid has all the electrons)
+    if (present(guess)) then
+       guess = .true.
+       if (sys(isys)%goodfield(fid)) guess = sys(isys)%goodfield(fid,type=type_grid)
+    end if
 
   end function zval_default
 
@@ -3658,12 +3698,13 @@ contains
     end do
     nspc = sys(isys)%c%nspc
     allocate(r%pname(r%nprop),r%pitype(r%nprop),r%val(r%nattr,r%nprop))
-    allocate(r%zdef(nspc,r%nprop),r%zdefpsp(nspc,r%nprop))
+    allocate(r%zdef(nspc,r%nprop),r%zdefpsp(nspc,r%nprop),r%zdefguess(nspc,r%nprop))
     do k = 1, r%nprop
        r%pname(k) = adjustl(sys(isys)%propi(imap(k))%prop_name)
        r%pitype(k) = sys(isys)%propi(imap(k))%itype
        do is = 1, nspc
-          r%zdef(is,k) = zval_default(isys,r%pitype(k),sys(isys)%propi_field(imap(k)),is,r%zdefpsp(is,k))
+          r%zdef(is,k) = zval_default(isys,r%pitype(k),sys(isys)%propi_field(imap(k)),is,r%zdefpsp(is,k),&
+             r%zdefguess(is,k))
        end do
        r%val(:,k) = res(imap(k))%psum(1:r%nattr)
     end do
