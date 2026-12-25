@@ -2602,7 +2602,8 @@ contains
        reptype_unitcell, reptype_axes, reptype_symelem, reptype_text, reptype_measure,&
        reptype_isosurface, reptype_shapes, reptype_cps, reptype_gpaths, reptype_planar, reptype_legend,&
        reptype_scalebar, reptype_colorbar, reptype_slice, reptype_wscell, reptype_latvec, reptype_bz,&
-       reptype_reclat, reptype_reccell, reptype_recaxes, reptype_skpoints, reptype_kpath, reptype_guest
+       reptype_reclat, reptype_reccell, reptype_recaxes, reptype_skpoints, reptype_kpath, reptype_guest,&
+       reptype_surface
     use utils, only: iw_text, iw_tooltip, iw_button, iw_checkbox, iw_menuitem, iw_inputtext,&
        iw_close_button, iw_beginmenu
     use windows, only: stack_create_window, wintype_editrep
@@ -2782,6 +2783,8 @@ contains
              str3 = "gpaths" // c_null_char
           elseif (s%rep(i)%type == reptype_guest) then
              str3 = "other system" // c_null_char
+          elseif (s%rep(i)%type == reptype_surface) then
+             str3 = "basin surface" // c_null_char
           else
              str3 = "???" // c_null_char
           end if
@@ -3178,14 +3181,17 @@ contains
   !> given flavor.  If id is present, it returns the new
   !> representation id.
   module subroutine add_representation(s,itype,flavor,id)
-    use representations, only: reptype_gpaths, reptype_bonds, reptype_is_recip, reptype_guest
-    use systems, only: nsys, sys_ready, ok_system
+    use representations, only: reptype_gpaths, reptype_bonds, reptype_is_recip, reptype_guest,&
+       reptype_surface
+    use systems, only: nsys, sys_ready, ok_system, sysc, atprop_mesh_regions, atprop_region_at
     class(scene), intent(inout), target :: s
     integer, intent(in) :: itype
     integer, intent(in) :: flavor
     integer, intent(out), optional :: id
 
-    integer :: id_, i
+    integer :: id_, i, j, ireg
+    integer, allocatable :: imesh(:)
+    logical, allocatable :: drawn(:)
 
     ! an object of the other space is never added (id = 0): the two
     ! spaces have different units
@@ -3202,6 +3208,30 @@ contains
           call s%rep(id_)%guest_set_system(i)
           exit
        end do
+    end if
+
+    ! a surface object: the first region of the atomic properties
+    ! with a surface that no other object of the scene draws or, if
+    ! they all are, the first with a surface
+    if (itype == reptype_surface) then
+       allocate(drawn(sysc(s%id)%atprop%r%nattr))
+       drawn = .false.
+       do j = 1, s%nrep
+          if (.not.s%rep(j)%isinit .or. s%rep(j)%type /= reptype_surface) cycle
+          if (.not.s%rep(j)%surf%set) cycle
+          i = atprop_region_at(s%id,s%rep(j)%surf%x)
+          if (i >= 1 .and. i <= size(drawn)) drawn(i) = .true.
+       end do
+       call atprop_mesh_regions(s%id,imesh)
+       ireg = 0
+       do i = 1, size(imesh)
+          if (ireg == 0) ireg = imesh(i)
+          if (.not.drawn(imesh(i))) then
+             ireg = imesh(i)
+             exit
+          end if
+       end do
+       if (ireg > 0) call s%rep(id_)%surface_set_region(ireg)
     end if
     s%forcesort = .true.
     s%forcebuildlists = .true.

@@ -58,6 +58,11 @@ submodule (systems) atprop
   ! is periodic
   real*8, parameter :: basin_notcell = 2d-2
 
+  ! two positions (cryst. coords.) are those of the same region if
+  ! they differ by less than this (atprop_region_at: an object keeps
+  ! the position of its region as the results give it)
+  real*8, parameter :: region_xeps = 1d-6
+
   !xx! private procedures
   ! function ref_above(isys,x) result(ok)
   ! subroutine region_index(isys,ioff,idx,errmsg)
@@ -306,22 +311,24 @@ contains
   !> (basin_rays), whose mesh has the end of each ray that found the
   !> surface as a vertex, with the triangles of the directions of the
   !> rays on the sphere (surface_triangles, made here the first time).
-  !> x(3,nv) are the vertices (cell-frame Cartesian) and idx(3,nf) the
-  !> vertices of each triangle (from one), counterclockwise seen from
-  !> outside; a vertex may be in no triangle. errmsg is not empty, and
-  !> x and idx are not allocated, if the region has no surface, it
-  !> could not be made into triangles or it is too small to draw. Not
-  !> for several threads at once: the triangles are kept in the
-  !> surface, which the equivalent regions share.
-  module subroutine atprop_region_mesh(isys,i,x,idx,errmsg)
-    use tools_math, only: det3
+  !> x(3,nv) are the vertices (cell-frame Cartesian), nrm(3,nv) the
+  !> unit normal of the surface at each one, pointing out (from the
+  !> triangles around it, by area) and idx(3,nf) the vertices of each
+  !> triangle (from one), counterclockwise seen from outside; a vertex
+  !> may be in no triangle. errmsg is not empty, and x, nrm and idx
+  !> are not allocated, if the region has no surface, it could not be
+  !> made into triangles or it is too small to draw. Not for several
+  !> threads at once: the triangles are kept in the surface, which
+  !> the equivalent regions share.
+  module subroutine atprop_region_mesh(isys,i,x,nrm,idx,errmsg)
+    use tools_math, only: det3, cross
     integer, intent(in) :: isys, i
-    real*8, allocatable, intent(out) :: x(:,:)
+    real*8, allocatable, intent(out) :: x(:,:), nrm(:,:)
     integer, allocatable, intent(out) :: idx(:,:)
     character(len=:), allocatable, intent(out) :: errmsg
 
-    integer :: j, nv
-    real*8 :: rot(3,3), xa(3)
+    integer :: j, k, nv
+    real*8 :: rot(3,3), xa(3), v(3), d
 
     errmsg = "The surface of " // atprop_basin_name(isys,i) // " is not there: calculate again"
     if (.not.basin_rays(isys,i)) return
@@ -354,10 +361,91 @@ contains
       ! the triangles (an improper rotation turns them over)
       idx = s%tri
       if (det3(rot) < 0d0) idx((/2,3/),:) = idx((/3,2/),:)
+
+      ! the normals: the sum of those of the triangles around each
+      ! vertex, each with the area of its triangle; a vertex with no
+      ! triangle, or with triangles that cancel, has the direction of
+      ! its ray
+      allocate(nrm(3,nv))
+      nrm = 0d0
+      do k = 1, size(idx,2)
+         v = cross(x(:,idx(2,k)) - x(:,idx(1,k)),x(:,idx(3,k)) - x(:,idx(1,k)))
+         do j = 1, 3
+            nrm(:,idx(j,k)) = nrm(:,idx(j,k)) + v
+         end do
+      end do
+      do j = 1, nv
+         d = norm2(nrm(:,j))
+         if (d < 1d-12) then
+            nrm(:,j) = x(:,j) - xa
+            d = norm2(nrm(:,j))
+         end if
+         nrm(:,j) = nrm(:,j) / max(d,1d-40)
+      end do
     end associate
     errmsg = ""
 
   end subroutine atprop_region_mesh
+
+  !> The regions of the results of system isys that have a surface
+  !> that atprop_region_mesh can make a mesh of (those of a bisection
+  !> with enough rays that found the surface, less those whose
+  !> triangles could not be made), in order. None if the results are
+  !> not those of the geometry the system has now.
+  module subroutine atprop_mesh_regions(isys,list)
+    integer, intent(in) :: isys
+    integer, allocatable, intent(out) :: list(:)
+
+    integer :: i, n
+    logical :: ok
+
+    allocate(list(0))
+    if (.not.atprop_current(isys)) return
+    associate(r => sysc(isys)%atprop%r)
+      deallocate(list)
+      allocate(list(r%nattr))
+      n = 0
+      do i = 1, r%nattr
+         if (.not.basin_rays(isys,i)) cycle
+         associate(s => r%srf(r%isrf(i)))
+           ok = allocated(s%ray)
+           if (ok) ok = (count(s%ray(4,:) > 0d0) >= 4)
+           if (ok .and. allocated(s%tri)) ok = (size(s%tri,2) > 0)
+         end associate
+         if (.not.ok) cycle
+         n = n + 1
+         list(n) = i
+      end do
+      list = list(1:n)
+    end associate
+
+  end subroutine atprop_mesh_regions
+
+  !> The region of the results of system isys that is at position x
+  !> (cryst. coords., as the results have it), which is how an object
+  !> that draws a region knows it in the results the system has now.
+  !> Zero if there is none, or the results are not those of the
+  !> geometry the system has now.
+  module function atprop_region_at(isys,x) result(i)
+    integer, intent(in) :: isys
+    real*8, intent(in) :: x(3)
+    integer :: i
+
+    integer :: j
+
+    i = 0
+    if (.not.atprop_current(isys)) return
+    associate(r => sysc(isys)%atprop%r)
+      if (.not.allocated(r%x)) return
+      do j = 1, min(r%nattr,size(r%x,2))
+         if (all(abs(r%x(:,j) - x) < region_xeps)) then
+            i = j
+            return
+         end if
+      end do
+    end associate
+
+  end function atprop_region_at
 
   !> Whether field id of system isys can be the field of the regions
   !> of results with nat regions (atprop_store_regions): a grid on the

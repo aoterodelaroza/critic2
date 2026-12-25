@@ -92,7 +92,7 @@ contains
        repflavor_wscell, reptype_latvec, repflavor_latvec, reptype_bz, repflavor_bz, reptype_reclat,&
        repflavor_reclat, reptype_reccell, repflavor_reccell, reptype_recaxes, repflavor_recaxes,&
        reptype_skpoints, repflavor_skpoints, reptype_kpath, repflavor_kpath, reptype_guest,&
-       repflavor_guest
+       repflavor_guest, reptype_surface, repflavor_surface
     use utils, only: iw_table_headers_row, iw_calcheight, iw_calcwidth, iw_setposx_fromend, iw_coloredit, iw_menuitem,&
        iw_dragfloat_realc, iw_text, iw_button, iw_tooltip, iw_intstepper, iw_radiobutton,&
        iw_icon_togglebutton, iw_table_column, iw_beginmenu, iw_periodicity_widget,&
@@ -103,7 +103,7 @@ contains
        icon_ui_tools, icon_ui_newview, icon_ui_display, icon_ui_annotate
     use crystalmod, only: iperiod_vacthr
     use systems, only: sysc, sys, sys_init, nsys, ok_system, group_is_scf, group_master, main_scene,&
-       cp_anchor_make, sys_ready
+       cp_anchor_make, sys_ready, atprop_mesh_regions
     use gui_main, only: g, io, fontsize, lockbehavior, tree_select_updates_view,&
        ColorBlack, ColorWhite, ColorClearTransparent, show_tools_menu
     use tools_io, only: string
@@ -130,6 +130,7 @@ contains
     real*8 :: time
     type(ImVec2) :: sz
     logical :: changedisplay(5) ! 1=atoms, 2=bonds, 3=labels, 4=cell, 5=polyhedra
+    integer, allocatable :: imesh(:) ! the regions of the atomic properties that have a surface
 
     logical, save :: ttshown = .false. ! tooltip flag
 
@@ -690,6 +691,12 @@ contains
              if (iw_menuitem("Gradient Paths")) &
                 call w%add_rep_and_edit(reptype_gpaths,repflavor_gpaths)
              call iw_tooltip("Display the bond paths of a scalar field",ttshown)
+
+             call atprop_mesh_regions(w%isys,imesh)
+             if (iw_menuitem("Basin Surface",enabled=(size(imesh) > 0))) &
+                call w%add_rep_and_edit(reptype_surface,repflavor_surface)
+             call iw_tooltip("Display the surface of an atomic basin calculated by bisection (Tools >&
+                & Integration > Atomic Properties...)",ttshown)
 
              call igEndMenu()
           end if

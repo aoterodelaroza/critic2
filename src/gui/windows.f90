@@ -2506,6 +2506,7 @@ module windows
      procedure :: draw_editrep_unitcell
      procedure :: draw_editrep_wscell
      procedure :: draw_editrep_latvec
+     procedure :: draw_editrep_surface
      procedure :: draw_editrep_skpoints
      procedure :: draw_editrep_kpath
      procedure :: draw_editrep_axes
@@ -3448,6 +3449,11 @@ module windows
        logical, intent(inout) :: ttshown
        logical :: changed
      end function draw_editrep_latvec
+     module function draw_editrep_surface(w,ttshown) result(changed)
+       class(window), intent(inout), target :: w
+       logical, intent(inout) :: ttshown
+       logical :: changed
+     end function draw_editrep_surface
      module function draw_editrep_skpoints(w,ttshown) result(changed)
        class(window), intent(inout), target :: w
        logical, intent(inout) :: ttshown

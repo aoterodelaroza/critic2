@@ -68,6 +68,9 @@ module representations
   real*8, parameter, public :: wsedgerad_def = 0.05d0 / bohrtoa ! edge cylinder radius
   real(c_float), parameter, public :: wsface_rgb_def(3) = (/0.55_c_float,0.75_c_float,0.95_c_float/) ! face color
   real(c_float), parameter, public :: wsedge_rgb_def(3) = 0._c_float ! edge color
+  !--> surface of a region
+  real*8, parameter, public :: surf_alpha_def = 0.6d0 ! opacity (1 = opaque)
+  real(c_float), parameter, public :: surf_rgb_def(3) = (/0.55_c_float,0.75_c_float,0.95_c_float/) ! color
   !--> lattice vectors
   real*8, parameter, public :: latvec_rad_def = 0.3d0 / bohrtoa ! sphere radius
   real(c_float), parameter, public :: latvec_rgb_def(3) = (/0._c_float,1._c_float,168._c_float/255._c_float/) ! sphere color (#00FFA8)
@@ -475,7 +478,9 @@ module representations
   integer, parameter, public :: reptype_kpath = 26 ! path through k-points (band structure path)
   ! (a real-space kind)
   integer, parameter, public :: reptype_guest = 27 ! atoms and bonds of another system (the guest)
-  integer, parameter, public :: reptype_NUM = 27
+  integer, parameter, public :: reptype_surface = 28 ! surface of a region of the atomic properties, as a triangle
+                                                     ! mesh ("Basin Surface" in the UI, "surface" in the scene files)
+  integer, parameter, public :: reptype_NUM = 28
 
   ! representation flavors
   integer, parameter, public :: repflavor_unknown = 0
@@ -511,7 +516,8 @@ module representations
   integer, parameter, public :: repflavor_skpoints = 30
   integer, parameter, public :: repflavor_kpath = 31
   integer, parameter, public :: repflavor_guest = 32
-  integer, parameter, public :: repflavor_NUM = 32
+  integer, parameter, public :: repflavor_surface = 33
+  integer, parameter, public :: repflavor_NUM = 33
 
   ! predefined drawing styles: the atoms object and the bonds object that
   ! each style is made of, which together give the structure a familiar
@@ -532,7 +538,8 @@ module representations
      reptype_symelem, reptype_text, reptype_measure, reptype_shapes, reptype_isosurface,&
      reptype_cps, reptype_gpaths, reptype_planar, reptype_legend, reptype_scalebar,&
      reptype_colorbar, reptype_slice, reptype_wscell, reptype_latvec, reptype_bz, reptype_reclat,&
-     reptype_reccell, reptype_recaxes, reptype_skpoints, reptype_kpath, reptype_guest/)
+     reptype_reccell, reptype_recaxes, reptype_skpoints, reptype_kpath, reptype_guest,&
+     reptype_surface/)
 
   ! default name of an object, by flavor (each flavor belongs to exactly
   ! one kind, so this is also the name of the kind for its basic flavor)
@@ -569,7 +576,8 @@ module representations
      "Reciprocal Axes   ",& ! repflavor_recaxes
      "Special Points    ",& ! repflavor_skpoints
      "K-Path            ",& ! repflavor_kpath
-     "Other System      "/) ! repflavor_guest
+     "Other System      ",& ! repflavor_guest
+     "Basin Surface     "/) ! repflavor_surface
 
   !> Atom display options (all atom-based kinds; drawn by reptype_atoms,
   !> and the colors/radii used by the other kinds; accessed as r%atoms%...)
@@ -680,6 +688,24 @@ module representations
      real*8, allocatable :: hide(:,:) ! points not drawn (fractional; reciprocal: hkl)
   end type rep_latvec
   public :: rep_latvec
+
+  !> Surface options (reptype_surface; accessed as r%surf%...). The
+  !> object draws the surface of a region of the results of the
+  !> atomic properties of its system (atprop_results, in systems) as a
+  !> mesh of triangles, for the regions that have one: the basins of a
+  !> bisection. It has no geometry of its own: the mesh is made from
+  !> the results whenever the object is drawn (atprop_region_mesh),
+  !> and the object knows its region by the position of the region
+  !> (atprop_region_at), so it draws nothing if the results no longer
+  !> have it. In a crystal it is drawn at the copies of that position
+  !> in the cells that the view draws.
+  type rep_surface
+     logical :: set = .false. ! the object has a region
+     real*8 :: x(3) = 0d0 ! position of the region (cryst. coords., as the results give it)
+     real(c_float) :: rgb(3) = surf_rgb_def ! color
+     real*8 :: alpha = surf_alpha_def ! opacity (1 = opaque)
+  end type rep_surface
+  public :: rep_surface
 
   !> Guest system options (reptype_guest; accessed as r%guest%...). The
   !> object draws the atoms and the bonds of another system (the guest)
@@ -1638,6 +1664,7 @@ module representations
      type(rep_skpoints) :: skp ! special k-points options
      type(rep_kpath) :: kpath ! k-path options
      type(rep_guest) :: guest ! guest system options
+     type(rep_surface) :: surf ! surface options
    contains
      procedure :: init => representation_init
      procedure :: set_defaults => representation_set_defaults
@@ -1649,6 +1676,7 @@ module representations
      procedure :: guest_ok => representation_guest_ok ! the guest system of a guest object is there
      procedure :: guest_set_system => representation_guest_set_system ! another guest system, in its own coordinates
      procedure :: guest_paired => representation_guest_paired ! the guest crystal is drawn by the pairs of its atoms
+     procedure :: surface_set_region => representation_surface_set_region ! the region a surface object draws
      procedure :: reset_all_styles
      procedure :: uses_periodicity => representation_uses_periodicity
      procedure :: xfer_json => representation_xfer_json ! options or style rows to/from a JSON object (scene files)
@@ -1656,6 +1684,7 @@ module representations
   public :: representation
 
   public :: iso_default_isovalue
+  public :: atprop_region_rgb
   public :: iso_slot_hascolors
   public :: atoms_hascolors
   public :: colorbar_rep
@@ -2329,6 +2358,14 @@ module representations
        class(representation), intent(inout) :: r
        integer, intent(in) :: isys
      end subroutine representation_guest_set_system
+     module subroutine representation_surface_set_region(r,ireg)
+       class(representation), intent(inout) :: r
+       integer, intent(in) :: ireg
+     end subroutine representation_surface_set_region
+     module function atprop_region_rgb(isys,ireg) result(rgb)
+       integer, intent(in) :: isys, ireg
+       real(c_float) :: rgb(3)
+     end function atprop_region_rgb
      module function representation_guest_paired(r,ihost) result(ok)
        class(representation), intent(in) :: r
        integer, intent(in) :: ihost

@@ -89,9 +89,9 @@ contains
   !> 14 (critical points), 15 (gradient paths), 16 (planar shapes),
   !> 17 (legend), 18 (scale bar), 19 (color bar), 20 (plane map),
   !> 21 (Wigner-Seitz cell), 22 (lattice vectors), 23 (special k-points),
-  !> 24 (k-path).
+  !> 24 (k-path), 25 (surface of a region).
   module subroutine representation_set_defaults(r,itype)
-    use systems, only: sys, sys_ready, ok_system, atprop_charge_name
+    use systems, only: sys, sys_ready, ok_system, atprop_charge_name, atprop_region_at
     use global, only: bondfactor_def, bonddelta_def
     use gui_main, only: ColorAtomBorder_def, ColorBond_def, ColorBondBorder_def,&
        ColorLabel_def, ColorAxes_def, ColorVdwContacts_def,&
@@ -420,6 +420,15 @@ contains
        if (r%type == reptype_kpath) call kpath_seed(r%kpath,isys)
     end if
 
+    ! surface of a region: the look, with the color of its atom (the
+    ! region stays)
+    if (itype == 0 .or. itype == 25) then
+       r%surf%rgb = surf_rgb_def
+       r%surf%alpha = surf_alpha_def
+       if (r%type == reptype_surface .and. r%surf%set) &
+          r%surf%rgb = atprop_region_rgb(isys,atprop_region_at(isys,r%surf%x))
+    end if
+
     ! initialize the styles
     call r%reset_all_styles(itype)
 
@@ -432,7 +441,7 @@ contains
 
     ok = reptype_is_atombased(r%type) .or. r%type == reptype_unitcell .or. r%type == reptype_symelem .or.&
        r%type == reptype_cps .or. r%type == reptype_gpaths .or. r%type == reptype_wscell .or.&
-       r%type == reptype_latvec
+       r%type == reptype_latvec .or. r%type == reptype_surface
     if (r%type == reptype_isosurface) ok = r%iso%per0_built
 
   end function representation_uses_periodicity
@@ -1376,6 +1385,7 @@ contains
     r%ws = rep_wscell()
     r%lv = rep_latvec()
     r%guest = rep_guest()
+    r%surf = rep_surface()
 
     call r%atoms%style%end()
     call r%bonds%style%end()
@@ -1761,6 +1771,52 @@ contains
     if (allocated(r%guest%placed)) deallocate(r%guest%placed)
 
   end subroutine representation_guest_set_system
+
+  !> Make surface object r draw region ireg of the results of the
+  !> atomic properties of its system: it takes the position of the
+  !> region, its name and its color (atprop_region_rgb). Nothing is
+  !> done if the results do not have the region or are not those of
+  !> the geometry of the system.
+  module subroutine representation_surface_set_region(r,ireg)
+    use systems, only: sysc, atprop_current, atprop_basin_name
+    class(representation), intent(inout) :: r
+    integer, intent(in) :: ireg
+
+    if (r%type /= reptype_surface) return
+    if (.not.atprop_current(r%id)) return
+    associate(ar => sysc(r%id)%atprop%r)
+      if (ireg < 1 .or. ireg > ar%nattr) return
+      r%surf%set = .true.
+      r%surf%x = ar%x(:,ireg)
+      r%name = atprop_basin_name(r%id,ireg)
+      r%surf%rgb = atprop_region_rgb(r%id,ireg)
+    end associate
+
+  end subroutine representation_surface_set_region
+
+  !> The color of the objects that draw region ireg of the results of
+  !> the atomic properties of system isys: that of its atom or, if
+  !> the region is not an atom, a color of the isosurface palette.
+  !> The default color of a surface if the results do not have the
+  !> region.
+  module function atprop_region_rgb(isys,ireg) result(rgb)
+    use systems, only: sysc
+    use gui_main, only: ColorElement
+    integer, intent(in) :: isys, ireg
+    real(c_float) :: rgb(3)
+
+    rgb = surf_rgb_def
+    associate(ar => sysc(isys)%atprop%r)
+      if (.not.allocated(ar%iz)) return
+      if (ireg < 1 .or. ireg > min(ar%nattr,size(ar%iz))) return
+      if (ar%iz(ireg) > 0) then
+         rgb = ColorElement(:,ar%iz(ireg))
+      else
+         rgb = iso_rgb_palette(:,mod(ireg-1,iso_npalette)+1)
+      end if
+    end associate
+
+  end function atprop_region_rgb
 
   !> True if guest object r is drawn by the pairs of its atoms with
   !> those of host system ihost (see add_guest_elements): the two are
@@ -2566,6 +2622,9 @@ contains
     elseif (r%type == reptype_latvec .or. r%type == reptype_reclat) then
        !!! lattice vectors, reciprocal lattice !!!
        call append_latvec()
+    elseif (r%type == reptype_surface) then
+       !!! surface of a region of the atomic properties !!!
+       call append_surface()
     elseif (r%type == reptype_skpoints) then
        !!! special k-points !!!
        call append_skpoints()
@@ -3413,7 +3472,7 @@ contains
     !> r%iso are reused until the field, the isovalue, the applied grid,
     !> or that cell changes.
     subroutine add_isosurface_meshes()
-      integer :: i, l, ncp(3), i1, i2, i3, ioff(3), nd(3), ish(3)
+      integer :: i, ioff(3), nd(3)
       logical :: usegrid, resample, rebuild, per0, pereval, okbox, reoff
       real*8 :: xmat(3,3), cmat(3,3), x0c(3)
       real*8, allocatable :: ff(:,:,:)
@@ -3511,24 +3570,13 @@ contains
       ! lattice-translation
       ! offsets applied at draw time (per-copy uniform), so the geometry
       ! is stored and uploaded only once however many cells are shown.
-      ncp = 1
-      ish = 0
       if (r%iso%per0_built) then
-         ncp = disp%ncells(r%disp)
-      elseif (r%iso%anchored .and. .not.c%ismolecule) then
-         ncp = disp%ncells(r%disp)
-         ish = -floor(r%iso%xanchor - display_cell_window(r%id,disp,r%disp))
+         call cell_copies(.true.,xrep)
+      elseif (r%iso%anchored) then
+         call cell_copies(.not.c%ismolecule,xrep,r%iso%xanchor)
+      else
+         call cell_copies(.false.,xrep)
       end if
-      allocate(xrep(3,product(ncp)))
-      l = 0
-      do i1 = 0, ncp(1)-1
-         do i2 = 0, ncp(2)-1
-            do i3 = 0, ncp(3)-1
-               l = l + 1
-               xrep(:,l) = real(c%x2c(real((/i1,i2,i3/) + ish,8)),c_float)
-            end do
-         end do
-      end do
 
       ! vertex colors: flat, or from the values of another field
       call color_slots()
@@ -5043,6 +5091,67 @@ contains
       end if
 
     end subroutine check_lshown
+
+    !> The surface of the region of the atomic properties that the
+    !> object has, as a mesh: made from the results of the system
+    !> every time (nothing is kept in the object), in the color and
+    !> with the opacity of the object. In a crystal it is drawn once
+    !> per cell, moved by the lattice vector that takes the position
+    !> of the region to the first cell drawn, where the atom loops
+    !> draw an atom at it (as an anchored isosurface). Nothing is
+    !> drawn if the results do not have the region or its surface.
+    subroutine append_surface()
+      use systems, only: atprop_region_at, atprop_region_mesh
+      integer :: ireg
+      real*8, allocatable :: xv(:,:), xn(:,:)
+      integer, allocatable :: idx(:,:)
+      character(len=:), allocatable :: errmsg
+      type(dl_mesh) :: m
+
+      if (.not.r%surf%set) return
+      ireg = atprop_region_at(r%id,r%surf%x)
+      if (ireg == 0) return
+      call atprop_region_mesh(r%id,ireg,xv,xn,idx,errmsg)
+      if (len(errmsg) > 0) return
+      call save_mesh(m,size(xv,2),xv,xn,size(idx,2),idx,(/0d0,0d0,0d0/))
+      m%rgb = r%surf%rgb
+      m%alpha = real(r%surf%alpha,c_float)
+      call cell_copies(.not.c%ismolecule,m%xrep,r%surf%x)
+      call dl_append(obj%msh,obj%nmsh,m)
+
+    end subroutine append_surface
+
+    !> The offsets of the copies of a mesh (xrep of a dl_mesh): one
+    !> per cell drawn, with the cell-count policy of the other objects
+    !> (percell), or a single copy at zero. With xanchor (cryst.
+    !> coords.), a point of the crystal that the mesh belongs to, the
+    !> copies are moved by the lattice vector that takes the point to
+    !> the first cell drawn, where the atom loops draw an atom at it.
+    subroutine cell_copies(percell,xrep,xanchor)
+      logical, intent(in) :: percell
+      real(c_float), allocatable, intent(out) :: xrep(:,:)
+      real*8, intent(in), optional :: xanchor(3)
+
+      integer :: ncp(3), ish(3), i1, i2, i3, l
+
+      ncp = 1
+      ish = 0
+      if (percell) then
+         ncp = disp%ncells(r%disp)
+         if (present(xanchor)) ish = -floor(xanchor - display_cell_window(r%id,disp,r%disp))
+      end if
+      allocate(xrep(3,product(ncp)))
+      l = 0
+      do i1 = 0, ncp(1)-1
+         do i2 = 0, ncp(2)-1
+            do i3 = 0, ncp(3)-1
+               l = l + 1
+               xrep(:,l) = real(c%x2c(real((/i1,i2,i3/) + ish,8)),c_float)
+            end do
+         end do
+      end do
+
+    end subroutine cell_copies
 
     !> The faces (translucent, fan-triangulated from their centroid)
     !> and the edges of the Wigner-Seitz cells, at the selected lattice

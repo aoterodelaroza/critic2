@@ -70,7 +70,7 @@ contains
        reptype_measure, reptype_isosurface, reptype_shapes, reptype_cps, reptype_gpaths, iso_map_color,&
        reptype_planar, reptype_legend, reptype_scalebar, reptype_colorbar, reptype_slice, field_has_cps,&
        reptype_wscell, reptype_latvec, reptype_bz, reptype_reclat, reptype_reccell, reptype_recaxes,&
-       reptype_skpoints, reptype_kpath, reptype_guest
+       reptype_skpoints, reptype_kpath, reptype_guest, reptype_surface
     use windows, only: win
     use keybindings, only: is_bind_event, BIND_OK_FOCUSED_DIALOG
     use systems, only: sysc, sys_init, ok_system
@@ -192,6 +192,9 @@ contains
           changed = changed .or. ch
        elseif (w%rep%type == reptype_guest) then
           ch = w%draw_editrep_guest(ttshown)
+          changed = changed .or. ch
+       elseif (w%rep%type == reptype_surface) then
+          ch = w%draw_editrep_surface(ttshown)
           changed = changed .or. ch
        elseif (w%rep%type == reptype_colorbar) then
           ch = w%draw_editrep_colorbar(ttshown)
@@ -1553,15 +1556,7 @@ contains
        call iw_tooltip("Draw the faces of the cell",ttshown)
        changed = changed .or. ch
        if (w%rep%ws%showfaces) then
-          call iw_text("Color",alignframe=.true.,gap=.true.)
-          ch = iw_coloredit("##wsfacecolor",rgb=w%rep%ws%rgb,sameline=.true.)
-          call iw_tooltip("Color of the faces",ttshown)
-          changed = changed .or. ch
-
-          call iw_text("Opacity",alignframe=.true.,gap=.true.)
-          ch = iw_dragfloat_real8("##wsalpha",x1=w%rep%ws%alpha,speed=0.005d0,min=0d0,max=1d0,&
-             decimal=3,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
-          call iw_tooltip("Opacity of the faces (0 = transparent, 1 = opaque)",ttshown)
+          ch = color_opacity_widgets(w%rep%ws%rgb,w%rep%ws%alpha,"wsface","faces",.true.,ttshown)
           changed = changed .or. ch
        end if
     end if
@@ -1725,6 +1720,66 @@ contains
     end if
 
   end function draw_editrep_latvec
+
+  !> Draw the editrep window, surface of a region class. Returns true
+  !> if the scene needs rendering again. ttshown = the tooltip flag.
+  module function draw_editrep_surface(w,ttshown) result(changed)
+    use utils, only: iw_text, iw_tooltip, iw_separatortext, iw_combo_simple
+    use systems, only: atprop_mesh_regions, atprop_region_at, atprop_basin_name
+    class(window), intent(inout), target :: w
+    logical, intent(inout) :: ttshown
+    logical :: changed
+
+    logical :: ch
+    integer :: i, icur, isel
+    integer, allocatable :: ilist(:)
+    character(kind=c_char,len=:), allocatable :: stropt
+
+    ! initialize
+    changed = .false.
+
+    !! the region
+    ! each widget is evaluated into ch first: .or. is allowed to short-circuit,
+    ! and a widget skipped because changed is already true is a widget not drawn
+    call iw_separatortext("Region",w%editrep_sec(1))
+    if (w%editrep_sec(1)%open) then
+       ! the regions of the results that have a surface, and the one
+       ! of the object among them
+       icur = 0
+       if (w%rep%surf%set) icur = atprop_region_at(w%isys,w%rep%surf%x)
+       call atprop_mesh_regions(w%isys,ilist)
+       isel = 0
+       stropt = ""
+       do i = 1, size(ilist)
+          stropt = stropt // atprop_basin_name(w%isys,ilist(i)) // c_null_char
+          if (ilist(i) == icur) isel = i
+       end do
+
+       if (size(ilist) == 0) then
+          call iw_text("The atomic properties of this system have no surfaces.")
+          call iw_text("They are calculated by the bisection method of")
+          call iw_text("Tools > Integration > Atomic Properties...")
+       else
+          call iw_text("Region",alignframe=.true.)
+          call iw_combo_simple("##surfregion",stropt,isel,sameline=.true.,changed=ch,startsatone=.true.)
+          call iw_tooltip("Region of the atomic properties whose surface is drawn. The object takes &
+             &the name of the region and the color of its atom",ttshown)
+          if (ch .and. isel >= 1 .and. isel <= size(ilist)) then
+             call w%rep%surface_set_region(ilist(isel))
+             changed = .true.
+          end if
+          if (isel == 0) call iw_text("The region of this object is not in the atomic properties now")
+       end if
+    end if
+
+    !! the style
+    call iw_separatortext("Style",w%editrep_sec(2))
+    if (w%editrep_sec(2)%open) then
+       ch = color_opacity_widgets(w%rep%surf%rgb,w%rep%surf%alpha,"surf","surface",.false.,ttshown)
+       changed = changed .or. ch
+    end if
+
+  end function draw_editrep_surface
 
   !> Draw the editrep window, special k-points class. Returns true if
   !> the scene needs rendering again. ttshown = the tooltip flag.
@@ -3672,10 +3727,29 @@ contains
     call iw_tooltip("Radius of the " // what,ttshown)
     changed = changed .or. ch
 
-    call iw_text("Color",alignframe=.true.,gap=.true.)
-    ch = iw_coloredit("##" // idsuffix // "color",rgb=rgb,sameline=.true.)
-    call iw_tooltip("Color of the " // what,ttshown)
+    ch = color_opacity_widgets(rgb,alpha,idsuffix,what,.true.,ttshown)
     changed = changed .or. ch
+
+  end function sphere_style_widgets
+
+  !> The color and opacity widgets of an object, in a line. idsuffix
+  !> makes the IDs unique and what names what is colored in the
+  !> tooltips; with gap, the line continues one that has widgets
+  !> already. Returns whether any changed.
+  function color_opacity_widgets(rgb,alpha,idsuffix,what,gap,ttshown) result(changed)
+    use utils, only: iw_text, iw_tooltip, iw_coloredit, iw_dragfloat_real8
+    real(c_float), intent(inout) :: rgb(3)
+    real*8, intent(inout) :: alpha
+    character(len=*), intent(in) :: idsuffix, what
+    logical, intent(in) :: gap
+    logical, intent(inout) :: ttshown
+    logical :: changed
+
+    logical :: ch
+
+    call iw_text("Color",alignframe=.true.,gap=gap)
+    changed = iw_coloredit("##" // idsuffix // "color",rgb=rgb,sameline=.true.)
+    call iw_tooltip("Color of the " // what,ttshown)
 
     call iw_text("Opacity",alignframe=.true.,gap=.true.)
     ch = iw_dragfloat_real8("##" // idsuffix // "alpha",x1=alpha,speed=0.005d0,min=0d0,max=1d0,&
@@ -3683,7 +3757,7 @@ contains
     call iw_tooltip("Opacity of the " // what // " (0 = transparent, 1 = opaque)",ttshown)
     changed = changed .or. ch
 
-  end function sphere_style_widgets
+  end function color_opacity_widgets
 
   !> The border size and color widgets of the spheres of an object
   !> (border_size in bohr, or bohr^-1 drawn in the reciprocal scene of

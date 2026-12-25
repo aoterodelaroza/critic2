@@ -559,6 +559,8 @@ module systems
   public :: atprop_store_surfaces
   public :: atprop_basin_fields
   public :: atprop_region_mesh
+  public :: atprop_mesh_regions
+  public :: atprop_region_at
   public :: scene_file_load_fields
   public :: paste_clipboard
   public :: clipboard_clear
@@ -812,12 +814,21 @@ module systems
        integer, intent(out) :: nempty
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine atprop_basin_fields
-     module subroutine atprop_region_mesh(isys,i,x,idx,errmsg)
+     module subroutine atprop_region_mesh(isys,i,x,nrm,idx,errmsg)
        integer, intent(in) :: isys, i
-       real*8, allocatable, intent(out) :: x(:,:)
+       real*8, allocatable, intent(out) :: x(:,:), nrm(:,:)
        integer, allocatable, intent(out) :: idx(:,:)
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine atprop_region_mesh
+     module subroutine atprop_mesh_regions(isys,list)
+       integer, intent(in) :: isys
+       integer, allocatable, intent(out) :: list(:)
+     end subroutine atprop_mesh_regions
+     module function atprop_region_at(isys,x) result(i)
+       integer, intent(in) :: isys
+       real*8, intent(in) :: x(3)
+       integer :: i
+     end function atprop_region_at
      module function atprop_region_field_ok(isys,id,nat) result(ok)
        integer, intent(in) :: isys, id, nat
        logical :: ok

@@ -187,6 +187,14 @@ contains
          end if
          if (n > 0) call io%x(q,'pts',r%ws%pts)
 
+      case (reptype_surface)
+         call io%obj(p,'surface',q,found)
+         if (.not.found) return
+         call io%x(q,'set',r%surf%set)
+         call io%x(q,'x',r%surf%x)
+         call io%x(q,'rgb',r%surf%rgb)
+         call io%x(q,'alpha',r%surf%alpha,lo=0d0,hi=1d0)
+
       case (reptype_latvec, reptype_reclat)
          if (r%type == reptype_reclat) then
             call io%obj(p,'reclattice',q,found)
