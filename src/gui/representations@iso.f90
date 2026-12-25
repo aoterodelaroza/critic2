@@ -115,19 +115,38 @@ contains
   end function atoms_hascolors
 
   !> Whether an object of the kind of r can be shown by a color bar:
-  !> an isosurface object, or an atoms object.
+  !> an isosurface object, an atoms object, or a basin surface.
   module function colorbar_source(r) result(ok)
     type(representation), intent(in) :: r
     logical :: ok
 
-    ok = (r%type == reptype_isosurface .or. r%type == reptype_atoms)
+    ok = (r%type == reptype_isosurface .or. r%type == reptype_atoms .or. r%type == reptype_surface)
 
   end function colorbar_source
+
+  !> Whether the object r is one to offer as the object of a color
+  !> bar: an isosurface object, an atoms object colored by an atomic
+  !> property, or a basin surface colored by a field or an expression
+  !> (shown or not, and whether or not it has the colors now).
+  module function colorbar_candidate(r) result(ok)
+    type(representation), intent(in) :: r
+    logical :: ok
+
+    if (r%type == reptype_atoms) then
+       ok = (r%atoms%color_type == atomcolor_atprop)
+    elseif (r%type == reptype_surface) then
+       ok = (r%surf%imap_mode /= iso_map_color)
+    else
+       ok = (r%type == reptype_isosurface)
+    end if
+
+  end function colorbar_candidate
 
   !> Whether the color bar cb has colors to show from object r: r is
   !> shown and has the isosurface the bar shows, with its colors
   !> (colorbar_slot), or is an atoms object colored by an atomic
-  !> property (atoms_hascolors).
+  !> property (atoms_hascolors), or a basin surface that was drawn
+  !> with the colors of a field or an expression.
   module function colorbar_hascolors(cb,r) result(ok)
     type(rep_colorbar), intent(in) :: cb
     type(representation), intent(in) :: r
@@ -135,6 +154,8 @@ contains
 
     if (r%type == reptype_isosurface) then
        ok = (colorbar_slot(cb,r) > 0)
+    elseif (r%type == reptype_surface) then
+       ok = r%shown .and. r%surf%mapped
     else
        ok = r%shown .and. atoms_hascolors(r)
     end if
@@ -142,11 +163,12 @@ contains
   end function colorbar_hascolors
 
   !> The object, among the nrep objects in rep, whose colors the color
-  !> bar cb shows: the isosurface object or the atoms object with
-  !> unique identifier cb%srcuid. If cb%srcuid is zero or that object
-  !> is gone (an undo brings the object back with its own), the first
-  !> isosurface object with colors to show (colorbar_hascolors), else
-  !> the first such atoms object. Returns 0 if there is none.
+  !> bar cb shows: the isosurface object, the atoms object or the
+  !> basin surface with unique identifier cb%srcuid. If cb%srcuid is
+  !> zero or that object is gone (an undo brings the object back with
+  !> its own), the first isosurface object with colors to show
+  !> (colorbar_hascolors), else the first such atoms object, else the
+  !> first such basin surface. Returns 0 if there is none.
   module function colorbar_rep(cb,rep,nrep) result(irep)
     type(rep_colorbar), intent(in) :: cb
     type(representation), intent(in) :: rep(:)
@@ -155,7 +177,7 @@ contains
 
     integer :: k
 
-    integer, parameter :: kinds(2) = (/reptype_isosurface,reptype_atoms/)
+    integer, parameter :: kinds(3) = (/reptype_isosurface,reptype_atoms,reptype_surface/)
 
     irep = rep_slot_of(rep,nrep,cb%srcuid)
     if (irep > 0) then

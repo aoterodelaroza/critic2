@@ -699,24 +699,27 @@ module representations
   !> (atprop_region_at), so it draws nothing if the results no longer
   !> have it. In a crystal it is drawn at the copies of that position
   !> in the cells that the view draws. Its color is one for the whole
-  !> surface or, at each vertex, that of the value of a field there
-  !> (atprop_region_values, which keeps the values), through a
-  !> colormap.
+  !> surface or, at each vertex, that of the value of a field or an
+  !> expression there (atprop_region_values, which keeps the values),
+  !> through a colormap.
   type rep_surface
      logical :: set = .false. ! the object has a region
      real*8 :: x(3) = 0d0 ! position of the region (cryst. coords., as the results give it)
      real(c_float) :: rgb(3) = surf_rgb_def ! color (imap_mode = iso_map_color)
      real*8 :: alpha = surf_alpha_def ! opacity (1 = opaque)
-     ! coloring by the values of a field (imap_mode = iso_map_field)
-     integer :: imap_mode = iso_map_color ! where the color comes from: iso_map_color or iso_map_field
+     ! coloring by the values of a field or an expression (imap_mode = iso_map_field, iso_map_expr)
+     integer :: imap_mode = iso_map_color ! where the color comes from: iso_map_color, iso_map_field or iso_map_expr
      type(field_ref) :: mapref ! field whose values color the surface (id = -1: none chosen yet)
+     character(len=iso_explen) :: mapexpr = "" ! expression whose values color the surface
      integer :: icmap = iso_cmap_seq ! colormap (index into iw_cmap_name)
      logical :: icmap_auto = .true. ! colormap follows the values (sequential/diverging) until the user picks one
      real*8 :: maprange(2) = (/0d0,1d0/) ! values at the two ends of the colormap
      logical :: maprange_auto = .true. ! range follows the values on the surface until the user sets it
      ! what the object was last drawn with (not saved)
-     logical :: mapped = .false. ! the colors were those of the field
-     logical :: mapoutdomain = .false. ! some vertices fell outside the domain of the field
+     logical :: mapped = .false. ! the colors were those of the field or the expression
+     logical :: mapoutdomain = .false. ! some vertices had no value (outside the domain of the field, or the
+                                       ! expression could not be evaluated there)
+     character(len=iso_explen) :: maperr = "" ! why the expression could not be used (empty = it could)
   end type rep_surface
   public :: rep_surface
 
@@ -1009,14 +1012,15 @@ module representations
   public :: rep_scalebar
 
   !> Color bar options (reptype_colorbar; accessed as r%colorbar%...).
-  !> A strip with the colormap of an isosurface colored by the values
-  !> of a field or an expression, or of the atoms of an atoms object
-  !> colored by an atomic property, with tick values along it and a
-  !> title, in a corner of the view.
+  !> A strip with the colormap of an isosurface or a basin surface
+  !> colored by the values of a field or an expression, or of the
+  !> atoms of an atoms object colored by an atomic property, with tick
+  !> values along it and a title, in a corner of the view.
   type rep_colorbar
-     integer*8 :: srcuid = 0 ! object whose colors are shown, by its uid: an isosurface object, or an
-                             ! atoms object colored by an atomic property (0 = the first shown
-                             ! isosurface object with a colored isosurface, else the first such atoms object)
+     integer*8 :: srcuid = 0 ! object whose colors are shown, by its uid: an isosurface object, an atoms
+                             ! object colored by an atomic property, or a colored basin surface (0 = the
+                             ! first shown isosurface object with a colored isosurface, else the first
+                             ! such atoms object, else the first such basin surface)
      integer*8 :: slotuid = 0 ! isosurface of an isosurface object, by its uid (0 = its first shown colored isosurface)
      integer :: corner = legcorner_bottomright ! corner of the view (legcorner_*), or scalepos_custom
      real*8 :: winpos(2) = colorbar_winpos_def ! scalepos_custom: center of the strip (fractions from left/bottom)
@@ -1690,6 +1694,7 @@ module representations
      procedure :: guest_set_system => representation_guest_set_system ! another guest system, in its own coordinates
      procedure :: guest_paired => representation_guest_paired ! the guest crystal is drawn by the pairs of its atoms
      procedure :: surface_set_region => representation_surface_set_region ! the region a surface object draws
+     procedure :: surface_value_range => representation_surface_value_range ! range of the values that color a surface object
      procedure :: reset_all_styles
      procedure :: uses_periodicity => representation_uses_periodicity
      procedure :: xfer_json => representation_xfer_json ! options or style rows to/from a JSON object (scene files)
@@ -1698,10 +1703,12 @@ module representations
 
   public :: iso_default_isovalue
   public :: atprop_region_rgb
+  public :: colormap_auto
   public :: iso_slot_hascolors
   public :: atoms_hascolors
   public :: colorbar_rep
   public :: colorbar_source
+  public :: colorbar_candidate
   public :: colorbar_hascolors
   public :: colorbar_slot
   public :: iso_slot_index
@@ -1752,6 +1759,8 @@ module representations
   public :: shapes_append
   public :: shapes_delete
   public :: shape_copy_style
+  public :: surface_copy_style
+  public :: surface_clear_drawn
   public :: shape_proportions
   public :: arrow_headl_fraction
   public :: planar_isclosed
@@ -1921,6 +1930,13 @@ module representations
        type(rep_shape), intent(inout) :: dst
        type(rep_shape), intent(in) :: src
      end subroutine shape_copy_style
+     module subroutine surface_copy_style(dst,src)
+       type(rep_surface), intent(inout) :: dst
+       type(rep_surface), intent(in) :: src
+     end subroutine surface_copy_style
+     module subroutine surface_clear_drawn(sf)
+       type(rep_surface), intent(inout) :: sf
+     end subroutine surface_clear_drawn
      module function arrow_headl_fraction(len,headrad) result(headl)
        real*8, intent(in) :: len, headrad
        real*8 :: headl
@@ -2384,6 +2400,11 @@ module representations
        class(representation), intent(inout) :: r
        integer, intent(in) :: ireg
      end subroutine representation_surface_set_region
+     module function representation_surface_value_range(r,vmin,vmax) result(ok)
+       class(representation), intent(inout) :: r
+       real*8, intent(out) :: vmin, vmax
+       logical :: ok
+     end function representation_surface_value_range
      module function atprop_region_rgb(isys,ireg) result(rgb)
        integer, intent(in) :: isys, ireg
        real(c_float) :: rgb(3)
@@ -2508,6 +2529,10 @@ module representations
        type(representation), intent(in) :: r
        logical :: ok
      end function colorbar_source
+     module function colorbar_candidate(r) result(ok)
+       type(representation), intent(in) :: r
+       logical :: ok
+     end function colorbar_candidate
      module function colorbar_hascolors(cb,r) result(ok)
        type(rep_colorbar), intent(in) :: cb
        type(representation), intent(in) :: r

@@ -427,10 +427,12 @@ contains
        r%surf%alpha = surf_alpha_def
        r%surf%imap_mode = iso_map_color
        r%surf%mapref = field_ref()
+       r%surf%mapexpr = ""
        r%surf%icmap = iso_cmap_seq
        r%surf%icmap_auto = .true.
        r%surf%maprange = (/0d0,1d0/)
        r%surf%maprange_auto = .true.
+       call surface_clear_drawn(r%surf)
        if (r%type == reptype_surface .and. r%surf%set) &
           r%surf%rgb = atprop_region_rgb(isys,atprop_region_at(isys,r%surf%x))
     end if
@@ -1837,6 +1839,41 @@ contains
     end associate
 
   end subroutine representation_surface_set_region
+
+  !> The lowest and the highest of the values that color the surface
+  !> of object r, a basin surface colored by a field or an
+  !> expression, at the points of the surface it draws now. Returns
+  !> false if it has none (it has a single color, or no surface in
+  !> the results, or the field or the expression have no values).
+  module function representation_surface_value_range(r,vmin,vmax) result(ok)
+    use systems, only: atprop_region_at, atprop_region_mesh
+    class(representation), intent(inout) :: r
+    real*8, intent(out) :: vmin, vmax
+    logical :: ok
+
+    integer :: ireg
+    real*8, allocatable :: xv(:,:), xn(:,:), val(:)
+    integer, allocatable :: idx(:,:)
+    logical, allocatable :: vok(:)
+    character(len=:), allocatable :: errmsg
+
+    ok = .false.
+    vmin = 0d0
+    vmax = 0d0
+    if (r%type /= reptype_surface) return
+    if (.not.r%surf%set) return
+    ireg = atprop_region_at(r%id,r%surf%x)
+    if (ireg == 0) return
+    call atprop_region_mesh(r%id,ireg,xv,xn,idx,errmsg)
+    if (len(errmsg) > 0) return
+    call surface_map_values(r,ireg,xv,val,vok)
+    if (.not.allocated(val)) return
+    ok = any(vok)
+    if (.not.ok) return
+    vmin = minval(val,mask=vok)
+    vmax = maxval(val,mask=vok)
+
+  end function representation_surface_value_range
 
   !> The color of the objects that draw region ireg of the results of
   !> the atomic properties of system isys: that of its atom or, if
@@ -3691,13 +3728,14 @@ contains
     subroutine color_slots()
       use arithmetic, only: pretokenize, token
       use systemmod, only: system
+      use types, only: vstring
       integer :: i, j, nv
       type(system), pointer :: syptr
       type(token), allocatable :: toklist(:) ! pre-tokenized map expression
       logical :: pereval, lval, linvalid, doval, docol, goodmap
       real*8 :: lo, hi, vmin, vmax, t
       real(c_float) :: lut(3,iso_nlut)
-      character(len=:), allocatable :: lerrmsg
+      type(vstring) :: lerrs
 
       ! the mesh vertices are in the same Cartesian frame the field sampler
       ! uses (save_mesh has already added the domain origin), and a crystal
@@ -3810,13 +3848,15 @@ contains
                     cycle
                  end if
                  s%maperr = ""
-                 !$omp parallel do private(lerrmsg) schedule(dynamic) reduction(.or.:linvalid)
+                 ! (the private error string is in a vstring: gfortran
+                 ! mishandles private deferred-length character variables)
+                 !$omp parallel do private(lerrs) schedule(dynamic) reduction(.or.:linvalid)
                  do j = 1, nv
-                    lerrmsg = ""
-                    s%mapval(j) = sys(r%id)%eval(trim(s%mapexpr),lerrmsg,&
+                    lerrs%s = ""
+                    s%mapval(j) = sys(r%id)%eval(trim(s%mapexpr),lerrs%s,&
                        real(s%mesh%x(:,j),8),toklist)
-                    s%mapok(j) = logical(len_trim(lerrmsg) == 0,c_bool)
-                    linvalid = linvalid .or. (len_trim(lerrmsg) > 0)
+                    s%mapok(j) = logical(len_trim(lerrs%s) == 0,c_bool)
+                    linvalid = linvalid .or. (len_trim(lerrs%s) > 0)
                  end do
                  !$omp end parallel do
               else
@@ -4816,8 +4856,9 @@ contains
 
     !> Append the color bar of this object, for the object riso it
     !> shows (colorbar_rep): the colored isosurface of an isosurface
-    !> object (colorbar_slot), or the atoms of an atoms object colored
-    !> by an atomic property. The bar has the colormap sampled from the
+    !> object (colorbar_slot), the atoms of an atoms object colored
+    !> by an atomic property, or a basin surface colored by a field or
+    !> an expression. The bar has the colormap sampled from the
     !> low to the high end of the range, evenly spaced tick values, and
     !> the title: none, the user's text, or the field, the expression
     !> or the property the colors come from.
@@ -4834,6 +4875,14 @@ contains
          icmap = riso%atoms%icmap
          maprange = riso%atoms%maprange
          dcb%title = trim(riso%atoms%apname)
+      elseif (riso%type == reptype_surface) then
+         icmap = riso%surf%icmap
+         maprange = riso%surf%maprange
+         if (riso%surf%imap_mode == iso_map_expr) then
+            dcb%title = trim(riso%surf%mapexpr)
+         else
+            dcb%title = trim(sys(riso%id)%f(riso%surf%mapref%id)%name)
+         end if
       else
          islot = colorbar_slot(r%colorbar,riso)
          associate(s => riso%iso%slot(islot))
@@ -5145,7 +5194,7 @@ contains
     !> draw an atom at it (as an anchored isosurface). Nothing is
     !> drawn if the results do not have the region or its surface.
     subroutine append_surface()
-      use systems, only: atprop_region_at, atprop_region_mesh, atprop_region_values
+      use systems, only: atprop_region_at, atprop_region_mesh
       integer :: ireg
       real*8, allocatable :: xv(:,:), xn(:,:), val(:)
       integer, allocatable :: idx(:,:)
@@ -5153,8 +5202,7 @@ contains
       character(len=:), allocatable :: errmsg
       type(dl_mesh) :: m
 
-      r%surf%mapped = .false.
-      r%surf%mapoutdomain = .false.
+      call surface_clear_drawn(r%surf)
       if (.not.r%surf%set) return
       ireg = atprop_region_at(r%id,r%surf%x)
       if (ireg == 0) return
@@ -5164,10 +5212,9 @@ contains
       m%rgb = r%surf%rgb
       m%alpha = real(r%surf%alpha,c_float)
 
-      ! the colors of the values of a field at the vertices (a vertex
-      ! outside the field is grey)
-      if (r%surf%imap_mode == iso_map_field .and. r%surf%mapref%ok(sys(r%id))) &
-         call atprop_region_values(r%id,ireg,r%surf%mapref%id,xv,val,vok)
+      ! the colors of the values of a field or an expression at the
+      ! vertices (a vertex without a value is grey)
+      call surface_map_values(r,ireg,xv,val,vok)
       if (allocated(val)) then
          allocate(m%rgbv(3,size(val)))
          call colormap_colors(val,vok,r%surf%icmap,r%surf%icmap_auto,r%surf%maprange,r%surf%maprange_auto,&
@@ -6282,6 +6329,40 @@ contains
 
   end subroutine shape_copy_style
 
+  !> Copy the style of the basin surface src into dst: where the
+  !> color comes from, the field or the expression, the colormap, the
+  !> range and the opacity. The region and the single color of dst
+  !> are left untouched, and what it was last drawn with is cleared.
+  !> Used by the Apply to All button.
+  module subroutine surface_copy_style(dst,src)
+    type(rep_surface), intent(inout) :: dst
+    type(rep_surface), intent(in) :: src
+
+    dst%alpha = src%alpha
+    dst%imap_mode = src%imap_mode
+    dst%mapref = src%mapref
+    dst%mapexpr = src%mapexpr
+    dst%icmap = src%icmap
+    dst%icmap_auto = src%icmap_auto
+    dst%maprange = src%maprange
+    dst%maprange_auto = src%maprange_auto
+    call surface_clear_drawn(dst)
+
+  end subroutine surface_copy_style
+
+  !> Clear what the basin surface sf was last drawn with (whether it
+  !> had the colors of its field or expression, the vertices without
+  !> a value and the error of the expression): its coloring changed,
+  !> or it is about to be drawn again.
+  module subroutine surface_clear_drawn(sf)
+    type(rep_surface), intent(inout) :: sf
+
+    sf%mapped = .false.
+    sf%mapoutdomain = .false.
+    sf%maperr = ""
+
+  end subroutine surface_clear_drawn
+
   !> Give the new shape sh the proportions of its kind for its length
   !> (the length of v(:,1)): the base width of a cone and the thickness
   !> of a cylinder grow with it, and the head of an arrow is a fixed
@@ -6497,6 +6578,35 @@ contains
     end subroutine grow_shapes
 
   end subroutine vibration_arrow_shapes
+
+  !xx! private procedures: values of a basin surface
+
+  !> The values that color the surface of object r, a basin surface
+  !> colored by a field or an expression, at the vertices xv (3,nv,
+  !> cell-frame Cartesian) of the mesh of its region ireg in the
+  !> results of its system (atprop_region_values, which keeps them),
+  !> and whether each vertex has one. Not allocated if it has a single
+  !> color, or the field is not there, or the expression cannot be
+  !> evaluated, which is noted in the object (maperr).
+  subroutine surface_map_values(r,ireg,xv,val,vok)
+    use systems, only: sys, atprop_region_values
+    class(representation), intent(inout) :: r
+    integer, intent(in) :: ireg
+    real*8, intent(in) :: xv(:,:)
+    real*8, allocatable, intent(out) :: val(:)
+    logical, allocatable, intent(out) :: vok(:)
+
+    character(len=:), allocatable :: errmsg
+
+    if (r%surf%imap_mode == iso_map_field) then
+       if (r%surf%mapref%ok(sys(r%id))) &
+          call atprop_region_values(r%id,ireg,r%surf%mapref%id,xv,val,vok)
+    elseif (r%surf%imap_mode == iso_map_expr) then
+       call atprop_region_values(r%id,ireg,0,xv,val,vok,expr=r%surf%mapexpr,errmsg=errmsg)
+       r%surf%maperr = errmsg
+    end if
+
+  end subroutine surface_map_values
 
   !xx! private procedures: atom-image enumeration
 

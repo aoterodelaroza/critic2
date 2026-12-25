@@ -298,11 +298,15 @@ that of the overlap populations).
   is drawn up to that envelope. A ray along which the field never reaches that value is
   left whole, and a ray that did not find the surface is left out. The cut is for the
   drawing only: the integrals are those of the whole basin.
-- The editor of a "Basin Surface" object can color it by the values of a field at its
-  points ("Coloring" = "Field map") instead of a single color: the field, the colormap and
-  its range, which follows the values on that surface while "Auto range" is checked and is
-  typed otherwise. Each object has its own range: type the same one in several basins to
-  compare them.
+- The editor of a "Basin Surface" object can color it by the values of a field
+  ("Coloring" = "Field map") or of an expression of the fields ("Expression") at its points
+  instead of a single color, through a colormap and its range, which follows the values on
+  that surface while "Auto range" is checked and is typed otherwise. "Add Color Bar" adds a
+  color bar object for it to the view. Each object has its own coloring and range: "Apply
+  to All" gives the coloring and the opacity of this object to the other basin surfaces of
+  the view, with one colormap and one range for all of them so that their colors can be
+  compared (the typed range or, with "Auto range", the range of the values on all the
+  surfaces).
 - The methods that give each grid point to one region (all but "Bisection" and the Hirshfeld
   methods) also make the field "atomic regions", with the number of the row of the table that
   each grid point belongs to (zero for a point in no region). It can be used in expressions

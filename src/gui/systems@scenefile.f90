@@ -1030,9 +1030,10 @@ contains
   !> Write the objects of scene sc (not the transient ones) to the
   !> json object p, in the order of the object list, with the kinds
   !> added to the scene. A color bar names the object it shows (an
-  !> isosurface object, or an atoms object) by its position in the
-  !> file (from 1), and the isosurface by its position in that object
-  !> (colorbar_link; 0 for an atoms object).
+  !> isosurface object, an atoms object or a basin surface) by its
+  !> position in the file (from 1), and the isosurface by its position
+  !> in that object (colorbar_link; 0 if it is not an isosurface
+  !> object).
   subroutine write_objects(json,p,sc)
     use json_module, only: json_value, json_core
     use jsonxfer, only: json_xfer
@@ -1118,8 +1119,8 @@ contains
   !> Each object is made with the defaults of its kind, its options
   !> are read, its styles made again for the system with them, and
   !> then its style rows read. Invalid entries are skipped. The color
-  !> bars are linked to their isosurfaces after all the objects are
-  !> made. Run by the initialization thread, before any window can
+  !> bars are linked to the objects they show after all the objects
+  !> are made. Run by the initialization thread, before any window can
   !> point to the objects.
   subroutine load_objects(sc,str,autoadded)
     use json_module, only: json_value, json_core

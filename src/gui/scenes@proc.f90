@@ -478,7 +478,8 @@ contains
     end do
 
     ! the color bars, after the objects they show have their colors
-    ! (the meshes of the isosurfaces, the atoms colored by a property)
+    ! (the meshes of the isosurfaces and of the basin surfaces, the
+    ! atoms colored by a property)
     do i = 1, s%nrep
        if (s%rep(i)%type /= reptype_colorbar) cycle
        k = colorbar_rep(s%rep(i)%colorbar,s%rep,s%nrep)

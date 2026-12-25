@@ -424,10 +424,7 @@ contains
 
              ! a color bar object in the view for these colors (made at
              ! the end: adding an object to the scene can move the objects)
-             addcb = iw_button("Add Color Bar##atomaddcolorbar",disabled=.not.atoms_hascolors(w%rep))
-             call iw_tooltip("Show the colormap of the atoms in the view with a color bar object: one&
-                & already showing this object, or one that follows no object in particular, is reused;&
-                & otherwise a new one is made",ttshown,whendisabled=.true.)
+             addcb = addcolorbar_button("atom","the atoms",.not.atoms_hascolors(w%rep),ttshown)
           end if
        end if
 
@@ -1707,23 +1704,25 @@ contains
   !> if the scene needs rendering again. ttshown = the tooltip flag.
   module function draw_editrep_surface(w,ttshown) result(changed)
     use utils, only: iw_text, iw_tooltip, iw_separatortext, iw_combo_simple, iw_field_combo,&
-       iw_dragfloat_real8
+       iw_dragfloat_real8, iw_inputtext, iw_expression_helper, iw_exprctx_iso, iw_arith_help, iw_button
     use systems, only: sys, atprop_mesh_regions, atprop_region_at, atprop_basin_name
-    use representations, only: iso_map_color, iso_map_field
+    use representations, only: iso_map_color, iso_map_field, iso_map_expr, iso_map_optstr, iso_explen,&
+       surface_clear_drawn
+    use param, only: newline
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
     logical :: changed
 
-    logical :: ch
+    logical :: ch, newmode, newmap, addcb, applyall
     integer :: i, icur, isel, imode, ifield
     integer, allocatable :: ilist(:)
     character(kind=c_char,len=:), allocatable :: stropt
-
-    ! where the color of the surface comes from (iso_map_color, iso_map_field)
-    character(len=*,kind=c_char), parameter :: mapoptstr = "Color" // c_null_char // "Field map" // c_null_char
+    character(len=:), allocatable :: experr
 
     ! initialize
     changed = .false.
+    addcb = .false.
+    applyall = .false.
 
     !! the region
     ! each widget is evaluated into ch first: .or. is allowed to short-circuit,
@@ -1763,47 +1762,49 @@ contains
     call iw_separatortext("Style",w%editrep_sec(2))
     if (w%editrep_sec(2)%open) then
        associate(sf => w%rep%surf)
-         ! where the color comes from
+         ! where the color comes from (iso_map_color, iso_map_field, iso_map_expr)
+         newmode = .false.
+         newmap = .false.
          call iw_text("Coloring",alignframe=.true.)
          imode = sf%imap_mode
-         call iw_combo_simple("##surfmapmode",mapoptstr,imode,sameline=.true.,changed=ch)
+         call iw_combo_simple("##surfmapmode",iso_map_optstr,imode,sameline=.true.,changed=ch)
          call iw_tooltip("Whether the surface has a single color or takes it from the values of a field&
-            & at its points",ttshown)
+            & or an expression at its points",ttshown)
          if (ch .and. imode /= sf%imap_mode) then
             sf%imap_mode = imode
             ! the first time, the reference field
-            if (sf%imap_mode == iso_map_field .and. .not.sf%mapref%ok(sys(w%isys))) then
+            if (sf%imap_mode == iso_map_field .and. .not.sf%mapref%ok(sys(w%isys))) &
                call sf%mapref%set(sys(w%isys),sys(w%isys)%iref)
-               sf%icmap_auto = .true.
-               sf%maprange_auto = .true.
-            end if
-            changed = .true.
+            newmode = .true.
          end if
 
          if (sf%imap_mode == iso_map_color) then
             ch = color_opacity_widgets(sf%rgb,sf%alpha,"surf","surface",.true.,ttshown)
             changed = changed .or. ch
          else
-            ! the field: a new one starts with the colormap and the
-            ! range that suit its values
-            call iw_text("Field",alignframe=.true.,gap=.true.)
-            ! (a field that is gone shows as none, so that the one that
-            ! may be in its slot now can be chosen)
-            ifield = sf%mapref%get(sys(w%isys))
-            if (iw_field_combo("##surfmapfield",w%isys,ifield,sameline=.true.)) then
-               call sf%mapref%set(sys(w%isys),ifield)
-               sf%icmap_auto = .true.
-               sf%maprange_auto = .true.
-               ! (what the last draw found is of another field; a hidden
-               ! object is not drawn again until it is shown)
-               sf%mapped = .false.
-               sf%mapoutdomain = .false.
-               changed = .true.
+            if (sf%imap_mode == iso_map_field) then
+               ! the field (one that is gone shows as none, so that the
+               ! one that may be in its slot now can be chosen)
+               call iw_text("Field",alignframe=.true.,gap=.true.)
+               ifield = sf%mapref%get(sys(w%isys))
+               if (iw_field_combo("##surfmapfield",w%isys,ifield,sameline=.true.)) then
+                  call sf%mapref%set(sys(w%isys),ifield)
+                  newmap = .true.
+               end if
+               call iw_tooltip("Field whose values color the surface",ttshown)
+            else
+               ! the expression, applied when it is entered or built by inserting
+               call iw_text("Expression",alignframe=.true.)
+               ch = iw_inputtext("##surfmapexpr",bufsize=iso_explen,textf=sf%mapexpr,width=28,sameline=.true.,&
+                  notlive=.true.)
+               call iw_tooltip("Expression whose values color the surface." // newline // iw_arith_help,ttshown)
+               newmap = newmap .or. ch
+               ch = iw_expression_helper("##surfexprhelp",w%isys,iw_exprctx_iso,textf=sf%mapexpr,ttshown=ttshown)
+               newmap = newmap .or. ch
             end if
-            call iw_tooltip("Field whose values color the surface",ttshown)
 
             ! colormap and opacity
-            ch = colormap_widget(sf%icmap,sf%icmap_auto,"surfmap","Colors the values of the field are drawn with",&
+            ch = colormap_widget(sf%icmap,sf%icmap_auto,"surfmap","Colors the values are drawn with",&
                .false.,ttshown)
             changed = changed .or. ch
             call iw_text("Opacity",alignframe=.true.,gap=.true.)
@@ -1813,22 +1814,63 @@ contains
             changed = changed .or. ch
 
             ! the range the colormap spans, and whether it follows the values
-            ch = maprange_widgets(sf%maprange,sf%maprange_auto,sf%mapped,"surfmap",&
-               "Span the colormap over the values the field takes on this surface (a range symmetric&
-               & about zero if they change sign). Give the surfaces of several basins the same range&
-               & to compare their colors",ttshown)
+            ch = maprange_widgets(sf%maprange,sf%maprange_auto,sf%mapped .and. .not.(newmode .or. newmap),"surfmap",&
+               "Span the colormap over the values on this surface (a range symmetric about zero if&
+               & they change sign). Give the surfaces of several basins the same range to compare&
+               & their colors",ttshown)
             changed = changed .or. ch
 
-            ! what the colors could not cover
-            if (.not.sf%mapref%ok(sys(w%isys))) then
-               call iw_text("The field is not there: the surface has its single color",danger=.true.,wrap=.true.)
-            elseif (sf%mapoutdomain) then
-               call iw_text("Some of this surface is outside the domain of the field (shown in grey)",&
-                  danger=.true.,wrap=.true.)
+            ! a color bar object in the view for these colors (made at
+            ! the end: adding an object to the scene can move the objects)
+            addcb = addcolorbar_button("surf","this surface",.not.sf%mapped .or. newmode .or. newmap,ttshown)
+         end if
+
+         ! the same for every basin surface of the view
+         applyall = iw_button("Apply to All##surfapplyall",danger=.true.,sameline=(sf%imap_mode /= iso_map_color))
+         call iw_tooltip("Give the other basin surfaces of this view the coloring of this one (the mode,&
+            & the field or the expression, and the colormap; not its single color) and its opacity.&
+            & Colored by a field or an expression, all take one range, so that their colors can be&
+            & compared: the range typed here or, with ""Auto range"", the range of the values on all&
+            & of them, which is left as the typed range of each",ttshown)
+
+         ! a new field or expression is a new quantity: it starts with
+         ! the colormap and the range that suit its values (another
+         ! mode keeps them, as the quantity of that mode may be the
+         ! one they were set for). What the last draw found is of the
+         ! old coloring (and a hidden object is not drawn again until
+         ! it is shown)
+         if (newmap) then
+            sf%icmap_auto = .true.
+            sf%maprange_auto = .true.
+         end if
+         if (newmode .or. newmap) then
+            call surface_clear_drawn(sf)
+            if (sf%imap_mode == iso_map_expr .and. len_trim(sf%mapexpr) > 0) then
+               call sys(w%isys)%check_expression(trim(sf%mapexpr),experr)
+               sf%maperr = experr
             end if
+            changed = .true.
+         end if
+
+         ! what the colors could not cover
+         if (sf%imap_mode == iso_map_field .and. .not.sf%mapref%ok(sys(w%isys))) then
+            call iw_text("The field is not there: the surface has its single color",danger=.true.,wrap=.true.)
+         elseif (sf%imap_mode == iso_map_expr .and. len_trim(sf%maperr) > 0) then
+            call iw_text("Error: " // trim(sf%maperr),danger=.true.,wrap=.true.)
+         elseif (sf%imap_mode == iso_map_expr .and. sf%mapoutdomain) then
+            call iw_text("The expression could not be evaluated on part of this surface (shown in grey)",&
+               danger=.true.,wrap=.true.)
+         elseif (sf%imap_mode == iso_map_field .and. sf%mapoutdomain) then
+            call iw_text("Some of this surface is outside the domain of the field (shown in grey)",&
+               danger=.true.,wrap=.true.)
          end if
        end associate
     end if
+    if (applyall) then
+       ch = surface_apply_all(w,w%anchor_view())
+       changed = changed .or. ch
+    end if
+    if (addcb) call editrep_add_colorbar(w,w%anchor_view())
 
   end function draw_editrep_surface
 
@@ -2626,7 +2668,7 @@ contains
        iw_checkbox, iw_radiobutton, iw_inputtext, iw_button, iw_inputint, iw_separatortext
     use representations, only: scalepos_combostr, scalepos_custom, colorbar_text_len,&
        colorbar_nticks_max, reptype_isosurface, iso_slot_hascolors, colorbar_rep,&
-       iso_slot_index, reptype_atoms, atomcolor_atprop, colorbar_hascolors
+       iso_slot_index, reptype_atoms, colorbar_hascolors, colorbar_source, colorbar_candidate
     use tools_io, only: string
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
@@ -2664,20 +2706,17 @@ contains
     call iw_separatortext("Source",w%editrep_sec(1))
     if (iview > 0 .and. w%editrep_sec(1)%open) then
        associate(sc => win(iview)%sc)
-         ! the isosurface objects of the scene and the atoms objects
-         ! colored by a property, by unique identifier
+         ! the isosurface objects of the scene, and the atoms objects
+         ! colored by a property and the basin surfaces colored by a
+         ! field or an expression, by unique identifier
          allocate(uids(sc%nrep))
          stropt = "Automatic" // c_null_char
          n = 0
          isel = 0
          do i = 1, sc%nrep
             if (.not.sc%rep(i)%isinit) cycle
-            if (sc%rep(i)%type == reptype_atoms) then
-               if (sc%rep(i)%atoms%color_type /= atomcolor_atprop .and.&
-                  sc%rep(i)%uid /= w%rep%colorbar%srcuid) cycle
-            elseif (sc%rep(i)%type /= reptype_isosurface) then
-               cycle
-            end if
+            if (.not.colorbar_source(sc%rep(i))) cycle
+            if (.not.colorbar_candidate(sc%rep(i)) .and. sc%rep(i)%uid /= w%rep%colorbar%srcuid) cycle
             n = n + 1
             uids(n) = sc%rep(i)%uid
             stropt = stropt // trim(sc%rep(i)%name) // c_null_char
@@ -2691,10 +2730,11 @@ contains
          end if
          call iw_text("Object",alignframe=.true.)
          call iw_combo_simple("##colorbarobject",stropt,isel,changed=ch,sameline=.true.)
-         call iw_tooltip("Object whose colors are shown: an isosurface object, or an atoms object &
-            &colored by an atomic property. Automatic: the first shown isosurface object with an &
-            &isosurface colored by a field or an expression, else the first shown atoms object &
-            &colored by a property",ttshown)
+         call iw_tooltip("Object whose colors are shown: an isosurface object, an atoms object &
+            &colored by an atomic property, or a basin surface colored by a field or an expression. &
+            &Automatic: the first shown isosurface object with an isosurface colored by a field or &
+            &an expression, else the first shown atoms object colored by a property, else the first &
+            &shown basin surface colored by a field or an expression",ttshown)
          if (ch) then
             w%rep%colorbar%srcuid = 0
             if (isel > 0) w%rep%colorbar%srcuid = uids(isel)
@@ -2731,7 +2771,7 @@ contains
             call iw_text("No shown object colored by a field, an expression or a property",&
                danger=.true.,wrap=.true.)
          elseif (.not.colorbar_hascolors(w%rep%colorbar,sc%rep(irep))) then
-            if (isiso) then
+            if (sc%rep(irep)%type /= reptype_atoms) then
                call iw_text("Hidden, or not colored by a field or an expression",danger=.true.)
             else
                call iw_text("Hidden, or not colored by a calculated property",danger=.true.)
@@ -3566,10 +3606,77 @@ contains
 
   end function editrep_resolve
 
+  !> Give the other basin surfaces of the scene of view iview the
+  !> coloring of the one edited in w: where the color comes from, the
+  !> field or the expression, the colormap and the opacity (each keeps
+  !> its single color). Colored by a field or an expression, all of
+  !> them take one range and one colormap: those of the object or, if
+  !> its range follows the values, those that suit the values on all
+  !> the surfaces (colormap_auto), which become the fixed range and
+  !> colormap of every one, this object too (if none has values, they
+  !> all go on following their own). Returns whether there was
+  !> another basin surface to change.
+  function surface_apply_all(w,iview) result(done)
+    use representations, only: reptype_surface, iso_map_color, colormap_auto, surface_copy_style
+    class(window), intent(inout), target :: w
+    integer, intent(in) :: iview
+    logical :: done
+
+    integer :: i
+    logical :: fixed
+    real*8 :: vmin, vmax, v1, v2
+
+    done = .false.
+    if (iview < 1 .or. .not.associated(w%rep)) return
+    if (w%rep%type /= reptype_surface) return
+    associate(sc => win(iview)%sc, sf => w%rep%surf)
+      ! the coloring, with the colormap and the range of this one
+      do i = 1, sc%nrep
+         if (.not.sc%rep(i)%isinit .or. sc%rep(i)%type /= reptype_surface) cycle
+         if (sc%rep(i)%uid == w%rep%uid) cycle
+         call surface_copy_style(sc%rep(i)%surf,sf)
+         done = .true.
+      end do
+      if (.not.done .or. sf%imap_mode == iso_map_color) return
+
+      ! a range that follows the values: the one of the values on all
+      ! the surfaces, with the colormap that suits it
+      fixed = .not.sf%maprange_auto
+      if (.not.fixed) then
+         vmin = huge(1d0)
+         vmax = -huge(1d0)
+         do i = 1, sc%nrep
+            if (.not.sc%rep(i)%isinit .or. sc%rep(i)%type /= reptype_surface) cycle
+            if (.not.sc%rep(i)%surface_value_range(v1,v2)) cycle
+            fixed = .true.
+            vmin = min(vmin,v1)
+            vmax = max(vmax,v2)
+         end do
+         if (.not.fixed) return
+         call colormap_auto(vmin,vmax,sf%icmap,sf%icmap_auto,sf%maprange,.true.)
+         sf%maprange_auto = .false.
+      end if
+
+      ! one range needs one colormap: one that follows the values
+      ! would be chosen by those of each surface
+      sf%icmap_auto = .false.
+      do i = 1, sc%nrep
+         if (.not.sc%rep(i)%isinit .or. sc%rep(i)%type /= reptype_surface) cycle
+         if (sc%rep(i)%uid == w%rep%uid) cycle
+         sc%rep(i)%surf%icmap = sf%icmap
+         sc%rep(i)%surf%icmap_auto = .false.
+         sc%rep(i)%surf%maprange = sf%maprange
+         sc%rep(i)%surf%maprange_auto = .false.
+      end do
+    end associate
+
+  end function surface_apply_all
+
   !> Show the colormap of the object edited in w with a color bar
   !> object in the scene of view iview, and open its editor: the
-  !> selected isosurface of an isosurface object, or the atoms of an
-  !> atoms object colored by a property. The color bar is the first
+  !> selected isosurface of an isosurface object, the atoms of an
+  !> atoms object colored by a property, or a basin surface colored
+  !> by a field or an expression. The color bar is the first
   !> one that already shows this object, else the first one that is
   !> not tied to an existing object (automatic, or tied to one that
   !> was deleted) and is not showing another object automatically,
@@ -3601,7 +3708,7 @@ contains
     end if
 
     ! a color bar showing this object, else the first one not tied to
-    ! an existing isosurface or atoms object
+    ! an existing object that a color bar can show
     irep = 0
     ifree = 0
     associate(sc => win(iview)%sc)
@@ -3782,6 +3889,25 @@ contains
     changed = changed .or. ch
 
   end function sphere_style_widgets
+
+  !> The button that shows the colormap of the object edited with a
+  !> color bar object in the view (the caller runs editrep_add_colorbar
+  !> after its widgets: adding an object to the scene can move the
+  !> objects). idsuffix makes the ID unique and what names what has
+  !> the colors in the tooltip. Returns whether it was pressed.
+  function addcolorbar_button(idsuffix,what,disabled,ttshown) result(clicked)
+    use utils, only: iw_button, iw_tooltip
+    character(len=*), intent(in) :: idsuffix, what
+    logical, intent(in) :: disabled
+    logical, intent(inout) :: ttshown
+    logical :: clicked
+
+    clicked = iw_button("Add Color Bar##" // idsuffix // "addcolorbar",disabled=disabled)
+    call iw_tooltip("Show the colormap of " // what // " in the view with a color bar object: one&
+       & already showing this object, or one that follows no object in particular, is reused;&
+       & otherwise a new one is made",ttshown,whendisabled=.true.)
+
+  end function addcolorbar_button
 
   !> The colormap combo of an object colored by values (icmap, an
   !> index into iw_cmap_name; choosing one ends icmap_auto, the
@@ -6469,10 +6595,7 @@ contains
        ! a color bar object in the view for this isosurface; it is made
        ! after this block, because adding an object to the scene can
        ! move the objects (and this one with them)
-       addcb = iw_button("Add Color Bar##isoaddcolorbar",disabled=.not.iso_slot_hascolors(s,isys))
-       call iw_tooltip("Show the colormap of this isosurface in the view with a color bar &
-          &object: one already showing this object, or one that follows no object in particular, &
-          &is reused; otherwise a new one is made",ttshown,whendisabled=.true.)
+       addcb = addcolorbar_button("iso","this isosurface",.not.iso_slot_hascolors(s,isys),ttshown)
 
        ! what the colors could not cover, where there are colors
        if (hascolors .and. s%mapoutdomain) then
