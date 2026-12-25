@@ -183,11 +183,8 @@ contains
     use systems, only: sysc, sys_ready, ok_system, atprop_atom_values
     class(representation), intent(inout) :: r
 
-    integer :: i
     real*8, allocatable :: val(:)
     logical, allocatable :: has(:)
-    real(c_float) :: lut(3,iso_nlut)
-    real*8 :: lo, hi
 
     if (.not.r%atoms%style%isinit .or. .not.allocated(r%atoms%style%rgb)) return
     if (.not.ok_system(r%id,sys_ready)) return
@@ -206,18 +203,8 @@ contains
     if (r%atoms%style%ntype /= size(val)) return
 
     ! the colors
-    call colormap_auto(minval(val,mask=has),maxval(val,mask=has),r%atoms%icmap,r%atoms%icmap_auto,&
-       r%atoms%maprange,r%atoms%maprange_auto)
-    call iw_colormap_lut(r%atoms%icmap,lut)
-    lo = min(r%atoms%maprange(1),r%atoms%maprange(2))
-    hi = max(r%atoms%maprange(1),r%atoms%maprange(2))
-    do i = 1, r%atoms%style%ntype
-       if (has(i)) then
-          r%atoms%style%rgb(:,i) = colormap_rgb(lut,lo,hi,val(i))
-       else
-          r%atoms%style%rgb(:,i) = iso_rgb_invalid
-       end if
-    end do
+    call colormap_colors(val,has,r%atoms%icmap,r%atoms%icmap_auto,r%atoms%maprange,r%atoms%maprange_auto,&
+       r%atoms%style%rgb(:,1:r%atoms%style%ntype))
     r%atoms%style%rev_atprop = sysc(r%id)%atprop%rev
     r%atoms%style%mapped = .true.
 

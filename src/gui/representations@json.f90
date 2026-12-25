@@ -194,6 +194,12 @@ contains
          call io%x(q,'x',r%surf%x)
          call io%x(q,'rgb',r%surf%rgb)
          call io%x(q,'alpha',r%surf%alpha,lo=0d0,hi=1d0)
+         call io%x(q,'imap_mode',r%surf%imap_mode,iso_map_color,iso_map_field)
+         call xref(q,'mapfield',r%surf%mapref)
+         call io%x(q,'icmap',r%surf%icmap,1,iw_ncmap)
+         call io%x(q,'icmap_auto',r%surf%icmap_auto)
+         call io%x(q,'maprange',r%surf%maprange)
+         call io%x(q,'maprange_auto',r%surf%maprange_auto)
 
       case (reptype_latvec, reptype_reclat)
          if (r%type == reptype_reclat) then

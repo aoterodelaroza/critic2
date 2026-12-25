@@ -396,6 +396,57 @@ contains
 
   end subroutine atprop_mesh_regions
 
+  !> The values of field id of system isys at the vertices x (3,nv,
+  !> cell-frame Cartesian) of the mesh of region i of its results
+  !> (atprop_region_mesh), and whether each vertex is in the domain of
+  !> the field (a grid on a part of the cell has an outside). They are
+  !> kept in the results, one field per region, and calculated again
+  !> only if the field, its data or the mesh are others. Not
+  !> allocated if the field or the region are not there, or the
+  !> results are not those of the geometry the system has now. Not for
+  !> several threads at once.
+  module subroutine atprop_region_values(isys,i,id,x,val,ok)
+    integer, intent(in) :: isys, i, id
+    real*8, intent(in) :: x(:,:)
+    real*8, allocatable, intent(out) :: val(:)
+    logical, allocatable, intent(out) :: ok(:)
+
+    integer :: j, nv
+    integer*8 :: key
+    logical :: periodic, stale
+
+    if (.not.atprop_current(isys)) return
+    if (.not.sys(isys)%goodfield(id)) return
+    nv = size(x,2)
+    key = sys(isys)%field_cuid(id)
+    associate(r => sysc(isys)%atprop%r)
+      if (i < 1 .or. i > r%nattr) return
+      if (.not.allocated(r%vc)) allocate(r%vc(r%nattr))
+      associate(v => r%vc(i))
+        ! (the values are there whenever the key is that of a field)
+        stale = (v%key /= key)
+        if (.not.stale) stale = (size(v%val) /= nv)
+        if (stale) then
+           if (allocated(v%val)) deallocate(v%val,v%ok)
+           allocate(v%val(nv),v%ok(nv))
+           ! a field of a crystal is evaluated in the whole space
+           periodic = .not.sys(isys)%c%ismolecule
+           associate(f => sys(isys)%f(id))
+             !$omp parallel do schedule(dynamic)
+             do j = 1, nv
+                v%val(j) = f%grd0(x(:,j),periodic=periodic,valid=v%ok(j))
+             end do
+             !$omp end parallel do
+           end associate
+           v%key = key
+        end if
+        val = v%val
+        ok = v%ok
+      end associate
+    end associate
+
+  end subroutine atprop_region_values
+
   !> The region of the results of system isys that is at position x
   !> (cryst. coords., as the results have it), which is how an object
   !> that draws a region knows it in the results the system has now.

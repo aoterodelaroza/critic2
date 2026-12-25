@@ -312,15 +312,14 @@ contains
     use tools_io, only: string
     use representations, only: atomcolor_atprop, atoms_hascolors
     use utils, only: iw_text, iw_tooltip, iw_combo_simple, iw_button,&
-       iw_checkbox, iw_coloredit, iw_dragfloat_real8, iw_separatortext, iw_cmap_optstr, iw_ncmap
+       iw_checkbox, iw_coloredit, iw_dragfloat_real8, iw_separatortext
     use param, only: atmcov, atmvdw, bohrtoa
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
     logical :: changed
 
-    integer :: ispc, isys, iz, isc
+    integer :: ispc, isys, iz
     logical :: ch, typechanged, hasprop, chmap, addcb
-    real*8 :: maprspeed
     character(len=10), allocatable :: names(:)
     integer :: i, ihighlight, highlight_type
 
@@ -407,33 +406,16 @@ contains
                 & properties integrated in the last calculation of the atomic properties of the system. The&
                 & colors of the table, one row per atom, are written again whenever it changes; an atom&
                 & without the property is grey",ttshown)
-             call iw_text("Colormap",alignframe=.true.,gap=.true.)
-             isc = max(min(w%rep%atoms%icmap,iw_ncmap),1)
-             call iw_combo_simple("##atomcolorcmap",iw_cmap_optstr,isc,sameline=.true.,changed=ch,startsatone=.true.)
-             if (ch) then
-                w%rep%atoms%icmap = isc
-                w%rep%atoms%icmap_auto = .false. ! the user has chosen: stop suggesting
-                chmap = .true.
-             end if
-             call iw_tooltip("Colors the values of the property are drawn with",ttshown)
+             ch = colormap_widget(w%rep%atoms%icmap,w%rep%atoms%icmap_auto,"atomcolor",&
+                "Colors the values of the property are drawn with",.true.,ttshown)
+             chmap = chmap .or. ch
 
              ! the range the colormap spans, and whether it follows the values
              if (w%editrep_sec(1)%more) then
-                ch = iw_checkbox("Auto range##atomcolorauto",w%rep%atoms%maprange_auto,labelleft=.true.)
+                ch = maprange_widgets(w%rep%atoms%maprange,w%rep%atoms%maprange_auto,.true.,"atomcolor",&
+                   "Span the colormap over the values of the property on the atoms (a range symmetric&
+                   & about zero if they change sign)",ttshown)
                 chmap = chmap .or. ch
-                call iw_tooltip("Span the colormap over the values of the property on the atoms (a range&
-                   & symmetric about zero if they change sign)",ttshown)
-                call iw_text("Range",alignframe=.true.,gap=.true.)
-                if (.not.w%rep%atoms%maprange_auto) then
-                   maprspeed = max(0.01d0 * maxval(abs(w%rep%atoms%maprange)),1d-6)
-                   ch = iw_dragfloat_real8("##atomcolorrange",x2=w%rep%atoms%maprange,speed=maprspeed,sig=4,&
-                      sameline=.true.)
-                   chmap = chmap .or. ch
-                   call iw_tooltip("Values at the two ends of the colormap",ttshown)
-                else
-                   call iw_text("[" // string(w%rep%atoms%maprange(1),'e',decimal=4) // ", " //&
-                      string(w%rep%atoms%maprange(2),'e',decimal=4) // "]",sameline=.true.)
-                end if
              end if
              if (chmap) then
                 call w%rep%atoms_atprop_colors()
@@ -1724,16 +1706,21 @@ contains
   !> Draw the editrep window, surface of a region class. Returns true
   !> if the scene needs rendering again. ttshown = the tooltip flag.
   module function draw_editrep_surface(w,ttshown) result(changed)
-    use utils, only: iw_text, iw_tooltip, iw_separatortext, iw_combo_simple
-    use systems, only: atprop_mesh_regions, atprop_region_at, atprop_basin_name
+    use utils, only: iw_text, iw_tooltip, iw_separatortext, iw_combo_simple, iw_field_combo,&
+       iw_dragfloat_real8
+    use systems, only: sys, atprop_mesh_regions, atprop_region_at, atprop_basin_name
+    use representations, only: iso_map_color, iso_map_field
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
     logical :: changed
 
     logical :: ch
-    integer :: i, icur, isel
+    integer :: i, icur, isel, imode, ifield
     integer, allocatable :: ilist(:)
     character(kind=c_char,len=:), allocatable :: stropt
+
+    ! where the color of the surface comes from (iso_map_color, iso_map_field)
+    character(len=*,kind=c_char), parameter :: mapoptstr = "Color" // c_null_char // "Field map" // c_null_char
 
     ! initialize
     changed = .false.
@@ -1775,8 +1762,72 @@ contains
     !! the style
     call iw_separatortext("Style",w%editrep_sec(2))
     if (w%editrep_sec(2)%open) then
-       ch = color_opacity_widgets(w%rep%surf%rgb,w%rep%surf%alpha,"surf","surface",.false.,ttshown)
-       changed = changed .or. ch
+       associate(sf => w%rep%surf)
+         ! where the color comes from
+         call iw_text("Coloring",alignframe=.true.)
+         imode = sf%imap_mode
+         call iw_combo_simple("##surfmapmode",mapoptstr,imode,sameline=.true.,changed=ch)
+         call iw_tooltip("Whether the surface has a single color or takes it from the values of a field&
+            & at its points",ttshown)
+         if (ch .and. imode /= sf%imap_mode) then
+            sf%imap_mode = imode
+            ! the first time, the reference field
+            if (sf%imap_mode == iso_map_field .and. .not.sf%mapref%ok(sys(w%isys))) then
+               call sf%mapref%set(sys(w%isys),sys(w%isys)%iref)
+               sf%icmap_auto = .true.
+               sf%maprange_auto = .true.
+            end if
+            changed = .true.
+         end if
+
+         if (sf%imap_mode == iso_map_color) then
+            ch = color_opacity_widgets(sf%rgb,sf%alpha,"surf","surface",.true.,ttshown)
+            changed = changed .or. ch
+         else
+            ! the field: a new one starts with the colormap and the
+            ! range that suit its values
+            call iw_text("Field",alignframe=.true.,gap=.true.)
+            ! (a field that is gone shows as none, so that the one that
+            ! may be in its slot now can be chosen)
+            ifield = sf%mapref%get(sys(w%isys))
+            if (iw_field_combo("##surfmapfield",w%isys,ifield,sameline=.true.)) then
+               call sf%mapref%set(sys(w%isys),ifield)
+               sf%icmap_auto = .true.
+               sf%maprange_auto = .true.
+               ! (what the last draw found is of another field; a hidden
+               ! object is not drawn again until it is shown)
+               sf%mapped = .false.
+               sf%mapoutdomain = .false.
+               changed = .true.
+            end if
+            call iw_tooltip("Field whose values color the surface",ttshown)
+
+            ! colormap and opacity
+            ch = colormap_widget(sf%icmap,sf%icmap_auto,"surfmap","Colors the values of the field are drawn with",&
+               .false.,ttshown)
+            changed = changed .or. ch
+            call iw_text("Opacity",alignframe=.true.,gap=.true.)
+            ch = iw_dragfloat_real8("##surfmapalpha",x1=sf%alpha,speed=0.005d0,min=0d0,max=1d0,&
+               decimal=3,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+            call iw_tooltip("Opacity of the surface (0 = transparent, 1 = opaque)",ttshown)
+            changed = changed .or. ch
+
+            ! the range the colormap spans, and whether it follows the values
+            ch = maprange_widgets(sf%maprange,sf%maprange_auto,sf%mapped,"surfmap",&
+               "Span the colormap over the values the field takes on this surface (a range symmetric&
+               & about zero if they change sign). Give the surfaces of several basins the same range&
+               & to compare their colors",ttshown)
+            changed = changed .or. ch
+
+            ! what the colors could not cover
+            if (.not.sf%mapref%ok(sys(w%isys))) then
+               call iw_text("The field is not there: the surface has its single color",danger=.true.,wrap=.true.)
+            elseif (sf%mapoutdomain) then
+               call iw_text("Some of this surface is outside the domain of the field (shown in grey)",&
+                  danger=.true.,wrap=.true.)
+            end if
+         end if
+       end associate
     end if
 
   end function draw_editrep_surface
@@ -3731,6 +3782,70 @@ contains
     changed = changed .or. ch
 
   end function sphere_style_widgets
+
+  !> The colormap combo of an object colored by values (icmap, an
+  !> index into iw_cmap_name; choosing one ends icmap_auto, the
+  !> colormap that follows the values). idsuffix makes the ID unique
+  !> and tooltip explains what is colored; with gap, the line
+  !> continues one that has widgets already. Returns whether it
+  !> changed.
+  function colormap_widget(icmap,icmap_auto,idsuffix,tooltip,gap,ttshown) result(changed)
+    use utils, only: iw_text, iw_tooltip, iw_combo_simple, iw_cmap_optstr, iw_ncmap
+    integer, intent(inout) :: icmap
+    logical, intent(inout) :: icmap_auto
+    character(len=*), intent(in) :: idsuffix, tooltip
+    logical, intent(in) :: gap
+    logical, intent(inout) :: ttshown
+    logical :: changed
+
+    integer :: isc
+
+    call iw_text("Colormap",alignframe=.true.,gap=gap)
+    isc = max(min(icmap,iw_ncmap),1)
+    call iw_combo_simple("##" // idsuffix // "cmap",iw_cmap_optstr,isc,sameline=.true.,changed=changed,&
+       startsatone=.true.)
+    if (changed) then
+       icmap = isc
+       icmap_auto = .false. ! the user has chosen: stop suggesting
+    end if
+    call iw_tooltip(tooltip,ttshown)
+
+  end function colormap_widget
+
+  !> The range of the colormap of an object colored by values, in a
+  !> line: whether it follows the values (maprange_auto; tooltip says
+  !> which values) and the range, to type if it does not and
+  !> otherwise as text, if it is known (the object was drawn with it).
+  !> idsuffix makes the IDs unique. Returns whether any changed.
+  function maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown) result(changed)
+    use utils, only: iw_text, iw_tooltip, iw_checkbox, iw_dragfloat_real8
+    use tools_io, only: string
+    real*8, intent(inout) :: maprange(2)
+    logical, intent(inout) :: maprange_auto
+    logical, intent(in) :: known
+    character(len=*), intent(in) :: idsuffix, tooltip
+    logical, intent(inout) :: ttshown
+    logical :: changed
+
+    logical :: ch
+    real*8 :: speed
+
+    changed = iw_checkbox("Auto range##" // idsuffix // "auto",maprange_auto,labelleft=.true.)
+    call iw_tooltip(tooltip,ttshown)
+    call iw_text("Range",alignframe=.true.,gap=.true.)
+    if (.not.maprange_auto) then
+       speed = max(0.01d0 * maxval(abs(maprange)),1d-6)
+       ch = iw_dragfloat_real8("##" // idsuffix // "range",x2=maprange,speed=speed,sig=4,sameline=.true.)
+       changed = changed .or. ch
+       call iw_tooltip("Values at the two ends of the colormap",ttshown)
+    elseif (known) then
+       call iw_text("[" // string(maprange(1),'e',decimal=4) // ", " // string(maprange(2),'e',decimal=4) // "]",&
+          sameline=.true.)
+    else
+       call iw_text("[--, --]",sameline=.true.)
+    end if
+
+  end function maprange_widgets
 
   !> The color and opacity widgets of an object, in a line. idsuffix
   !> makes the IDs unique and what names what is colored in the
@@ -5744,7 +5859,7 @@ contains
     use utils, only: iw_table_headers_row, iw_text, iw_tooltip, iw_coloredit, iw_dragfloat_real8, iw_textwidth,&
        iw_calcwidth, iw_calcheight, iw_combo_simple, iw_button, iw_intstepper, iw_checkbox,&
        iw_close_button, iw_table_column, iw_highlight_selectable,&
-       iw_field_combo, iw_cmap_optstr, iw_ncmap, iw_colormap_lut, iw_arith_help,&
+       iw_field_combo, iw_colormap_lut, iw_arith_help,&
        iw_expression_helper, iw_exprctx_iso, iw_helpermark, iw_inputtext,&
        duration_string, iw_separatortext
     use gui_main, only: fontsize
@@ -5762,9 +5877,9 @@ contains
     real(c_float), parameter :: hist_lwdrag = 5.5_c_float ! isovalue line width (px)
     real*8 :: box(3,0:3), prev0(3), prevv(3,3), flo(3), fhi(3), xpick(3), xlo, xhi, xeps, costest
     logical :: measure
-    real*8 :: xnew, dx, dmin, alpha8, maprspeed, rlo, rhi, reps
+    real*8 :: xnew, dx, dmin, alpha8, rlo, rhi, reps
     logical :: ch, ldum, goodf, isgrid, navail, okbox, capped, lapply, haverange, okquant, isexpr0
-    logical :: ismapped, hascolors, plotted, addcb
+    logical :: ismapped, hascolors, plotted, addcb, wasauto
     real(c_float) :: rgba(4)
     real*8 :: speed
     real(c_double) :: xdrag
@@ -6317,15 +6432,9 @@ contains
 
        if (.not.ismapped) call igBeginDisabled(.true._c_bool)
        ! colormap
-       call iw_text("Colormap",alignframe=.true.)
-       isc = max(min(s%icmap,iw_ncmap),1)
-       call iw_combo_simple("##isocmap",iw_cmap_optstr,isc,sameline=.true.,changed=ch,startsatone=.true.)
-       if (ch) then
-          s%icmap = isc
-          s%icmap_auto = .false. ! the user has chosen: stop suggesting
-          changed = .true.
-       end if
-       call iw_tooltip("Colors the values of the map field are drawn with",ttshown)
+       ch = colormap_widget(s%icmap,s%icmap_auto,"isomap","Colors the values of the map field are drawn with",&
+          .false.,ttshown)
+       changed = changed .or. ch
 
        ! opacity (in color mode this lives in the color picker)
        alpha8 = real(s%alpha,8)
@@ -6338,26 +6447,13 @@ contains
        call iw_tooltip("Opacity of this isosurface (1 = opaque)",ttshown)
 
        ! the range the colormap spans, and whether it follows the data
-       ch = iw_checkbox("Auto range##isomapauto",s%maprange_auto,labelleft=.true.)
-       if (ch) then
-          ! the range is recomputed by the pass that evaluates the map
-          ! field, so switching it back on asks for that pass again
-          if (s%maprange_auto) s%imap_built = -1
-          changed = .true.
-       end if
-       call iw_tooltip("Span the colormap over the values the map field takes on this isosurface",ttshown)
-       call iw_text("Range",alignframe=.true.,gap=.true.)
-       if (.not.s%maprange_auto) then
-          maprspeed = max(0.01d0 * maxval(abs(s%maprange)),1d-6)
-          if (iw_dragfloat_real8("##isomaprange",x2=s%maprange,speed=maprspeed,sig=4,&
-             sameline=.true.)) changed = .true.
-          call iw_tooltip("Values at the two ends of the colormap",ttshown)
-       elseif (hascolors) then
-          call iw_text("[" // string(s%maprange(1),'e',decimal=4) // ", " //&
-             string(s%maprange(2),'e',decimal=4) // "]",sameline=.true.)
-       else
-          call iw_text("[--, --]",sameline=.true.)
-       end if
+       wasauto = s%maprange_auto
+       ch = maprange_widgets(s%maprange,s%maprange_auto,hascolors,"isomap",&
+          "Span the colormap over the values the map field takes on this isosurface",ttshown)
+       changed = changed .or. ch
+       ! the range is recomputed by the pass that evaluates the map
+       ! field, so switching it back on asks for that pass again
+       if (s%maprange_auto .and. .not.wasauto) s%imap_built = -1
 
        ! the legend
        rlo = s%maprange(1)

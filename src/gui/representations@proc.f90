@@ -425,6 +425,12 @@ contains
     if (itype == 0 .or. itype == 25) then
        r%surf%rgb = surf_rgb_def
        r%surf%alpha = surf_alpha_def
+       r%surf%imap_mode = iso_map_color
+       r%surf%mapref = field_ref()
+       r%surf%icmap = iso_cmap_seq
+       r%surf%icmap_auto = .true.
+       r%surf%maprange = (/0d0,1d0/)
+       r%surf%maprange_auto = .true.
        if (r%type == reptype_surface .and. r%surf%set) &
           r%surf%rgb = atprop_region_rgb(isys,atprop_region_at(isys,r%surf%x))
     end if
@@ -1428,6 +1434,44 @@ contains
     end if
 
   end subroutine colormap_auto
+
+  !> The colors rgb(3,n) of the n values val through colormap icmap
+  !> over the range maprange; the ones of the two that are automatic
+  !> (icmap_auto, maprange_auto) are set first to those that suit the
+  !> values (colormap_auto). A value that is not there (ok false) is
+  !> not counted and has the color iso_rgb_invalid.
+  module subroutine colormap_colors(val,ok,icmap,icmap_auto,maprange,maprange_auto,rgb)
+    real*8, intent(in) :: val(:)
+    logical, intent(in) :: ok(:)
+    integer, intent(inout) :: icmap
+    logical, intent(in) :: icmap_auto
+    real*8, intent(inout) :: maprange(2)
+    logical, intent(in) :: maprange_auto
+    real(c_float), intent(out) :: rgb(:,:)
+
+    integer :: j
+    real*8 :: vmin, vmax, lo, hi
+    real(c_float) :: lut(3,iso_nlut)
+
+    vmin = 0d0
+    vmax = 0d0
+    if (any(ok)) then
+       vmin = minval(val,mask=ok)
+       vmax = maxval(val,mask=ok)
+    end if
+    call colormap_auto(vmin,vmax,icmap,icmap_auto,maprange,maprange_auto)
+    call iw_colormap_lut(icmap,lut)
+    lo = min(maprange(1),maprange(2))
+    hi = max(maprange(1),maprange(2))
+    do j = 1, size(val)
+       if (ok(j)) then
+          rgb(:,j) = colormap_rgb(lut,lo,hi,val(j))
+       else
+          rgb(:,j) = iso_rgb_invalid
+       end if
+    end do
+
+  end subroutine colormap_colors
 
   !> The color of value v in the colormap table lut(3,:), which spans
   !> the values from lo to hi (values outside take the color of the
@@ -5101,13 +5145,16 @@ contains
     !> draw an atom at it (as an anchored isosurface). Nothing is
     !> drawn if the results do not have the region or its surface.
     subroutine append_surface()
-      use systems, only: atprop_region_at, atprop_region_mesh
+      use systems, only: atprop_region_at, atprop_region_mesh, atprop_region_values
       integer :: ireg
-      real*8, allocatable :: xv(:,:), xn(:,:)
+      real*8, allocatable :: xv(:,:), xn(:,:), val(:)
       integer, allocatable :: idx(:,:)
+      logical, allocatable :: vok(:)
       character(len=:), allocatable :: errmsg
       type(dl_mesh) :: m
 
+      r%surf%mapped = .false.
+      r%surf%mapoutdomain = .false.
       if (.not.r%surf%set) return
       ireg = atprop_region_at(r%id,r%surf%x)
       if (ireg == 0) return
@@ -5116,6 +5163,18 @@ contains
       call save_mesh(m,size(xv,2),xv,xn,size(idx,2),idx,(/0d0,0d0,0d0/))
       m%rgb = r%surf%rgb
       m%alpha = real(r%surf%alpha,c_float)
+
+      ! the colors of the values of a field at the vertices (a vertex
+      ! outside the field is grey)
+      if (r%surf%imap_mode == iso_map_field .and. r%surf%mapref%ok(sys(r%id))) &
+         call atprop_region_values(r%id,ireg,r%surf%mapref%id,xv,val,vok)
+      if (allocated(val)) then
+         allocate(m%rgbv(3,size(val)))
+         call colormap_colors(val,vok,r%surf%icmap,r%surf%icmap_auto,r%surf%maprange,r%surf%maprange_auto,&
+            m%rgbv)
+         r%surf%mapped = .true.
+         r%surf%mapoutdomain = .not.all(vok)
+      end if
       call cell_copies(.not.c%ismolecule,m%xrep,r%surf%x)
       call dl_append(obj%msh,obj%nmsh,m)
 

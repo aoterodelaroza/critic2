@@ -173,6 +173,15 @@ module systems
   end type atprop_surface
   public :: atprop_surface
 
+  !> The values of a field at the vertices of the mesh of a region
+  !> (atprop_region_values), kept for the next time it is drawn.
+  type atprop_values
+     integer*8 :: key = -1 ! the data of the field that they are the values of (its cuid; -1 = none)
+     real*8, allocatable :: val(:) ! the value at each vertex of the mesh of the region (atprop_region_mesh)
+     logical, allocatable :: ok(:) ! whether the vertex is in the domain of the field
+  end type atprop_values
+  public :: atprop_values
+
   !> The multipoles of a property integrated in the regions of the
   !> results of the atomic properties of a system.
   type atprop_mpoles
@@ -240,6 +249,8 @@ module systems
      integer, allocatable :: isrf(:) ! (nattr) the surface of each region: an entry of srf (0 = none)
      real*8, allocatable :: srfrot(:,:) ! (9,nattr) the rotation (Cartesian, a 3x3 matrix by columns) that takes the
                                         ! rays of the surface to those of the region
+     type(atprop_values), allocatable :: vc(:) ! (nattr) the values of the last field that colored the surface of
+                                               ! each region (made when one is first colored; not saved)
   end type atprop_results
   public :: atprop_results
 
@@ -559,6 +570,7 @@ module systems
   public :: atprop_basin_fields
   public :: atprop_region_mesh
   public :: atprop_mesh_regions
+  public :: atprop_region_values
   public :: atprop_region_at
   public :: atprop_region_is
   public :: scene_file_load_fields
@@ -823,6 +835,12 @@ module systems
        integer, intent(in) :: isys
        integer, allocatable, intent(out) :: list(:)
      end subroutine atprop_mesh_regions
+     module subroutine atprop_region_values(isys,i,id,x,val,ok)
+       integer, intent(in) :: isys, i, id
+       real*8, intent(in) :: x(:,:)
+       real*8, allocatable, intent(out) :: val(:)
+       logical, allocatable, intent(out) :: ok(:)
+     end subroutine atprop_region_values
      module function atprop_region_at(isys,x) result(i)
        integer, intent(in) :: isys
        real*8, intent(in) :: x(3)

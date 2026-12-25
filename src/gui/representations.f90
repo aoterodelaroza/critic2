@@ -698,12 +698,25 @@ module representations
   !> and the object knows its region by the position of the region
   !> (atprop_region_at), so it draws nothing if the results no longer
   !> have it. In a crystal it is drawn at the copies of that position
-  !> in the cells that the view draws.
+  !> in the cells that the view draws. Its color is one for the whole
+  !> surface or, at each vertex, that of the value of a field there
+  !> (atprop_region_values, which keeps the values), through a
+  !> colormap.
   type rep_surface
      logical :: set = .false. ! the object has a region
      real*8 :: x(3) = 0d0 ! position of the region (cryst. coords., as the results give it)
-     real(c_float) :: rgb(3) = surf_rgb_def ! color
+     real(c_float) :: rgb(3) = surf_rgb_def ! color (imap_mode = iso_map_color)
      real*8 :: alpha = surf_alpha_def ! opacity (1 = opaque)
+     ! coloring by the values of a field (imap_mode = iso_map_field)
+     integer :: imap_mode = iso_map_color ! where the color comes from: iso_map_color or iso_map_field
+     type(field_ref) :: mapref ! field whose values color the surface (id = -1: none chosen yet)
+     integer :: icmap = iso_cmap_seq ! colormap (index into iw_cmap_name)
+     logical :: icmap_auto = .true. ! colormap follows the values (sequential/diverging) until the user picks one
+     real*8 :: maprange(2) = (/0d0,1d0/) ! values at the two ends of the colormap
+     logical :: maprange_auto = .true. ! range follows the values on the surface until the user sets it
+     ! what the object was last drawn with (not saved)
+     logical :: mapped = .false. ! the colors were those of the field
+     logical :: mapoutdomain = .false. ! some vertices fell outside the domain of the field
   end type rep_surface
   public :: rep_surface
 
@@ -2324,6 +2337,15 @@ module representations
        real*8, intent(inout) :: maprange(2)
        logical, intent(in) :: maprange_auto
      end subroutine colormap_auto
+     module subroutine colormap_colors(val,ok,icmap,icmap_auto,maprange,maprange_auto,rgb)
+       real*8, intent(in) :: val(:)
+       logical, intent(in) :: ok(:)
+       integer, intent(inout) :: icmap
+       logical, intent(in) :: icmap_auto
+       real*8, intent(inout) :: maprange(2)
+       logical, intent(in) :: maprange_auto
+       real(c_float), intent(out) :: rgb(:,:)
+     end subroutine colormap_colors
      module function colormap_rgb(lut,lo,hi,v) result(rgb)
        real(c_float), intent(in) :: lut(:,:)
        real*8, intent(in) :: lo, hi, v
