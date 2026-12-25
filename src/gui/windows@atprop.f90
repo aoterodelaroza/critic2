@@ -207,6 +207,7 @@ submodule (windows) atprop
   ! function run_reason(isys,imethod,selected) result(reason)
   ! subroutine method_fit(w,isys)
   ! function method_onmesh(isys,imethod) result(onmesh)
+  ! function method_fits(isys,imethod) result(ok)
   ! subroutine mesh_results(isys,acc,bas,res)
   ! function bisect_gauleg_rays(ntheta,nphi) result(n)
   ! subroutine bisect_quadrature(w,meth,ntheta,nphi,np,nrays,label)
@@ -221,9 +222,12 @@ submodule (windows) atprop
   ! function value_str(x) result(str)
   ! subroutine store_results(r,isys,bas,res)
   ! function view_real(iview) result(ok)
-  ! function basin_object(sc,isys,i,anysurf) result(irep)
+  ! function basin_object(sc,isys,i,nosurf) result(irep)
   ! subroutine basin_show(isys,iview,i,errmsg)
   ! subroutine basin_hide(isys,i,iview)
+  ! function system_scene(isys,k) result(sc)
+  ! subroutine basin_surfaces_autonamed(isys,uids)
+  ! subroutine basin_surfaces_update(isys,autonamed)
   ! subroutine basins_apply(w,isys,iview,irow,on,iall)
 
 contains
@@ -815,6 +819,7 @@ contains
     !> that is not a grid, the bisection method and its rays.
     subroutine draw_method()
       logical :: ldum, hasmore, onmesh
+      logical :: nomethod(lbound(method_names,1):ubound(method_names,1))
       integer :: k, ihl
       character(kind=c_char,len=:), allocatable :: stropt
 
@@ -830,7 +835,18 @@ contains
       do k = lbound(method_names,1), ubound(method_names,1)
          stropt = stropt // trim(method_names(k)) // c_null_char
       end do
-      call iw_combo_simple("##atpropmethod",stropt,w%ap%imethod,sameline=.true.,tooltips=&
+      ! the methods that cannot run are greyed out: those that cannot
+      ! take the reference field or, with a recipe, which loads the
+      ! grids of the charges of the atoms, the bisection and the
+      ! isosurface regions (recipe_reason)
+      do k = lbound(method_names,1), ubound(method_names,1)
+         if (w%ap%irecipe /= irecipe_none) then
+            nomethod(k) = (k == imethod_bisect .or. k == imethod_iso)
+         else
+            nomethod(k) = .not.method_fits(isys,k)
+         end if
+      end do
+      call iw_combo_simple("##atpropmethod",stropt,w%ap%imethod,sameline=.true.,disabled=nomethod,tooltips=&
          "The method of Yu and Trinkle (YT): every point of the grid is shared between the basins&
          & of the attractors of the reference field, with weights calculated from the flux of its&
          & gradient to the neighbors of the point. More accurate than the method of Henkelman et&
@@ -858,7 +874,8 @@ contains
          & inside it. Accurate, and slow" // c_null_char,ttshown=ttshown)
       call iw_tooltip("The method that divides the cell in regions: on the grid of the reference field,&
          & or by bisection or with the Hirshfeld methods on a mesh if the reference field is not a&
-         & grid",ttshown)
+         & grid. The methods that cannot take the reference field, or that a recipe cannot be used&
+         & with, are greyed out",ttshown)
       ! (the method may have changed in the combo)
       onmesh = (w%ap%irecipe == irecipe_none)
       if (onmesh) onmesh = method_onmesh(isys,w%ap%imethod)
@@ -2028,6 +2045,7 @@ contains
     logical :: cancelled, isbis, ismesh
     real*8, allocatable :: acc(:,:)
     type(field_ref) :: oldreg
+    integer*8, allocatable :: autonamed(:)
     integer :: i, meth, ntheta, nphi, np, nrays
     integer, allocatable :: cplist(:), rows(:)
 
@@ -2144,8 +2162,11 @@ contains
     end if
 
     ! the results of the window, with the text of the JSON file, and
-    ! the regions as a field (in place of that of the last results)
+    ! the regions as a field (in place of that of the last results).
+    ! The surface objects of the basins that have a surface in the new
+    ! results stay, and draw it
     oldreg = sysc(isys)%atprop%r%regref
+    call basin_surfaces_autonamed(isys,autonamed)
     do i = 1, sysc(isys)%atprop%r%nattr
        call basin_hide(isys,i,0)
     end do
@@ -2155,6 +2176,7 @@ contains
     if (isbis) sysc(isys)%atprop%r%partial = (size(rows) > 0 .and. size(rows) < sys(isys)%c%ncel)
     call atprop_store_regions(isys,bas,oldreg)
     if (isbis .and. allocated(srf)) call atprop_store_surfaces(isys,bas0,srf,bas)
+    call basin_surfaces_update(isys,autonamed)
     ! (the isosurface regions have no JSON: the string comes back
     ! empty; the bisection and the mesh have none either)
     errmsg = ""
@@ -3141,18 +3163,25 @@ contains
 
     integer :: k, nsel
     integer, allocatable :: isel(:)
+    logical :: isgrid
 
     reason = ""
     if (.not.sys(isys)%goodfield(sys(isys)%iref)) then
        reason = "The system has no reference field"
        return
     end if
-    if (imethod == imethod_bisect) then
-       if (sys(isys)%f(sys(isys)%iref)%type == type_grid) then
+    isgrid = (sys(isys)%f(sys(isys)%iref)%type == type_grid)
+    if (.not.method_fits(isys,imethod)) then
+       if (isgrid) then
           reason = "The reference field is a grid, and the bisection method is for fields that are not:&
              & choose one of the other methods, which integrate on the grid"
-          return
+       else
+          reason = "The reference field is not a grid: this method integrates on the grid of the&
+             & reference field. Choose the Bisection method or one of the Hirshfeld methods"
        end if
+       return
+    end if
+    if (imethod == imethod_bisect) then
        if (selected) then
           call sysc(isys)%highlighted_atom_list(nsel,isel)
           if (nsel == 0) then
@@ -3160,15 +3189,11 @@ contains
              return
           end if
        end if
-    elseif (sys(isys)%f(sys(isys)%iref)%type == type_grid) then
+    elseif (isgrid) then
        if (sys(isys)%f(sys(isys)%iref)%grid%partial) then
           reason = "The grid of the reference field does not span the cell of the system"
           return
        end if
-    elseif (.not.method_onmesh(isys,imethod)) then
-       reason = "The reference field is not a grid: this method integrates on the grid of the&
-          & reference field. Choose the Bisection method or one of the Hirshfeld methods"
-       return
     end if
     if (.not.allocated(sys(isys)%propi) .or. sys(isys)%npropi <= 0) then
        reason = "The system has no integrable properties"
@@ -3192,17 +3217,15 @@ contains
   !> methods, which integrate it on a mesh; if it is a grid and the
   !> method was bisection, a method on the grid (Yu-Trinkle).
   subroutine method_fit(w,isys)
-    use systems, only: sys
-    use fieldmod, only: type_grid
     class(window), intent(inout) :: w
     integer, intent(in) :: isys
 
     if (w%ap%irecipe /= irecipe_none) return
-    if (.not.sys(isys)%goodfield(sys(isys)%iref)) return
-    if (sys(isys)%f(sys(isys)%iref)%type /= type_grid) then
-       if (.not.method_onmesh(isys,w%ap%imethod)) w%ap%imethod = imethod_bisect
-    elseif (w%ap%imethod == imethod_bisect) then
+    if (method_fits(isys,w%ap%imethod)) return
+    if (w%ap%imethod == imethod_bisect) then
        w%ap%imethod = imethod_yt
+    else
+       w%ap%imethod = imethod_bisect
     end if
 
   end subroutine method_fit
@@ -3221,6 +3244,27 @@ contains
     if (onmesh) onmesh = (sys(isys)%f(sys(isys)%iref)%type /= type_grid)
 
   end function method_onmesh
+
+  !> Whether method imethod of the window can take the reference
+  !> field of system isys: one that is a grid, any method but the
+  !> bisection; one that is not, the bisection and the methods that
+  !> integrate it on a mesh (method_onmesh). True if the system has no
+  !> reference field.
+  function method_fits(isys,imethod) result(ok)
+    use systems, only: sys
+    use fieldmod, only: type_grid
+    integer, intent(in) :: isys, imethod
+    logical :: ok
+
+    ok = .true.
+    if (.not.sys(isys)%goodfield(sys(isys)%iref)) return
+    if (sys(isys)%f(sys(isys)%iref)%type == type_grid) then
+       ok = (imethod /= imethod_bisect)
+    else
+       ok = (imethod == imethod_bisect) .or. method_onmesh(isys,imethod)
+    end if
+
+  end function method_fits
 
   !> From the populations and the volumes of the atoms of system isys
   !> integrated on a mesh (acc, from hirsh_mesh), the results as the
@@ -3738,18 +3782,17 @@ contains
 
   !> The object of scene sc that draws region i of the results of
   !> system isys: the surface object at the position of the region
-  !> (results with surfaces, a bisection; with anysurf, whatever the
-  !> results: an undo or a scene file may bring one to results that
-  !> have none) or the isosurface object of the field of the region,
-  !> if it has one (0 = none). The basins of a bisection have fields
-  !> only in the scene files written when they were drawn from them.
-  function basin_object(sc,isys,i,anysurf) result(irep)
+  !> (results with surfaces, a bisection; not with nosurf) or the
+  !> isosurface object of the field of the region, if it has one (0 =
+  !> none). The basins of a bisection have fields only in the scene
+  !> files written when they were drawn from them.
+  function basin_object(sc,isys,i,nosurf) result(irep)
     use systems, only: sys, sysc, atprop_region_is
     use scenes, only: scene
     use representations, only: reptype_isosurface, reptype_surface
     type(scene), intent(in) :: sc
     integer, intent(in) :: isys, i
-    logical, intent(in), optional :: anysurf
+    logical, intent(in), optional :: nosurf
     integer :: irep
 
     integer :: k
@@ -3760,7 +3803,7 @@ contains
       if (.not.allocated(sc%rep)) return
       hasfield = r%basref(i)%ok(sys(isys))
       hassurf = allocated(r%srf)
-      if (present(anysurf)) hassurf = hassurf .or. anysurf
+      if (present(nosurf)) hassurf = hassurf .and. .not.nosurf
       do k = 1, sc%nrep
          if (.not.sc%rep(k)%isinit .or. sc%rep(k)%owner /= 0) cycle
          if (sc%rep(k)%type == reptype_surface .and. hassurf) then
@@ -3856,28 +3899,27 @@ contains
   !> Remove the objects that draw region i of the results of system
   !> isys from the scene of view iview; the field of the region, if
   !> it is drawn from one, stays (the object can come back: an undo,
-  !> or the check box of the region). With iview = 0, the region is
-  !> dropped: its objects, and any surface object at its position,
-  !> are removed from every scene of the system and its field is
-  !> unloaded (a new calculation).
+  !> or the check box of the region). With iview = 0, the field of
+  !> the region is dropped: the isosurface objects that draw it are
+  !> removed from every scene of the system and the field is unloaded
+  !> (a new calculation; the surface objects stay for
+  !> basin_surfaces_update, after the new results are stored).
   subroutine basin_hide(isys,i,iview)
     use systems, only: sys, sysc
+    use scenes, only: scene
     integer, intent(in) :: isys, i, iview
 
     integer :: k
+    type(scene), pointer :: scp
 
     associate(r => sysc(isys)%atprop%r)
       if (iview > 0) then
          call remove_from(win(iview)%sc)
          return
       end if
-      ! (the scene of the system, which no view may show, and those of
-      ! its alternate views)
-      call remove_from(sysc(isys)%sc)
-      do k = 1, nwin
-         if (.not.win(k)%isopen .or. win(k)%type /= wintype_view) cycle
-         if (.not.associated(win(k)%sc)) cycle
-         if (win(k)%sc%id == isys) call remove_from(win(k)%sc)
+      do k = 0, nwin
+         scp => system_scene(isys,k)
+         if (associated(scp)) call remove_from(scp)
       end do
       if (r%basref(i)%ok(sys(isys))) call sys(isys)%unload_field(r%basref(i)%id)
       r%basref(i) = field_ref()
@@ -3886,12 +3928,11 @@ contains
   contains
     !> Remove the objects of the region from scene sc.
     subroutine remove_from(sc)
-      use scenes, only: scene
       type(scene), intent(inout) :: sc
       integer :: irep
 
       do
-         irep = basin_object(sc,isys,i,anysurf=(iview == 0))
+         irep = basin_object(sc,isys,i,nosurf=(iview == 0))
          if (irep == 0) exit
          call sc%rep(irep)%end()
          sc%forcebuildlists = .true.
@@ -3900,6 +3941,107 @@ contains
     end subroutine remove_from
 
   end subroutine basin_hide
+
+  !> The scenes that draw system isys in real space, for k = 0 to
+  !> nwin: the scene of the system (k = 0), which no view may show,
+  !> and the scene of window k if it is an alternate view of the
+  !> system, which has its own. Not associated for any other k.
+  function system_scene(isys,k) result(sc)
+    use systems, only: sysc
+    use scenes, only: scene
+    integer, intent(in) :: isys, k
+    type(scene), pointer :: sc
+
+    sc => null()
+    if (k == 0) then
+       sc => sysc(isys)%sc
+    elseif (k >= 1 .and. k <= nwin) then
+       if (.not.win(k)%isopen .or. win(k)%type /= wintype_view) return
+       if (.not.associated(win(k)%sc)) return
+       if (win(k)%sc%id /= isys .or. associated(win(k)%sc,sysc(isys)%sc)) return
+       sc => win(k)%sc
+    end if
+
+  end function system_scene
+
+  !> The surface objects, in the scenes of system isys, that have the
+  !> name of the region of its results at their position (the user
+  !> gave them no other): their unique identifiers. Run before the
+  !> results are replaced, for basin_surfaces_update to give them the
+  !> names of the new ones.
+  subroutine basin_surfaces_autonamed(isys,uids)
+    use systems, only: sysc, atprop_region_is
+    use scenes, only: scene
+    use representations, only: reptype_surface
+    integer, intent(in) :: isys
+    integer*8, allocatable, intent(out) :: uids(:)
+
+    integer :: k, irep, i
+    type(scene), pointer :: sc
+
+    allocate(uids(0))
+    do k = 0, nwin
+       sc => system_scene(isys,k)
+       if (.not.associated(sc)) cycle
+       if (.not.allocated(sc%rep)) cycle
+       do irep = 1, sc%nrep
+          if (.not.sc%rep(irep)%isinit .or. sc%rep(irep)%owner /= 0) cycle
+          if (sc%rep(irep)%type /= reptype_surface) cycle
+          if (.not.sc%rep(irep)%surf%set .or. .not.allocated(sc%rep(irep)%name)) cycle
+          do i = 1, sysc(isys)%atprop%r%nattr
+             if (.not.atprop_region_is(isys,i,sc%rep(irep)%surf%x)) cycle
+             if (sc%rep(irep)%name == atprop_basin_name(isys,i)) uids = (/uids,sc%rep(irep)%uid/)
+             exit
+          end do
+       end do
+    end do
+
+  end subroutine basin_surfaces_autonamed
+
+  !> The surface objects of the scenes of system isys after its
+  !> results were replaced (a new calculation). Those that the new
+  !> results give nothing to draw are removed: the ones at a position
+  !> that is not of a region with a surface that can be drawn (the
+  !> results are not of a bisection, or the basin was not integrated
+  !> or has too few rays). The others stay as they are, and draw the
+  !> surfaces of the results from now on; those in autonamed
+  !> (basin_surfaces_autonamed) take the name of their region in the
+  !> new results, which may number them otherwise. An object that has
+  !> no region yet stays.
+  subroutine basin_surfaces_update(isys,autonamed)
+    use systems, only: atprop_region_at, atprop_region_mesh
+    use scenes, only: scene
+    use representations, only: reptype_surface
+    integer, intent(in) :: isys
+    integer*8, intent(in) :: autonamed(:)
+
+    integer :: k, irep, ireg
+    type(scene), pointer :: sc
+    real*8, allocatable :: xv(:,:), xn(:,:)
+    integer, allocatable :: idx(:,:)
+    character(len=:), allocatable :: errmsg
+
+    do k = 0, nwin
+       sc => system_scene(isys,k)
+       if (.not.associated(sc)) cycle
+       if (.not.allocated(sc%rep)) cycle
+       do irep = 1, sc%nrep
+          if (.not.sc%rep(irep)%isinit .or. sc%rep(irep)%owner /= 0) cycle
+          if (sc%rep(irep)%type /= reptype_surface) cycle
+          if (.not.sc%rep(irep)%surf%set) cycle
+          ireg = atprop_region_at(isys,sc%rep(irep)%surf%x)
+          errmsg = ""
+          if (ireg > 0) call atprop_region_mesh(isys,ireg,xv,xn,idx,errmsg)
+          if (ireg == 0 .or. len(errmsg) > 0) then
+             call sc%rep(irep)%end()
+             sc%forcebuildlists = .true.
+          elseif (any(autonamed == sc%rep(irep)%uid)) then
+             sc%rep(irep)%name = atprop_basin_name(isys,ireg)
+          end if
+       end do
+    end do
+
+  end subroutine basin_surfaces_update
 
   !> Apply what the user asked for in the results of the atomic
   !> properties window w about the regions of system isys drawn in

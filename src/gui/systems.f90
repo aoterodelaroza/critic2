@@ -177,9 +177,11 @@ module systems
   !> mesh of a region (atprop_region_values), kept for the next time
   !> it is drawn.
   type atprop_values
-     integer*8 :: key = -1 ! what they are the values of: the data of the field (its cuid), or for an expression
-                           ! the generation of the fields of the system (-2 - fieldgen); -1 = none
+     integer*8 :: key = -1 ! what they are the values of (field_values_key): the data of the field, or for an
+                           ! expression the generation of the fields of the system; -1 = none
      character(len=:), allocatable :: expr ! the expression ("" for a field; allocated when there is a key)
+     character(len=:), allocatable :: err ! why the expression has no values (then val and ok are not allocated;
+                                          ! "" if it has; allocated when there is a key)
      real*8, allocatable :: val(:) ! the value at each vertex of the mesh of the region (atprop_region_mesh)
      logical, allocatable :: ok(:) ! whether the vertex has a value (it is in the domain of the field, or the
                                    ! expression can be evaluated there)
@@ -580,6 +582,8 @@ module systems
   public :: scene_file_load_fields
   public :: paste_clipboard
   public :: clipboard_clear
+  public :: field_values_at
+  public :: field_values_key
 
   !xx! Interfaces
   interface
@@ -947,6 +951,19 @@ module systems
      end subroutine paste_clipboard
      module subroutine clipboard_clear()
      end subroutine clipboard_clear
+     module subroutine field_values_at(isys,id,x,val,ok,errmsg,expr)
+       integer, intent(in) :: isys, id
+       real*8, intent(in) :: x(:,:)
+       real*8, allocatable, intent(out) :: val(:)
+       logical, allocatable, intent(out) :: ok(:)
+       character(len=:), allocatable, intent(out) :: errmsg
+       character(len=*), intent(in), optional :: expr
+     end subroutine field_values_at
+     module function field_values_key(isys,id,isexpr) result(key)
+       integer, intent(in) :: isys, id
+       logical, intent(in) :: isexpr
+       integer*8 :: key
+     end function field_values_key
      module subroutine edit_highlighted_atoms(sysc,remove,merge,duplicate,errmsg)
        class(sysconf), intent(inout) :: sysc
        logical, intent(in), optional :: remove, merge, duplicate

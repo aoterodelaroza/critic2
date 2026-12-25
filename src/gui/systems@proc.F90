@@ -5460,6 +5460,105 @@ contains
 
   end subroutine spg_analysis
 
+  !> The values of field id of system isys or, with expr, of that
+  !> expression of the fields of the system (id is not used), at the
+  !> points x (3,n; Cartesian, in the frame of the cell), and whether
+  !> each point has a value: it is in the domain of the field (the
+  !> field of a crystal is evaluated in the whole space), or the
+  !> expression can be evaluated there. val and ok come back not
+  !> allocated if the field is not there or the expression cannot be
+  !> evaluated at any of the points, and then errmsg says why not for
+  !> the expression (it is empty otherwise). The points are evaluated
+  !> in parallel: not to be called from several threads.
+  module subroutine field_values_at(isys,id,x,val,ok,errmsg,expr)
+    use arithmetic, only: pretokenize, token
+    use types, only: vstring
+    integer, intent(in) :: isys, id
+    real*8, intent(in) :: x(:,:)
+    real*8, allocatable, intent(out) :: val(:)
+    logical, allocatable, intent(out) :: ok(:)
+    character(len=:), allocatable, intent(out) :: errmsg
+    character(len=*), intent(in), optional :: expr
+
+    integer :: j, n
+    logical :: periodic
+    real*8 :: t
+    real*8, allocatable :: lval(:)
+    logical, allocatable :: lok(:)
+    character(len=:), allocatable :: lexpr
+    type(vstring) :: lerrs
+    type(token), allocatable :: toklist(:)
+    type(system), pointer :: syptr
+
+    errmsg = ""
+    n = size(x,2)
+    allocate(lval(n),lok(n))
+    if (present(expr)) then
+       ! the expression is read once and the list of its tokens used
+       ! at every point: reading it per point would be most of the cost
+       lexpr = trim(expr)
+       if (len(lexpr) == 0) then
+          errmsg = "Empty expression"
+          return
+       end if
+       syptr => sys(isys)
+       call pretokenize(lexpr,toklist,errmsg,c_loc(syptr))
+       if (len_trim(errmsg) > 0) return
+       errmsg = ""
+       ! (the private error string is in a vstring: gfortran
+       ! mishandles private deferred-length character variables)
+       !$omp parallel do private(lerrs) schedule(dynamic)
+       do j = 1, n
+          lerrs%s = ""
+          lval(j) = sys(isys)%eval(lexpr,lerrs%s,x(:,j),toklist)
+          lok(j) = (len_trim(lerrs%s) == 0)
+       end do
+       !$omp end parallel do
+       ! one that is well formed but cannot be evaluated (a field that
+       ! is not there, an operator without its operand) fails at every
+       ! point, and the first says why; one that fails at some of them
+       ! has no value there
+       if (n > 0 .and. .not.any(lok)) then
+          t = sys(isys)%eval(lexpr,errmsg,x(:,1),toklist)
+          return
+       end if
+    else
+       if (.not.sys(isys)%goodfield(id)) return
+       periodic = .not.sys(isys)%c%ismolecule
+       associate(f => sys(isys)%f(id))
+         !$omp parallel do schedule(dynamic)
+         do j = 1, n
+            lval(j) = f%grd0(x(:,j),periodic=periodic,valid=lok(j))
+         end do
+         !$omp end parallel do
+       end associate
+    end if
+    call move_alloc(lval,val)
+    call move_alloc(lok,ok)
+
+  end subroutine field_values_at
+
+  !> What the values that field_values_at gives for field id of
+  !> system isys, or for an expression (isexpr; id is not used), are
+  !> the values of, to tell when they are old: the data of the field
+  !> (its cuid, positive); or the generation of the fields of the
+  !> system, as a negative number below -1 (which callers use for
+  !> none), because the fields that an expression uses are not known
+  !> and any change in them makes its values old. The keys of the two
+  !> kinds never match.
+  module function field_values_key(isys,id,isexpr) result(key)
+    integer, intent(in) :: isys, id
+    logical, intent(in) :: isexpr
+    integer*8 :: key
+
+    if (isexpr) then
+       key = -2_8 - sys(isys)%fieldgen
+    else
+       key = sys(isys)%field_cuid(id)
+    end if
+
+  end function field_values_key
+
   !xx! private procedures
 
   !> Drop the run of the system because the structure was changed

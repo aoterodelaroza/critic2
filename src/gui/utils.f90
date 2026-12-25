@@ -443,7 +443,7 @@ module utils
        real(c_float) :: iw_calcwidth
      end function iw_calcwidth
      module subroutine iw_combo_simple(str,stropt,ival,sameline,sameline_nospace,changed,&
-        noarrow,startsatone,tooltips,ttshown,tooltips_nowrap,tooltips_hltitle)
+        noarrow,startsatone,tooltips,ttshown,tooltips_nowrap,tooltips_hltitle,disabled)
        character(len=*,kind=c_char), intent(in) :: str
        character(len=*,kind=c_char), intent(in) :: stropt
        integer, intent(inout) :: ival
@@ -456,6 +456,7 @@ module utils
        logical, intent(inout), optional :: ttshown
        logical, intent(in), optional :: tooltips_nowrap
        logical, intent(in), optional :: tooltips_hltitle
+       logical, intent(in), optional :: disabled(:)
      end subroutine iw_combo_simple
      module function iw_radiobutton(str,bool,boolval,int,intval,sameline)
        character(len=*,kind=c_char), intent(in) :: str

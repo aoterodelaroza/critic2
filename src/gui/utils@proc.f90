@@ -1662,9 +1662,11 @@ contains
   !> tooltips = a description of each option, in the format of stropt:
   !> shown when hovering the option in the open combo, and the one of
   !> the current option when hovering the closed combo (ttshown = the
-  !> tooltip flag).
+  !> tooltip flag). disabled = the options (in order; those beyond its
+  !> size are not) that are greyed out and cannot be chosen; they keep
+  !> their tooltips.
   module subroutine iw_combo_simple(str,stropt,ival,sameline,sameline_nospace,changed,noarrow,startsatone,&
-     tooltips,ttshown,tooltips_nowrap,tooltips_hltitle)
+     tooltips,ttshown,tooltips_nowrap,tooltips_hltitle,disabled)
     use interfaces_cimgui
     use types, only: realloc
     character(len=*,kind=c_char), intent(in) :: str
@@ -1679,11 +1681,12 @@ contains
     logical, intent(inout), optional :: ttshown
     logical, intent(in), optional :: tooltips_nowrap
     logical, intent(in), optional :: tooltips_hltitle
+    logical, intent(in), optional :: disabled(:)
 
     type(ImVec2) :: szero
     character(len=:,kind=c_char), allocatable, target :: str1, str2, preview
     character(len=:,kind=c_char), allocatable, target :: stropt1
-    logical :: sameline_, sameline_nospace_, noarrow_
+    logical :: sameline_, sameline_nospace_, noarrow_, isdis
     integer :: ll, maxlen, nword, i, iselect, off, ival0
     integer(c_int) :: flags
     integer, allocatable :: idx(:)
@@ -1753,9 +1756,14 @@ contains
           selected = (i == ival0+1)
           ! (two options with the same text are two items)
           call igPushID_Int(int(i,c_int))
-          if (igSelectable_Bool(c_loc(str2),selected,ImGuiSelectableFlags_None,szero)) &
+          isdis = .false.
+          if (present(disabled)) then
+             if (i <= size(disabled)) isdis = disabled(i)
+          end if
+          if (igSelectable_Bool(c_loc(str2),selected,&
+             merge(ImGuiSelectableFlags_Disabled,ImGuiSelectableFlags_None,isdis),szero)) &
              iselect = i-1
-          if (present(tooltips)) call option_tooltip(i)
+          if (present(tooltips)) call option_tooltip(i,isdis)
           if (selected) &
              call igSetItemDefaultFocus()
           call igPopID()
@@ -1763,15 +1771,17 @@ contains
        call igEndCombo()
     elseif (present(tooltips)) then
        ! the closed combo: the description of the current option
-       call option_tooltip(ival0+1)
+       call option_tooltip(ival0+1,.false.)
     end if
     if (present(changed)) changed = (ival0 /= iselect)
     ival = iselect + off
 
   contains
-    !> The tooltip of option k (1-based) from tooltips, if it has one.
-    subroutine option_tooltip(k)
+    !> The tooltip of option k (1-based) from tooltips, if it has one
+    !> (dis: the option is disabled).
+    subroutine option_tooltip(k,dis)
       integer, intent(in) :: k
+      logical, intent(in) :: dis
 
       integer :: j, n, j0
 
@@ -1784,7 +1794,7 @@ contains
          n = n + 1
          if (n == k) then
             if (j - 1 > j0) call iw_tooltip(tooltips(j0+1:j-1),ttshown,nowrap=tooltips_nowrap,&
-               hltitle=tooltips_hltitle)
+               whendisabled=dis,hltitle=tooltips_hltitle)
             return
          end if
          j0 = j

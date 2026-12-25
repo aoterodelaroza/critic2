@@ -412,8 +412,6 @@ contains
   !> are not those of the geometry the system has now. Not for several
   !> threads at once.
   module subroutine atprop_region_values(isys,i,id,x,val,ok,expr,errmsg)
-    use arithmetic, only: pretokenize, token
-    use types, only: vstring
     integer, intent(in) :: isys, i, id
     real*8, intent(in) :: x(:,:)
     real*8, allocatable, intent(out) :: val(:)
@@ -421,84 +419,48 @@ contains
     character(len=*), intent(in), optional :: expr
     character(len=:), allocatable, intent(out), optional :: errmsg
 
-    integer :: j, nv
+    integer :: nv
     integer*8 :: key
-    logical :: periodic, stale
-    real*8 :: t
+    logical :: stale
     real*8, allocatable :: lval(:)
     logical, allocatable :: lok(:)
     character(len=:), allocatable :: lexpr, lerr
-    type(vstring) :: lerrs
-    type(token), allocatable :: toklist(:)
-    type(system), pointer :: syptr
 
     if (present(errmsg)) errmsg = ""
     if (.not.atprop_current(isys)) return
     nv = size(x,2)
     if (nv == 0) return
+    lexpr = ""
     if (present(expr)) then
-       ! (the fields an expression uses are not known: any change in
-       ! the fields of the system makes its values old)
        lexpr = trim(expr)
        if (len(lexpr) == 0) return
-       key = -2_8 - sys(isys)%fieldgen
     else
        if (.not.sys(isys)%goodfield(id)) return
-       lexpr = ""
-       key = sys(isys)%field_cuid(id)
     end if
+    key = field_values_key(isys,id,present(expr))
     associate(r => sysc(isys)%atprop%r)
       if (i < 1 .or. i > r%nattr) return
       if (.not.allocated(r%vc)) allocate(r%vc(r%nattr))
       associate(v => r%vc(i))
-        ! (the expression and the values are there whenever the key is one of these)
+        ! (the expression and its error are there whenever the key
+        ! is one of these; an expression that could not be evaluated
+        ! is kept too, without values, and not tried again)
         stale = (v%key /= key)
-        if (.not.stale) stale = (v%expr /= lexpr .or. size(v%val) /= nv)
+        if (.not.stale) stale = (v%expr /= lexpr)
+        if (.not.stale .and. allocated(v%val)) stale = (size(v%val) /= nv)
         if (stale) then
-           allocate(lval(nv),lok(nv))
-           if (present(expr)) then
-              ! the expression is read once for all the vertices
-              syptr => sys(isys)
-              lerr = ""
-              call pretokenize(lexpr,toklist,lerr,c_loc(syptr))
-              if (len_trim(lerr) > 0) then
-                 if (present(errmsg)) errmsg = trim(lerr)
-                 return
-              end if
-              ! (the private error string is in a vstring: gfortran
-              ! mishandles private deferred-length character variables)
-              !$omp parallel do private(lerrs) schedule(dynamic)
-              do j = 1, nv
-                 lerrs%s = ""
-                 lval(j) = sys(isys)%eval(lexpr,lerrs%s,x(:,j),toklist)
-                 lok(j) = (len_trim(lerrs%s) == 0)
-              end do
-              !$omp end parallel do
-              ! one that cannot be evaluated (a field that is not there)
-              ! fails at every vertex, and the first says why; one that
-              ! fails at some of them has no value there
-              if (.not.any(lok)) then
-                 lerr = ""
-                 t = sys(isys)%eval(lexpr,lerr,x(:,1),toklist)
-                 if (present(errmsg)) errmsg = trim(lerr)
-                 return
-              end if
-           else
-              ! a field of a crystal is evaluated in the whole space
-              periodic = .not.sys(isys)%c%ismolecule
-              associate(f => sys(isys)%f(id))
-                !$omp parallel do schedule(dynamic)
-                do j = 1, nv
-                   lval(j) = f%grd0(x(:,j),periodic=periodic,valid=lok(j))
-                end do
-                !$omp end parallel do
-              end associate
+           call field_values_at(isys,id,x,lval,lok,lerr,expr)
+           if (allocated(v%val)) deallocate(v%val,v%ok)
+           if (allocated(lval)) then
+              call move_alloc(lval,v%val)
+              call move_alloc(lok,v%ok)
            end if
-           call move_alloc(lval,v%val)
-           call move_alloc(lok,v%ok)
            v%key = key
            v%expr = lexpr
+           v%err = lerr
         end if
+        if (present(errmsg)) errmsg = v%err
+        if (.not.allocated(v%val)) return
         val = v%val
         ok = v%ok
       end associate

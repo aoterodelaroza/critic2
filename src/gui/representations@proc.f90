@@ -3114,19 +3114,13 @@ contains
   contains
 
     !> The key of the values that color isosurface s (s%imap_built):
-    !> the data of its map field (its cuid); or, colored by an
-    !> expression, the generation of the system's field set (the fields
-    !> the expression uses), as a negative number below -1 (none), so
-    !> that the keys of the two kinds never match.
+    !> that of its map field or of an expression (field_values_key).
     function map_key(s) result(key)
+      use systems, only: field_values_key
       type(iso_slot), intent(in) :: s
       integer*8 :: key
 
-      if (s%imap_mode == iso_map_expr) then
-         key = -2_8 - sys(r%id)%fieldgen
-      else
-         key = sys(r%id)%field_cuid(s%mapref%id)
-      end if
+      key = field_values_key(r%id,s%mapref%id,s%imap_mode == iso_map_expr)
 
     end function map_key
 
@@ -3726,21 +3720,14 @@ contains
     !> emits one vertex per crossed edge, so there are one or two orders of
     !> magnitude fewer of them than there are grid points.
     subroutine color_slots()
-      use arithmetic, only: pretokenize, token
-      use systemmod, only: system
-      use types, only: vstring
+      use systems, only: field_values_at
       integer :: i, j, nv
-      type(system), pointer :: syptr
-      type(token), allocatable :: toklist(:) ! pre-tokenized map expression
-      logical :: pereval, lval, linvalid, doval, docol, goodmap
-      real*8 :: lo, hi, vmin, vmax, t
+      integer*8 :: key
+      logical :: doval, docol, goodmap
+      real*8 :: lo, hi, vmin, vmax
       real(c_float) :: lut(3,iso_nlut)
-      type(vstring) :: lerrs
-
-      ! the mesh vertices are in the same Cartesian frame the field sampler
-      ! uses (save_mesh has already added the domain origin), and a crystal
-      ! field is evaluated periodically, exactly as when it was sampled
-      pereval = .not.c%ismolecule
+      real*8, allocatable :: val(:)
+      logical, allocatable :: vok(:)
 
       do i = 1, r%iso%niso
          associate (s => r%iso%slot(i))
@@ -3804,75 +3791,45 @@ contains
               cycle
            end if
 
+           ! an expression that could not be evaluated on this mesh
+           ! (no values, and its error) is not tried again until the
+           ! expression, the fields or the mesh change
+           key = map_key(s)
+           if (s%imap_built == key .and. s%mapexpr_built == s%mapexpr .and. .not.allocated(s%mapval) .and.&
+              len_trim(s%maperr) > 0) then
+              if (allocated(s%mesh%rgbv)) deallocate(s%mesh%rgbv)
+              cycle
+           end if
+
            ! stage 1: the values that color the surface, at the vertices
-           doval = (s%imap_built /= map_key(s))
+           doval = (s%imap_built /= key)
            doval = doval .or. (s%mapexpr_built /= s%mapexpr)
            doval = doval .or. .not.allocated(s%mapval)
            if (.not.doval) doval = (size(s%mapval) /= nv)
            if (doval) then
-              ! the per-vertex value and validity arrays, reallocated
-              ! only when the vertex count actually changed
-              if (allocated(s%mapval)) then
-                 if (size(s%mapval) /= nv) deallocate(s%mapval)
-              end if
-              if (allocated(s%mapok)) then
-                 if (size(s%mapok) /= nv) deallocate(s%mapok)
-              end if
-              if (.not.allocated(s%mapval)) allocate(s%mapval(nv))
-              if (.not.allocated(s%mapok)) allocate(s%mapok(nv))
-              linvalid = .false.
+              ! (the mesh vertices are in the Cartesian frame that the
+              ! fields are evaluated in: save_mesh has already added the
+              ! origin of the domain)
               if (s%imap_mode == iso_map_expr) then
-                 ! the expression is parsed once and the token list reused
-                 ! at every vertex, as the grid evaluator does; parsing it
-                 ! per vertex would dominate the cost
-                 syptr => sys(r%id)
-                 errmsg = ""
-                 call pretokenize(trim(s%mapexpr),toklist,errmsg,c_loc(syptr))
-                 if (len_trim(errmsg) > 0) then
-                    s%maperr = errmsg
-                    if (allocated(s%mesh%rgbv)) deallocate(s%mesh%rgbv)
-                    s%mapexpr_built = s%mapexpr
-                    cycle
-                 end if
-                 ! a trial evaluation: an expression that is well formed
-                 ! but cannot be evaluated (a field that does not exist, an
-                 ! operator without its operand) fails at every vertex, and
-                 ! this is where its message comes from -- the parallel
-                 ! loop below has nowhere to put one
-                 errmsg = ""
-                 t = sys(r%id)%eval(trim(s%mapexpr),errmsg,real(s%mesh%x(:,1),8),toklist)
-                 if (len_trim(errmsg) > 0) then
-                    s%maperr = errmsg
-                    if (allocated(s%mesh%rgbv)) deallocate(s%mesh%rgbv)
-                    s%mapexpr_built = s%mapexpr
-                    cycle
-                 end if
-                 s%maperr = ""
-                 ! (the private error string is in a vstring: gfortran
-                 ! mishandles private deferred-length character variables)
-                 !$omp parallel do private(lerrs) schedule(dynamic) reduction(.or.:linvalid)
-                 do j = 1, nv
-                    lerrs%s = ""
-                    s%mapval(j) = sys(r%id)%eval(trim(s%mapexpr),lerrs%s,&
-                       real(s%mesh%x(:,j),8),toklist)
-                    s%mapok(j) = logical(len_trim(lerrs%s) == 0,c_bool)
-                    linvalid = linvalid .or. (len_trim(lerrs%s) > 0)
-                 end do
-                 !$omp end parallel do
+                 call field_values_at(r%id,0,real(s%mesh%x(:,1:nv),8),val,vok,errmsg,expr=s%mapexpr)
               else
-                 associate (fmap => sys(r%id)%f(s%mapref%id))
-                   !$omp parallel do private(lval) schedule(dynamic) reduction(.or.:linvalid)
-                   do j = 1, nv
-                      s%mapval(j) = fmap%grd0(real(s%mesh%x(:,j),8),periodic=pereval,valid=lval)
-                      s%mapok(j) = logical(lval,c_bool)
-                      linvalid = linvalid .or. .not.lval
-                   end do
-                   !$omp end parallel do
-                 end associate
+                 call field_values_at(r%id,s%mapref%id,real(s%mesh%x(:,1:nv),8),val,vok,errmsg)
               end if
-              s%mapoutdomain = linvalid
-              s%imap_built = map_key(s)
+              s%maperr = errmsg
               s%mapexpr_built = s%mapexpr
+              s%imap_built = key
+              if (.not.allocated(val)) then
+                 ! an expression that cannot be evaluated: no colors, and
+                 ! no values either (those it has are of another one)
+                 if (allocated(s%mesh%rgbv)) deallocate(s%mesh%rgbv)
+                 if (allocated(s%mapval)) deallocate(s%mapval)
+                 if (allocated(s%mapok)) deallocate(s%mapok)
+                 s%mapoutdomain = .false.
+                 cycle
+              end if
+              call move_alloc(val,s%mapval)
+              call move_alloc(vok,s%mapok)
+              s%mapoutdomain = .not.all(s%mapok)
            end if
 
            ! the colormap and the range the values are mapped through. A map

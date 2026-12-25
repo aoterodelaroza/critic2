@@ -1305,12 +1305,14 @@ module representations
      real*8 :: maprange(2) = (/0d0,1d0/) ! values at the two ends of the colormap
      logical :: maprange_auto = .true. ! range follows the values on the surface until the user sets it
      real*8, allocatable :: mapval(:) ! values of the map field at the vertices (nv)
-     logical(c_bool), allocatable :: mapok(:) ! whether each vertex is inside the map field's domain (nv)
+     logical, allocatable :: mapok(:) ! whether each vertex has a value: it is inside the map field's domain, or
+                                      ! the expression can be evaluated there (nv)
      logical :: mapoutdomain = .false. ! some vertices fell outside the map field's domain
      type(dl_mesh) :: mesh ! the cached triangulation
      logical :: built = .false. ! whether mesh holds a triangulation
      real*8 :: isoval_built = 0d0 ! isovalue the mesh was built at
-     integer*8 :: imap_built = -1 ! data of the map field (its cuid) the values were evaluated for (-1 = none)
+     integer*8 :: imap_built = -1 ! what the values were evaluated for: the data of the map field, or the fields
+                                  ! of the system for an expression (field_values_key; -1 = none)
      character(len=iso_explen) :: mapexpr_built = "" ! expression the values were evaluated for
      ! state the vertex colors were computed for; a change here recolors the mesh
      integer :: icmap_built = -1
