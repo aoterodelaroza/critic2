@@ -165,8 +165,6 @@ module systems
   type atprop_surface
      real*8, allocatable :: ray(:,:) ! (4,nray) the direction of each ray (a unit vector, cell-frame Cartesian) and
                                      ! its length (bohr), to the surface or to where the field falls below a value
-     real*8, allocatable :: tab(:,:) ! (0:nth,0:nph) the distance to the surface in the directions of a table of the
-                                     ! polar and azimuthal angles, made from the rays when a region is first drawn
      integer, allocatable :: tri(:,:) ! (3,nf) the triangles of the surface: the rays at the corners of each one,
                                       ! numbered over the rays that found the surface (positive length) in their
                                       ! order, counterclockwise seen from outside; made from the rays when a
@@ -235,7 +233,8 @@ module systems
      character(len=:), allocatable :: json ! the text of the JSON file of the calculation (not kept in a scene file)
      ! the regions on the grid (the methods that give each grid point to one region: all but Hirshfeld)
      type(field_ref) :: regref ! the grid field with the number of the region of each grid point (0 = none)
-     type(field_ref), allocatable :: basref(:) ! the grid field of each region that is drawn: one inside it, zero outside
+     type(field_ref), allocatable :: basref(:) ! the grid field of each region that is drawn from the grid: one inside it,
+                                               ! zero outside
      ! the regions as surfaces (the bisection: no grid). The attractors that are equivalent by symmetry share one
      type(atprop_surface), allocatable :: srf(:) ! the surface of each attractor that was integrated
      integer, allocatable :: isrf(:) ! (nattr) the surface of each region: an entry of srf (0 = none)
@@ -561,6 +560,7 @@ module systems
   public :: atprop_region_mesh
   public :: atprop_mesh_regions
   public :: atprop_region_at
+  public :: atprop_region_is
   public :: scene_file_load_fields
   public :: paste_clipboard
   public :: clipboard_clear
@@ -808,10 +808,9 @@ module systems
        type(basindat), intent(in) :: bas0, bas
        type(minisurf), intent(in) :: srf(:)
      end subroutine atprop_store_surfaces
-     module subroutine atprop_basin_fields(isys,list,nempty,errmsg)
+     module subroutine atprop_basin_fields(isys,list,errmsg)
        integer, intent(in) :: isys
        integer, intent(in) :: list(:)
-       integer, intent(out) :: nempty
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine atprop_basin_fields
      module subroutine atprop_region_mesh(isys,i,x,nrm,idx,errmsg)
@@ -829,6 +828,11 @@ module systems
        real*8, intent(in) :: x(3)
        integer :: i
      end function atprop_region_at
+     module function atprop_region_is(isys,i,x) result(ok)
+       integer, intent(in) :: isys, i
+       real*8, intent(in) :: x(3)
+       logical :: ok
+     end function atprop_region_is
      module function atprop_region_field_ok(isys,id,nat) result(ok)
        integer, intent(in) :: isys, id, nat
        logical :: ok

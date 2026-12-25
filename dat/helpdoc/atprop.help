@@ -274,27 +274,30 @@ that of the overlap populations).
   its atom, in the color of the element and partly transparent. It is drawn where the
   view draws the atom and once per cell shown, so it follows the origin and the number of
   cells of the Display. "Show All" draws all of them, except those of the atoms that have
-  no points of the grid (an atom that is not a maximum of the reference field), and "Hide
-  All" removes them. Each one is an isosurface object of the view (the
-  Objects menu), where its color and opacity are changed, and it is saved in a scene file
-  and in the 3D model files like any other. The Hirshfeld methods share every point
-  between the atoms, so they have no regions to draw.
-- A basin is drawn from a small field made for it ("Basin 3 (mg)" in the tree), which is one
-  inside the basin and zero outside: the surface is its isosurface at 0.5. With the methods
-  that use a grid, the field is on the grid points of the reference field around the atom,
-  smoothed a little, so the surface has the resolution of that grid. Unchecking the row
-  removes the object; the field stays, so the change can be undone, until a new calculation
-  unloads the fields of the basins and removes the objects that are left. In "Yu-Trinkle", a
-  grid point shared between basins is drawn in the basin of the neighbor that takes most of
-  its flux, so the volume inside the surface differs a little from the "Volume" of the table.
-- With "Bisection", the surface of a basin comes from the rays of the integration: the
-  distance from the atom to the surface in a direction is the average of the lengths of the
-  rays around it, so more rays give a finer surface, and an atom that is equivalent to
-  another by symmetry has the same surface, rotated. A ray that ends where the reference
-  field is below 0.001 a.u. is cut back to where the field reaches that value: the basin of
-  an atom of a molecule has no end, and it is drawn up to that envelope. A ray along which
-  the field never reaches that value is left whole. The cut is for the drawing only: the
-  integrals are those of the whole basin.
+  no points of the grid (an atom that is not a maximum of the reference field) or, with
+  "Bisection", no surface (an atom that was not integrated), and "Hide All" removes them.
+  Each one is an object of the view (the Objects menu), where its color and opacity are
+  changed, and it is saved in a scene file and in the 3D model files like any other. The
+  Hirshfeld methods share every point between the atoms, so they have no regions to draw.
+- With the methods that use a grid, a basin is an isosurface object, drawn from a small
+  field made for it ("Basin 3 (mg)" in the tree), which is one inside the basin and zero
+  outside: the surface is its isosurface at 0.5. The field is on the grid points of the
+  reference field around the atom, smoothed a little, so the surface has the resolution of
+  that grid. Unchecking the row removes the object; the field stays, so the change can be
+  undone, until a new calculation unloads the fields of the basins and removes the objects
+  that are left. In "Yu-Trinkle", a grid point shared between basins is drawn in the basin
+  of the neighbor that takes most of its flux, so the volume inside the surface differs a
+  little from the "Volume" of the table.
+- With "Bisection", a basin is a "Basin Surface" object (also in Draw > Fields of the view,
+  where its editor chooses the basin): the triangles between the ends of the rays of the
+  integration, with no field, so more rays give a finer surface, and an atom that is
+  equivalent to another by symmetry has the same surface, rotated. The object is drawn
+  from the results: it shows nothing once the geometry changes, and a new calculation
+  removes it. A ray that ends where the reference field is below 0.001 a.u. is cut back to
+  where the field reaches that value: the basin of an atom of a molecule has no end, and it
+  is drawn up to that envelope. A ray along which the field never reaches that value is
+  left whole, and a ray that did not find the surface is left out. The cut is for the
+  drawing only: the integrals are those of the whole basin.
 - The methods that give each grid point to one region (all but "Bisection" and the Hirshfeld
   methods) also make the field "atomic regions", with the number of the row of the table that
   each grid point belongs to (zero for a point in no region). It can be used in expressions

@@ -3181,17 +3181,14 @@ contains
   !> given flavor.  If id is present, it returns the new
   !> representation id.
   module subroutine add_representation(s,itype,flavor,id)
-    use representations, only: reptype_gpaths, reptype_bonds, reptype_is_recip, reptype_guest,&
-       reptype_surface
-    use systems, only: nsys, sys_ready, ok_system, sysc, atprop_mesh_regions, atprop_region_at
+    use representations, only: reptype_gpaths, reptype_bonds, reptype_is_recip, reptype_guest
+    use systems, only: nsys, sys_ready, ok_system
     class(scene), intent(inout), target :: s
     integer, intent(in) :: itype
     integer, intent(in) :: flavor
     integer, intent(out), optional :: id
 
-    integer :: id_, i, j, ireg
-    integer, allocatable :: imesh(:)
-    logical, allocatable :: drawn(:)
+    integer :: id_, i
 
     ! an object of the other space is never added (id = 0): the two
     ! spaces have different units
@@ -3210,29 +3207,6 @@ contains
        end do
     end if
 
-    ! a surface object: the first region of the atomic properties
-    ! with a surface that no other object of the scene draws or, if
-    ! they all are, the first with a surface
-    if (itype == reptype_surface) then
-       allocate(drawn(sysc(s%id)%atprop%r%nattr))
-       drawn = .false.
-       do j = 1, s%nrep
-          if (.not.s%rep(j)%isinit .or. s%rep(j)%type /= reptype_surface) cycle
-          if (.not.s%rep(j)%surf%set) cycle
-          i = atprop_region_at(s%id,s%rep(j)%surf%x)
-          if (i >= 1 .and. i <= size(drawn)) drawn(i) = .true.
-       end do
-       call atprop_mesh_regions(s%id,imesh)
-       ireg = 0
-       do i = 1, size(imesh)
-          if (ireg == 0) ireg = imesh(i)
-          if (.not.drawn(imesh(i))) then
-             ireg = imesh(i)
-             exit
-          end if
-       end do
-       if (ireg > 0) call s%rep(id_)%surface_set_region(ireg)
-    end if
     s%forcesort = .true.
     s%forcebuildlists = .true.
     if (present(id)) id = id_

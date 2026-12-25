@@ -17,11 +17,11 @@
 
 ! The regions of the results of the atomic properties of a system
 ! (atprop_results) as data of the system: the field with the regions
-! of a calculation on a grid, the surfaces of the basins of a
-! bisection, and the field of each region that is drawn, which is one
-! inside it and zero outside. The windows draw them. The charges and
-! the values of the results are in the proc submodule (atprop_touch
-! and the routines after it).
+! of a calculation on a grid, with the field of each region that is
+! drawn, which is one inside it and zero outside, and the surfaces of
+! the basins of a bisection, with their triangles. The windows draw
+! them. The charges and the values of the results are in the proc
+! submodule (atprop_touch and the routines after it).
 submodule (systems) atprop
   implicit none
 
@@ -35,23 +35,15 @@ submodule (systems) atprop
   integer, parameter :: basin_margin = basin_nsmooth + 1
 
   ! the surfaces of the basins of a bisection (atprop_store_surfaces,
-  ! basin_grid_rays). A ray is cut where the reference field falls
+  ! atprop_region_mesh). A ray is cut where the reference field falls
   ! below basin_fcut (a.u.: the basin of an atom of a molecule has no
   ! end), found from its end in steps of basin_cutstep (bohr) and
-  ! then with basin_cutiter bisections. The lengths of the rays are
-  ! averaged around each direction with a Gaussian whose width is
-  ! basin_sigma times the mean angle between rays. The grid of the
-  ! basin has basin_ngrid(1) to basin_ngrid(2) points along its
-  ! longest side, which is at least basin_minside (bohr), and the
-  ! value goes from one to zero across the surface in 2*basin_ramp
-  ! steps of the grid
+  ! then with basin_cutiter bisections. A surface whose longest side
+  ! is under basin_minside (bohr) is not drawn
   real*8, parameter :: basin_fcut = 1d-3
   real*8, parameter :: basin_cutstep = 0.25d0
   integer, parameter :: basin_cutiter = 8
-  real*8, parameter :: basin_sigma = 0.6d0
-  integer, parameter :: basin_ngrid(2) = (/40,64/)
   real*8, parameter :: basin_minside = 1d-2
-  real*8, parameter :: basin_ramp = 1.5d0
 
   ! the box of a region differs from the cell by more than this
   ! (bohr): a grid on the cell (to 1d-2, init_geometry in grid3mod)
@@ -59,7 +51,7 @@ submodule (systems) atprop
   real*8, parameter :: basin_notcell = 2d-2
 
   ! two positions (cryst. coords.) are those of the same region if
-  ! they differ by less than this (atprop_region_at: an object keeps
+  ! they differ by less than this (atprop_region_is: an object keeps
   ! the position of its region as the results give it)
   real*8, parameter :: region_xeps = 1d-6
 
@@ -68,9 +60,7 @@ submodule (systems) atprop
   ! subroutine region_index(isys,ioff,idx,errmsg)
   ! function basin_rays(isys,i) result(ok)
   ! subroutine basin_grid(isys,i,ioff,idx,g,x0,x2cl,errmsg)
-  ! subroutine surface_table(s)
   ! subroutine surface_triangles(s)
-  ! subroutine basin_grid_rays(isys,i,g,x0,x2cl,errmsg)
 
 contains
 
@@ -244,30 +234,26 @@ contains
 
   !> Make the fields of the regions in list of the results of system
   !> isys that have none: the field that the surface of a region is
-  !> drawn from, one inside the region and zero outside, from the rays
-  !> of its surface in the results of a bisection and otherwise from
-  !> the grid points of the regions. The results point to them. A
-  !> region that has nothing to make it from (no surface, or no points
-  !> of the grid: the basin of an atom that is not a maximum of the
-  !> reference field) is left without one and counted in nempty.
-  !> errmsg is not empty if a field could not be made: the regions
-  !> after that one in the list are not tried.
-  module subroutine atprop_basin_fields(isys,list,nempty,errmsg)
+  !> drawn from, one inside the region and zero outside, from the grid
+  !> points of the regions (the results of a method on a grid; the
+  !> basins of a bisection are drawn from their surfaces:
+  !> atprop_region_mesh). The results point to them. A region that has
+  !> no points of the grid (the basin of an atom that is not a maximum
+  !> of the reference field) is left without one. errmsg is not empty
+  !> if a field could not be made: the regions after that one in the
+  !> list are not tried.
+  module subroutine atprop_basin_fields(isys,list,errmsg)
     integer, intent(in) :: isys
     integer, intent(in) :: list(:)
-    integer, intent(out) :: nempty
     character(len=:), allocatable, intent(out) :: errmsg
 
     integer :: i, k, id
-    logical :: hassrf
     real*8 :: x0(3), x2cl(3,3)
     real*8, allocatable :: g(:,:,:)
     integer, allocatable :: ioff(:), idx(:)
 
-    nempty = 0
     errmsg = ""
     associate(r => sysc(isys)%atprop%r)
-      hassrf = allocated(r%srf)
       do k = 1, size(list)
          i = list(k)
          if (i < 1 .or. i > r%nattr) cycle
@@ -275,23 +261,12 @@ contains
 
          ! the grid of the region (the grid points of the regions are
          ! found the first time they are needed)
-         if (hassrf) then
-            if (.not.basin_rays(isys,i)) then
-               nempty = nempty + 1
-               cycle
-            end if
-            call basin_grid_rays(isys,i,g,x0,x2cl,errmsg)
-         else
-            if (.not.allocated(ioff)) then
-               call region_index(isys,ioff,idx,errmsg)
-               if (len(errmsg) > 0) return
-            end if
-            if (ioff(i+1) == ioff(i)) then
-               nempty = nempty + 1
-               cycle
-            end if
-            call basin_grid(isys,i,ioff,idx,g,x0,x2cl,errmsg)
+         if (.not.allocated(ioff)) then
+            call region_index(isys,ioff,idx,errmsg)
+            if (len(errmsg) > 0) return
          end if
+         if (ioff(i+1) == ioff(i)) cycle
+         call basin_grid(isys,i,ioff,idx,g,x0,x2cl,errmsg)
          if (len(errmsg) > 0) return
 
          ! the field
@@ -435,17 +410,30 @@ contains
 
     i = 0
     if (.not.atprop_current(isys)) return
-    associate(r => sysc(isys)%atprop%r)
-      if (.not.allocated(r%x)) return
-      do j = 1, min(r%nattr,size(r%x,2))
-         if (all(abs(r%x(:,j) - x) < region_xeps)) then
-            i = j
-            return
-         end if
-      end do
-    end associate
+    do j = 1, sysc(isys)%atprop%r%nattr
+       if (atprop_region_is(isys,j,x)) then
+          i = j
+          return
+       end if
+    end do
 
   end function atprop_region_at
+
+  !> Whether x (cryst. coords.) is the position of region i of the
+  !> results of system isys, whatever geometry they are of.
+  module function atprop_region_is(isys,i,x) result(ok)
+    integer, intent(in) :: isys, i
+    real*8, intent(in) :: x(3)
+    logical :: ok
+
+    ok = .false.
+    associate(r => sysc(isys)%atprop%r)
+      if (.not.allocated(r%x)) return
+      if (i < 1 .or. i > min(r%nattr,size(r%x,2))) return
+      ok = all(abs(r%x(:,i) - x) < region_xeps)
+    end associate
+
+  end function atprop_region_is
 
   !> Whether field id of system isys can be the field of the regions
   !> of results with nat regions (atprop_store_regions): a grid on the
@@ -545,7 +533,7 @@ contains
   end subroutine region_index
 
   !> Whether region i of the results of system isys has a surface of
-  !> rays (the bisection), which its grid is made from.
+  !> rays (the bisection), which its mesh is made from.
   function basin_rays(isys,i) result(ok)
     integer, intent(in) :: isys, i
     logical :: ok
@@ -629,64 +617,6 @@ contains
 
   end subroutine basin_grid
 
-  !> Make the table of surface s: the distance to the surface in the
-  !> directions of a table of the polar and azimuthal angles, of about
-  !> two steps per ray, as the average of the lengths of the rays
-  !> around each direction with Gaussian weights in the angle (the
-  !> nearest ray, where none is near). No table if there are no rays.
-  subroutine surface_table(s)
-    use param, only: pi, tpi
-    type(atprop_surface), intent(inout) :: s
-
-    integer :: ia, ib, j, nv, nth, nph
-    real*8 :: u(3), th, ph, sig2, sw, swr, wgt, cs, csbest, rbest, a2
-
-    ! the weight of a ray beyond this exponent is zero
-    real*8, parameter :: maxexp = 30d0
-
-    if (allocated(s%tab)) deallocate(s%tab)
-    nv = count(s%ray(4,:) > 0d0)
-    if (nv == 0) return
-    nth = min(max(nint(sqrt(pi * real(nv,8))),12),120)
-    nph = 2 * nth
-    sig2 = (basin_sigma**2) * 4d0 * pi / real(nv,8)
-    allocate(s%tab(0:nth,0:nph))
-    !$omp parallel do private(ib,j,th,ph,u,sw,swr,csbest,rbest,cs,a2,wgt) schedule(dynamic)
-    do ia = 0, nth
-       th = pi * real(ia,8) / real(nth,8)
-       do ib = 0, nph-1
-          ph = tpi * real(ib,8) / real(nph,8)
-          u = (/sin(th) * cos(ph),sin(th) * sin(ph),cos(th)/)
-          sw = 0d0
-          swr = 0d0
-          csbest = -2d0
-          rbest = 0d0
-          do j = 1, size(s%ray,2)
-             if (s%ray(4,j) <= 0d0) cycle
-             cs = dot_product(u,s%ray(1:3,j))
-             if (cs > csbest) then
-                csbest = cs
-                rbest = s%ray(4,j)
-             end if
-             ! (the square of the chord: the square of the angle, for the rays that count)
-             a2 = 2d0 * max(1d0 - cs,0d0) / sig2
-             if (a2 > maxexp) cycle
-             wgt = exp(-a2)
-             sw = sw + wgt
-             swr = swr + wgt * s%ray(4,j)
-          end do
-          if (sw > 0d0) then
-             s%tab(ia,ib) = swr / sw
-          else
-             s%tab(ia,ib) = rbest
-          end if
-       end do
-       s%tab(ia,nph) = s%tab(ia,0)
-    end do
-    !$omp end parallel do
-
-  end subroutine surface_table
-
   !> Make the triangles of surface s, which has rays: those of the
   !> convex hull of the directions of its rays that found the surface,
   !> which are points of the unit sphere, so the hull has them all and
@@ -721,98 +651,5 @@ contains
     if (.not.allocated(s%tri)) allocate(s%tri(3,0))
 
   end subroutine surface_triangles
-
-  !> The grid of region i of the results of system isys from the rays
-  !> of its surface (a bisection: basin_rays): one inside the surface
-  !> and zero outside, going from one to zero across it in a few steps
-  !> of the grid so that its isosurface at one half is the surface, on
-  !> a box along the Cartesian axes around the attractor. The distance
-  !> to the surface in a direction is that of the table of the surface
-  !> (surface_table, made here the first time), in the frame of the
-  !> surface. Returns the origin of the box (cryst.) and its matrix
-  !> (cell-frame Cartesian), as load_grid_field takes them; errmsg is
-  !> not empty if there is no surface, or it is too small to draw.
-  subroutine basin_grid_rays(isys,i,g,x0,x2cl,errmsg)
-    use tools_math, only: tosphere
-    use param, only: pi, tpi
-    integer, intent(in) :: isys, i
-    real*8, allocatable, intent(out) :: g(:,:,:)
-    real*8, intent(out) :: x0(3), x2cl(3,3)
-    character(len=:), allocatable, intent(out) :: errmsg
-
-    integer :: j, k, l, ia, ib, nth, nph, nn(3), nside
-    real*8 :: rot(3,3), v(3), xa(3), xlo(3), vmin(3), vmax(3), tp(2)
-    real*8 :: th, ph, ft, fp, rr, d, h, w
-
-    x0 = 0d0
-    x2cl = 0d0
-    errmsg = "The surface of " // atprop_basin_name(isys,i) // " is not there: calculate again"
-    if (.not.basin_rays(isys,i)) return
-    associate(r => sysc(isys)%atprop%r, c => sys(isys)%c, s => sysc(isys)%atprop%r%srf(sysc(isys)%atprop%r%isrf(i)))
-      if (.not.allocated(s%ray)) return
-      if (.not.allocated(s%tab)) call surface_table(s)
-      if (.not.allocated(s%tab)) return
-      rot = reshape(r%srfrot(:,i),(/3,3/))
-      nth = ubound(s%tab,1)
-      nph = ubound(s%tab,2)
-
-      ! the box: that of the points of the surface in the table, in
-      ! the frame of the region
-      vmin = 0d0
-      vmax = 0d0
-      do ia = 0, nth
-         th = pi * real(ia,8) / real(nth,8)
-         do ib = 0, nph-1
-            ph = tpi * real(ib,8) / real(nph,8)
-            v = s%tab(ia,ib) * matmul(rot,(/sin(th) * cos(ph),sin(th) * sin(ph),cos(th)/))
-            vmin = min(vmin,v)
-            vmax = max(vmax,v)
-         end do
-      end do
-      if (maxval(vmax - vmin) < basin_minside) then
-         errmsg = "The surface of " // atprop_basin_name(isys,i) // " is too small to draw"
-         return
-      end if
-      nside = min(max(nint(2d0 * sqrt(real(count(s%ray(4,:) > 0d0),8) / pi)),basin_ngrid(1)),basin_ngrid(2))
-      h = maxval(vmax - vmin) / real(nside,8)
-      w = basin_ramp * h
-      xa = c%x2c(r%x(:,i))
-      xlo = xa + vmin - (w + 2d0 * h)
-      nn = ceiling((vmax - vmin + 2d0 * (w + 2d0 * h)) / h) + 1
-      x2cl = 0d0
-      do k = 1, 3
-         x2cl(k,k) = real(nn(k),8) * h
-      end do
-      if (maxval(abs(x2cl - c%m_x2c)) <= basin_notcell) then
-         nn(1) = nn(1) + max(1,ceiling(basin_notcell / h))
-         x2cl(1,1) = real(nn(1),8) * h
-      end if
-      x0 = c%c2x(xlo)
-
-      ! the grid
-      allocate(g(nn(1),nn(2),nn(3)))
-      !$omp parallel do private(j,k,d,tp,ft,fp,ia,ib,rr) schedule(static)
-      do l = 1, nn(3)
-         do k = 1, nn(2)
-            do j = 1, nn(1)
-               call tosphere(matmul(xlo + real((/j-1,k-1,l-1/),8) * h - xa,rot),d,tp)
-               if (tp(2) < 0d0) tp(2) = tp(2) + tpi
-               ft = tp(1) / pi * real(nth,8)
-               ia = min(int(ft),nth-1)
-               ft = ft - real(ia,8)
-               fp = tp(2) / tpi * real(nph,8)
-               ib = min(int(fp),nph-1)
-               fp = fp - real(ib,8)
-               rr = (1d0-ft) * ((1d0-fp) * s%tab(ia,ib) + fp * s%tab(ia,ib+1)) +&
-                  ft * ((1d0-fp) * s%tab(ia+1,ib) + fp * s%tab(ia+1,ib+1))
-               g(j,k,l) = min(max(0.5d0 + 0.5d0 * (rr - d) / w,0d0),1d0)
-            end do
-         end do
-      end do
-      !$omp end parallel do
-    end associate
-    errmsg = ""
-
-  end subroutine basin_grid_rays
 
 end submodule atprop

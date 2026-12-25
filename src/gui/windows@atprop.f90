@@ -137,9 +137,6 @@ submodule (windows) atprop
      & added, its basins are those of the atoms",&
      "",""],(/atprop_nslot,nrecipe/))
 
-  ! the opacity of the surface of a region drawn in the view (basin_show)
-  real(c_float), parameter :: basin_alpha = 0.6_c_float
-
   ! the names that Find Files looks for in the Quantum ESPRESSO recipe
   character(len=*), parameter :: qe_name_val = "rho.cube"
   character(len=*), parameter :: qe_name_ae = "rhoae.cube"
@@ -224,7 +221,7 @@ submodule (windows) atprop
   ! function value_str(x) result(str)
   ! subroutine store_results(r,isys,bas,res)
   ! function view_real(iview) result(ok)
-  ! function basin_object(sc,isys,i) result(irep)
+  ! function basin_object(sc,isys,i,anysurf) result(irep)
   ! subroutine basin_show(isys,iview,i,errmsg)
   ! subroutine basin_hide(isys,i,iview)
   ! subroutine basins_apply(w,isys,iview,irow,on,iall)
@@ -1333,11 +1330,10 @@ contains
          call iw_text(regname // "s",alignframe=.true.)
          if (iw_button("Show All##atpropbasall",sameline=.true.,disabled=.not.okview)) ibasall = 1
          call iw_tooltip("Draw every region of the table in the view: the surface that bounds it, around&
-            & each copy of its atom that the view shows, as an isosurface object (the Objects menu of the&
-            & view) in the color of the atom. The check box of a row draws its region alone",ttshown)
+            & each copy of its atom that the view shows, as an object (the Objects menu of the view) in&
+            & the color of the atom. The check box of a row draws its region alone",ttshown)
          if (iw_button("Hide All##atpropbasnone",sameline=.true.,disabled=.not.okview)) ibasall = -1
-         call iw_tooltip("Remove the regions drawn from the view. Their fields stay until the next&
-            & calculation",ttshown)
+         call iw_tooltip("Remove the regions drawn from the view",ttshown)
       end if
 
       ! the tables: that of the properties and, in tabs, those of the
@@ -3741,53 +3737,74 @@ contains
   end function view_real
 
   !> The object of scene sc that draws region i of the results of
-  !> system isys: the isosurface object of the field of the region
-  !> (0 = none, or the region has no field).
-  function basin_object(sc,isys,i) result(irep)
-    use systems, only: sys, sysc
+  !> system isys: the surface object at the position of the region
+  !> (results with surfaces, a bisection; with anysurf, whatever the
+  !> results: an undo or a scene file may bring one to results that
+  !> have none) or the isosurface object of the field of the region,
+  !> if it has one (0 = none). The basins of a bisection have fields
+  !> only in the scene files written when they were drawn from them.
+  function basin_object(sc,isys,i,anysurf) result(irep)
+    use systems, only: sys, sysc, atprop_region_is
     use scenes, only: scene
-    use representations, only: reptype_isosurface
+    use representations, only: reptype_isosurface, reptype_surface
     type(scene), intent(in) :: sc
     integer, intent(in) :: isys, i
+    logical, intent(in), optional :: anysurf
     integer :: irep
 
     integer :: k
+    logical :: hasfield, hassurf
 
     irep = 0
     associate(r => sysc(isys)%atprop%r)
       if (.not.allocated(sc%rep)) return
-      if (.not.r%basref(i)%ok(sys(isys))) return
+      hasfield = r%basref(i)%ok(sys(isys))
+      hassurf = allocated(r%srf)
+      if (present(anysurf)) hassurf = hassurf .or. anysurf
       do k = 1, sc%nrep
-         if (.not.sc%rep(k)%isinit .or. sc%rep(k)%type /= reptype_isosurface) cycle
-         if (sc%rep(k)%owner /= 0 .or. sc%rep(k)%iso%isexpr) cycle
-         if (sc%rep(k)%iso%fref%same(r%basref(i))) then
-            irep = k
-            return
+         if (.not.sc%rep(k)%isinit .or. sc%rep(k)%owner /= 0) cycle
+         if (sc%rep(k)%type == reptype_surface .and. hassurf) then
+            if (.not.sc%rep(k)%surf%set) cycle
+            if (.not.atprop_region_is(isys,i,sc%rep(k)%surf%x)) cycle
+         elseif (sc%rep(k)%type == reptype_isosurface .and. hasfield) then
+            if (sc%rep(k)%iso%isexpr) cycle
+            if (.not.sc%rep(k)%iso%fref%same(r%basref(i))) cycle
+         else
+            cycle
          end if
+         irep = k
+         return
       end do
     end associate
 
   end function basin_object
 
   !> Draw region i of the results of system isys in the scene of view
-  !> iview: the surface that bounds it, as the isosurface at one half
-  !> of the field of the region, which is one inside it and zero
-  !> outside (atprop_basin_fields makes it), in the color of its atom,
-  !> at the copies of the atom that the view draws (an anchored
-  !> isosurface). The object is made if the scene has none for the
-  !> region; an object that is hidden is shown. errmsg is not empty
-  !> if it could not be drawn.
+  !> iview: the surface that bounds it, in the color of its atom, at
+  !> the copies of the atom that the view draws. The surface of a
+  !> basin of a bisection (results with surfaces) is a surface object,
+  !> drawn from the rays of the results; otherwise it is the
+  !> isosurface at one half of the field of the region, which is one
+  !> inside it and zero outside (atprop_basin_fields makes it),
+  !> anchored to the atom. The object is made if the scene has none
+  !> for the region; an object that is hidden is shown. errmsg is not
+  !> empty if it could not be drawn: no field, or a surface that
+  !> cannot be made into a mesh.
   subroutine basin_show(isys,iview,i,errmsg)
-    use systems, only: sys, sysc
-    use representations, only: reptype_isosurface, repflavor_isosurface, iso_rgb_palette, iso_npalette
-    use gui_main, only: ColorElement
+    use systems, only: sys, sysc, atprop_region_mesh
+    use representations, only: reptype_isosurface, repflavor_isosurface, reptype_surface, repflavor_surface,&
+       atprop_region_rgb, surf_alpha_def
     integer, intent(in) :: isys, iview, i
     character(len=:), allocatable, intent(out) :: errmsg
 
     integer :: irep
+    logical :: insurf
+    real*8, allocatable :: xv(:,:), xn(:,:)
+    integer, allocatable :: idx(:,:)
 
     errmsg = ""
     associate(r => sysc(isys)%atprop%r, sc => win(iview)%sc)
+      insurf = allocated(r%srf)
       ! the object is there
       irep = basin_object(sc,isys,i)
       if (irep > 0) then
@@ -3796,32 +3813,40 @@ contains
          return
       end if
 
-      ! the field
-      if (.not.r%basref(i)%ok(sys(isys))) then
+      ! the surface (the object would draw nothing and not say why),
+      ! or the field
+      if (insurf) then
+         call atprop_region_mesh(isys,i,xv,xn,idx,errmsg)
+         if (len(errmsg) > 0) return
+      elseif (.not.r%basref(i)%ok(sys(isys))) then
          errmsg = "The field of " // atprop_basin_name(isys,i) // " is not there"
          return
       end if
 
       ! the object
-      call sc%add_representation(reptype_isosurface,repflavor_isosurface,id=irep)
+      if (insurf) then
+         call sc%add_representation(reptype_surface,repflavor_surface,id=irep)
+      else
+         call sc%add_representation(reptype_isosurface,repflavor_isosurface,id=irep)
+      end if
       if (irep <= 0) then
          errmsg = atprop_basin_name(isys,i) // " could not be added to the view"
          return
       end if
-      sc%rep(irep)%name = atprop_basin_name(isys,i)
-      call sc%rep(irep)%iso%set_field(isys,r%basref(i)%id,value=.true.)
-      sc%rep(irep)%iso%anchored = .true.
-      sc%rep(irep)%iso%xanchor = r%x(:,i)
-      if (sc%rep(irep)%iso%niso < 1) call sc%rep(irep)%iso%add_iso()
-      sc%rep(irep)%iso%slot(1)%isoval = 0.5d0
-      sc%rep(irep)%iso%slot(1)%shown = .true.
-      sc%rep(irep)%iso%slot(1)%alpha = basin_alpha
-      if (r%iz(i) > 0) then
-         sc%rep(irep)%iso%slot(1)%rgb = ColorElement(:,r%iz(i))
+      if (insurf) then
+         call sc%rep(irep)%surface_set_region(i)
       else
-         sc%rep(irep)%iso%slot(1)%rgb = iso_rgb_palette(:,mod(i-1,iso_npalette)+1)
+         sc%rep(irep)%name = atprop_basin_name(isys,i)
+         call sc%rep(irep)%iso%set_field(isys,r%basref(i)%id,value=.true.)
+         sc%rep(irep)%iso%anchored = .true.
+         sc%rep(irep)%iso%xanchor = r%x(:,i)
+         if (sc%rep(irep)%iso%niso < 1) call sc%rep(irep)%iso%add_iso()
+         sc%rep(irep)%iso%slot(1)%isoval = 0.5d0
+         sc%rep(irep)%iso%slot(1)%shown = .true.
+         sc%rep(irep)%iso%slot(1)%alpha = real(surf_alpha_def,c_float)
+         sc%rep(irep)%iso%slot(1)%rgb = atprop_region_rgb(isys,i)
+         sc%rep(irep)%iso%slot(1)%built = .false.
       end if
-      sc%rep(irep)%iso%slot(1)%built = .false.
       sc%rep(irep)%shown = .true.
       sc%forcebuildlists = .true.
     end associate
@@ -3829,10 +3854,11 @@ contains
   end subroutine basin_show
 
   !> Remove the objects that draw region i of the results of system
-  !> isys from the scene of view iview; the field of the region stays
-  !> (the object can come back: an undo, or the check box of the
-  !> region). With iview = 0, the region is dropped: its objects are
-  !> removed from every scene of the system and its field is
+  !> isys from the scene of view iview; the field of the region, if
+  !> it is drawn from one, stays (the object can come back: an undo,
+  !> or the check box of the region). With iview = 0, the region is
+  !> dropped: its objects, and any surface object at its position,
+  !> are removed from every scene of the system and its field is
   !> unloaded (a new calculation).
   subroutine basin_hide(isys,i,iview)
     use systems, only: sys, sysc
@@ -3865,7 +3891,7 @@ contains
       integer :: irep
 
       do
-         irep = basin_object(sc,isys,i)
+         irep = basin_object(sc,isys,i,anysurf=(iview == 0))
          if (irep == 0) exit
          call sc%rep(irep)%end()
          sc%forcebuildlists = .true.
@@ -3878,19 +3904,24 @@ contains
   !> Apply what the user asked for in the results of the atomic
   !> properties window w about the regions of system isys drawn in
   !> view iview: show (on) or hide region irow, if positive; show
-  !> (iall = 1) or hide (-1) all of them. A region that has nothing to
-  !> make its field from (no points of the grid: the basin of an atom
-  !> that is not a maximum of the reference field; no surface, in a
-  !> bisection) is not drawn: with all of them, the window says how
-  !> many. What could not be done is the message of the window.
+  !> (iall = 1) or hide (-1) all of them. The basins of a bisection
+  !> are drawn from their surfaces and the regions of the other
+  !> methods from a field made for each. A region that has nothing to
+  !> draw (no surface, in a bisection; no points of the grid: the
+  !> basin of an atom that is not a maximum of the reference field)
+  !> is not drawn: with all of them, the window says how many. What
+  !> could not be done is the message of the window.
   subroutine basins_apply(w,isys,iview,irow,on,iall)
-    use systems, only: sys, sysc
+    use systems, only: sys, sysc, atprop_mesh_regions
     use tools_io, only: string, lower
     type(window), intent(inout), target :: w
     integer, intent(in) :: isys, iview, irow, iall
     logical, intent(in) :: on
 
     integer :: i, nempty
+    logical :: insurf
+    logical, allocatable :: candraw(:)
+    integer, allocatable :: imesh(:), list(:)
     character(len=:), allocatable :: errmsg, errshow, what, nothing
 
     if (.not.view_real(iview)) return
@@ -3899,22 +3930,41 @@ contains
     errmsg = ""
     associate(r => sysc(isys)%atprop%r)
       what = lower(atprop_region_word(isys)) // "s"
+      insurf = allocated(r%srf)
       nothing = "points of the grid"
-      if (allocated(r%srf)) nothing = "surface"
+      if (insurf) nothing = "surface"
+
+      if (iall > 0 .or. (irow >= 1 .and. irow <= r%nattr .and. on)) then
+         ! the regions that can be drawn: those with a surface, or
+         ! with a field (made now for those asked for that can have one)
+         allocate(candraw(r%nattr))
+         candraw = .false.
+         if (insurf) then
+            call atprop_mesh_regions(isys,imesh)
+            candraw(imesh) = .true.
+         else
+            if (iall > 0) then
+               list = (/(i,i=1,r%nattr)/)
+            else
+               list = (/irow/)
+            end if
+            call atprop_basin_fields(isys,list,errmsg)
+            do i = 1, r%nattr
+               candraw(i) = r%basref(i)%ok(sys(isys))
+            end do
+         end if
+      end if
 
       if (iall > 0) then
-         ! the fields that can be made, and the objects of the
-         ! regions that have one
-         call atprop_basin_fields(isys,(/(i,i=1,r%nattr)/),nempty,errmsg)
+         ! (what could not be drawn is said once: the first of them)
          do i = 1, r%nattr
-            if (.not.r%basref(i)%ok(sys(isys))) cycle
+            if (.not.candraw(i)) cycle
             call basin_show(isys,iview,i,errshow)
-            if (len(errshow) > 0) then
-               if (len(errmsg) == 0) errmsg = errshow
-               exit
-            end if
+            if (len(errshow) > 0 .and. len(errmsg) == 0) errmsg = errshow
          end do
-         if (nempty > 0) w%okmsg = string(nempty) // " of the " // what // " have no " // nothing // ": not drawn"
+         nempty = count(.not.candraw)
+         if (nempty > 0 .and. len(errmsg) == 0) &
+            w%okmsg = string(nempty) // " of the " // what // " have no " // nothing // ": not drawn"
          call win(iview)%sc%undo_note("Show all " // what)
       elseif (iall < 0) then
          do i = 1, r%nattr
@@ -3923,8 +3973,7 @@ contains
          call win(iview)%sc%undo_note("Hide all " // what)
       elseif (irow >= 1 .and. irow <= r%nattr) then
          if (on) then
-            call atprop_basin_fields(isys,(/irow/),nempty,errmsg)
-            if (len(errmsg) == 0 .and. nempty > 0) errmsg = atprop_basin_name(isys,irow) // " has no " // nothing
+            if (len(errmsg) == 0 .and. .not.candraw(irow)) errmsg = atprop_basin_name(isys,irow) // " has no " // nothing
             if (len(errmsg) == 0) call basin_show(isys,iview,irow,errmsg)
             call win(iview)%sc%undo_note("Show " // atprop_basin_name(isys,irow))
          else

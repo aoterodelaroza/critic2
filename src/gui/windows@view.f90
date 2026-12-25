@@ -5290,15 +5290,18 @@ contains
   !> already: the first one in the object list is shown, and its
   !> editor opened (or raised).
   module subroutine add_rep_and_edit(w,itype,flavor,ifield,irep,reuse)
-    use representations, only: reptype_isosurface, reptype_is_recip
+    use representations, only: reptype_isosurface, reptype_is_recip, reptype_surface
+    use systems, only: sysc, atprop_mesh_regions, atprop_region_at
     class(window), intent(inout), target :: w
     integer, intent(in) :: itype, flavor
     integer, intent(in), optional :: ifield
     integer, intent(out), optional :: irep
     logical, intent(in), optional :: reuse
 
-    integer :: i, id, idw
+    integer :: i, id, idw, ireg
     logical :: reuse_
+    integer, allocatable :: imesh(:)
+    logical, allocatable :: drawn(:)
 
     reuse_ = .false.
     if (present(reuse)) reuse_ = reuse
@@ -5342,6 +5345,28 @@ contains
        ! a new isosurface picks a grid it can sample quickly and draws
        ! right away, instead of waiting for the user to commit one
        call w%sc%rep(id)%iso%autogrid(w%isys)
+    elseif (itype == reptype_surface) then
+       ! a new surface object draws the first region of the atomic
+       ! properties with a surface that no other object of the scene
+       ! draws or, if they all are, the first with a surface
+       allocate(drawn(sysc(w%isys)%atprop%r%nattr))
+       drawn = .false.
+       do i = 1, w%sc%nrep
+          if (.not.w%sc%rep(i)%isinit .or. w%sc%rep(i)%type /= reptype_surface) cycle
+          if (.not.w%sc%rep(i)%surf%set) cycle
+          ireg = atprop_region_at(w%isys,w%sc%rep(i)%surf%x)
+          if (ireg >= 1 .and. ireg <= size(drawn)) drawn(ireg) = .true.
+       end do
+       call atprop_mesh_regions(w%isys,imesh)
+       ireg = 0
+       do i = 1, size(imesh)
+          if (ireg == 0) ireg = imesh(i)
+          if (.not.drawn(imesh(i))) then
+             ireg = imesh(i)
+             exit
+          end if
+       end do
+       if (ireg > 0) call w%sc%rep(id)%surface_set_region(ireg)
     end if
     idw = stack_create_window(wintype_editrep,.true.,isys=w%isys,irep=id,&
        idparent=w%id,orraise=-1)
