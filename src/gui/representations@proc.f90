@@ -2066,24 +2066,6 @@ contains
     logical :: okbox
     logical :: istrans
 
-    interface
-       subroutine runqhull_basintriangulate_step1(n,x0,xvert,nf,ctx,ier) bind(c)
-         use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr
-         integer(c_int), value :: n
-         real(c_double) :: x0(3)
-         real(c_double) :: xvert(3,n)
-         integer(c_int) :: nf
-         type(c_ptr) :: ctx
-         integer(c_int) :: ier
-       end subroutine runqhull_basintriangulate_step1
-       subroutine runqhull_basintriangulate_step2(nf,iface,ctx) bind(c)
-         use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr
-         integer(c_int), value :: nf
-         integer(c_int) :: iface(3,nf)
-         type(c_ptr), value :: ctx
-       end subroutine runqhull_basintriangulate_step2
-    end interface
-
     integer, parameter :: uc(3,2,12) = reshape((/&
        0,0,0,  1,0,0,&
        0,0,0,  0,1,0,&
@@ -4413,7 +4395,8 @@ contains
     !> atom (the distance to the nearest face; huge for a planar polygon,
     !> or if the center is not inside).
     subroutine build_polyhedron(xv,dv,nvv,xcen,rgbf,rgbe,alphaf,rade,eps,ok,rin)
-      use iso_c_binding, only: c_ptr, c_int, c_float_complex
+      use iso_c_binding, only: c_float_complex
+      use tools, only: triangulate_points
       integer, intent(in) :: nvv
       real*8, intent(in) :: xv(3,nvv)
       complex*16, intent(in) :: dv(3,nvv) ! per-vertex vibration deltas
@@ -4434,9 +4417,7 @@ contains
       real*8 :: xcd(3), u0, v0, edu, edv, edd, tt
       logical :: inside
       complex*16 :: dcen(3)
-      type(c_ptr) :: ctx
-      integer(c_int) :: ier
-      integer :: nf
+      integer :: ier
       type(dl_cylinder) :: dedge
 
       ok = .false.
@@ -4518,10 +4499,8 @@ contains
       end if
 
       ! 3D convex hull of the vertices, seen from the interior centroid
-      call runqhull_basintriangulate_step1(nvv,cen0,xv,nf,ctx,ier)
-      ntri = nf
-      allocate(itri(3,max(ntri,1)))
-      call runqhull_basintriangulate_step2(ntri,itri,ctx)
+      call triangulate_points(cen0,xv,itri,ier)
+      ntri = size(itri,2)
       if (ier /= 0 .or. ntri <= 0) return
 
       ! faces

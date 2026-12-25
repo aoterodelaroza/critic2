@@ -650,8 +650,8 @@ contains
   !> triangulation failed. A vertex on the center is ignored by the
   !> triangulation (but not by dev).
   module subroutine polyhedron_from_points(xc,xv,nf,vol,ier,dev)
+    use tools, only: triangulate_points
     use tools_math, only: mixed, plane_from_points
-    use iso_c_binding, only: c_int, c_double, c_ptr
     real*8, intent(in) :: xc(3)
     real*8, intent(in) :: xv(:,:)
     integer, intent(out) :: nf
@@ -662,25 +662,6 @@ contains
     integer :: j, n
     integer, allocatable :: iface(:,:)
     real*8 :: xp1(3), xp2(3), xp3(3), xcen(3), xnor(3)
-    type(c_ptr) :: ctx
-
-    interface
-       subroutine runqhull_basintriangulate_step1(n,x0,xvert,nf,ctx,ier) bind(c)
-         import c_int, c_double, c_ptr
-         integer(c_int), value :: n
-         real(c_double) :: x0(3)
-         real(c_double) :: xvert(3,n)
-         integer(c_int) :: nf
-         type(c_ptr) :: ctx
-         integer(c_int) :: ier
-       end subroutine runqhull_basintriangulate_step1
-       subroutine runqhull_basintriangulate_step2(nf,iface,ctx) bind(c)
-         import c_int, c_double, c_ptr
-         integer(c_int), value :: nf
-         integer(c_int) :: iface(3,nf)
-         type(c_ptr), value :: ctx
-       end subroutine runqhull_basintriangulate_step2
-    end interface
 
     n = size(xv,2)
     nf = 0
@@ -695,11 +676,9 @@ contains
     ! how far the vertices stray from a common plane
     if (present(dev)) call plane_from_points(xv,n,xcen,xnor,dev)
 
-    ! project on a sphere and triangulate the convex polyhedron. The context
-    ! is allocated by step1 even if it fails, and freed by step2
-    call runqhull_basintriangulate_step1(n,xc,xv,nf,ctx,ier)
-    allocate(iface(3,max(nf,1)))
-    call runqhull_basintriangulate_step2(nf,iface,ctx)
+    ! project on a sphere and triangulate the convex polyhedron
+    call triangulate_points(xc,xv,iface,ier)
+    nf = size(iface,2)
     if (ier /= 0) return
 
     ! the volume of the polyhedron, as the sum of the tetrahedra that join

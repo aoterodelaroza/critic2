@@ -29,6 +29,7 @@ module tools
   public :: tiny_atom_type
   public :: delaunay_reduction
   public :: wscell
+  public :: triangulate_points
   public :: primitive_lattice
 
   interface qcksort
@@ -120,6 +121,12 @@ module tools
        logical, intent(out), optional :: isortho_del
        character(len=:), allocatable, intent(out), optional :: errmsg
      end subroutine wscell
+     module subroutine triangulate_points(xc,xv,iface,ier)
+       real*8, intent(in) :: xc(3)
+       real*8, intent(in) :: xv(:,:)
+       integer, allocatable, intent(out) :: iface(:,:)
+       integer, intent(out) :: ier
+     end subroutine triangulate_points
      module subroutine primitive_lattice(m_x2c,ncv,cen,m_x2cp,ok)
        real*8, intent(in) :: m_x2c(3,3)
        integer, intent(in) :: ncv

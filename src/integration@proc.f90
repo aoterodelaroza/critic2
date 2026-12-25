@@ -4444,11 +4444,11 @@ contains
   !> Plot the atomic basins found by YT or BADER to graphical files.
   !> bas = integration driver data.
   subroutine int_gridbasins(s,bas)
-    use iso_c_binding, only: c_ptr, c_int
     use yt, only: yt_weights, ytdata_clean, ytdata
     use systemmod, only: system
     use global, only: fileroot
     use graphics, only: grhandle
+    use tools, only: triangulate_points
     use tools_math, only: m_x2c_from_cellpar, matinv
     use tools_io, only: string, uout, ferror, noerr, faterr, string
     use types, only: realloc, basindat
@@ -4465,27 +4465,7 @@ contains
     integer :: nvert, nf
     real*8, allocatable :: xvert(:,:), xrho(:)
     integer, allocatable :: iface(:,:)
-    type(c_ptr), target :: ctx
-    integer(c_int) :: ier
-
-    interface
-       ! The definitions and documentation for these functions are in doqhull.c
-       subroutine runqhull_basintriangulate_step1(n,x0,xvert,nf,ctx,ier) bind(c)
-         use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr
-         integer(c_int), value :: n
-         real(c_double) :: x0(3)
-         real(c_double) :: xvert(3,n)
-         integer(c_int) :: nf
-         type(c_ptr) :: ctx
-         integer(c_int) :: ier
-       end subroutine runqhull_basintriangulate_step1
-       subroutine runqhull_basintriangulate_step2(nf,iface,ctx) bind(c)
-         use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr
-         integer(c_int), value :: nf
-         integer(c_int) :: iface(3,nf)
-         type(c_ptr), value :: ctx
-       end subroutine runqhull_basintriangulate_step2
-    end interface
+    integer :: ier
 
     if (bas%ndrawbasin < 0) return
     if (bas%imtype == imtype_hirshfeld) return
@@ -4565,11 +4545,10 @@ contains
        if (nvert > 0) then
           ! run qhull
           x = s%c%x2c(bas%xattr(:,i))
-          call runqhull_basintriangulate_step1(nvert,x,xvert,nf,ctx,ier)
+          call triangulate_points(x,xvert(:,1:nvert),iface,ier)
           if (ier /= 0) &
              call ferror("int_gridbasins","qhull failed to triangulate the basin surface.",faterr)
-          allocate(iface(3,nf))
-          call runqhull_basintriangulate_step2(nf,iface,ctx)
+          nf = size(iface,2)
 
           ! write the triangulation to a file
           str = trim(fileroot) // "_basins-" // string(i) // "." // bas%basinfmt

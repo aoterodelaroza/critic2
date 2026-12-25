@@ -608,40 +608,16 @@ contains
   !> of none, so that it is not tried again) if the rays are too few
   !> or the hull could not be made.
   subroutine surface_triangles(s)
-    use iso_c_binding, only: c_int, c_double, c_ptr
+    use tools, only: triangulate_points
     type(atprop_surface), intent(inout) :: s
 
-    integer :: j, nv
-    real(c_double), allocatable :: u(:,:)
-    real(c_double) :: x0(3)
-    integer(c_int), allocatable :: iface(:,:)
-    integer(c_int) :: nf, ier
-    type(c_ptr) :: ctx
-
-    interface
-       ! The definitions and documentation for these functions are in doqhull.c
-       subroutine runqhull_basintriangulate_step1(n,x0,xvert,nf,ctx,ier) bind(c)
-         use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr
-         integer(c_int), value :: n
-         real(c_double) :: x0(3)
-         real(c_double) :: xvert(3,n)
-         integer(c_int) :: nf
-         type(c_ptr) :: ctx
-         integer(c_int) :: ier
-       end subroutine runqhull_basintriangulate_step1
-       subroutine runqhull_basintriangulate_step2(nf,iface,ctx) bind(c)
-         use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr
-         integer(c_int), value :: nf
-         integer(c_int) :: iface(3,nf)
-         type(c_ptr), value :: ctx
-       end subroutine runqhull_basintriangulate_step2
-    end interface
+    integer :: j, nv, ier
+    real*8, allocatable :: u(:,:)
 
     if (allocated(s%tri)) deallocate(s%tri)
-    nf = 0
     nv = count(s%ray(4,:) > 0d0)
     if (nv >= 4) then
-       ! the directions of the rays that found the surface
+       ! the directions of the rays that found the surface, and their hull
        allocate(u(3,nv))
        nv = 0
        do j = 1, size(s%ray,2)
@@ -649,16 +625,12 @@ contains
           nv = nv + 1
           u(:,nv) = s%ray(1:3,j)
        end do
-
-       ! their hull (step 2 frees what step 1 made, so it always runs)
-       x0 = 0d0
-       call runqhull_basintriangulate_step1(int(nv,c_int),x0,u,nf,ctx,ier)
-       allocate(iface(3,max(nf,1)))
-       call runqhull_basintriangulate_step2(nf,iface,ctx)
-       if (ier /= 0 .or. nf < 4) nf = 0
+       call triangulate_points((/0d0,0d0,0d0/),u,s%tri,ier)
     end if
-    allocate(s%tri(3,nf))
-    if (nf > 0) s%tri = iface(:,1:nf)
+    if (allocated(s%tri)) then
+       if (size(s%tri,2) < 4) deallocate(s%tri)
+    end if
+    if (.not.allocated(s%tri)) allocate(s%tri(3,0))
 
   end subroutine surface_triangles
 
