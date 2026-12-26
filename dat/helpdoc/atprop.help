@@ -10,8 +10,8 @@ the basins are found on its grid; if it is not (a wavefunction, the densities of
 or FHI-aims), by bisection, which is much slower. The window also integrates in the atoms of
 the Hirshfeld partitions (on the grid, or on a mesh if the reference field is not a grid)
 and, on a grid, in those of the Voronoi partition and in the regions inside the
-isosurfaces of the reference field. It does what the YT, BADER, HIRSHFELD, VORONOI,
-ISOSURFACE and INTEGRALS keywords do, and edits the list of the INTEGRABLE keyword.
+isosurfaces of the reference field. The properties are those of the list of integrable
+properties of the system, which the window edits.
 
 # Recipe
 
@@ -27,11 +27,11 @@ see what it set up, or to set the calculation up by hand.
 - In every recipe the valence density is integrated in the basins of the all-electron
   density. The integral of the all-electron density is not used: it is not accurate on a
   grid. Without the all-electron density, the basins are those of the valence density with
-  the core of the atoms added (the ZPSP option of LOAD), which needs the valence electrons of
-  the species: from the pseudopotentials of the recipe or from the "Charges" section. The
-  valence density alone may have no maximum at some atoms, and then their charges are wrong;
-  the window says so if it has to use it for an atom: its valence electrons are not known, or
-  the program has no core density for that number of valence electrons.
+  the core of the atoms added, which needs the valence electrons of the species: from the
+  pseudopotentials of the recipe or from the "Charges" section. The valence density alone
+  may have no maximum at some atoms, and then their charges are wrong; the window says so if
+  it has to use it for an atom: its valence electrons are not known, or the program has no
+  core density for that number of valence electrons.
 - "VASP": the valence density is the CHGCAR, and the all-electron density is the sum of the
   core density (AECCAR0) and the all-electron valence density (AECCAR2), which VASP writes
   with LAECHG = .TRUE. in the INCAR. The valence electrons of the species come from the
@@ -118,43 +118,43 @@ basin, so its value measures the error of the integration.
 
 # Method
 
-- "Yu-Trinkle": the method of Yu and Trinkle (YT). Every point of the grid is shared between
-  the basins with weights calculated from the flux of the gradient to its neighbors. It is
-  more accurate than "Bader (Henkelman et al.)" for a given grid.
-- "Bader (Henkelman et al.)": the on-grid method of Henkelman et al. (BADER). Every point of
-  the grid belongs to the basin of the maximum that the gradient path from it reaches. It
-  uses less memory.
+- "Yu-Trinkle": the method of Yu and Trinkle. Every point of the grid is shared between the
+  basins with weights calculated from the flux of the gradient to its neighbors. It is more
+  accurate than "Bader (Henkelman et al.)" for a given grid.
+- "Bader (Henkelman et al.)": the on-grid method of Henkelman et al. Every point of the grid
+  belongs to the basin of the maximum that the gradient path from it reaches. It uses less
+  memory.
 - "Hirshfeld": every point of the grid is shared between the atoms in proportion to the
-  densities of the free neutral atoms at the point (HIRSHFELD). The regions are the atoms,
-  and the reference field gives only the grid. The fields that are integrated have to be
-  smooth: a valence density, not a density with all the electrons.
-- "Hirshfeld-I": the iterative Hirshfeld partition (HIRSHFELD ITERATIVE). The free atoms have
-  the populations that the partition gives them, found by iteration, so the reference field
-  has to be the electron density. If it is a valence density, it needs its pseudopotential
-  charges (the ZPSP option of LOAD): the core electrons are added to the populations of the
-  iteration, and the integrated properties are those of the valence. With More, "Tolerance
-  (electrons)" ends the iteration when no population changes by more than it, and
-  "Iterations" is the most iterations. The window says if the iteration did not converge,
-  if an atom is at the last charge state that the program has for it, or if the electrons
-  do not add up to those of the atoms; the populations of every iteration are in the
-  output console.
-- "Voronoi": every point of the grid belongs to the atom closest to it (VORONOI). For the
-  Voronoi deformation density charges, load the deformation density written by the program of
-  the calculation, choose it as the reference field and set the valence electrons of the
-  species to zero.
+  densities of the free neutral atoms at the point. The regions are the atoms, and the
+  reference field gives only the grid. The fields that are integrated have to be smooth: a
+  valence density, not a density with all the electrons.
+- "Hirshfeld-I": the iterative Hirshfeld partition. The free atoms have the populations that
+  the partition gives them, found by iteration, so the reference field has to be the
+  electron density. If it is a valence density, it needs its pseudopotential charges ("Core
+  Augmentation" in the menu of the field in the tree): the core electrons are added to the
+  populations of the iteration, and the integrated properties are those of the valence. With
+  More, "Tolerance (electrons)" ends the iteration when no population changes by more than
+  it, and "Iterations" is the most iterations. The window says if the iteration did not
+  converge, if an atom is at the last charge state that the program has for it, or if the
+  electrons do not add up to those of the atoms; the populations of every iteration are in
+  the output console.
+- "Voronoi": every point of the grid belongs to the atom closest to it. For the Voronoi
+  deformation density charges, load the deformation density written by the program of the
+  calculation, choose it as the reference field and set the valence electrons of the species
+  to zero.
 - "Isosurface regions": the regions where the reference field is "higher than" or "lower
-  than" a value (ISOSURFACE). "Discard" is an expression evaluated at the points of the
-  grid: those where it is not zero are in no region ("@idnuc != 3" keeps the regions around
-  atom 3). The regions are not atoms: there are no charges, and the table has the position
-  of the maximum of the reference field in each region (the minimum, with "lower than").
-  Regions that touch are one region.
+  than" a value. "Discard" is an expression evaluated at the points of the grid: those where
+  it is not zero are in no region ("@idnuc != 3" keeps the regions around atom 3). The
+  regions are not atoms: there are no charges, and the table has the position of the maximum
+  of the reference field in each region (the minimum, with "lower than"). Regions that touch
+  are one region.
 - "Bisection": the basins of the attractors of a reference field that is not a grid (a
-  wavefunction, the densities of WIEN2k, elk or FHI-aims), by bisection (INTEGRALS). The
-  surface of every basin is located along rays from its atom, and the properties are
-  integrated inside it. It is accurate and slow: "Estimate Cost" gives a rough figure of the
-  time, from the cost of an evaluation of the reference field and the number of rays. "Rays
-  per atom" is the number of rays (a Lebedev quadrature); the cost is proportional to it, and
-  a few hundred give the charges of a molecule to about 0.001 electrons. With More,
+  wavefunction, the densities of WIEN2k, elk or FHI-aims), by bisection. The surface of
+  every basin is located along rays from its atom, and the properties are integrated inside
+  it. It is accurate and slow: "Estimate Cost" gives a rough figure of the time, from the
+  cost of an evaluation of the reference field and the number of rays. "Rays per atom" is
+  the number of rays (a Lebedev quadrature); the cost is proportional to it, and a few
+  hundred give the charges of a molecule to about 0.001 electrons. With More,
   "Gauss-Legendre grid" uses a product of quadratures in the two angles instead, with "Polar
   nodes" and "Azimuthal nodes" (up to 200): it converges better in crystals with cubic
   symmetry, where the Lebedev rays fall on the ridges of the surfaces. "Atoms" chooses
@@ -165,16 +165,15 @@ basin, so its value measures the error of the integration.
   need a grid, and a recipe loads grids, so this method is used with the recipe "None".
 - "Hirshfeld" and "Hirshfeld-I" also take a reference field that is not a grid (a
   wavefunction, the densities of WIEN2k, elk or FHI-aims). The reference field is then the
-  electron density, and it is integrated on a mesh of points around the atoms, as the
-  HIRSHFELD keyword does without a grid. The results have the integral of the reference field
-  and the volume of the atoms only: the other properties of the list are not integrated, and
-  the window says so. With More, "Mesh quality" is the level of the mesh, from "Small" to
-  "Amazing": more points give more accurate integrals and take longer, so check the sum of
-  the populations against the electrons of the system. If the reference field has core
-  electrons added to it (pseudopotential charges, or the core densities of a wavefunction
-  file), the mesh integrates it with them: a "Valence field" property is then not integrated,
-  so add a "Field value" property of the reference field. There is no JSON file for these
-  results.
+  electron density, and it is integrated on a mesh of points around the atoms. The results
+  have the integral of the reference field and the volume of the atoms only: the other
+  properties of the list are not integrated, and the window says so. With More, "Mesh
+  quality" is the level of the mesh, from "Small" to "Amazing": more points give more
+  accurate integrals and take longer, so check the sum of the populations against the
+  electrons of the system. If the reference field has core electrons added to it
+  (pseudopotential charges, or the core densities of a wavefunction file), the mesh
+  integrates it with them: a "Valence field" property is then not integrated, so add a
+  "Field value" property of the reference field. There is no JSON file for these results.
 - With More, in "Yu-Trinkle" and "Bader (Henkelman et al.)", "Non-nuclear maxima" looks for
   attractors that are not atoms. If unchecked, every maximum of the grid is assigned to the
   atom closest to it. If checked, a maximum farther from the atoms than "Atom distance (Å)"
@@ -185,7 +184,7 @@ basin, so its value measures the error of the integration.
 # Charges
 
 The charge of an atom is the number of electrons of the neutral atom less the electrons
-integrated in its basin. The keywords print only the second; this section sets the first.
+integrated in its basin. The integration gives the second; this section sets the first.
 
 - "Electrons": the integrated property that is the number of electrons of an atom.
   "Automatic" takes the first property of the list that is a field: "Pop", the reference
@@ -193,11 +192,10 @@ integrated in its basin. The keywords print only the second; this section sets t
 - The table has the number of electrons of the neutral atom of each species in the density
   that is integrated. For a pseudopotential calculation these are the valence electrons of
   the pseudopotential, and for a density with all the electrons, the atomic number. The
-  window takes the pseudopotential charges (the ZPSP option of LOAD) of the field that is
-  integrated or, if it has none, of the reference field. It takes the atomic numbers if
-  neither has them, or if the property is the value of a field with its core density
-  added. "From" says where each value comes from. Drag a value, or double click it to type
-  one.
+  window takes the pseudopotential charges of the field that is integrated or, if it has
+  none, of the reference field. It takes the atomic numbers if neither has them, or if the
+  property is the value of a field with its core density added. "From" says where each value
+  comes from. Drag a value, or double click it to type one.
 - "Read from File..." reads the valence electrons from the pseudopotential files of the
   calculation: a VASP POTCAR, the UPF files of Quantum ESPRESSO (several can be chosen at
   once), the output of pw.x or a density file of abinit (_DEN). The species that are not in
@@ -248,11 +246,11 @@ that of the overlap populations).
   with itself and with all the others add up to its Hirshfeld population. "Minimum overlap"
   hides the pairs below a value, "Self overlaps" shows the overlap of each atom with
   itself, and a click on a column header sorts the pairs. The other methods leave the
-  property out, and the results say so. The table has its own filters: the OUTPUT_CUTOFF
-  and HIDE_SELF_OVERLAPS options of a property made in the console are not used.
-- The report of the properties and the multipoles, as the keywords write it, goes to the
-  output console, with all the digits. The overlap populations are only in their tab: a
-  right click on the headers of the table writes them to the output console or to a file.
+  property out, and the results say so. The table has its own filters: the cutoff and the
+  self-overlap setting of a property made in the input console are not used.
+- The report of the properties and the multipoles goes to the output console, with all the
+  digits. The overlap populations are only in their tab: a right click on the headers of the
+  table writes them to the output console or to a file.
 - "Write JSON..." writes the structure, the reference field, the attractors and the
   integrated properties of the last calculation to a JSON file.
 - "Show on atoms" chooses the charge or one of the properties of the table, and "Labels"
@@ -330,5 +328,6 @@ that of the overlap populations).
 - The accuracy depends on the grid: check the sum of the populations and the integrals of
   the Laplacian, and use a finer grid in the electronic structure calculation if they are
   not good enough.
-- The other integration methods (QTREE, the integrals in spheres) and the delocalization
-  indices are available as command-line keywords.
+- The other integration methods (recursive subdivision of the cell, integrals in spheres)
+  and the delocalization indices are not in this window: they are run from the input
+  console.

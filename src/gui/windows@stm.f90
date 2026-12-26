@@ -334,8 +334,7 @@ contains
     if (iw_button("Write Files...##stmwrite",sameline=.true.,disabled=.not.okwrite)) &
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savestmfiles,idparent=w%id,orraise=-1)
     call iw_tooltip("Write the image to a data file, with a gnuplot script that plots it, and the&
-       & profile along the line to another data file (the files of the STM keyword)",ttshown,&
-       whendisabled=.true.)
+       & profile along the line to another data file",ttshown,whendisabled=.true.)
     if (iw_button("Save Image...##stmsave",sameline=.true.,disabled=.not.okimg)) &
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
     call iw_tooltip("Save the image as it is drawn in the window, with the atoms and the line of the&

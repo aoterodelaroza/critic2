@@ -1834,7 +1834,7 @@ contains
           ldum = iw_checkbox("Include the gradient paths##cpexpgraph",w%cp%expgraph,labelleft=.true.)
           call iw_tooltip("Also write the points of the bond paths, as extra atoms",ttshown)
           if (userk) then
-             call iw_text("RKlength",alignframe=.true.)
+             call iw_text("Rk (bohr)",alignframe=.true.)
              ldum = iw_dragfloat_realc("##cpexprk",x1=w%cp%exprk,speed=1._c_float,&
                 min=1._c_float,max=200._c_float,decimal=1,flags=ImGuiSliderFlags_AlwaysClamp,sameline=.true.)
              call iw_tooltip("Length parameter for calculating the k-point grid",ttshown)
@@ -1851,7 +1851,7 @@ contains
              call iw_tooltip("Draw the unit cell edges in the written 3D model file",ttshown)
           end if
           if (ichosen == iexp_vmd) then
-             ldum = iw_checkbox("Write a pdb file (PDB)##cpexppdb",w%cp%exppdb,labelleft=.true.)
+             ldum = iw_checkbox("Write a pdb file##cpexppdb",w%cp%exppdb,labelleft=.true.)
              call iw_tooltip("Write the structure and the critical points to a pdb file, with the&
                 & bond critical points labeled by the atoms they join, instead of an xyz file",ttshown)
              if (w%cp%exppdb) then

@@ -162,7 +162,7 @@ contains
 
     ! k-point grid (rklength)
     if (userk .and. showopt) then
-       call iw_text("RKlength",alignframe=.true.)
+       call iw_text("Rk (bohr)",alignframe=.true.)
        ldum = iw_dragfloat_realc("##saveasrk",x1=w%saveas_rk,speed=1._c_float,&
           min=1._c_float,max=200._c_float,decimal=1,flags=ImGuiSliderFlags_AlwaysClamp,&
           sameline=.true.)

@@ -395,8 +395,8 @@ contains
           & reference field, the atoms or the regions inside its isosurfaces) and integrate the&
           & properties of the list in them (Esc cancels the calculation; a bisection can take long:&
           & see its cost in the Method section first). With a recipe, its files&
-          & are loaded first and it sets the reference field and the properties. The whole report,&
-          & as the keyword of the method writes it, goes to the output console",ttshown)
+          & are loaded first and it sets the reference field and the properties. The whole report&
+          & goes to the output console",ttshown)
     end if
     if (iw_button("Write JSON...##atpropjson",sameline=.true.,disabled=(len(jreason) > 0))) then
        if (.not.allocated(w%oktext)) w%oktext = okfile_default(isys,"atprop","json")
@@ -407,8 +407,7 @@ contains
        call iw_tooltip(jreason,ttshown,whendisabled=.true.)
     else
        call iw_tooltip("Write the structure, the reference field, the attractors and the integrated&
-          & properties of the last calculation to a JSON file (the JSON option of the keyword of&
-          & the method)",ttshown)
+          & properties of the last calculation to a JSON file",ttshown)
     end if
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
@@ -692,15 +691,14 @@ contains
          "Gradient norm" // c_null_char // "Laplacian" // c_null_char // "Valence Laplacian" // c_null_char //&
          "Multipoles" // c_null_char // "Overlap populations" // c_null_char // "Expression" // c_null_char,&
          w%ap%pkind,sameline=.true.,tooltips=&
-         "The value of the field, with the core density if the field has one (F)" // c_null_char //&
-         "The value of the field, without the core density (FVAL)" // c_null_char //&
-         "The norm of the gradient of the field (GMOD)" // c_null_char //&
-         "The Laplacian of the field (LAP)" // c_null_char //&
-         "The Laplacian of the field, without the core density (LAPVAL)" // c_null_char //&
-         "The multipole moments of the field in each basin, about its attractor (MULTIPOLES)" // c_null_char //&
+         "The value of the field, with the core density if the field has one" // c_null_char //&
+         "The value of the field, without the core density" // c_null_char //&
+         "The norm of the gradient of the field" // c_null_char //&
+         "The Laplacian of the field" // c_null_char //&
+         "The Laplacian of the field, without the core density" // c_null_char //&
+         "The multipole moments of the field in each basin, about its attractor" // c_null_char //&
          "The Hirshfeld overlap populations (bond orders) of the pairs of atoms: the integral of the field&
-         & times the weights of both atoms. Only the Hirshfeld methods on a grid calculate them&
-         & (OVERLAP)" // c_null_char //&
+         & times the weights of both atoms. Only the Hirshfeld methods on a grid calculate them" // c_null_char //&
          "An arithmetic expression of the fields of the system" // c_null_char,ttshown=ttshown)
       call iw_tooltip("The kind of property to add: a function of a field, or an arithmetic&
          & expression of the fields of the system. The property is integrated in the basins of the&
@@ -847,29 +845,29 @@ contains
          end if
       end do
       call iw_combo_simple("##atpropmethod",stropt,w%ap%imethod,sameline=.true.,disabled=nomethod,tooltips=&
-         "The method of Yu and Trinkle (YT): every point of the grid is shared between the basins&
+         "The method of Yu and Trinkle: every point of the grid is shared between the basins&
          & of the attractors of the reference field, with weights calculated from the flux of its&
          & gradient to the neighbors of the point. More accurate than the method of Henkelman et&
          & al. for a given grid" // c_null_char //&
-         "The on-grid method of Henkelman et al. (BADER): every point of the grid belongs to the&
+         "The on-grid method of Henkelman et al. Every point of the grid belongs to the&
          & basin of the maximum of the reference field that the gradient path from it reaches.&
          & Uses less memory" // c_null_char //&
-         "The Hirshfeld partition (HIRSHFELD): every point of the grid is shared between the atoms&
+         "The Hirshfeld partition: every point of the grid is shared between the atoms&
          & in proportion to the densities of the free neutral atoms at the point. The reference&
          & field gives the grid only. If the reference field is not a grid, it is the electron&
          & density, and it is integrated on a mesh of points around the atoms: only its integral&
          & and the volume" // c_null_char //&
-         "The iterative Hirshfeld partition (HIRSHFELD ITERATIVE): as Hirshfeld, but the free atoms&
+         "The iterative Hirshfeld partition: as Hirshfeld, but the free atoms&
          & have the populations that the partition of the reference field gives them, found by&
          & iteration. The reference field has to be the electron density; if it is a valence&
-         & density, with its pseudopotential charges (ZPSP). If it is not a grid, it is integrated&
+         & density, with its pseudopotential charges. If it is not a grid, it is integrated&
          & on a mesh of points around the atoms: only its integral and the volume" // c_null_char //&
-         "The Voronoi partition (VORONOI): every point of the grid belongs to the atom closest to&
+         "The Voronoi partition: every point of the grid belongs to the atom closest to&
          & it. The reference field gives the grid only" // c_null_char //&
-         "The regions where the reference field is higher or lower than a value (ISOSURFACE). They&
+         "The regions where the reference field is higher or lower than a value. They&
          & are not atoms, so there are no charges" // c_null_char //&
          "The basins of the attractors of a reference field that is not a grid (a wavefunction, the&
-         & densities of WIEN2k, elk or FHI-aims), found by bisection (INTEGRALS): the surface of&
+         & densities of WIEN2k, elk or FHI-aims), found by bisection: the surface of&
          & every basin is located along rays from its atom, and the properties are integrated&
          & inside it. Accurate, and slow" // c_null_char,ttshown=ttshown)
       call iw_tooltip("The method that divides the cell in regions: on the grid of the reference field,&
@@ -891,14 +889,14 @@ contains
             ihl,sameline=.true.)
          w%ap%iso_higher = (ihl == 0)
          call iw_tooltip("Integrate the regions where the reference field is higher or lower than the&
-            & value (HIGHER, LOWER)",ttshown)
+            & value",ttshown)
          ldum = iw_dragfloat_real8("##atpropisov",x1=w%ap%iso_value,speed=1d-3,sig=4,sameline=.true.)
          call iw_tooltip("The value of the reference field at the surface of the regions. Drag, or&
             & double click to type a value",ttshown)
          call iw_text("Discard",alignframe=.true.)
          ldum = iw_inputtext("##atpropisodiscard",bufsize=1023,textf=w%ap%iso_discard,width=40,sameline=.true.)
          call iw_tooltip("An arithmetic expression of the fields of the system, evaluated at the&
-            & points of the grid: those where it is not zero are not in any region (DISCARD). For&
+            & points of the grid: those where it is not zero are not in any region. For&
             & instance, ""@idnuc != 3"" keeps the regions around atom 3 only. Empty: no point is&
             & left out",ttshown)
       end if
@@ -914,26 +912,26 @@ contains
          call iw_text("Tolerance (electrons)",alignframe=.true.)
          ldum = iw_dragfloat_real8("##atprophitol",x1=w%ap%hirsh_tol,&
             speed=0.05d0*max(w%ap%hirsh_tol,hirsh_tol_min),min=hirsh_tol_min,sig=2,sameline=.true.)
-         call iw_tooltip("The iteration ends when no population changes by more than this (TOL). A&
+         call iw_tooltip("The iteration ends when no population changes by more than this. A&
             & larger value saves time in a large system",ttshown)
          call iw_text("Iterations",alignframe=.true.,gap=.true.)
          ldum = iw_inputint("##atprophimaxit",w%ap%hirsh_maxit,sameline=.true.,width=4)
          w%ap%hirsh_maxit = max(w%ap%hirsh_maxit,1_c_int)
-         call iw_tooltip("The most iterations (MAXIT); every one is an integration over the grid (or&
+         call iw_tooltip("The most iterations; every one is an integration over the grid (or&
             & the mesh). If the populations have not converged by then, the window says so",ttshown)
       end if
       if (onmesh) then
          call iw_text("Mesh quality",alignframe=.true.)
          call iw_combo_simple("##atprophimesh",meshlevel_names,w%ap%hirsh_mlevel,startsatone=.true.,&
             sameline=.true.)
-         call iw_tooltip("The level of the mesh of points around every atom (MESHTYPE): more points&
+         call iw_tooltip("The level of the mesh of points around every atom: more points&
             & give more accurate integrals and take longer. Check the sum of the populations&
             & against the electrons of the system",ttshown)
       end if
       if (.not.method_basins(w%ap%imethod)) return
 
       ldum = iw_checkbox("Non-nuclear maxima",w%ap%nnm,labelleft=.true.)
-      call iw_tooltip("Look for attractors that are not atoms (NNM). If unchecked, every maximum of&
+      call iw_tooltip("Look for attractors that are not atoms. If unchecked, every maximum of&
          & the grid is assigned to the atom closest to it. If checked, a maximum farther from the atoms&
          & than the atom distance is an attractor on its own, with its own basin, and it is added&
          & to the critical points of the reference field",ttshown)
@@ -941,12 +939,11 @@ contains
          call iw_text("Atom distance (Å)",alignframe=.true.,gap=.true.)
          ldum = iw_dragfloat_real8("##atpropratom",x1=w%ap%ratom,speed=0.01d0,min=0d0,scale=bohrtoa,&
             decimal=3,sameline=.true.)
-         call iw_tooltip("A maximum of the grid closer than this distance to an atom is that atom&
-            & (RATOM)",ttshown)
+         call iw_tooltip("A maximum of the grid closer than this distance to an atom is that atom",ttshown)
          call iw_text("Discard",alignframe=.true.)
          ldum = iw_inputtext("##atpropdiscard",bufsize=1023,textf=w%ap%discard,width=40,sameline=.true.)
          call iw_tooltip("An arithmetic expression of the fields of the system, evaluated at the&
-            & maxima that are not atoms: those where it is not zero are not attractors (DISCARD).&
+            & maxima that are not atoms: those where it is not zero are not attractors.&
             & For instance, ""$1 < 1e-2"" drops the maxima with low density. Empty: all of them&
             & are kept",ttshown)
       end if
@@ -976,7 +973,7 @@ contains
       call iw_combo_simple("##atpropbisrays",stropt,w%ap%bis_irays,sameline=.true.)
       if (w%ap%bis_gauleg) call igEndDisabled()
       call iw_tooltip("The directions from every atom along which the surface of its basin is located,&
-         & and the nodes of the angular quadrature (INTEGRALS LEBEDEV). The cost is proportional to&
+         & and the nodes of the angular quadrature (a Lebedev quadrature). The cost is proportional to&
          & them, and the error of the integrals goes down slowly with them: a few hundred give&
          & the charges of a molecule to about 0.001 electrons. In a crystal with cubic symmetry&
          & the convergence is slower: try the Gauss-Legendre grid (More)",ttshown,whendisabled=.true.)
@@ -1024,7 +1021,7 @@ contains
       ! the other grid of rays
       ldum = iw_checkbox("Gauss-Legendre grid",w%ap%bis_gauleg,labelleft=.true.)
       call iw_tooltip("Use a product of Gauss-Legendre quadratures in the two angles instead of the&
-         & Lebedev quadrature (INTEGRALS GAULEG). Its rays do not fall on the symmetry directions of&
+         & Lebedev quadrature. Its rays do not fall on the symmetry directions of&
          & a cubic crystal, where the surfaces of the basins have ridges, so it converges better&
          & there",ttshown)
       if (w%ap%bis_gauleg) then
@@ -1211,7 +1208,7 @@ contains
                   w%okmsg = ""
                end if
                call iw_tooltip("Number of electrons of the neutral atom of this species in the density&
-                  & that is integrated: the valence electrons of its pseudopotential (ZPSP, ZVAL), or&
+                  & that is integrated: the valence electrons of its pseudopotential, or&
                   & the atomic number if the density has all the electrons. Drag, or double click to&
                   & type a value",ttshown)
             end if
@@ -1245,8 +1242,8 @@ contains
          call atprop_touch(isys)
          w%okmsg = ""
       end if
-      call iw_tooltip("Back to the values of the window: the pseudopotential charges (the ZPSP option&
-         & of LOAD) of the field that is integrated or, if it has none, of the reference field; the&
+      call iw_tooltip("Back to the values of the window: the pseudopotential charges of the field&
+         & that is integrated or, if it has none, of the reference field; the&
          & atomic numbers if neither has them or the property includes the core density",ttshown,&
          whendisabled=.true.)
 
@@ -3204,7 +3201,7 @@ contains
        if (sys(isys)%propi(k)%itype == itype_deloc_wnr .or. sys(isys)%propi(k)%itype == itype_deloc_psink .or.&
           sys(isys)%propi(k)%itype == itype_deloc_sijchk .or. sys(isys)%propi(k)%itype == itype_deloc_fachk) then
           reason = "The list of properties has delocalization indices, which this window does not&
-             & calculate: remove them from the list or use the command-line keywords"
+             & calculate: remove them from the list, or run the integration in the input console"
           return
        end if
     end do

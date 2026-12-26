@@ -69,11 +69,11 @@ profile is out of date: press "Calculate".
 # Output
 
 "Write Files..." writes the data file of the image (the coordinates of each point and the
-height or the value of the field) and a gnuplot script with the same name that plots it,
-as the STM keyword does. In the files, the lower face keeps the in-plane axes of the upper
-one: it is the image seen through the slab, the mirror image of the one in the window.
-With a line scan, its profile is written too, to the data file with the same name ending
-in "_line" (the coordinates of each point, the distance along the line, and the value).
+height or the value of the field) and a gnuplot script with the same name that plots it. In
+the files, the lower face keeps the in-plane axes of the upper one: it is the image seen
+through the slab, the mirror image of the one in the window. With a line scan, its profile
+is written too, to the data file with the same name ending in "_line" (the coordinates of
+each point, the distance along the line, and the value).
 
 "Save Image..." saves the image as it is drawn in the window, with its axes and color bar,
 and with the atoms and the line of the scan if they are shown, to a PNG file, on a white

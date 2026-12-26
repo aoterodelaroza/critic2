@@ -172,7 +172,7 @@ contains
                 x = s%c%x2c(dv)
                 fval = s%eval(bas%expr,errmsg,x)
                 if (len_trim(errmsg) > 0) then
-                   errmsg = "Invalid DISCARD expression: " // trim(errmsg)
+                   errmsg = "Invalid discard expression: " // trim(errmsg)
                    return
                 end if
                 ok = (abs(fval) < vsmall)
@@ -334,7 +334,7 @@ contains
           x = s%c%x2c(dv)
           fval = s%eval(bas%expr,errmsg,x)
           if (len_trim(errmsg) > 0) then
-             errmsg = "Invalid DISCARD expression: " // trim(errmsg)
+             errmsg = "Invalid discard expression: " // trim(errmsg)
              return
           end if
           if (abs(fval) > vsmall) cycle

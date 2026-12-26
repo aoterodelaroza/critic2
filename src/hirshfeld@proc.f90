@@ -734,23 +734,35 @@ contains
        call warnmsg("Some atoms are pinned at the last available charge state")
     if (ztot - ntotint > qwarn) then
        call warnmsg("Total population smaller than the nuclear charge. &
-          &If this is a pseudopotential valence density, use ZPSP.")
+          &If this is a pseudopotential valence density, use ZPSP.",&
+          "Total population smaller than the nuclear charge. &
+          &If this is a pseudopotential valence density, it needs its pseudopotential charges.")
     elseif (ntotint - ztot > qwarn) then
        call warnmsg("Total population larger than the nuclear charge. &
-          &Is ZPSP used with an all-electron density, or is the grid too coarse for the nuclear cusps?")
+          &Is ZPSP used with an all-electron density, or is the grid too coarse for the nuclear cusps?",&
+          "Total population larger than the nuclear charge. &
+          &Does an all-electron density have pseudopotential charges, or is the grid too coarse for the&
+          & nuclear cusps?")
     end if
     write (uout,*)
 
   contains
 
-    !> Issue a warning, and add it to warn if it is present.
-    subroutine warnmsg(str)
+    !> Issue a warning, and add it to warn if it is present. If strw
+    !> is given, it is the text added to warn instead of str: the one
+    !> without keyword names, for a caller that is not a script.
+    subroutine warnmsg(str,strw)
       character(len=*), intent(in) :: str
+      character(len=*), intent(in), optional :: strw
 
       call ferror("hirsh_iterate",str,warning)
       if (present(warn)) then
          if (len(warn) > 0) warn = warn // new_line("a")
-         warn = warn // str
+         if (present(strw)) then
+            warn = warn // strw
+         else
+            warn = warn // str
+         end if
       end if
 
     end subroutine warnmsg

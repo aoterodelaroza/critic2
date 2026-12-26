@@ -197,7 +197,7 @@ contains
                          x = s%c%x2c(dv)
                          fval = s%eval(bas%expr,errmsg,x)
                          if (len_trim(errmsg) > 0) then
-                            errmsg = "Invalid DISCARD expression: " // trim(errmsg)
+                            errmsg = "Invalid discard expression: " // trim(errmsg)
                             deallocate(volnum,known,path)
                             bas%nattr = 0
                             return
