@@ -1827,11 +1827,8 @@ contains
 
          ! the same for every basin surface of the view
          applyall = iw_button("Apply to All##surfapplyall",danger=.true.,sameline=(sf%imap_mode /= iso_map_color))
-         call iw_tooltip("Give the other basin surfaces of this view the coloring of this one (the mode,&
-            & the field or the expression, and the colormap; not its single color) and its opacity.&
-            & Colored by a field or an expression, all take one range, so that their colors can be&
-            & compared: the range typed here or, with ""Auto range"", the range of the values on all&
-            & of them, which is left as the typed range of each",ttshown)
+         call iw_tooltip("Give the other basin surfaces of this view the coloring of this one and&
+            & its opacity",ttshown)
 
          ! a new field or expression is a new quantity: it starts with
          ! the colormap and the range that suit its values (another

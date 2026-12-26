@@ -117,10 +117,10 @@ submodule (windows) atprop
      "The valence density, which is integrated in the basins: the charge of an atom is its valence&
      & electrons less this integral. With ISPIN = 2, its second block is the spin density, whose&
      & integrals are the magnetic moments",&
-     "The core density (LAECHG = .TRUE. in the INCAR). With the AECCAR2, it makes the all-electron&
-     & density, whose basins are those of the atoms",&
-     "The all-electron valence density (LAECHG = .TRUE. in the INCAR). With the AECCAR0, it makes the&
-     & all-electron density, whose basins are those of the atoms",&
+     "The core density. With the AECCAR2, it makes the all-electron density, whose basins are those&
+     & of the atoms",&
+     "The all-electron valence density. With the AECCAR0, it makes the all-electron density, whose&
+     & basins are those of the atoms",&
      "The pseudopotentials, for the valence electrons of the species (the Charges section)",&
      "The valence density, which is integrated in the basins: a cube or xsf file written by pp.x with&
      & plot_num = 0. The charge of an atom is its valence electrons less this integral",&
@@ -391,12 +391,8 @@ contains
     if (len(reason) > 0) then
        call iw_tooltip(reason,ttshown,whendisabled=.true.)
     else
-       call iw_tooltip("Find the regions of the method chosen (the basins of the attractors of the&
-          & reference field, the atoms or the regions inside its isosurfaces) and integrate the&
-          & properties of the list in them (Esc cancels the calculation; a bisection can take long:&
-          & see its cost in the Method section first). With a recipe, its files&
-          & are loaded first and it sets the reference field and the properties. The whole report&
-          & goes to the output console",ttshown)
+       call iw_tooltip("Find the regions using the method chosen and integrate the properties of&
+          & the list in them (Esc cancels the calculation)",ttshown)
     end if
     if (iw_button("Write JSON...##atpropjson",sameline=.true.,disabled=(len(jreason) > 0))) then
        if (.not.allocated(w%oktext)) w%oktext = okfile_default(isys,"atprop","json")
@@ -440,25 +436,22 @@ contains
          changed=ch,tooltips=&
          "No recipe: the reference field and the properties are those of the system, set in the&
          & sections below" // c_null_char //&
-         "Charges from the files of a VASP calculation. Calculate loads them as fields of the system&
-         & (a file that is loaded already is not loaded again), makes the all-electron density&
-         & (AECCAR0 + AECCAR2, written with LAECHG = .TRUE.) the reference field, integrates the&
-         & valence density (CHGCAR) in its basins and reads the valence electrons of the species&
-         & from the POTCAR. The list of properties becomes the volume, the valence electrons and, in&
-         & a calculation with ISPIN = 2, the magnetic moments (the spin density of the CHGCAR)" //&
+         "Charges from the files of a VASP calculation. Calculate loads them as fields of the&
+         & system, makes the all-electron density (AECCAR0 + AECCAR2, written with LAECHG = .TRUE.)&
+         & the reference field, integrates the valence density (CHGCAR) in its basins and reads the&
+         & valence electrons of the species from the POTCAR. The list of properties becomes the&
+         & volume, the valence electrons and, in a calculation with ISPIN = 2, the magnetic moments" //&
          c_null_char //&
-         "Charges from the files of a Quantum ESPRESSO calculation. Calculate loads them as fields of&
-         & the system (a file that is loaded already is not loaded again), makes the all-electron&
-         & density (pp.x with plot_num = 21) the reference field, integrates the valence density (pp.x&
-         & with plot_num = 0) in its basins and reads the valence electrons of the species from the&
+         "Charges from the files of a Quantum ESPRESSO calculation. Calculate loads them as fields&
+         & of the system, makes the all-electron density the reference field, integrates the&
+         & valence density in its basins and reads the valence electrons of the species from the&
          & pseudopotentials or the output of pw.x. The list of properties becomes the volume, the&
-         & valence electrons and, with the spin density (pp.x with plot_num = 6), the magnetic&
-         & moments" // c_null_char //&
-         "Charges from the files of an abinit calculation. Calculate loads them as fields of the system&
-         & (a file that is loaded already is not loaded again), makes the all-electron valence density&
-         & (_PAWDEN, written with prtden 2) with the core of the atoms added the reference field,&
-         & integrates the valence density (_DEN) in its basins and reads the valence electrons of the&
-         & species from the _DEN. The list of properties becomes the volume and the valence electrons"&
+         & valence electrons and, with the spin density, the magnetic moments" // c_null_char //&
+         "Charges from the files of an abinit calculation. Calculate loads them as fields of the&
+         & system, makes the all-electron valence density (_PAWDEN) with the core of the atoms&
+         & added the reference field, integrates the valence density (_DEN) in its basins and reads&
+         & the valence electrons of the species from the _DEN. The list of properties becomes the&
+         & volume and the valence electrons"&
          // c_null_char)
       if (ch) then
          w%errmsg = ""
@@ -588,12 +581,10 @@ contains
          w%errmsg = ""
          w%okmsg = ""
       end if
-      call iw_tooltip("The reference field of the system: the properties are integrated in the basins&
-         & of its attractors (the atoms, for an electron density). The Bisection method is for a field&
-         & that is not a grid, the Hirshfeld methods take both, and the other methods integrate on&
-         & the grid of a field that is one.&
-         & Choosing a field here makes it the reference field of the system, as in the tree,&
-         & and its lists of integrable and point properties start again",ttshown)
+      call iw_tooltip("The reference field of the system: the properties are integrated in the&
+         & basins of its attractors (the atoms, for an electron density). The Bisection method is&
+         & for a field that is not a grid. The Hirshfeld methods can take both grid and analytical&
+         & fields. The other methods are only for grids",ttshown)
       iref = sys(isys)%iref
       if (sys(isys)%goodfield(iref,type=type_grid)) then
          call iw_text(string(sys(isys)%f(iref)%grid%n(1)) // " x " // string(sys(isys)%f(iref)%grid%n(2)) //&
@@ -857,23 +848,19 @@ contains
          & field gives the grid only. If the reference field is not a grid, it is the electron&
          & density, and it is integrated on a mesh of points around the atoms: only its integral&
          & and the volume" // c_null_char //&
-         "The iterative Hirshfeld partition: as Hirshfeld, but the free atoms&
-         & have the populations that the partition of the reference field gives them, found by&
-         & iteration. The reference field has to be the electron density; if it is a valence&
-         & density, with its pseudopotential charges. If it is not a grid, it is integrated&
-         & on a mesh of points around the atoms: only its integral and the volume" // c_null_char //&
+         "The iterative Hirshfeld partition: as Hirshfeld, but the free atoms have the populations&
+         & that the partition of the reference field gives them, found by iteration. The reference&
+         & field has to be the electron density; if it is a valence density, pseudopotential&
+         & charges must be defined. If it is not a grid, it is integrated on a mesh of points&
+         & around the atoms" // c_null_char //&
          "The Voronoi partition: every point of the grid belongs to the atom closest to&
          & it. The reference field gives the grid only" // c_null_char //&
-         "The regions where the reference field is higher or lower than a value. They&
-         & are not atoms, so there are no charges" // c_null_char //&
-         "The basins of the attractors of a reference field that is not a grid (a wavefunction, the&
-         & densities of WIEN2k, elk or FHI-aims), found by bisection: the surface of&
-         & every basin is located along rays from its atom, and the properties are integrated&
-         & inside it. Accurate, and slow" // c_null_char,ttshown=ttshown)
-      call iw_tooltip("The method that divides the cell in regions: on the grid of the reference field,&
-         & or by bisection or with the Hirshfeld methods on a mesh if the reference field is not a&
-         & grid. The methods that cannot take the reference field, or that a recipe cannot be used&
-         & with, are greyed out",ttshown)
+         "The regions where the reference field is higher or lower than a value" // c_null_char //&
+         "The basins of the attractors of a reference field that is not a grid, found by bisection:&
+         & the surface of every basin is located along rays from its atom, and the properties are&
+         & integrated inside it" // c_null_char,ttshown=ttshown)
+      call iw_tooltip("The method that partitions the system in regions. The methods that cannot&
+         & take the reference field, or that a recipe cannot be used with, are greyed out",ttshown)
       ! (the method may have changed in the combo)
       onmesh = (w%ap%irecipe == irecipe_none)
       if (onmesh) onmesh = method_onmesh(isys,w%ap%imethod)
@@ -917,16 +904,15 @@ contains
          call iw_text("Iterations",alignframe=.true.,gap=.true.)
          ldum = iw_inputint("##atprophimaxit",w%ap%hirsh_maxit,sameline=.true.,width=4)
          w%ap%hirsh_maxit = max(w%ap%hirsh_maxit,1_c_int)
-         call iw_tooltip("The most iterations; every one is an integration over the grid (or&
-            & the mesh). If the populations have not converged by then, the window says so",ttshown)
+         call iw_tooltip("Iteration limit. Every iteration is an integration over the grid (or the&
+            & mesh)",ttshown)
       end if
       if (onmesh) then
          call iw_text("Mesh quality",alignframe=.true.)
          call iw_combo_simple("##atprophimesh",meshlevel_names,w%ap%hirsh_mlevel,startsatone=.true.,&
             sameline=.true.)
-         call iw_tooltip("The level of the mesh of points around every atom: more points&
-            & give more accurate integrals and take longer. Check the sum of the populations&
-            & against the electrons of the system",ttshown)
+         call iw_tooltip("The level of the mesh of points around every atom: more points give more&
+            & accurate integrals and take longer",ttshown)
       end if
       if (.not.method_basins(w%ap%imethod)) return
 
@@ -943,9 +929,8 @@ contains
          call iw_text("Discard",alignframe=.true.)
          ldum = iw_inputtext("##atpropdiscard",bufsize=1023,textf=w%ap%discard,width=40,sameline=.true.)
          call iw_tooltip("An arithmetic expression of the fields of the system, evaluated at the&
-            & maxima that are not atoms: those where it is not zero are not attractors.&
-            & For instance, ""$1 < 1e-2"" drops the maxima with low density. Empty: all of them&
-            & are kept",ttshown)
+            & maxima that are not atoms: those where it is not zero are not attractors. For&
+            & instance, ""$1 < 1e-2"" drops the maxima with low density",ttshown)
       end if
 
     end subroutine draw_method
@@ -972,11 +957,8 @@ contains
       if (w%ap%bis_gauleg) call igBeginDisabled(.true._c_bool)
       call iw_combo_simple("##atpropbisrays",stropt,w%ap%bis_irays,sameline=.true.)
       if (w%ap%bis_gauleg) call igEndDisabled()
-      call iw_tooltip("The directions from every atom along which the surface of its basin is located,&
-         & and the nodes of the angular quadrature (a Lebedev quadrature). The cost is proportional to&
-         & them, and the error of the integrals goes down slowly with them: a few hundred give&
-         & the charges of a molecule to about 0.001 electrons. In a crystal with cubic symmetry&
-         & the convergence is slower: try the Gauss-Legendre grid (More)",ttshown,whendisabled=.true.)
+      call iw_tooltip("The directions from every atom along which the surface of its basin is&
+         & located, and the nodes of the angular quadrature",ttshown,whendisabled=.true.)
 
       ! the atoms
       call iw_text("Atoms",alignframe=.true.,gap=.true.)
@@ -984,10 +966,8 @@ contains
       call iw_combo_simple("##atpropbisatoms","All" // c_null_char // "Selected in the view" // c_null_char,&
          isel,sameline=.true.,tooltips=&
          "The basins of all the atoms, and of the maxima that are not atoms in the list of critical&
-         & points of the reference field (find them first with Tools > QTAIM > Critical Points). The&
-         & atoms that are equivalent by symmetry are integrated once" // c_null_char //&
-         "The basins of the atoms selected in the view only. The table has those atoms, and there is&
-         & no check of the total number of electrons" // c_null_char,ttshown=ttshown)
+         & points of the reference field (find them first with Tools > QTAIM > Critical Points)" // c_null_char //&
+         "The basins of the atoms selected in the view only" // c_null_char,ttshown=ttshown)
       w%ap%bis_selected = (isel == 1)
       call iw_tooltip("The atoms whose basins are integrated",ttshown)
 
@@ -996,9 +976,8 @@ contains
       okf = sys(isys)%goodfield(iref) .and. .not.sys(isys)%goodfield(iref,type=type_grid)
       measure = iw_button("Estimate Cost##atpropbisest",disabled=.not.okf)
       call iw_tooltip("Estimate how long the calculation takes, from the time that an evaluation of&
-         & the reference field takes (measured now, if it has not been) and the evaluations that a&
-         & ray needs, about " // string(nint(bisect_evals_ray)) // ". It is a rough figure",ttshown,&
-         whendisabled=.true.)
+         & the reference field takes and the evaluations that a ray needs, about " //&
+         string(nint(bisect_evals_ray)),ttshown,whendisabled=.true.)
       if (okf) then
          call request%field_nder1()
          secs = field_cost(isys,iref,measure,request)
@@ -1020,10 +999,7 @@ contains
 
       ! the other grid of rays
       ldum = iw_checkbox("Gauss-Legendre grid",w%ap%bis_gauleg,labelleft=.true.)
-      call iw_tooltip("Use a product of Gauss-Legendre quadratures in the two angles instead of the&
-         & Lebedev quadrature. Its rays do not fall on the symmetry directions of&
-         & a cubic crystal, where the surfaces of the basins have ridges, so it converges better&
-         & there",ttshown)
+      call iw_tooltip("Use a product of Gauss-Legendre quadratures in the two angles",ttshown)
       if (w%ap%bis_gauleg) then
          call iw_text("Polar nodes",alignframe=.true.)
          ldum = iw_intstepper("atpropbisnth",w%ap%bis_ntheta,minval=2_c_int,maxval=bisect_maxnodes,&
@@ -1174,11 +1150,10 @@ contains
          if (ival >= 1 .and. ival <= nc) sysc(isys)%atprop%qname = cname(ival)
          call atprop_touch(isys)
       end if
-      call iw_tooltip("The integrated property that is the number of electrons of an atom: its charge is&
-         & the electrons of the neutral atom less this property. Automatic takes the first property&
-         & of the list that is a field (Pop, the reference field, in the default list): choose&
-         & another if the electron density is a different field. The table of results has the&
-         & charges if there is such a property",ttshown)
+      call iw_tooltip("The integrated property that is the number of electrons of an atom: its&
+         & charge is the electrons of the neutral atom minus this property. Automatic takes the&
+         & first property of the list that is a field (Pop, the reference field, in the default&
+         & list): choose another if the electron density is a different field",ttshown)
 
       ! the electrons of the neutral atoms
       tflags = ImGuiTableFlags_None
@@ -1207,10 +1182,9 @@ contains
                   call atprop_touch(isys)
                   w%okmsg = ""
                end if
-               call iw_tooltip("Number of electrons of the neutral atom of this species in the density&
-                  & that is integrated: the valence electrons of its pseudopotential, or&
-                  & the atomic number if the density has all the electrons. Drag, or double click to&
-                  & type a value",ttshown)
+               call iw_tooltip("Number of electrons of the neutral atom of this species in the&
+                  & density that is integrated: the valence electrons of its pseudopotential, or&
+                  & the atomic number if the density has all the electrons",ttshown)
             end if
             if (igTableSetColumnIndex(3_c_int)) then
                if (sysc(isys)%atprop%zsrc(is) == zsrc_edited) then
@@ -1233,18 +1207,17 @@ contains
             itoken=0,dialog_filter="Pseudopotentials (POTCAR UPF out DEN){(POTCAR),(_DEN$),.upf,.UPF,.out}")
          if (idum > 0) win(idum)%dialog_multi = .true.
       end if
-      call iw_tooltip("Read the valence electrons of the species from the pseudopotential files of the&
-         & calculation: a VASP POTCAR, the UPF files of Quantum ESPRESSO (several can be chosen), the&
-         & output of pw.x or a density file of abinit (_DEN). The species that are not in the files keep&
-         & their values",ttshown)
+      call iw_tooltip("Read the valence electrons of the species from the pseudopotential files of&
+         & the calculation: a VASP POTCAR, the UPF files of Quantum ESPRESSO (several can be&
+         & chosen), the output of pw.x or a density file of abinit (_DEN)",ttshown)
       if (iw_button("Reset##atpropzvalreset",sameline=.true.,disabled=all(sysc(isys)%atprop%zsrc == zsrc_default))) then
          sysc(isys)%atprop%zsrc = zsrc_default
          call atprop_touch(isys)
          w%okmsg = ""
       end if
-      call iw_tooltip("Back to the values of the window: the pseudopotential charges of the field&
-         & that is integrated or, if it has none, of the reference field; the&
-         & atomic numbers if neither has them or the property includes the core density",ttshown,&
+      call iw_tooltip("Reset the values of the window: the pseudopotential charges of the field&
+         & that is integrated or, if it has none, of the reference field; the atomic numbers if&
+         & neither has them or the property includes the core density",ttshown,&
          whendisabled=.true.)
 
     end subroutine draw_charges
@@ -1323,14 +1296,10 @@ contains
          else
             call iw_text(what // ", " // value_str(nexp) // " expected",disabled=.not.bad,danger=bad)
          end if
-         call iw_tooltip("The sum of the property that is the number of electrons, and the electrons&
-            & expected: those of the neutral atoms of the cell (the Charges section). If they differ, the&
-            & charges do not add up to zero: the valence electrons of a species are not those of its&
-            & pseudopotential, the cell is charged, the grid is too coarse for this density, or&
-            & maxima that are not atoms were discarded. A density on a grid with fewer electrons than the&
-            & atomic numbers of its atoms, when nothing says how many each species has in it, is taken&
-            & for a valence density: it has no charges until the valence electrons are set in the&
-            & Charges section (typed, or read from the pseudopotential files)",ttshown)
+         call iw_tooltip("The sum of the property that is the number of electrons, and the&
+            & electrons expected. If they differ, the charges do not add up to zero: the valence&
+            & electrons of a species are not those of its pseudopotential, the cell is charged, the&
+            & grid is too coarse for this density, or maxima that are not atoms were discarded",ttshown)
       end if
 
       ! the properties on the atoms of the view
@@ -1876,11 +1845,10 @@ contains
       col0 = col
       if (.not.okview) call igBeginDisabled(.true._c_bool)
       ch = iw_checkbox("Labels##atpropviewlab",lab,labelleft=.true.,gap=.true.)
-      call iw_tooltip("Label the atoms of the view with the property (the Atomic property text of its&
-         & labels object, where the labels of each atom and the number of decimals are chosen)",ttshown)
+      call iw_tooltip("Label the atoms of the view with the property",ttshown)
       ch = iw_checkbox("Colors##atpropviewcol",col,labelleft=.true.,gap=.true.)
-      call iw_tooltip("Color the atoms of the view by the property (the Atomic property colors of its&
-         & atoms object). The colormap and its range are chosen in the line below",ttshown)
+      call iw_tooltip("Color the atoms of the view by the property. The colormap and its range are&
+         & chosen in the line below",ttshown)
       if (.not.okview) call igEndDisabled()
       if (.not.okview) return
 
@@ -1916,8 +1884,7 @@ contains
       call iw_text("Colormap",alignframe=.true.)
       call iw_combo_simple("##atpropviewcmap",iw_cmap_optstr,icmap,sameline=.true.,changed=chmap,&
          startsatone=.true.)
-      call iw_tooltip("The colors the values of the property are drawn with. Until another is chosen, it&
-         & is a red-blue map for values of both signs and a sequential map for values of one sign",ttshown)
+      call iw_tooltip("The colors the values of the property are drawn with",ttshown)
       if (chmap) cauto = .false. ! the user has chosen: stop suggesting
       ch = iw_checkbox("Auto range##atpropviewauto",rauto,labelleft=.true.,gap=.true.)
       chmap = chmap .or. ch
@@ -2719,8 +2686,7 @@ contains
           return
        elseif (abs(nelec(idspin)) > (1d0 - spin_tol) * nelec(idval)) then
           call add_note("The spin density has as many electrons as the valence density: unless all&
-             & the electrons have the same spin, the file is not a spin density (pp.x with&
-             & plot_num = 6)")
+             & the electrons have the same spin, the file is not a spin density")
        end if
     end if
     sysc(isys)%showfields = .true.
