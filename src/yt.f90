@@ -28,6 +28,7 @@ module yt
   public :: yt_integrate
   public :: yt_isosurface
   public :: yt_weights
+  public :: yt_sum_field
   public :: yt_remap
   public :: ytdata_clean
   public :: ytdata
@@ -64,6 +65,11 @@ module yt
        type(ytdata), intent(inout), optional :: dout
        real*8, intent(inout), optional :: w(:,:,:)
      end subroutine yt_weights
+     module subroutine yt_sum_field(dat,psum,f)
+       type(ytdata), intent(in) :: dat
+       real*8, intent(out) :: psum(:)
+       real*8, intent(in), optional :: f(:,:,:)
+     end subroutine yt_sum_field
      module subroutine yt_remap(s,bas,dat,nattn,ilvec,iatt)
        use types, only: basindat
        type(system), intent(in) :: s

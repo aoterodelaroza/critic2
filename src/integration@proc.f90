@@ -1174,11 +1174,11 @@ contains
     type(field), intent(inout) :: ff
     type(basindat), intent(inout) :: bas
 
-    integer :: i, j
-    integer, allocatable :: idgaux(:,:,:), assigned(:)
-    integer :: nn, nid, nattr0, luw2, n(3), nbasin, nvec
+    integer :: i, j, i1, i2, i3
+    integer, allocatable :: assigned(:)
+    integer :: nn, nid, nattr0, luw2, nbasin, nvec
     real*8 :: dist
-    integer, allocatable :: nlo(:), ibasin(:), ibasin2(:), iio(:), inear(:,:)
+    integer, allocatable :: nlo(:), ibasin(:), iio(:), inear(:,:)
     real*8, allocatable :: fnear(:,:), xattr(:,:)
 
     if (ff%type /= type_grid) &
@@ -1199,7 +1199,6 @@ contains
        end do
        return
     end if
-    n = ff%grid%n
 
     ! reorder the maxima and assign maxima to atoms according to ratom
     if (allocated(bas%icp)) deallocate(bas%icp)
@@ -1252,16 +1251,14 @@ contains
     end do
 
     ! update the idg
-    allocate(idgaux(size(bas%idg,1),size(bas%idg,2),size(bas%idg,3)))
-    idgaux = bas%idg
-    do i = 1, nattr0
-       if (assigned(i) /= i) then
-          where (bas%idg == i)
-             idgaux = assigned(i)
-          end where
-       end if
+    do i3 = 1, size(bas%idg,3)
+       do i2 = 1, size(bas%idg,2)
+          do i1 = 1, size(bas%idg,1)
+             i = bas%idg(i1,i2,i3)
+             if (i >= 1 .and. i <= nattr0) bas%idg(i1,i2,i3) = assigned(i)
+          end do
+       end do
     end do
-    call move_alloc(idgaux,bas%idg)
 
     ! update the weights the YT file
     if (bas%luw /= 0) then
@@ -1270,26 +1267,24 @@ contains
        read (bas%luw) nbasin, nn, nvec
        if (nattr0 /= nbasin) &
           call ferror('int_reorder_gridout','inconsistent number of attractors in yt checkpoint',faterr)
-       allocate(ibasin(nn),ibasin2(nn),nlo(nn),inear(nvec,nn),fnear(nvec,nn),iio(nn))
+       allocate(ibasin(nn),nlo(nn),inear(nvec,nn),fnear(nvec,nn),iio(nn))
        read (bas%luw) nlo
        read (bas%luw) ibasin
        read (bas%luw) iio
        read (bas%luw) inear
        read (bas%luw) fnear
 
-       ! build a new ibasin array
-       ibasin2 = ibasin
-       do i = 1, nattr0
-          where (ibasin == i)
-             ibasin2 = assigned(i)
-          end where
+       ! the new basin of the interior points
+       do j = 1, nn
+          i = ibasin(j)
+          if (i >= 1 .and. i <= nattr0) ibasin(j) = assigned(i)
        end do
 
        ! write the new data to a new scratch file
        luw2 = fopen_scratch()
        write (luw2) nattr0, nn, nvec
        write (luw2) nlo
-       write (luw2) ibasin2
+       write (luw2) ibasin
        write (luw2) iio
        write (luw2) inear
        write (luw2) fnear
@@ -1297,7 +1292,7 @@ contains
        rewind(luw2)
        call fclose(bas%luw)
        bas%luw = luw2
-       deallocate(nlo,ibasin,ibasin2,iio,inear,fnear)
+       deallocate(nlo,ibasin,iio,inear,fnear)
     end if
     deallocate(assigned)
 
@@ -1311,7 +1306,7 @@ contains
   !> data, res(1:npropi) = results.
   subroutine intgrid_fields(s,bas,res)
     use global, only: abort_poll, progress_start, progress_set
-    use yt, only: ytdata, ytdata_clean, yt_weights
+    use yt, only: ytdata, ytdata_clean, yt_weights, yt_sum_field
     use systemmod, only: system, itype_v, itype_f, itype_fval, itype_gmod, &
        itype_lap, itype_lapval, itype_mpoles, itype_expr
     use grid3mod, only: grid3
@@ -1325,17 +1320,16 @@ contains
     type(int_result), intent(inout) :: res(:)
 
     integer :: i1, i2, i3
-    integer :: i, k, m, fid, ntot, lmax, ix
-    real*8, allocatable :: fint(:,:,:), w(:,:,:), rrlm(:)
+    integer :: k, m, fid, ntot, lmax, ix
+    real*8, allocatable :: fint(:,:,:), w(:,:,:), rrlm(:), mpole(:,:)
     type(grid3) :: faux
     logical :: ok, fillgrd
-    logical :: plmask(s%npropi), first
+    logical :: plmask(s%npropi)
     real*8 :: lprop(s%npropi), x(3), x2(3), padd, p(3), dv(3), r
     real*8 :: tp(2)
     type(ytdata) :: dat
     character(len=:), allocatable :: errmsg
 
-    first = .true.
     errmsg = ""
     ntot = bas%n(1)*bas%n(2)*bas%n(3)
     call progress_start(s%npropi,"properties")
@@ -1349,24 +1343,10 @@ contains
           ! integrate the basin volume
           if (allocated(res(k)%psum)) deallocate(res(k)%psum)
           allocate(res(k)%psum(bas%nattr))
-          res(k)%psum = 0d0
           write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(s%propi(k)%prop_name)
 
-          if (first) call run_first_pass()
-
-          ! compute weights and integrate the scalar field properties
-          !$omp parallel do private(padd) firstprivate(w)
-          do i = 1, bas%nattr
-             if (.not.bas%docelatom(bas%icp(i))) cycle
-             if (bas%imtype == imtype_yt) then
-                call yt_weights(din=dat,idb=i,w=w)
-                padd = sum(w) * s%c%omega / real(ntot,8)
-             else
-                padd = count(bas%idg == i) * s%c%omega / real(ntot,8)
-             endif
-             res(k)%psum(i) = res(k)%psum(i) + padd
-          end do
-          !$omp end parallel do
+          ! the volume of all basins
+          call sum_basins(res(k)%psum)
           res(k)%outmode = out_field
        elseif (s%propi(k)%itype == itype_f.or.s%propi(k)%itype == itype_fval.or.&
           s%propi(k)%itype == itype_gmod.or.s%propi(k)%itype == itype_lap .or.&
@@ -1388,8 +1368,6 @@ contains
              end if
           end if
           write (uout,'("+ Integrated property (number ",A,"): ",A)') string(k), string(s%propi(k)%prop_name)
-
-          if (first) call run_first_pass()
 
           if (.not.allocated(fint)) &
              allocate(fint(bas%n(1),bas%n(2),bas%n(3)))
@@ -1445,21 +1423,9 @@ contains
              ! all types of integration except for multipoles
              if (allocated(res(k)%psum)) deallocate(res(k)%psum)
              allocate(res(k)%psum(bas%nattr))
-             res(k)%psum = 0d0
 
-             ! compute weights and integrate the scalar field properties
-             !$omp parallel do private(padd) firstprivate(w)
-             do i = 1, bas%nattr
-                if (.not.bas%docelatom(bas%icp(i))) cycle
-                if (bas%imtype == imtype_yt) then
-                   call yt_weights(din=dat,idb=i,w=w)
-                   padd = sum(w * fint) * s%c%omega / real(ntot,8)
-                else
-                   padd = sum(fint,bas%idg==i) * s%c%omega / real(ntot,8)
-                endif
-                res(k)%psum(i) = res(k)%psum(i) + padd
-             end do
-             !$omp end parallel do
+             ! integrate the scalar field in all basins
+             call sum_basins(res(k)%psum,fint)
              res(k)%outmode = out_field
           else
              ! multipoles
@@ -1474,8 +1440,10 @@ contains
              res(k)%mpole = 0d0
 
              if (bas%imtype == imtype_yt) then
-                w = 0d0
-                !$omp parallel do private(p,dv,r,tp) firstprivate(w,rrlm)
+                ! the weights of one basin at a time
+                call load_yt()
+                if (.not.allocated(w)) allocate(w(bas%n(1),bas%n(2),bas%n(3)))
+                !$omp parallel do private(p,dv,r,tp,w) firstprivate(rrlm)
                 do m = 1, bas%nattr
                    ! a cancelled calculation (the GUI): skip the rest
                    if (abort_poll()) cycle
@@ -1500,7 +1468,9 @@ contains
                 !$omp end parallel do
              else
                 ! calculate the multipoles, with bader and isosurface
-                !$omp parallel do private(p,ix,dv,r,tp) firstprivate(rrlm)
+                allocate(mpole(size(rrlm,1),bas%nattr))
+                mpole = 0d0
+                !$omp parallel do private(p,ix,dv,r,tp) firstprivate(rrlm) reduction(+:mpole)
                 do i1 = 1, bas%n(1)
                    p(1) = real(i1-1,8)
                    do i2 = 1, bas%n(2)
@@ -1516,13 +1486,12 @@ contains
                          call tosphere(dv,r,tp)
                          call genrlm_real(lmax,r,tp,rrlm)
 
-                         !$omp critical (accum)
-                         res(k)%mpole(:,ix) = res(k)%mpole(:,ix) + rrlm * fint(i1,i2,i3)
-                         !$omp end critical (accum)
+                         mpole(:,ix) = mpole(:,ix) + rrlm * fint(i1,i2,i3)
                       end do
                    end do
                 end do
                 !$omp end parallel do
+                call move_alloc(mpole,res(k)%mpole)
              endif
              if (abort_poll()) return
              res(k)%outmode = out_mpoles
@@ -1545,17 +1514,53 @@ contains
     end if
 
   contains
-    subroutine run_first_pass()
-      ! YT, get the data
-      if (bas%imtype == imtype_yt) then
-         allocate(w(bas%n(1),bas%n(2),bas%n(3)))
-         w = 0d0
-         call yt_weights(luw=bas%luw,dout=dat)
-      end if
+    !> Read the data for the YT weights, if it has not been read yet.
+    subroutine load_yt()
 
-      ! do not run this again
-      first = .false.
-    end subroutine run_first_pass
+      if (bas%imtype == imtype_yt .and. .not.allocated(dat%nlo)) &
+         call yt_weights(luw=bas%luw,dout=dat)
+
+    end subroutine load_yt
+
+    !> Integrate the grid field f in all the basins with one pass
+    !> over the grid: psum(i) is the sum of f over the points of
+    !> basin i (with their weights, in YT) times the volume of a grid
+    !> point, and zero for a basin that is not integrated. If f is
+    !> not given, psum has the volumes of the basins.
+    subroutine sum_basins(psum,f)
+      real*8, intent(out) :: psum(:)
+      real*8, intent(in), optional :: f(:,:,:)
+
+      integer :: j1, j2, j3, id
+
+      if (bas%imtype == imtype_yt) then
+         call load_yt()
+         call yt_sum_field(dat,psum,f)
+      else
+         psum = 0d0
+         do j3 = 1, bas%n(3)
+            do j2 = 1, bas%n(2)
+               do j1 = 1, bas%n(1)
+                  id = bas%idg(j1,j2,j3)
+                  if (id < 1 .or. id > bas%nattr) cycle
+                  if (present(f)) then
+                     psum(id) = psum(id) + f(j1,j2,j3)
+                  else
+                     psum(id) = psum(id) + 1d0
+                  end if
+               end do
+            end do
+         end do
+      end if
+      do id = 1, bas%nattr
+         if (bas%docelatom(bas%icp(id))) then
+            psum(id) = psum(id) * s%c%omega / real(ntot,8)
+         else
+            psum(id) = 0d0
+         end if
+      end do
+
+    end subroutine sum_basins
 
   end subroutine intgrid_fields
 

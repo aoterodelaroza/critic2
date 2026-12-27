@@ -571,6 +571,53 @@ contains
 
   end subroutine yt_weights
 
+  !> Sum the values of the grid field f over every YT basin, with the
+  !> weights of the basin: psum(i) = sum_X w_i(X) * f(X), where w_i
+  !> is what yt_weights gives for basin i and dat is the data for
+  !> the weights. If f is not given, psum(i) is the sum of the
+  !> weights of basin i. The value at a point shared between basins
+  !> is passed up to its neighbors of higher density, in the fractions
+  !> that bring the weights down in yt_weights, so one pass over the
+  !> grid does all the basins.
+  module subroutine yt_sum_field(dat,psum,f)
+    type(ytdata), intent(in) :: dat
+    real*8, intent(out) :: psum(:)
+    real*8, intent(in), optional :: f(:,:,:)
+
+    real*8, allocatable :: fs(:)
+    integer :: i, j, k, l
+
+    ! the field in order of increasing density
+    allocate(fs(dat%nn))
+    if (present(f)) then
+       l = 0
+       do k = lbound(f,3), ubound(f,3)
+          do j = lbound(f,2), ubound(f,2)
+             do i = lbound(f,1), ubound(f,1)
+                l = l + 1
+                fs(dat%iio(l)) = f(i,j,k)
+             end do
+          end do
+       end do
+    else
+       fs = 1d0
+    end if
+
+    ! pass the values of the shared points up (a point is done before
+    ! any of its neighbors of higher density) and add those of the
+    ! points in the interior of each basin
+    psum = 0d0
+    do j = 1, dat%nn
+       do k = 1, dat%nlo(j)
+          fs(j) = fs(j) + dat%fnear(k,j) * fs(dat%inear(k,j))
+       end do
+       i = dat%ibasin(j)
+       if (i >= 1 .and. i <= size(psum,1)) psum(i) = psum(i) + fs(j)
+    end do
+    deallocate(fs)
+
+  end subroutine yt_sum_field
+
   !> Remap the attractors from a yt calculation for DIs.
   module subroutine yt_remap(s,bas,dat,nattn,ilvec,iatt)
     use types, only: basindat, realloc
