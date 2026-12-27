@@ -36,8 +36,8 @@ submodule (integration) proc
   ! function read_chk_header(fname,nbnd,nbndw,nlat,nmo,nlattot,nspin,nattr,sijtype) result(haschk)
   ! subroutine read_sijchk_body(sijfname,kpt,occ,sij)
   ! subroutine read_fachk_body(fafname,fa)
-  ! subroutine calc_sij_wannier(s,fid,wancut,useu,restart,imtype,natt1,iatt,doatcel,ilvec,idg1,xattr,dat,luevc,luevc_ibnd,sij)
-  ! subroutine calc_sij_psink(s,fid,restart,imtype,natt1,iatt,doatcel,ilvec,idg1,xattr,dat,sij)
+  ! subroutine calc_sij_wannier(s,bas,fid,wancut,useu,restart,natt1,iatt,ilvec,idg1,luevc,luevc_ibnd,sij)
+  ! subroutine calc_sij_psink(s,bas,fid,restart,natt1,iatt,ilvec,idg1,sij)
   ! subroutine calc_fa_wannier(res,nmo,nbnd,nlat,nattr,nspin,di3)
   ! subroutine calc_di3_wannier(res,nmo,nbnd,nlat,nattr,nspin,atom1,atom2)
   ! subroutine calc_fa_psink(res,nmo,nbnd,nlat,nattr,nspin,kpt,occ)
@@ -306,7 +306,6 @@ contains
     bas%isov = 0d0
     bas%n = 0
     bas%nattr = 0
-    bas%luw = 0
 
   end subroutine intgrid_init
 
@@ -328,10 +327,10 @@ contains
     use citations, only: cite_print, cite_bader_2006, cite_bader_2007, cite_bader_2009, cite_yt_2011
     use hirshfeld, only: hirsh_grid, voronoi_grid
     use bader, only: bader_integrate
-    use yt, only: yt_integrate, yt_isosurface
+    use yt, only: yt_integrate, yt_isosurface, ytdata_clean
     use systemmod, only: system
     use global, only: iunit, iunitname0, dunit0, abort_requested
-    use tools_io, only: uout, string, fclose
+    use tools_io, only: uout, string
     use types, only: basindat, int_result
     type(system), intent(inout) :: s
     type(basindat), intent(inout) :: bas
@@ -341,7 +340,7 @@ contains
     real*8, allocatable :: faux(:,:,:)
 
     ! discard the results of a previous run
-    bas%luw = 0
+    call ytdata_clean(bas%yt)
     bas%nattr = 0
     bas%nfar = 0
     if (allocated(bas%far)) deallocate(bas%far)
@@ -541,13 +540,10 @@ contains
 
     end subroutine far_maxima
 
-    !> Close the YT weights file and free the basin field.
+    !> Free the data for the YT weights and the basin field.
     subroutine cleanup()
 
-      if (bas%luw /= 0) then
-         call fclose(bas%luw)
-         bas%luw = 0
-      end if
+      call ytdata_clean(bas%yt)
       if (allocated(bas%f)) deallocate(bas%f)
 
     end subroutine cleanup
@@ -1233,7 +1229,7 @@ contains
   !> and exit.
   subroutine int_reorder_gridout(ff,bas)
     use fieldmod, only: field, type_grid
-    use tools_io, only: ferror, faterr, fopen_scratch, fclose
+    use tools_io, only: ferror, faterr
     use types, only: realloc, basindat
     use param, only: icrd_crys
     type(field), intent(inout) :: ff
@@ -1241,10 +1237,9 @@ contains
 
     integer :: i, j, i1, i2, i3
     integer, allocatable :: assigned(:), inew(:)
-    integer :: nn, nid, nattr0, luw2, nbasin, nvec
+    integer :: nn, nid, nattr0
     real*8 :: dist
-    integer, allocatable :: nlo(:), ibasin(:), iio(:), inear(:,:)
-    real*8, allocatable :: fnear(:,:), xattr(:,:)
+    real*8, allocatable :: xattr(:,:)
 
     if (ff%type /= type_grid) &
        call ferror("int_reorder_gridout","BADER/YT/ISOSURFACE/... can only be used with grids",faterr)
@@ -1336,39 +1331,12 @@ contains
        end do
     end do
 
-    ! update the weights the YT file
-    if (bas%luw /= 0) then
-       ! read all the info from the scratch file
-       rewind(bas%luw)
-       read (bas%luw) nbasin, nn, nvec
-       if (nattr0 /= nbasin) &
-          call ferror('int_reorder_gridout','inconsistent number of attractors in yt checkpoint',faterr)
-       allocate(ibasin(nn),nlo(nn),inear(nvec,nn),fnear(nvec,nn),iio(nn))
-       read (bas%luw) nlo
-       read (bas%luw) ibasin
-       read (bas%luw) iio
-       read (bas%luw) inear
-       read (bas%luw) fnear
-
-       ! the new basin of the interior points
-       do j = 1, nn
-          i = ibasin(j)
-          if (i >= 1 .and. i <= nattr0) ibasin(j) = assigned(i)
+    ! the new basin of the interior points, in the data for the YT weights
+    if (allocated(bas%yt%ibasin)) then
+       do j = 1, bas%yt%nn
+          i = bas%yt%ibasin(j)
+          if (i >= 1 .and. i <= nattr0) bas%yt%ibasin(j) = assigned(i)
        end do
-
-       ! write the new data to a new scratch file
-       luw2 = fopen_scratch()
-       write (luw2) nattr0, nn, nvec
-       write (luw2) nlo
-       write (luw2) ibasin
-       write (luw2) iio
-       write (luw2) inear
-       write (luw2) fnear
-       call flush(luw2)
-       rewind(luw2)
-       call fclose(bas%luw)
-       bas%luw = luw2
-       deallocate(nlo,ibasin,iio,inear,fnear)
     end if
     deallocate(assigned)
 
@@ -1382,7 +1350,7 @@ contains
   !> data, res(1:npropi) = results.
   subroutine intgrid_fields(s,bas,res)
     use global, only: abort_poll, progress_start, progress_set
-    use yt, only: ytdata, ytdata_clean, yt_weights, yt_sum_field
+    use yt, only: yt_weights, yt_sum_field
     use systemmod, only: system, itype_v, itype_f, itype_fval, itype_gmod, &
        itype_lap, itype_lapval, itype_mpoles, itype_expr
     use grid3mod, only: grid3
@@ -1403,7 +1371,6 @@ contains
     logical :: plmask(s%npropi)
     real*8 :: lprop(s%npropi), x(3), x2(3), padd, p(3), dv(3), r
     real*8 :: tp(2)
-    type(ytdata) :: dat
     character(len=:), allocatable :: errmsg
 
     errmsg = ""
@@ -1517,14 +1484,13 @@ contains
 
              if (bas%imtype == imtype_yt) then
                 ! the weights of one basin at a time
-                call load_yt()
                 if (.not.allocated(w)) allocate(w(bas%n(1),bas%n(2),bas%n(3)))
                 !$omp parallel do private(p,dv,r,tp,w) firstprivate(rrlm)
                 do m = 1, bas%nattr
                    ! a cancelled calculation (the GUI): skip the rest
                    if (abort_poll()) cycle
                    if (.not.bas%docelatom(bas%icp(m))) cycle
-                   call yt_weights(din=dat,idb=m,w=w)
+                   call yt_weights(bas%yt,m,w)
                    do i1 = 1, bas%n(1)
                       if (abort_poll()) exit
                       do i2 = 1, bas%n(2)
@@ -1585,19 +1551,8 @@ contains
     ! clean up
     if (allocated(fint)) deallocate(fint)
     if (allocated(w)) deallocate(w)
-    if (bas%imtype == imtype_yt) then
-       call ytdata_clean(dat)
-    end if
 
   contains
-    !> Read the data for the YT weights, if it has not been read yet.
-    subroutine load_yt()
-
-      if (bas%imtype == imtype_yt .and. .not.allocated(dat%nlo)) &
-         call yt_weights(luw=bas%luw,dout=dat)
-
-    end subroutine load_yt
-
     !> Integrate the grid field f in all the basins with one pass
     !> over the grid: psum(i) is the sum of f over the points of
     !> basin i (with their weights, in YT) times the volume of a grid
@@ -1610,8 +1565,7 @@ contains
       integer :: j1, j2, j3, id
 
       if (bas%imtype == imtype_yt) then
-         call load_yt()
-         call yt_sum_field(dat,psum,f)
+         call yt_sum_field(bas%yt,psum,f)
       else
          psum = 0d0
          do j3 = 1, bas%n(3)
@@ -2054,7 +2008,7 @@ contains
   !> grids. bas = integration driver data, res(1:npropi) = results.
   subroutine intgrid_deloc(s,bas,res)
     use bader, only: bader_remap
-    use yt, only: yt_weights, ytdata, ytdata_clean, yt_remap
+    use yt, only: yt_remap
     use systemmod, only: system, itype_deloc_wnr, itype_deloc_psink, itype_deloc_sijchk, itype_deloc_fachk
     use fieldmod, only: type_grid, type_wfn
     use crystalmod, only: crystal
@@ -2068,21 +2022,19 @@ contains
     type(int_result), intent(inout) :: res(:)
 
     integer :: j, l, natt1
-    logical :: calcsij, first, ok
+    logical :: calcsij, ok
     integer :: luevc(2), luevc_ibnd(2)
     integer :: fid
     integer :: nlat(3), nbnd, nbndw(2), nlattot, nmo, nspin, nattn
     integer, allocatable :: iatt(:), ilvec(:,:), idg1(:,:,:)
-    type(ytdata) :: dat
     character(len=:), allocatable :: sijfname, fafname
-    real*8, allocatable :: w(:,:,:), kpt(:,:), occ(:,:,:)
+    real*8, allocatable :: kpt(:,:), occ(:,:,:)
     integer :: isijtype
 
     ! only for bader integration
     if (bas%imtype /= imtype_bader .and. bas%imtype /= imtype_yt) return
 
     ! run over all integrable properties
-    first = .true.
     do l = 1, s%npropi
        if (res(l)%done) cycle
        if (.not.s%propi(l)%used) cycle
@@ -2248,16 +2200,8 @@ contains
 
        !!! calculate Sij !!!
        if (calcsij) then
-          ! write header and allocate YT weights
+          ! write header
           write (uout,'("# Calculating atomic overlap matrices")')
-
-          ! get the data for YT
-          if (first .and. bas%imtype == imtype_yt) then
-             allocate(w(bas%n(1),bas%n(2),bas%n(3)))
-             w = 0d0
-             call yt_weights(luw=bas%luw,dout=dat)
-             first = .false.
-          end if
 
           ! Recalculate the number of attractors without cell translation symmetry.
           ! Calculate basin spreads.
@@ -2265,7 +2209,7 @@ contains
           if (bas%imtype == imtype_bader) then
              call bader_remap(s,bas,nattn,idg1,ilvec,iatt)
           else
-             call yt_remap(s,bas,dat,nattn,ilvec,iatt)
+             call yt_remap(s,bas,nattn,ilvec,iatt)
           end if
           write (uout,'(99(A," "))') "  Attractors after remapping =", string(nattn)
 
@@ -2306,8 +2250,8 @@ contains
 
              ! calculate overlaps
              write (uout,'(99(A," "))') "# Calculating overlaps..."
-             call calc_sij_wannier(s,fid,s%propi(l)%wancut,s%propi(l)%useu,s%propi(l)%sijrestart,&
-                bas%imtype,nattn,iatt,bas%docelatom,ilvec,idg1,bas%xattr,dat,luevc,luevc_ibnd,res(l)%sijc)
+             call calc_sij_wannier(s,bas,fid,s%propi(l)%wancut,s%propi(l)%useu,s%propi(l)%sijrestart,&
+                nattn,iatt,ilvec,idg1,luevc,luevc_ibnd,res(l)%sijc)
 
              ! close the rotated evc scratch files
              if (luevc(1) >= 0) call fclose(luevc(1))
@@ -2316,8 +2260,7 @@ contains
           elseif (s%propi(l)%itype == itype_deloc_psink) then
              !!! using bloch functions !!!
              write (uout,'(99(A," "))') "# Calculating overlaps..."
-             call calc_sij_psink(s,fid,s%propi(l)%sijrestart,bas%imtype,nattn,iatt,bas%docelatom,ilvec,&
-                idg1,bas%xattr,dat,res(l)%sijc)
+             call calc_sij_psink(s,bas,fid,s%propi(l)%sijrestart,nattn,iatt,ilvec,idg1,res(l)%sijc)
 
           end if
           deallocate(iatt,ilvec)
@@ -2398,12 +2341,6 @@ contains
        res(l)%nlat = nlat
        res(l)%nspin = nspin
    end do ! l = 1, s%npropi
-
-    ! clean up
-    if (bas%imtype == imtype_yt) then
-       if (allocated(w)) deallocate(w)
-       call ytdata_clean(dat)
-    end if
 
   end subroutine intgrid_deloc
 
@@ -2584,33 +2521,29 @@ contains
   end subroutine read_fachk_body
 
   !> Calculate the atomic overlap matrices (sij) from the complex
-  !> Wannier functions in field fid. Use integration method imtype
-  !> (bader/yt), with natt1 remapped attractors, iatt = attractor
-  !> mapping, ilvec = attractor lattice vector, idg1 = grid assignment
-  !> to attractors in Bader, xattr = attractor position, dat = YT data
-  !> type. luevc are the two scratch files for the rotated evc and
-  !> luevc_ibnd are the band pointers in those files.
-  subroutine calc_sij_wannier(s,fid,wancut,useu,restart,imtype,natt1,iatt,doatcel,&
-     ilvec,idg1,xattr,dat,luevc,luevc_ibnd,sij)
+  !> Wannier functions in field fid, with the basins of the grid
+  !> integration bas (bader/yt): natt1 remapped attractors, iatt =
+  !> attractor mapping, ilvec = attractor lattice vector, idg1 = grid
+  !> assignment to attractors in Bader. luevc are the two scratch
+  !> files for the rotated evc and luevc_ibnd are the band pointers in
+  !> those files.
+  subroutine calc_sij_wannier(s,bas,fid,wancut,useu,restart,natt1,iatt,ilvec,idg1,luevc,luevc_ibnd,sij)
     use systemmod, only: system
-    use yt, only: yt_weights, ytdata, ytdata_clean
+    use yt, only: yt_weights
     use crystalmod, only: crystal
     use crystalseedmod, only: crystalseed
     use tools_io, only: ferror, faterr, uout, string
-    use types, only: sijtype_wnr
+    use types, only: sijtype_wnr, basindat
     type(system), intent(inout) :: s
+    type(basindat), intent(in) :: bas
     integer, intent(in) :: fid
     real*8, intent(in) :: wancut
     logical, intent(in) :: useu
     logical, intent(in) :: restart
-    integer, intent(in) :: imtype
     integer, intent(in) :: natt1
     integer, intent(in) :: iatt(natt1)
-    logical, intent(in) :: doatcel(0:)
     integer, intent(in) :: ilvec(3,natt1)
     integer, intent(in), allocatable :: idg1(:,:,:)
-    real*8, intent(in) :: xattr(:,:)
-    type(ytdata), intent(in) :: dat
     integer, intent(in) :: luevc(2)
     integer, intent(inout) :: luevc_ibnd(2)
     complex*16, intent(out) :: sij(:,:,:,:)
@@ -2682,7 +2615,7 @@ contains
     allocate(lovrlp(0:nwan(1)-1,0:nwan(2)-1,0:nwan(3)-1,0:nwan(1)-1,0:nwan(2)-1,0:nwan(3)-1))
 
     ! the big loop
-    if (imtype == imtype_yt) &
+    if (bas%imtype == imtype_yt) &
        allocate(w(n(1),n(2),n(3)),wmask(n(1),n(2),n(3)),psic2(n(1),n(2),n(3)))
     do is = 1, nspin
        if (okrestart .and. is < is_restart) cycle
@@ -2720,7 +2653,7 @@ contains
              end if
 
              ncalc = 0
-             if (imtype == imtype_bader) then
+             if (bas%imtype == imtype_bader) then
                 ! bader integration
                 psic = 0d0
                 !$omp parallel do private(ia,ja,ka,iba,ib,jb,kb,ibb,padd,imo1,jmo1,ilata,ilatb) firstprivate(psic)
@@ -2736,7 +2669,7 @@ contains
 
                       psic = conjg(f1(:,:,:,ilata)) * f2(:,:,:,ilatb)
                       do i = 1, natt1
-                         if (.not.doatcel(iatt(i))) cycle
+                         if (.not.bas%docelatom(iatt(i))) cycle
                          padd = sum(psic,idg1==i)
                          call packidx(ia-ilvec(1,i),ja-ilvec(2,i),ka-ilvec(3,i),iba,imo1,nmo,nbnd,nwan)
                          call packidx(ib-ilvec(1,i),jb-ilvec(2,i),kb-ilvec(3,i),ibb,jmo1,nmo,nbnd,nwan)
@@ -2760,15 +2693,15 @@ contains
                 !$omp parallel do private(p,x,xs,d2,ia,ja,ka,iba,ib,jb,kb,ibb,padd,imo1,jmo1,ilata,ilatb)&
                 !$omp firstprivate(psic,psic2,w,wmask)
                 do i = 1, natt1
-                   if (.not.doatcel(iatt(i))) cycle
-                   call yt_weights(din=dat,idb=iatt(i),w=w)
+                   if (.not.bas%docelatom(iatt(i))) cycle
+                   call yt_weights(bas%yt,iatt(i),w)
                    wmask = .false.
                    do m3 = 1, n(3)
                       do m2 = 1, n(2)
                          do m1 = 1, n(1)
                             if (abs(w(m1,m2,m3)) < 1d-15) cycle
                             p = (/m1,m2,m3/)
-                            x = real(p-1,8) / n - xattr(:,iatt(i))
+                            x = real(p-1,8) / n - bas%xattr(:,iatt(i))
                             xs = x
                             call s%c%shortest(xs,d2)
                             p = nint(x - s%c%c2x(xs))
@@ -2809,7 +2742,7 @@ contains
                    end do ! imo
                 end do ! i = 1, natt1
                 !$omp end parallel do
-             end if ! imtype == bader/yt
+             end if ! bas%imtype == bader/yt
 
 
              if (restart) &
@@ -2823,7 +2756,7 @@ contains
 
     ! clean up
     deallocate(f1,f2,psic,lovrlp)
-    if (imtype == imtype_yt) &
+    if (bas%imtype == imtype_yt) &
        deallocate(w,wmask,psic2)
 
     ! scale
@@ -2832,28 +2765,25 @@ contains
   end subroutine calc_sij_wannier
 
   !> Calculate the atomic overlap matrices (sij) from the Bloch
-  !> functions in field fid. Use integration method imtype (bader/yt),
-  !> with natt1 remapped attractors, iatt = attractor mapping, ilvec =
-  !> attractor lattice vector, idg1 = grid assignment to attractors in
-  !> Bader, xattr = attractor position, dat = YT data type.
-  subroutine calc_sij_psink(s,fid,restart,imtype,natt1,iatt,doatcel,ilvec,idg1,xattr,dat,sij)
+  !> functions in field fid, with the basins of the grid integration
+  !> bas (bader/yt): natt1 remapped attractors, iatt = attractor
+  !> mapping, ilvec = attractor lattice vector, idg1 = grid assignment
+  !> to attractors in Bader (not allocated in YT).
+  subroutine calc_sij_psink(s,bas,fid,restart,natt1,iatt,ilvec,idg1,sij)
     use systemmod, only: system
-    use yt, only: yt_weights, ytdata, ytdata_clean
+    use yt, only: yt_weights
     use crystalmod, only: crystal
     use tools_io, only: ferror, faterr, uout, string, fopen_read, fclose
-    use types, only: sijtype_psink
+    use types, only: sijtype_psink, basindat
     use param, only: tpi, img
     type(system), intent(inout) :: s
+    type(basindat), intent(in) :: bas
     integer, intent(in) :: fid
     logical, intent(in) :: restart
-    integer, intent(in) :: imtype
     integer, intent(in) :: natt1
     integer, intent(in) :: iatt(natt1)
-    logical, intent(in) :: doatcel(0:)
     integer, intent(in) :: ilvec(3,natt1)
-    integer, intent(in) :: idg1(:,:,:)
-    real*8, intent(in) :: xattr(:,:)
-    type(ytdata), intent(in) :: dat
+    integer, intent(in), allocatable :: idg1(:,:,:)
     complex*16, intent(out) :: sij(:,:,:,:)
 
     integer :: n(3), is, ik, ibnd, ik1, ibnd1, ik2, ibnd2, nks, nbnd, nspin
@@ -2930,7 +2860,7 @@ contains
     end if
 
     ! the big loop
-    if (imtype == imtype_yt) &
+    if (bas%imtype == imtype_yt) &
        allocate(w(n(1),n(2),n(3)),wmask(n(1),n(2),n(3)),psic(n(1),n(2),n(3)))
     do is = 1, nspin
        if (okrestart .and. is < is_restart) cycle
@@ -2972,9 +2902,9 @@ contains
                 end do
              end do
 
-             if (imtype == imtype_bader) then
+             if (bas%imtype == imtype_bader) then
                 do i = 1, natt1
-                   if (doatcel(iatt(i))) then
+                   if (bas%docelatom(iatt(i))) then
                       sij(imo1,imo2,iatt(i),is) = sij(imo1,imo2,iatt(i),is) + &
                          sum(psic,idg1==i) * exp(tpi*img*(kdif(1)*ilvec(1,i)+kdif(2)*ilvec(2,i)+kdif(3)*ilvec(3,i)))
                    end if
@@ -2984,15 +2914,15 @@ contains
                 w = 0d0
                 wmask = .false.
                 do i = 1, natt1
-                   if (.not.doatcel(iatt(i))) cycle
-                   call yt_weights(din=dat,idb=iatt(i),w=w)
+                   if (.not.bas%docelatom(iatt(i))) cycle
+                   call yt_weights(bas%yt,iatt(i),w)
                    wmask = .false.
                    do m3 = 1, n(3)
                       do m2 = 1, n(2)
                          do m1 = 1, n(1)
                             if (abs(w(m1,m2,m3)) < 1d-15) cycle
                             p = (/m1,m2,m3/)
-                            x = real(p-1,8) / n - xattr(:,iatt(i))
+                            x = real(p-1,8) / n - bas%xattr(:,iatt(i))
                             xs = x
                             call s%c%shortest(xs,d2)
                             p = nint(x - s%c%c2x(xs))
@@ -3008,7 +2938,7 @@ contains
                    sij(imo1,imo2,iatt(i),is) = sij(imo1,imo2,iatt(i),is) + &
                       sum(psi2,wmask) * exp(tpi*img*(kdif(1)*ilvec(1,i)+kdif(2)*ilvec(2,i)+kdif(3)*ilvec(3,i)))
                 end do
-             end if ! imtype == bader/yt
+             end if ! bas%imtype == bader/yt
           end do ! imo2
           !$omp end parallel do
           write (uout,'("    State k=",A," n=",A," of total (k=",A,",n=",A,"). Spin ",A,"/",A)') &
@@ -4525,7 +4455,7 @@ contains
   !> Plot the atomic basins found by YT or BADER to graphical files.
   !> bas = integration driver data.
   subroutine int_gridbasins(s,bas)
-    use yt, only: yt_weights, ytdata_clean, ytdata
+    use yt, only: yt_weights
     use systemmod, only: system
     use global, only: fileroot
     use graphics, only: grhandle
@@ -4541,7 +4471,6 @@ contains
     real*8 :: d2, x(3), xd(3), xrhotmp
     real*8, allocatable :: w(:,:,:)
     integer, allocatable :: idg0(:,:,:)
-    type(ytdata) :: dat
     type(grhandle) :: gr
     integer :: nvert, nf
     real*8, allocatable :: xvert(:,:), xrho(:)
@@ -4569,14 +4498,12 @@ contains
     idg0 = 0
     if (bas%imtype == imtype_yt) then
        allocate(w(n(1),n(2),n(3)))
-       call yt_weights(luw=bas%luw,dout=dat)
        do i = 1, bas%nattr
-          call yt_weights(din=dat,idb=i,w=w)
+          call yt_weights(bas%yt,i,w)
           where(w >= 0.5d0)
              idg0 = i
           end where
        end do
-       call ytdata_clean(dat)
        deallocate(w)
     else
        idg0 = bas%idg
@@ -4654,28 +4581,22 @@ contains
   subroutine int_cubew(s,bas)
     use hirshfeld, only: hirsh_weights
     use systemmod, only: system
-    use yt, only: ytdata, yt_weights, ytdata_clean
+    use yt, only: yt_weights
     use global, only: fileroot
     use tools_io, only: uout, string
     use types, only: basindat
     type(system), intent(inout) :: s
     type(basindat), intent(in) :: bas
 
-    type(ytdata) :: dat
     real*8, allocatable :: w(:,:,:)
     character(len=:), allocatable :: file
     integer :: i
 
     if (.not.bas%wcube) return
     allocate(w(bas%n(1),bas%n(2),bas%n(3)))
-    if (bas%imtype == imtype_yt) then
-       w = 0d0
-       call yt_weights(luw=bas%luw,dout=dat)
-    end if
-
     do i = 1, bas%nattr
        if (bas%imtype == imtype_yt) then
-          call yt_weights(din=dat,idb=i,w=w)
+          call yt_weights(bas%yt,i,w)
        elseif (bas%imtype == imtype_hirshfeld) then
           call hirsh_weights(s,bas,i,w)
        else
@@ -4697,10 +4618,6 @@ contains
     end if
 
     deallocate(w)
-
-    if (bas%imtype == imtype_yt) then
-       call ytdata_clean(dat)
-    end if
 
   end subroutine int_cubew
 

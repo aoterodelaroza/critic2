@@ -43,6 +43,7 @@ module types
   public :: realloc
   public :: gpathp
   public :: farmax
+  public :: ytdata
   public :: basindat
   public :: basindat_note_far
   public :: int_result
@@ -377,6 +378,16 @@ module types
      integer :: id ! the atom, in the complete list
   end type farmax
 
+  !> Data needed to generate the YT weights of a basin (module yt).
+  type ytdata
+     integer :: nn !< Number of grid points
+     integer, allocatable :: nlo(:) !< Number of points with lower density
+     integer, allocatable :: ibasin(:) !< Basin identifier for interior points
+     integer, allocatable :: iio(:) !< Density sorting map
+     integer, allocatable :: inear(:,:) !< Identifiers for neighbor points
+     real*8, allocatable :: fnear(:,:) !< Flux to neighbor
+  end type ytdata
+
   !> Basin data for grid integration
   type basindat
      ! integration input
@@ -405,7 +416,7 @@ module types
      real*8, allocatable :: xattr(:,:) ! coordinates of attractors (cryst. coords.)
      integer, allocatable :: idg(:,:,:) ! attractor assignment of grid nodes (0 = none; YT: of the largest flux, at shared nodes)
      integer, allocatable :: icp(:) ! identify of the attractors in the CP list
-     integer :: luw ! YT weights generator, logical unit
+     type(ytdata) :: yt ! YT: the data for the weights of the basins (allocated only during the calculation)
      ! the far maxima (YT, BADER without non-nuclear maxima), set by intgrid_compute
      real*8 :: rfar = huge(1d0) ! a maximum given to an atom from farther than this is a far maximum (bohr)
      integer :: nfar = 0 ! number of far maxima

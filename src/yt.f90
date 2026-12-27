@@ -21,6 +21,7 @@
 ! for details on the algorithm.
 module yt
   use systemmod, only: system
+  use types, only: ytdata
   implicit none
 
   private
@@ -31,19 +32,6 @@ module yt
   public :: yt_sum_field
   public :: yt_remap
   public :: ytdata_clean
-  public :: ytdata
-
-  !> Data needed to regenerate the YT weights for a given attractor.
-  type ytdata
-     integer :: nbasin !< Number of basins
-     integer :: nn !< Number of grid points
-     integer :: nvec !< Number of WS vectors
-     integer, allocatable :: nlo(:) !< Number of points with lower density
-     integer, allocatable :: ibasin(:) !< Basin identifier for interior points
-     integer, allocatable :: iio(:) !< Density sorting map
-     integer, allocatable :: inear(:,:) !< Identifiers for neighbor points
-     real*8, allocatable :: fnear(:,:) !< Flux to neighbor
-  end type ytdata
 
   interface
      module subroutine yt_integrate(s,bas,errmsg)
@@ -58,23 +46,20 @@ module yt
        type(basindat), intent(inout) :: bas
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine yt_isosurface
-     module subroutine yt_weights(luw,din,idb,w,dout)
-       integer, intent(in), optional :: luw
-       type(ytdata), intent(in), optional :: din
-       integer, intent(in), optional :: idb
-       type(ytdata), intent(inout), optional :: dout
-       real*8, intent(inout), optional :: w(:,:,:)
+     module subroutine yt_weights(dat,idb,w)
+       type(ytdata), intent(in) :: dat
+       integer, intent(in) :: idb
+       real*8, intent(inout) :: w(:,:,:)
      end subroutine yt_weights
      module subroutine yt_sum_field(dat,psum,f)
        type(ytdata), intent(in) :: dat
        real*8, intent(out) :: psum(:)
        real*8, intent(in), optional :: f(:,:,:)
      end subroutine yt_sum_field
-     module subroutine yt_remap(s,bas,dat,nattn,ilvec,iatt)
+     module subroutine yt_remap(s,bas,nattn,ilvec,iatt)
        use types, only: basindat
        type(system), intent(in) :: s
        type(basindat), intent(in) :: bas
-       type(ytdata), intent(in) :: dat
        integer, intent(out) :: nattn
        integer, allocatable, intent(inout) :: iatt(:), ilvec(:,:)
      endsubroutine yt_remap

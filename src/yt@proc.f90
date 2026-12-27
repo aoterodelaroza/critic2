@@ -30,8 +30,8 @@ contains
   !> each grid point (bas%idg; a point shared between basins has the
   !> basin of the higher neighbor that takes the most of its flux, and
   !> a point in the basin of a discarded attractor has zero) and the
-  !> logical unit of an open scratch file containing the weights
-  !> (bas%luw).  If the arithmetic
+  !> data for the weights of the basins (bas%yt, see yt_weights and
+  !> yt_sum_field). If the arithmetic
   !> expression bas%expr is not empty, then apply that expression to
   !> the basin attractors. If the expression is non-zero, discard the
   !> attractor. If bas%atexist is true, then the code is aware of the
@@ -46,7 +46,7 @@ contains
     use systemmod, only: system
     use global, only: abort_poll, progress_start, progress_set
     use tools_math, only: m_x2c_from_cellpar, matinv
-    use tools_io, only: ferror, faterr, fopen_scratch
+    use tools_io, only: ferror, faterr
     use param, only: vsmall, icrd_crys
     use tools, only: qcksort
     use types, only: realloc, basindat, basindat_note_far
@@ -123,8 +123,6 @@ contains
     ihi = 0
     chi = 0d0
     nlo = 0
-    inear = 0
-    fnear = 0d0
     call progress_start(nn,"grid points")
     do ii = nn, 1, -1
        ! a cancelled calculation (the GUI): the caller stops
@@ -219,29 +217,24 @@ contains
        if (ibasin(ii) > 0) imax(ii) = ibasin(ii)
     end do
 
-    ! clean up a little, we calculate the weights now
-    deallocate(io,ihi,chi)
+    ! clean up a little
+    deallocate(io,ihi,chi,g)
 
-    ! Save the necessary information to reproduce the weights to an
-    ! external file. Saving the weights directly gives files
-    ! that are too large.
-    bas%luw = fopen_scratch()
-    write (bas%luw) bas%nattr, nn, nvec
-    write (bas%luw) nlo
-    write (bas%luw) ibasin
-    write (bas%luw) iio
-    write (bas%luw) inear
-    write (bas%luw) fnear
-    call flush(bas%luw)
-    rewind(bas%luw)
-    deallocate(inear,fnear,nlo,g,ibasin)
-
-    ! clean up and output: the basin of each grid point (the weights
-    ! are used for the integrals)
+    ! output: the basin of each grid point (the weights are used for
+    ! the integrals)
     allocate(bas%idg(n(1),n(2),n(3)))
     bas%idg = reshape(imax(iio),shape(bas%idg))
-    deallocate(imax,iio)
+    deallocate(imax)
     call realloc(bas%xattr,3,bas%nattr)
+
+    ! keep what is needed to generate the weights of a basin: the
+    ! weights themselves would take too much memory
+    bas%yt%nn = nn
+    call move_alloc(nlo,bas%yt%nlo)
+    call move_alloc(ibasin,bas%yt%ibasin)
+    call move_alloc(iio,bas%yt%iio)
+    call move_alloc(inear,bas%yt%inear)
+    call move_alloc(fnear,bas%yt%fnear)
 
   contains
     function to3(k)
@@ -443,142 +436,49 @@ contains
 
   end subroutine yt_isosurface
 
-  !> Read or use the neighbor and fractions and generate the YT
-  !> weights for the given input basin. The input for the weight has
-  !> to come from a file (logical unit luw), or from the data passed
-  !> in the din argument. On output, this routine gives the read
-  !> data (dout) and the weights for basin idb. All arguments are
-  !> optional. One of luw and din has to be given (but not both).
-  !> One of dout and (w,idb) is allowed (but not both).
-  module subroutine yt_weights(luw,din,idb,w,dout)
+  !> Generate the YT weights of basin idb (w, on the grid) from the
+  !> data of the integration (dat, bas%yt after yt_integrate): one for
+  !> the points in the interior of the basin, and the fraction of the
+  !> flux that ends in the basin for the points shared between basins.
+  module subroutine yt_weights(dat,idb,w)
     use tools_io, only: ferror, faterr
+    type(ytdata), intent(in) :: dat !< Data for generating weights
+    integer, intent(in) :: idb !< Basin to calculate the weights for
+    real*8, intent(inout) :: w(:,:,:) !< Output weights for this basin
 
-    integer, intent(in), optional :: luw !< Logical unit for the YT checkpoint
-    type(ytdata), intent(in), optional :: din !< Data for generating weights (input)
-    integer, intent(in), optional :: idb !< Basin to calculate the weights for
-    type(ytdata), intent(inout), optional :: dout !< Data for generating weights (output)
-    real*8, intent(inout), optional :: w(:,:,:) !< Output weights for this basin
+    real*8, allocatable :: waux(:)
+    integer :: i, j, k, nn
 
-    integer :: nbasin, nn, nvec
-    integer, allocatable :: nlo(:), ibasin(:), iio(:), inear(:,:)
-    real*8, allocatable :: fnear(:,:), waux(:)
-    logical :: opened, exist
-    integer :: i, j, k
+    if (.not.allocated(dat%nlo)) &
+       call ferror('yt_weights','no data for the YT weights',faterr)
 
-    if (present(luw) .and. present(din)) &
-       call ferror('yt_weights','luw and din both present in yt_weights',faterr)
-    if (.not.present(luw) .and. .not.present(din)) &
-       call ferror('yt_weights','luw and din both absent in yt_weights',faterr)
-    if (present(dout) .and. present(w)) &
-       call ferror('yt_weights','dout and w/idb both present in yt_weights',faterr)
-    if (.not.present(dout) .and. .not.present(w)) &
-       call ferror('yt_weights','dout and w/idb both absent in yt_weights',faterr)
+    ! the weights of the interior points
+    allocate(waux(dat%nn))
+    where (dat%ibasin == idb)
+       waux = 1d0
+    elsewhere
+       waux = 0d0
+    end where
 
-    ! read the yt checkpoint file header
-    if (present(luw)) then
-       inquire(luw,opened=opened,exist=exist)
-       if (.not.opened.or..not.exist) &
-          call ferror('yt_weights','YT checkpoint is not open',faterr)
-       rewind(luw)
-       read (luw) nbasin, nn, nvec
-
-       ! allocate and rest of the yt checkpoint
-       allocate(ibasin(nn),nlo(nn),inear(nvec,nn),fnear(nvec,nn),iio(nn))
-       read (luw) nlo
-       read (luw) ibasin
-       read (luw) iio
-       read (luw) inear
-       read (luw) fnear
-    else
-       nbasin = din%nbasin
-       nn = din%nn
-       nvec = din%nvec
-    end if
-
-    ! write dout
-    if (present(dout)) then
-       if (present(luw)) then
-          dout%nbasin = nbasin
-          dout%nn = nn
-          dout%nvec = nvec
-          if (allocated(dout%nlo)) deallocate(dout%nlo)
-          call move_alloc(nlo,dout%nlo)
-          if (allocated(dout%ibasin)) deallocate(dout%ibasin)
-          call move_alloc(ibasin,dout%ibasin)
-          if (allocated(dout%iio)) deallocate(dout%iio)
-          call move_alloc(iio,dout%iio)
-          if (allocated(dout%inear)) deallocate(dout%inear)
-          call move_alloc(inear,dout%inear)
-          if (allocated(dout%fnear)) deallocate(dout%fnear)
-          call move_alloc(fnear,dout%fnear)
-       else
-          dout = din
+    ! the weights of the ias points, from higher to lower density
+    do j = dat%nn, 1, -1
+       if (abs(waux(j)) > 0d0) then
+          do k = 1, dat%nlo(j)
+             waux(dat%inear(k,j)) = waux(dat%inear(k,j)) + dat%fnear(k,j) * waux(j)
+          end do
        end if
-       return
-    end if
+    end do
 
-    ! Calculate the weight for this attractor
-    if (.not.present(w).or..not.present(idb)) &
-       call ferror('yt_weights','one of w/idb is missing',faterr)
-    if (idb < 0 .or. idb > nn) &
-       call ferror('yt_weights','unknown basin',faterr)
-
-    ! prepare the output grid
-    allocate(waux(nn))
-
-    ! recompute w for the ias points
-    if (present(luw)) then
-       where (ibasin == idb)
-          waux = 1d0
-       elsewhere
-          waux = 0d0
-       end where
-
-       do j = nn, 1, -1
-          if (abs(waux(j)) > 0d0) then
-             do k = 1, nlo(j)
-                waux(inear(k,j)) = waux(inear(k,j)) + fnear(k,j) * waux(j)
-             end do
-          end if
-       end do
-
-       nn = 0
-       do k = lbound(w,3), ubound(w,3)
-          do j = lbound(w,2), ubound(w,2)
-             do i = lbound(w,1), ubound(w,1)
-                nn = nn + 1
-                w(i,j,k) = waux(iio(nn))
-             end do
+    ! back to the order of the grid
+    nn = 0
+    do k = lbound(w,3), ubound(w,3)
+       do j = lbound(w,2), ubound(w,2)
+          do i = lbound(w,1), ubound(w,1)
+             nn = nn + 1
+             w(i,j,k) = waux(dat%iio(nn))
           end do
        end do
-       deallocate(nlo,ibasin,iio,inear,fnear)
-    else
-       where (din%ibasin == idb)
-          waux = 1d0
-       elsewhere
-          waux = 0d0
-       end where
-
-       do j = nn, 1, -1
-          if (abs(waux(j)) > 0d0) then
-             do k = 1, din%nlo(j)
-                waux(din%inear(k,j)) = waux(din%inear(k,j)) + din%fnear(k,j) * waux(j)
-             end do
-          end if
-       end do
-
-       nn = 0
-       do k = lbound(w,3), ubound(w,3)
-          do j = lbound(w,2), ubound(w,2)
-             do i = lbound(w,1), ubound(w,1)
-                nn = nn + 1
-                w(i,j,k) = waux(din%iio(nn))
-             end do
-          end do
-       end do
-    end if
-
-    ! clean up
+    end do
     deallocate(waux)
 
   end subroutine yt_weights
@@ -631,11 +531,10 @@ contains
   end subroutine yt_sum_field
 
   !> Remap the attractors from a yt calculation for DIs.
-  module subroutine yt_remap(s,bas,dat,nattn,ilvec,iatt)
+  module subroutine yt_remap(s,bas,nattn,ilvec,iatt)
     use types, only: basindat, realloc
     type(system), intent(in) :: s
     type(basindat), intent(in) :: bas
-    type(ytdata), intent(in) :: dat
     integer, intent(out) :: nattn
     integer, allocatable, intent(inout) :: iatt(:), ilvec(:,:)
 
@@ -656,7 +555,7 @@ contains
 
     allocate(w(bas%n(1),bas%n(2),bas%n(3)))
     do i = 1, bas%nattr
-       call yt_weights(din=dat,idb=i,w=w)
+       call yt_weights(bas%yt,i,w)
        do m3 = 1, bas%n(3)
           do m2 = 1, bas%n(2)
              do m1 = 1, bas%n(1)
