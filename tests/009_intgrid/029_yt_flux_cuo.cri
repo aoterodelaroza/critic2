@@ -1,0 +1,15 @@
+## check: 029_yt_flux_cuo.cro -a1e-10
+## sed: 029_yt_flux_cuo.cro '/^  Sum /d'
+## labels: regression quick
+
+## the flux between neighbor grid points has the area of the facet
+## divided by the distance (monoclinic grid: the distances are all
+## different)
+crystal ../zz_source/vasp-5.3.3/cuo/CHGCAR
+load ../zz_source/vasp-5.3.3/cuo/AECCAR0
+load ../zz_source/vasp-5.3.3/cuo/AECCAR2
+load as "$1+$2"
+load ../zz_source/vasp-5.3.3/cuo/CHGCAR
+reference 3
+integrable 4
+yt

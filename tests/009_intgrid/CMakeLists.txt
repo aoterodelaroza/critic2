@@ -25,6 +25,7 @@ set(TESTS
   026_integrable_unload    ## integrable keyword, property of an unloaded field
   027_integrable_multipole_bader ## integrable keyword, multipole with bader and isosurface
   028_nnm_attractors       ## yt and bader: far maxima note, attractors after auto
+  029_yt_flux_cuo          ## yt: flux with area/distance on a monoclinic grid
   )
 
 runtests(${TESTS})

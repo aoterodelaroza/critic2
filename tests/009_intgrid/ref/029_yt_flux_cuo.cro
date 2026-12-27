@@ -1,0 +1,196 @@
++ Field number 1
+  Name: AECCAR0
+  Source: ../zz_source/vasp-5.3.3/cuo/AECCAR0
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 50  40  56  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.22958  
+  First elements... 1.595508405218E-02  6.195199577128E-02  2.077190422560E-02  
+  Last elements... -9.110873067256E-03  -4.539324791443E-03  -9.840729618774E-03  
+  Grid domain/cell volume = 560.1117/560.1117
+  Grid domain integral (1) = 124.87172265
+  Cell integral (1) = 124.87172265
+  Min: -5.59194293E+02
+  Average: 2.22940762E-01
+  Max: 1.97401390E+03
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 8
+  Alias for this field (1): $1
+
+* Field number 1 is now REFERENCE.
+
++ Field number 2
+  Name: AECCAR2
+  Source: ../zz_source/vasp-5.3.3/cuo/AECCAR2
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 50  40  56  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.22958  
+  First elements... 1.518609020018E-02  1.718506429516E-02  1.472297413818E-02  
+  Last elements... 1.374990066587E-02  1.450447146188E-02  1.478894278240E-02  
+  Grid domain/cell volume = 560.1117/560.1117
+  Grid domain integral (2) = 68.00283836
+  Cell integral (2) = 68.00283836
+  Min: -2.24337718E-02
+  Average: 1.21409429E-01
+  Max: 4.09711623E+00
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 8
+  Alias for this field (1): $2
+
++ Field number 3
+  Name: <generated>, grid: $1+$2
+  Source: <generated>
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 50  40  56  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.22958  
+  First elements... 3.114117425237E-02  7.913706006644E-02  3.549487836378E-02  
+  Last elements... 4.639027598611E-03  9.965146670437E-03  4.948213163629E-03  
+  Grid domain/cell volume = 560.1117/560.1117
+  Grid domain integral (3) = 192.87456101
+  Cell integral (3) = 192.87456101
+  Min: -5.55492330E+02
+  Average: 3.44350191E-01
+  Max: 1.97543197E+03
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 8
+  Alias for this field (1): $3
+
++ Field number 4
+  Name: CHGCAR
+  Source: ../zz_source/vasp-5.3.3/cuo/CHGCAR
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 50  40  56  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.22958  
+  First elements... 1.403479139043E-02  1.395092477049E-02  1.370983546007E-02  
+  Last elements... 1.419898493101E-02  1.473842231992E-02  1.517102945886E-02  
+  Grid domain/cell volume = 560.1117/560.1117
+  Grid domain integral (4) = 67.99999850
+  Cell integral (4) = 67.99999850
+  Min: 7.63007220E-03
+  Average: 1.21404359E-01
+  Max: 2.58734455E+00
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 8
+  Alias for this field (1): $4
+
+* Field number 3 is now REFERENCE.
+
+* List of integrable properties (3)
+#  Id  Type  Field  Name  
+    1   v        0  Volume    
+    2  fval      3  Pop    
+    3  lval      3  Lap    
+
+* Summary of critical points for the reference field
+  Non-equivalent critical points = 2
+  Cell critical points = 8
+  Topological class (n|b|r|c): 2(8) 0(0) 0(0) 0(0) 
+  Morse sum: 8
+
+* List of integrable properties (4)
+#  Id  Type  Field  Name  
+    1   v        0  Volume    
+    2  fval      3  Pop    
+    3  lval      3  Lap    
+    4   f        4  $4    
+
+* Yu-Trinkle integration 
+  Please cite:
+    M. Yu and D. R. Trinkle, J. Chem. Phys. 134 (2011) 064111. (doi:10.1063/1.3553716)
++ Distance for atomic assignment (bohr): 1.0000E+40
++ Attractors in YT: 8
++ Attractors after reordering: 8
++ Maxima farther than 1.0000 bohr from every atom, given to the nearest atom: 4648
+  They may be non-nuclear maxima (NNM keyword). Highest field values:
+# Position (cryst. coords.), field value (f), nearest atom and distance (d, bohr)
+#     x            y            z             f            atom         d     
+  0.88000000   0.75000000   0.00000000   1.295091E+02   2      Cu     1.1386  
+  0.12000000   0.25000000   0.00000000   1.295091E+02   1      Cu     1.1386  
+  0.38000000   0.25000000   0.00000000   1.295091E+02   1      Cu     1.1386  
+  0.62000000   0.75000000   0.00000000   1.295091E+02   2      Cu     1.1386  
+  0.88000000   0.25000000   0.50000000   1.295091E+02   3      Cu     1.1386  
+  0.38000000   0.75000000   0.50000000   1.295091E+02   4      Cu     1.1386  
+  0.12000000   0.75000000   0.50000000   1.295091E+02   4      Cu     1.1386  
+  0.62000000   0.25000000   0.50000000   1.295091E+02   3      Cu     1.1386  
+  0.92000000   0.25000000   0.50000000   9.456454E+01   3      Cu     1.4890  
+  0.42000000   0.75000000   0.50000000   9.456454E+01   4      Cu     1.4890  
+
++ Integrating atomic properties
+
++ Integrated property (number 1): Volume
++ Integrated property (number 2): Pop
++ Integrated property (number 3): Lap
++ Integrated property (number 4): $4
+
+* List of properties integrated in the attractor basins
++ The "Label" entries will be used to identify the integrable property
+  in the tables of integrated atomic properties. The entries with
+  an "x" will not be integrated.
+# id    Label      fid  Field       Additional
+  1       Volume    -- Volume        
+  2        Pop       3 Field (v)     
+  3        Lap       3 Laplcn (v)    
+  4         $4       4 Field         
+
+* Key for the interpretation of table headings
+# Id = attractor identifier
+# cp/at = critical point/atom from the complete CP/atom list
+# (lvec) = lattice translation from CP/atom to the main cell's representative
+# ncp/nat = critical point/atom from the non-equivalent CP/atom list
+# Name = atomic name
+# Z = atomic number
+# Position = attractor position
+# Mol = molecule identifier (see corresponding table above)
+# Volume = volume of the reference field basins.
+# Pop (population) = the reference field integrated in its own basins.
+# Lap = Laplacian of the reference field integrated in the reference field basins.
+# $xxx = field xxx integrated in the basins of the reference field.
+
+* List of attractors integrated
+# Id   cp   ncp   Name  Z   mult           Position (cryst.) 
+  1    1    1      Cu   29  --    0.2500000    0.2500000    0.0000000  
+  2    2    1      Cu   29  --    0.7500000    0.7500000    0.0000000  
+  3    3    1      Cu   29  --    0.7500000    0.2500000    0.5000000  
+  4    4    1      Cu   29  --    0.2500000    0.7500000    0.5000000  
+  5    5    2      O    8   --    0.0000000    0.4339590    0.2500000  
+  6    6    2      O    8   --    0.0000000    0.5660410    0.7500000  
+  7    7    2      O    8   --    0.5000000    0.9339590    0.2500000  
+  8    8    2      O    8   --    0.5000000    0.0660410    0.7500000  
+
+* Integrated atomic properties
+# (See key above for interpretation of column headings.)
+# Integrable properties 1 to 4
+# Id   cp   ncp   Name  Z   mult     Volume            Pop             Lap             $4        
+  1    1    1      Cu   29  --   6.76674831E+01  3.90524361E+01  4.24742819E+01  9.93142377E+00 
+  2    2    1      Cu   29  --   6.76675151E+01  3.90524365E+01  4.24742063E+01  9.93142415E+00 
+  3    3    1      Cu   29  --   6.74933325E+01  3.90543239E+01  4.32927260E+01  9.92717540E+00 
+  4    4    1      Cu   29  --   6.74933369E+01  3.90543240E+01  4.32927874E+01  9.92717544E+00 
+  5    5    2      O    8   --   7.24475012E+01  9.16525930E+00 -4.28833750E+01  7.07069954E+00 
+  6    6    2      O    8   --   7.24474928E+01  9.16526055E+00 -4.28834139E+01  7.07070026E+00 
+  7    7    2      O    8   --   7.24475224E+01  9.16525987E+00 -4.28836126E+01  7.07069982E+00 
+  8    8    2      O    8   --   7.24474877E+01  9.16526082E+00 -4.28836000E+01  7.07070013E+00 
+------------------------------------------------------------------------------------------------
+

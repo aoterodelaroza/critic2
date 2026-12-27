@@ -105,10 +105,16 @@ contains
        iio(io(i)) = i
     end do
 
-    ! copy the voronoi-relevant vectors
+    ! copy the voronoi-relevant vectors. The flux to a neighbor is
+    ! the area of the facet times the gradient along the vector that
+    ! joins the two points: area / distance times the difference in
+    ! the field (eq. 5 of the paper)
     nvec = s%f(s%iref)%grid%nvec
     vec = s%f(s%iref)%grid%vec(:,1:nvec)
-    al = s%f(s%iref)%grid%area(1:nvec)
+    allocate(al(nvec))
+    do k = 1, nvec
+       al(k) = s%f(s%iref)%grid%area(k) / norm2(matmul(s%f(s%iref)%grid%x2cg,real(vec(:,k),8)))
+    end do
 
     ! run over grid points in order of decreasing density
     allocate(ibasin(nn),ihi(nvec),chi(nvec),inear(nvec,nn),fnear(nvec,nn),nlo(nn),imax(nn))
