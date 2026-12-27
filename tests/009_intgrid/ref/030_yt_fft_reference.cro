@@ -1,0 +1,125 @@
++ Field number 1
+  Name: rho.cube
+  Source: ../zz_source/qe-6.5/mgo/rho.cube
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 32  32  32  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.17243  
+  First elements... 1.794300000000E-02  1.807000000000E-02  1.843900000000E-02  
+  Last elements... 1.626600000000E-02  1.649800000000E-02  1.701700000000E-02  
+  Sum of squares of elements... 7.612467667693E+02
+  Grid domain/cell volume = 118.7782/118.7782
+  Grid domain integral (1) = 7.99999893
+  Cell integral (1) = 7.99999893
+  Min: 9.82830000E-04
+  Average: 6.73524003E-02
+  Max: 1.03750000E+00
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 2
+  Alias for this field (1): $1
+
+* Field number 1 is now REFERENCE.
+
++ Field number 2
+  Name: <generated>, potential of $1
+  Source: <generated>
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 32  32  32  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.17243  
+  First elements... -2.880016246971E-01  -2.866770726907E-01  -2.828977012033E-01  
+  Last elements... -3.409882838168E-01  -3.298468304757E-01  -3.151646288505E-01  
+  Sum of squares of elements... 1.577347404295E+04
+  Grid domain/cell volume = 118.7782/118.7782
+  Grid domain integral (2) = 0.00000000
+  Cell integral (2) = 0.00000000
+  Min: -7.70248006E-01
+  Average: 2.64706266E-16
+  Max: 3.38616614E+00
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 2
+  Alias for this field (1): $2
+
+* Field number 2 is now REFERENCE.
+
+* List of integrable properties (3)
+#  Id  Type  Field  Name  
+    1   v        0  Volume    
+    2  fval      2  Pop    
+    3  lval      2  Lap    
+
+* Summary of critical points for the reference field
+  Non-equivalent critical points = 2
+  Cell critical points = 2
+  Topological class (n|b|r|c): 2(2) 0(0) 0(0) 0(0) 
+  Morse sum: 2
+
+* List of integrable properties (4)
+#  Id  Type  Field  Name  
+    1   v        0  Volume    
+    2  fval      2  Pop    
+    3  lval      2  Lap    
+    4   f        1  $1    
+
+* Yu-Trinkle integration 
+  Please cite:
+    M. Yu and D. R. Trinkle, J. Chem. Phys. 134 (2011) 064111. (doi:10.1063/1.3553716)
++ Distance for atomic assignment (bohr): 1.0000E+40
++ Attractors in YT: 2
++ Attractors after reordering: 2
+
++ Integrating atomic properties
+
++ Integrated property (number 1): Volume
++ Integrated property (number 2): Pop
++ Integrated property (number 3): Lap
++ Integrated property (number 4): $1
+
+* List of properties integrated in the attractor basins
++ The "Label" entries will be used to identify the integrable property
+  in the tables of integrated atomic properties. The entries with
+  an "x" will not be integrated.
+# id    Label      fid  Field       Additional
+  1       Volume    -- Volume        
+  2        Pop       2 Field (v)     
+  3        Lap       2 Laplcn (v)    
+  4         $1       1 Field         
+
+* Key for the interpretation of table headings
+# Id = attractor identifier
+# cp/at = critical point/atom from the complete CP/atom list
+# (lvec) = lattice translation from CP/atom to the main cell's representative
+# ncp/nat = critical point/atom from the non-equivalent CP/atom list
+# Name = atomic name
+# Z = atomic number
+# Position = attractor position
+# Mol = molecule identifier (see corresponding table above)
+# Volume = volume of the reference field basins.
+# Pop (population) = the reference field integrated in its own basins.
+# Lap = Laplacian of the reference field integrated in the reference field basins.
+# $xxx = field xxx integrated in the basins of the reference field.
+
+* List of attractors integrated
+# Id   cp   ncp   Name  Z   mult           Position (cryst.) 
+  1    1    1      Mg   12  --    0.4999992    0.0000013    0.0000013  
+  2    2    2      O    8   --    0.9999999    0.5000006    0.5000006  
+
+* Integrated atomic properties
+# (See key above for interpretation of column headings.)
+# Integrable properties 1 to 4
+# Id   cp   ncp   Name  Z   mult     Volume            Pop             Lap             $1        
+  1    1    1      Mg   12  --   0.00000000E+00  0.00000000E+00  0.00000000E+00  0.00000000E+00 
+  2    2    2      O    8   --   1.18778231E+02  6.36126228E-13 -3.49239049E-13  7.99999893E+00 
+------------------------------------------------------------------------------------------------
+  Sum                            1.18778231E+02  6.36126228E-13 -3.49239049E-13  7.99999893E+00 
+

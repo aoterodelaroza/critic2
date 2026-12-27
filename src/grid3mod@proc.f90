@@ -3799,7 +3799,9 @@ contains
 
   end subroutine init_geometry
 
-  !> Copy the geometry variables from grid g to grid f.
+  !> Copy the geometry variables from grid g to grid f: everything
+  !> init_geometry sets, with the neighbor grid points and the areas
+  !> of their facets.
   subroutine copy_geometry(f,g)
     class(grid3), intent(inout) :: f
     class(grid3), intent(in) :: g
@@ -3811,7 +3813,13 @@ contains
     f%c2x = g%c2x
     f%c2xl = g%c2xl
     f%x2cg = g%x2cg
+    f%partial = g%partial
     f%dmax = g%dmax
+    f%nvec = g%nvec
+    if (allocated(f%vec)) deallocate(f%vec)
+    if (allocated(g%vec)) f%vec = g%vec
+    if (allocated(f%area)) deallocate(f%area)
+    if (allocated(g%area)) f%area = g%area
     f%cptr = g%cptr
 
   end subroutine copy_geometry

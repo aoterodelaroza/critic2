@@ -1,0 +1,13 @@
+## check: 030_yt_fft_reference.cro -a1e-10
+## sed: 030_yt_fft_reference.cro '/Sum of elements/d'
+## labels: regression quick
+
+## a grid derived by Fourier transform has the neighbor grid points of
+## its source grid: the reference field is the electrostatic potential,
+## with one maximum, at the oxygen
+crystal ../zz_source/qe-6.5/mgo/rho.cube
+load ../zz_source/qe-6.5/mgo/rho.cube
+load as fft pot 1
+reference 2
+integrable 1
+yt

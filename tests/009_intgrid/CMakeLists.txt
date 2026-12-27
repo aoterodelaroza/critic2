@@ -26,6 +26,7 @@ set(TESTS
   027_integrable_multipole_bader ## integrable keyword, multipole with bader and isosurface
   028_nnm_attractors       ## yt and bader: far maxima note, attractors after auto
   029_yt_flux_cuo          ## yt: flux with area/distance on a monoclinic grid
+  030_yt_fft_reference     ## yt: reference field from a Fourier transform of a grid
   )
 
 runtests(${TESTS})
