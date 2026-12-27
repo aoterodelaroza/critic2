@@ -85,7 +85,7 @@ contains
     use tools_math, only: matinv
     use arithmetic, only: eval
     use param, only: vsmall, icrd_crys
-    use types, only: realloc, basindat
+    use types, only: realloc, basindat, basindat_note_far
     type(system), intent(inout) :: s
     type(basindat), intent(inout) :: bas
     integer, intent(in) :: iref
@@ -93,7 +93,7 @@ contains
 
     integer :: i, j, k, l, path_volnum, p(3)
     integer :: ptemp(3), ref_itrs, irefine_edge, nid
-    real*8 :: dlat(3), dcar(3), dv(3), x(3), fval
+    real*8 :: dlat(3), dcar(3), dv(3), x(3), fval, dist
     integer :: bat(s%c%ncel)
     logical :: isassigned, ok
 
@@ -109,14 +109,17 @@ contains
     if (allocated(known)) deallocate(known)
     if (allocated(path)) deallocate(path)
 
-    ! Pre-allocate atoms and nnm as maxima
+    ! Pre-allocate atoms and nnm as maxima: the atoms, which are the
+    ! first in the list (attractor i is atom i), and the other
+    ! critical points with the type of the nuclei.
     allocate(bas%xattr(3,s%f(iref)%ncpcel))
     bas%xattr = 0d0
     nbasin = 0
     if (bas%atexist) then
-       nbasin = s%f(iref)%ncpcel
        do i = 1, s%f(iref)%ncpcel
-          bas%xattr(:,i) = s%f(iref)%cpcel(i)%x
+          if (i > s%c%ncel .and. s%f(iref)%cpcel(i)%typ /= s%f(iref)%typnuc) cycle
+          nbasin = nbasin + 1
+          bas%xattr(:,nbasin) = s%f(iref)%cpcel(i)%x
        end do
     end if
 
@@ -174,10 +177,12 @@ contains
                    ! check if it is an atom (use ratom)
                    isassigned = .false.
                    if (bas%atexist) then
-                      nid = s%c%identify_atom(dv,icrd_crys,distmax=bas%ratom)
+                      nid = s%c%identify_atom(dv,icrd_crys,dist=dist,distmax=bas%ratom)
                       if (nid > 0) then
                          path_volnum = nid
                          isassigned = .true.
+                         if (dist > bas%rfar) &
+                            call basindat_note_far(bas,dv,bas%f(p(1),p(2),p(3)),dist,nid)
                       end if
                    end if
                    ! check if it is a known nnm

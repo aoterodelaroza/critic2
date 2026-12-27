@@ -52,6 +52,13 @@ submodule (integration) proc
   ! subroutine unpackidx(idx,io,jo,ko,bo,nmo,nbnd,nlat)
   ! subroutine packidx(io,jo,ko,bo,idx,nmo,nbnd,nlat)
 
+  ! distance for the assignment of maxima to atoms in YT and BADER
+  ! (bohr). Without non-nuclear maxima, the maxima farther than
+  ! ratom_def0 from their atom are the far maxima of the output: those
+  ! that would be attractors with them.
+  real*8, parameter :: ratom_def0 = 1d0 ! default with non-nuclear maxima
+  real*8, parameter :: ratom_all = 1d40 ! no non-nuclear maxima: every maximum goes to its nearest atom
+
 contains
 
   !> Driver for the integration in grids
@@ -64,8 +71,6 @@ contains
     use types, only: basindat, int_result
 
     character*(*), intent(in) :: line
-
-    real*8, parameter :: ratom_def0 = 1d0
 
     character(len=:), allocatable :: word, jsonfile, errmsg
     integer :: i, idum, idum2, imtype
@@ -220,7 +225,7 @@ contains
        bas%ratom = ratom_def
     elseif (nonnm) then
        bas%atexist = .true.
-       bas%ratom = 1d40
+       bas%ratom = ratom_all
     else
        bas%atexist = .true.
        bas%ratom = ratom_def
@@ -287,7 +292,7 @@ contains
 
     bas%imtype = imtype
     bas%atexist = .true.
-    bas%ratom = 1d40
+    bas%ratom = ratom_all
     bas%ndrawbasin = -1
     bas%basinfmt = "obj"
     bas%expr = ""
@@ -325,7 +330,7 @@ contains
     use bader, only: bader_integrate
     use yt, only: yt_integrate, yt_isosurface
     use systemmod, only: system
-    use global, only: iunit, iunitname0, abort_requested
+    use global, only: iunit, iunitname0, dunit0, abort_requested
     use tools_io, only: uout, string, fclose
     use types, only: basindat, int_result
     type(system), intent(inout) :: s
@@ -338,6 +343,8 @@ contains
     ! discard the results of a previous run
     bas%luw = 0
     bas%nattr = 0
+    bas%nfar = 0
+    if (allocated(bas%far)) deallocate(bas%far)
     if (allocated(bas%f)) deallocate(bas%f)
     if (allocated(bas%xattr)) deallocate(bas%xattr)
     if (allocated(bas%idg)) deallocate(bas%idg)
@@ -368,6 +375,11 @@ contains
 
     ! number of grid points
     bas%n = s%f(s%iref)%grid%n
+
+    ! without non-nuclear maxima, note the maxima that are far from
+    ! the atom they are given to
+    bas%rfar = huge(1d0)
+    if (bas%atexist .and. bas%ratom >= ratom_all) bas%rfar = ratom_def0
 
     ! prepare the array for the basin field
     allocate(bas%f(bas%n(1),bas%n(2),bas%n(3)))
@@ -441,6 +453,7 @@ contains
     call int_reorder_gridout(s%f(s%iref),bas)
     if (bas%imtype == imtype_yt .or. bas%imtype == imtype_bader) then
        write (uout,'("+ Attractors after reordering: ",A)') string(bas%nattr)
+       call far_maxima()
        write (uout,*)
     end if
 
@@ -476,6 +489,58 @@ contains
     call cleanup()
 
   contains
+    !> Sort the maxima that were given to an atom from farther than
+    !> bas%rfar (the far maxima, bas%far) by decreasing value of the
+    !> field, the equal ones in the order they were found, and write
+    !> the ones with the highest values to the output.
+    subroutine far_maxima()
+      use tools, only: mergesort
+      use tools_io, only: ioj_center, ioj_left
+      use types, only: farmax
+
+      integer, parameter :: mshow = 10 ! write at most this many
+
+      integer :: i, j, n
+      integer, allocatable :: io(:)
+      type(farmax), allocatable :: aux(:)
+      real*8 :: x(3)
+
+      n = bas%nfar
+      if (n == 0) return
+      allocate(io(n),aux(n))
+      do i = 1, n
+         io(i) = i
+      end do
+      call mergesort(-bas%far(1:n)%f,io,1,n)
+      aux = bas%far(io)
+      call move_alloc(aux,bas%far)
+
+      write (uout,'("+ Maxima farther than ",A," ",A," from every atom, given to the nearest atom: ",A)') &
+         string(bas%rfar*dunit0(iunit),'f',decimal=4), iunitname0(iunit), string(n)
+      write (uout,'("  They may be non-nuclear maxima (NNM keyword). Highest field values:")')
+      if (.not.s%c%ismolecule) then
+         write (uout,'("# Position (cryst. coords.), field value (f), nearest atom and distance (d, ",A,")")') &
+            iunitname0(iunit)
+      else
+         write (uout,'("# Position (",A,"), field value (f), nearest atom and distance (d, ",A,")")') &
+            iunitname0(iunit), iunitname0(iunit)
+      end if
+      write (uout,'("#",3(A,1X),A,2X,A,1X,A)') string("x",12,ioj_center), string("y",12,ioj_center),&
+         string("z",12,ioj_center), string("f",14,ioj_center), string("atom",11,ioj_center), string("d",10,ioj_center)
+      do i = 1, min(n,mshow)
+         if (.not.s%c%ismolecule) then
+            x = bas%far(i)%x
+         else
+            x = (s%c%x2c(bas%far(i)%x) + s%c%molx0) * dunit0(iunit)
+         end if
+         write (uout,'(1X,3(A,1X),A,2X,A,1X,A,1X,A)') (string(x(j),'f',12,8,ioj_center),j=1,3),&
+            string(bas%far(i)%f,'e',14,6,ioj_center), string(bas%far(i)%id,4,ioj_left),&
+            string(s%c%spc(s%c%atcel(bas%far(i)%id)%is)%name,6,ioj_center),&
+            string(bas%far(i)%d*dunit0(iunit),'f',10,4,ioj_center)
+      end do
+
+    end subroutine far_maxima
+
     !> Close the YT weights file and free the basin field.
     subroutine cleanup()
 
@@ -1175,7 +1240,7 @@ contains
     type(basindat), intent(inout) :: bas
 
     integer :: i, j, i1, i2, i3
-    integer, allocatable :: assigned(:)
+    integer, allocatable :: assigned(:), inew(:)
     integer :: nn, nid, nattr0, luw2, nbasin, nvec
     real*8 :: dist
     integer, allocatable :: nlo(:), ibasin(:), iio(:), inear(:,:)
@@ -1221,15 +1286,26 @@ contains
           end if
        end do
     end if
-    ! create the new known attractors in the correct order
+    ! create the new known attractors in the correct order (inew is
+    ! the new attractor of each critical point) and give the attractors
+    ! found their new attractor
+    allocate(inew(ff%ncpcel))
+    inew = 0
+    do i = 1, nattr0
+       if (assigned(i) > 0) inew(assigned(i)) = 1
+    end do
     bas%nattr = 0
     do i = 1, ff%ncpcel
-       if (any(assigned == i)) then
-          bas%nattr = bas%nattr + 1
-          bas%icp(bas%nattr) = i
-          xattr(:,bas%nattr) = ff%cpcel(i)%x
-       endif
+       if (inew(i) == 0) cycle
+       bas%nattr = bas%nattr + 1
+       bas%icp(bas%nattr) = i
+       xattr(:,bas%nattr) = ff%cpcel(i)%x
+       inew(i) = bas%nattr
     end do
+    do i = 1, nattr0
+       if (assigned(i) > 0) assigned(i) = inew(assigned(i))
+    end do
+    deallocate(inew)
     ! the rest are their own nnm, add them to the CP list, accumulate
     ! using a radius equal to ratom.
     do i = 1, nattr0

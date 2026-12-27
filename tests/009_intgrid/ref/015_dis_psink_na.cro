@@ -102,6 +102,20 @@
 + Distance for atomic assignment (bohr): 1.0000E+40
 + Attractors in BADER: 1
 + Attractors after reordering: 1
++ Maxima farther than 1.0000 bohr from every atom, given to the nearest atom: 102
+  They may be non-nuclear maxima (NNM keyword). Highest field values:
+# Position (cryst. coords.), field value (f), nearest atom and distance (d, bohr)
+#     x            y            z             f            atom         d     
+  0.25000000   0.50000000   0.75000000   4.427200E-03   1      na     4.4632  
+  0.25000000   0.75000000   0.50000000   4.427200E-03   1      na     4.4632  
+  0.50000000   0.25000000   0.75000000   4.427200E-03   1      na     4.4632  
+  0.50000000   0.75000000   0.25000000   4.427200E-03   1      na     4.4632  
+  0.75000000   0.25000000   0.50000000   4.427200E-03   1      na     4.4632  
+  0.75000000   0.50000000   0.25000000   4.427200E-03   1      na     4.4632  
+  0.82500000   0.27500000   0.55000000   4.425000E-03   1      na     4.2106  
+  0.17500000   0.45000000   0.72500000   4.425000E-03   1      na     4.2106  
+  0.82500000   0.55000000   0.27500000   4.425000E-03   1      na     4.2106  
+  0.17500000   0.72500000   0.45000000   4.425000E-03   1      na     4.2106  
 
 + Integrating atomic properties
 

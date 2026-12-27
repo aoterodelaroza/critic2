@@ -1998,7 +1998,7 @@ contains
     use gui_main, only: begin_cancellable, end_cancellable
     use types, only: basindat, int_result
     use surface, only: minisurf
-    use tools_io, only: uout
+    use tools_io, only: uout, string
     class(window), intent(inout), target :: w
 
     type(minisurf), allocatable :: srf(:)
@@ -2150,8 +2150,22 @@ contains
     end if
     w%okmsg = ""
 
-    ! what the recipe could not do and the warnings of the Hirshfeld-I
-    ! iteration, which the results depend on
+    ! what the recipe could not do, the maxima far from the atoms that
+    ! took them and the warnings of the Hirshfeld-I iteration, which
+    ! the results depend on
+    if (bas%nfar == 1) then
+       if (len(note) > 0) note = note // new_line("a")
+       note = note // "1 maximum of the reference field is farther than " //&
+          string(bas%rfar*bohrtoa,'f',decimal=2) // " Å from every atom (value " //&
+          string(bas%far(1)%f,'e',decimal=2) // " a.u.) and was given to the nearest atom. Check" //&
+          " Non-nuclear maxima to integrate it on its own."
+    elseif (bas%nfar > 1) then
+       if (len(note) > 0) note = note // new_line("a")
+       note = note // string(bas%nfar) // " maxima of the reference field are farther than " //&
+          string(bas%rfar*bohrtoa,'f',decimal=2) // " Å from every atom (highest value " //&
+          string(bas%far(1)%f,'e',decimal=2) // " a.u.) and were given to the nearest atom. Check" //&
+          " Non-nuclear maxima to integrate them on their own."
+    end if
     if (allocated(bas%hirsh_warn)) then
        if (len(note) > 0 .and. len(bas%hirsh_warn) > 0) note = note // new_line("a")
        note = note // bas%hirsh_warn

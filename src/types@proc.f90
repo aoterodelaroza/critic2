@@ -956,4 +956,27 @@ contains
 
   end subroutine realloc_neighstar
 
+  !> Add to the far maxima of the grid integration bas (bas%far) a
+  !> maximum of the basin field at x (cryst. coords.), with field
+  !> value f, that was given to atom id (complete list) at a
+  !> distance d (bohr).
+  pure module subroutine basindat_note_far(bas,x,f,d,id)
+    type(basindat), intent(inout) :: bas
+    real*8, intent(in) :: x(3), f, d
+    integer, intent(in) :: id
+
+    type(farmax), allocatable :: aux(:)
+
+    if (.not.allocated(bas%far)) then
+       allocate(bas%far(10))
+    elseif (bas%nfar == size(bas%far,1)) then
+       allocate(aux(2*bas%nfar))
+       aux(1:bas%nfar) = bas%far
+       call move_alloc(aux,bas%far)
+    end if
+    bas%nfar = bas%nfar + 1
+    bas%far(bas%nfar) = farmax(x,f,d,id)
+
+  end subroutine basindat_note_far
+
 end submodule proc

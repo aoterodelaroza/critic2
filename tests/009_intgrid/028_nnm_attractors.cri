@@ -1,0 +1,24 @@
+## check: 028_nnm_attractors.cro -a1e-10
+## sed: 028_nnm_attractors.cro '/Automatic determination of CPs/,/Yu-Trinkle integration/d'
+## labels: regression quick
+
+## the maxima far from every atom that go to the nearest atom are noted
+crystal ../zz_source/qe-6.5/na/rho.cube
+load ../zz_source/qe-6.5/na/rho.cube
+yt
+bader
+
+## the non-nuclear maxima that the first integration adds come after
+## the bond points in the list of critical points: the second one
+## starts from them and gives the same basins
+auto seed point x0 0.6076 0.6076 0.2155
+yt nnm
+yt nnm
+
+## after a critical point search, the attractors are the nuclei and
+## the non-nuclear maxima, not the other critical points
+crystal ../zz_source/qe-6.5/mgo/rho.cube
+load ../zz_source/qe-6.5/mgo/rho.cube zpsp mg 2 o 6
+auto
+yt nnm
+bader nnm

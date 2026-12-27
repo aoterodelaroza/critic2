@@ -36,8 +36,11 @@ contains
   !> the basin attractors. If the expression is non-zero, discard the
   !> attractor. If bas%atexist is true, then the code is aware of the
   !> presence of atoms, which are added as attractors at the beginning
-  !> of the run. Two attractors are considered equal if they are
-  !> within a distance of bas%ratom (bohr). An invalid discard
+  !> of the run, followed by the known non-nuclear maxima (the other
+  !> critical points with the type of the nuclei). Two attractors are
+  !> considered equal if they are within a distance of bas%ratom
+  !> (bohr). The maxima given to an atom from farther than bas%rfar
+  !> are noted in bas%far (basindat_note_far). An invalid discard
   !> expression returns a non-empty errmsg.
   module subroutine yt_integrate(s,bas,errmsg)
     use systemmod, only: system
@@ -46,7 +49,7 @@ contains
     use tools_io, only: ferror, faterr, fopen_scratch
     use param, only: vsmall, icrd_crys
     use tools, only: qcksort
-    use types, only: realloc, basindat
+    use types, only: realloc, basindat, basindat_note_far
     type(system), intent(inout) :: s
     type(basindat), intent(inout) :: bas
     character(len=:), allocatable, intent(out) :: errmsg
@@ -60,7 +63,7 @@ contains
     real*8, allocatable :: chi(:), fnear(:,:), al(:)
     logical :: isias, isassigned, ok
     integer :: nid
-    real*8 :: dv(3), fval, x(3)
+    real*8 :: dv(3), fval, x(3), dist
 
     integer, parameter :: ypollstep = 4096 ! grid points between cancel checks
 
@@ -70,16 +73,18 @@ contains
     if (.not.allocated(s%c)) &
        call ferror("yt_integrate","system does not have crystal",faterr)
 
-    ! Pre-allocate atoms and nnm as maxima
+    ! Pre-allocate atoms and nnm as maxima: the atoms, which are the
+    ! first in the list (attractor i is atom i), and the other
+    ! critical points with the type of the nuclei.
     allocate(bas%xattr(3,s%f(s%iref)%ncpcel))
     bas%xattr = 0d0
+    bas%nattr = 0
     if (bas%atexist) then
-       bas%nattr = s%f(s%iref)%ncpcel
        do i = 1, s%f(s%iref)%ncpcel
-          bas%xattr(:,i) = s%f(s%iref)%cpcel(i)%x
+          if (i > s%c%ncel .and. s%f(s%iref)%cpcel(i)%typ /= s%f(s%iref)%typnuc) cycle
+          bas%nattr = bas%nattr + 1
+          bas%xattr(:,bas%nattr) = s%f(s%iref)%cpcel(i)%x
        end do
-    else
-       bas%nattr = 0
     end if
 
     ! Copy the field onto a one-dimensional array
@@ -149,10 +154,11 @@ contains
           ! check if it is an atom (use ratom)
           isassigned = .false.
           if (bas%atexist) then
-             nid = s%c%identify_atom(dv,icrd_crys,distmax=bas%ratom)
+             nid = s%c%identify_atom(dv,icrd_crys,dist=dist,distmax=bas%ratom)
              if (nid > 0) then
                 ibasin(ii) = nid
                 isassigned = .true.
+                if (dist > bas%rfar) call basindat_note_far(bas,dv,g(i),dist,nid)
              end if
           end if
           ! check if it is a known nnm

@@ -42,7 +42,9 @@ module types
   public :: substituent
   public :: realloc
   public :: gpathp
+  public :: farmax
   public :: basindat
+  public :: basindat_note_far
   public :: int_result
   public :: discard_cp_expr
 
@@ -366,6 +368,15 @@ module types
      real*8 :: hf(3,3)
   end type gpathp
 
+  !> A maximum of the basin field that a grid integration gave to
+  !> an atom far from it (see basindat).
+  type farmax
+     real*8 :: x(3) ! position (cryst. coords.)
+     real*8 :: f ! value of the basin field
+     real*8 :: d ! distance to the atom (bohr)
+     integer :: id ! the atom, in the complete list
+  end type farmax
+
   !> Basin data for grid integration
   type basindat
      ! integration input
@@ -395,6 +406,10 @@ module types
      integer, allocatable :: idg(:,:,:) ! attractor assignment of grid nodes (0 = none; YT: of the largest flux, at shared nodes)
      integer, allocatable :: icp(:) ! identify of the attractors in the CP list
      integer :: luw ! YT weights generator, logical unit
+     ! the far maxima (YT, BADER without non-nuclear maxima), set by intgrid_compute
+     real*8 :: rfar = huge(1d0) ! a maximum given to an atom from farther than this is a far maximum (bohr)
+     integer :: nfar = 0 ! number of far maxima
+     type(farmax), allocatable :: far(:) ! the far maxima, by decreasing field value
   end type basindat
 
   !> Integration results, type and outmode values
@@ -592,6 +607,11 @@ module types
        logical, intent(in), optional :: droppbc
        integer, intent(in), optional :: dropaxis
      end subroutine nstar_subset
+     pure module subroutine basindat_note_far(bas,x,f,d,id)
+       type(basindat), intent(inout) :: bas
+       real*8, intent(in) :: x(3), f, d
+       integer, intent(in) :: id
+     end subroutine basindat_note_far
      pure module function star_find(ns,id,lvec)
        type(neighstar), intent(in) :: ns
        integer, intent(in) :: id, lvec(3)
