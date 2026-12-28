@@ -6,6 +6,7 @@ set(TESTS
   005_integrals_basic  ## integrals keyword, basic
   006_integrals_radial ## integrals keyword, with int_radial
   007_sphereintegrals  ## sphereintegrals keyword
+  008_integrals_qags   ## integrals keyword, qags radial quadrature with extrapolation
   )
 
 runtests(${TESTS})

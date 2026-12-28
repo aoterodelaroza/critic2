@@ -708,10 +708,13 @@ contains
     integer, intent(out) :: neval !< Number of evaluations
     real*8, intent(out) :: iaserr(sy%npropi) !< Integrated IAS precision error
 
-    integer :: i, j, v, leval, nneval
-    real*8 :: rprop(sy%npropi), pprop(sy%npropi)
-    real*8 :: rerr, perr, riaserr(sy%npropi), piaserr(sy%npropi)
-    integer :: realnphi, ierr, err, vidx(ntheta,nphi+1), lerr
+    integer :: i, j, v, leval
+    real*8 :: rprop(sy%npropi)
+    real*8 :: rerr, riaserr(sy%npropi)
+    integer :: realnphi, ierr, err, vidx(ntheta,nphi+1)
+    ! Sums of the rays with the same polar angle
+    real*8, allocatable :: pprop(:,:), piaserr(:,:), perr(:)
+    integer, allocatable :: nneval(:), lerr(:)
     ! Nodes and weights
     real*8, allocatable, dimension(:) :: tpoints
     real*8, allocatable, dimension(:) :: tweights
@@ -742,38 +745,42 @@ contains
        end do
     end do
 
-    !$omp parallel do &
-    !$omp private(realnphi,nneval,pprop,perr,piaserr,lerr,v,rprop,rerr,leval,riaserr,ierr) &
+    allocate(pprop(sy%npropi,ntheta),piaserr(sy%npropi,ntheta),perr(ntheta))
+    allocate(nneval(ntheta),lerr(ntheta))
+    pprop = 0d0
+    piaserr = 0d0
+    perr = 0d0
+    nneval = 0
+    lerr = 0
+    !$omp parallel do private(realnphi,v,rprop,rerr,leval,riaserr,ierr) &
     !$omp firstprivate(ppoints,pweights) schedule(dynamic)
     do i = 1, ntheta
        ! a cancelled calculation (the GUI): the caller stops
        if (abort_poll()) cycle
        realnphi = int(nphi*abs(sin(tpoints(i))))+1
        call gauleg(0d0,2d0*pi,ppoints,pweights,realnphi)
-       nneval = 0
-       pprop = 0d0
-       perr = 0d0
-       piaserr = 0d0
-       lerr = 0
        do j = 1, realnphi
           v = vidx(i,j)
           call int_radialquad(srf%n,srf%th(v),srf%ph(v),rbeta,srf%r(v),&
              rprop,rerr,leval,riaserr,ierr)
-          pprop = pprop + rprop * pweights(j)
-          perr = perr + rerr * pweights(j)
-          piaserr = piaserr + riaserr * pweights(j)
-          nneval = nneval + leval
-          lerr = max(lerr,ierr)
+          pprop(:,i) = pprop(:,i) + rprop * pweights(j)
+          perr(i) = perr(i) + rerr * pweights(j)
+          piaserr(:,i) = piaserr(:,i) + riaserr * pweights(j)
+          nneval(i) = nneval(i) + leval
+          lerr(i) = max(lerr(i),ierr)
        end do
-       !$omp critical (sum_gauleg_mquad)
-       lprop = lprop + sin(srf%th(v)) * tweights(i) * pprop
-       iaserr = iaserr + sin(srf%th(v)) * tweights(i) * piaserr
-       abserr = abserr + sin(srf%th(v)) * tweights(i) * perr
-       neval = neval + nneval
-       err = max(err,lerr)
-       !$omp end critical (sum_gauleg_mquad)
     end do
     !$omp end parallel do
+
+    ! sum over the polar angle, in order: the result does not depend
+    ! on the number of threads
+    do i = 1, ntheta
+       lprop = lprop + sin(tpoints(i)) * tweights(i) * pprop(:,i)
+       iaserr = iaserr + sin(tpoints(i)) * tweights(i) * piaserr(:,i)
+       abserr = abserr + sin(tpoints(i)) * tweights(i) * perr(i)
+       neval = neval + nneval(i)
+       err = max(err,lerr(i))
+    end do
     deallocate(tpoints,tweights,ppoints,pweights)
 
     if (err /= 0) then
@@ -805,10 +812,11 @@ contains
     integer, intent(out) :: neval !< Number of evaluations
     real*8, intent(out) :: iaserr(sy%npropi) !< Integrated IAS precision error
 
-    integer :: i, leval
-    real*8 :: rprop(sy%npropi)
-    real*8 :: rerr, riaserr(sy%npropi)
-    integer :: ierr, err
+    integer :: i
+    integer :: err
+    ! Integrals along each ray
+    real*8, allocatable :: rprop(:,:), riaserr(:,:), rerr(:)
+    integer, allocatable :: leval(:), ierr(:)
     ! Nodes and weights
     real*8 :: xleb(5810)
     real*8 :: yleb(5810)
@@ -823,21 +831,30 @@ contains
     iaserr = 0d0
     err = 0
 
-    !$omp parallel do private(rprop,rerr,leval,riaserr,ierr)
+    allocate(rprop(sy%npropi,npts),riaserr(sy%npropi,npts),rerr(npts),leval(npts),ierr(npts))
+    rprop = 0d0
+    riaserr = 0d0
+    rerr = 0d0
+    leval = 0
+    ierr = 0
+    !$omp parallel do
     do i = 1, npts
        ! a cancelled calculation (the GUI): the caller stops
        if (abort_poll()) cycle
        call int_radialquad(srf%n,srf%th(i),srf%ph(i),rbeta,srf%r(i),&
-          rprop,rerr,leval,riaserr,ierr)
-       !$omp critical (sum_lebedev_mquad)
-       lprop = lprop + rprop * wleb(i)
-       iaserr = iaserr + riaserr * wleb(i)
-       abserr = abserr + rerr  * wleb(i)
-       neval = neval + leval
-       err = max(err,ierr)
-       !$omp end critical (sum_lebedev_mquad)
+          rprop(:,i),rerr(i),leval(i),riaserr(:,i),ierr(i))
     end do
     !$omp end parallel do
+
+    ! sum over the rays, in order: the result does not depend on the
+    ! number of threads
+    do i = 1, npts
+       lprop = lprop + rprop(:,i) * wleb(i)
+       iaserr = iaserr + riaserr(:,i) * wleb(i)
+       abserr = abserr + rerr(i) * wleb(i)
+       neval = neval + leval(i)
+       err = max(err,ierr(i))
+    end do
 
     if (err /= 0) then
        call ferror('lebedev_mquad','Radial integration had non-zero error code',warning)

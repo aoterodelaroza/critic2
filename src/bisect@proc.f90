@@ -1317,6 +1317,12 @@ contains
     real*8  :: rnearsum, rfarsum, rzfssum, rnearmin, rfarmax, rlim
     integer :: ier, nwarn, nwarn0, nf
     real*8 :: bsr
+    integer :: istride
+    real*8, allocatable :: rnear(:), rfar(:)
+
+    ! rays of the first pass, which are bracketed without the
+    ! statistics of other rays: about this number at most
+    integer, parameter :: nsample = 32
 
     ! define the close-to-nucleus condition
     if (sy%f(sy%iref)%type == type_grid) then
@@ -1343,13 +1349,6 @@ contains
        if (rr2 < rminsame .and. sy%f(sy%iref)%cpcel(j)%typ == sy%f(sy%iref)%cp(cpid)%typ) &
           rminsame = rr2
     end do
-    rmin = rmin
-    rminsame = rminsame
-    rnearsum = 0d0
-    rfarsum = 0d0
-    rzfssum = 0d0
-    rnearmin = VBIG
-    rfarmax = 0d0
 
     if (verbose) then
        write (uout,'("+ Starting bisection ")')
@@ -1357,128 +1356,143 @@ contains
        write (uout,'("  GP tracing maximum num. of steps : ",I6)') BS_mstep
        write (uout,*)
        write (uout,'(A)') "r0_{near} ids: (0)One r0_{far}  (1)2d-5    (2)0.9*(rminCP)      (3)0.99*(rminCP) "
-       write (uout,'(A)') "               (4)0.9*(last r_{zfs}) (5)0.99* min(r_{near}) (6) mean(r_{near}) "
-       write (uout,'(A)') "               (7) 0.8*mean(r_{zfs})"
+       write (uout,'(A)') "               (4)0.99* min(r_{near}) (5) mean(r_{near}) (6) 0.8*mean(r_{zfs}) "
+       write (uout,'(A)') "               (7) zero"
        write (uout,'(A)') "r0_{far} ids : (0)One r0_{near} (1)min(aa) (2)0.99*(rminCPsame) (3)0.75*(rminCPsame) "
-       write (uout,'(A)') "               (4)1.1*(last r_{zfs}) (5)1.01* max(r_{far})  (6) mean(r_{far}) "
-       write (uout,'(A)') "               (7) 1.2*mean(r_{zfs})"
+       write (uout,'(A)') "               (4)1.01* max(r_{far})  (5) mean(r_{far}) (6) 1.2*mean(r_{zfs}) "
+       write (uout,'(A)') "               (7) max(aa)"
        write (uout,'("Units: ",A)') string(iunitname0(iunit))
        write (uout,'("* (",A5,"/",A5,") ",4(A12,"  "))') "nray","total","r0_{near}","r_{ZFS}","r0_{far}","nsteps"
     end if
 
-    idone = 0
-    nwarn = 0
+    ! The rays are bisected in passes, so the limits do not depend on
+    ! the number of threads or on the order in which the rays are
+    ! done. The first pass does one ray in every istride, with initial
+    ! radii that do not depend on other rays. Each of the following
+    ! passes halves the stride and does the rays that are left, with
+    ! the statistics of the rays of the passes before it (rnear and
+    ! rfar, the initial radii; srf%r, the limits) in the initial radii.
     nwarn0 = 0
     nfail = 0
-    !$omp parallel do private(unit,raprox,rother,riaprox,rtry,itry,id1,id2,&
-    !$omp xin,xtemp,ier,rr2,xfin,nstep,xmed,rlim,nwarn,plen,nf) schedule(dynamic)
-    do j = 1, srf%nv
-       ! a cancelled calculation (the GUI): the caller stops
-       if (abort_poll()) cycle
-       ! a ray without limits: the surface is of no use, the caller stops
-       !$omp atomic read
-       nf = nfail
-       if (nf > 0) cycle
-       nwarn = 0
-       ! skip surfed points
-       if (srf%r(j) > 0d0) cycle
-
-       ! unitary vector for the direction of the ray
-       unit = (/ sin(srf%th(j)) * cos(srf%ph(j)),&
-                 sin(srf%th(j)) * sin(srf%ph(j)),&
-                 cos(srf%th(j)) /)
-
-       ! initialize bracket
-       raprox = VBIG
-       rother = VBIG
-       riaprox = 0d0
-       ! possible initial radii for inner point
-       rtry(1) = 2d-5                   ! very poor
-       rtry(2) = 0.9d0 * rmin           ! 90% to nearest CP
-       rtry(3) = 0.99d0 * rmin          ! 99% to nearest CP
-       if (idone > 0) then
-          rtry(4) = 0.99d0 * rnearmin      ! 99% of the nearest initial point up to now
-          rtry(5) = rnearsum / real(idone,8) ! mean of the in-basin initial points up to now
-          rtry(6) = 0.8d0*rzfssum / real(idone,8) ! 80% of the mean of the r_{zfs} up to now
-          rtry(7) = 0d0  ! really REALLY poor
-       else
-          rtry(4) = 0d0                 ! VERY poor
-          rtry(5) = 0d0
-          rtry(6) = 0d0
-          rtry(7) = 0d0
-       end if
-       itry = (/ (k,k=1,ntries) /)           ! sort from smaller to larger
-       call qcksort(rtry,itry,1,ntries)
-       id1 = 0
-       do k = ntries,1,-1                    ! find best initial point
-          riaprox = rtry(itry(k))
-          xin = xcar + riaprox * unit
-          xtemp = xin
-          call sy%f(sy%iref)%gradient(xtemp,iup,nstep,ier,.true.,plen)
-          if (ier == 3) then
-             ! started outside molcell
-             if (rtry(itry(k)) < rother) rother = rtry(itry(k))
-          else
-             if (ier > 0) nwarn = nwarn + 1
-             xtemp = xtemp - xcar
-             rr2 = norm2(xtemp)
-             if (rr2 <= bsr) then
-                id1 = itry(k)
-                exit
-             else
-                if (rtry(itry(k)) < rother) rother = rtry(itry(k))
-             end if
-          endif
+    allocate(rnear(srf%nv),rfar(srf%nv))
+    rnear = 0d0
+    rfar = 0d0
+    istride = 1
+    do while (srf%nv / istride > nsample)
+       istride = 2 * istride
+    end do
+    do while (istride >= 1 .and. nfail == 0)
+       idone = 0
+       rnearsum = 0d0
+       rfarsum = 0d0
+       rzfssum = 0d0
+       rnearmin = VBIG
+       rfarmax = 0d0
+       do j = 1, srf%nv
+          if (rnear(j) <= 0d0) cycle
+          idone = idone + 1
+          rnearsum = rnearsum + rnear(j)
+          rfarsum = rfarsum + rfar(j)
+          rzfssum = rzfssum + srf%r(j)
+          rnearmin = min(rnearmin,rnear(j))
+          rfarmax = max(rfarmax,rfar(j))
        end do
+       !$omp parallel do private(unit,raprox,rother,riaprox,rtry,itry,id1,id2,&
+       !$omp xin,xtemp,ier,rr2,xfin,nstep,xmed,rlim,nwarn,plen,nf) schedule(dynamic)
+       do j = 1, srf%nv, istride
+          ! the rays done in the passes before
+          if (rnear(j) > 0d0) cycle
+          ! a cancelled calculation (the GUI): the caller stops
+          if (abort_poll()) cycle
+          ! a ray without limits: the surface is of no use, the caller stops
+          !$omp atomic read
+          nf = nfail
+          if (nf > 0) cycle
+          nwarn = 0
+          ! skip surfed points
+          if (srf%r(j) > 0d0) cycle
 
-       ! possible initial radii for outer point
-       rtry(1) = min(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3)) ! very poor
-       rtry(2) = 0.99d0 * rminsame      ! 99% to nearest same type CP
-       rtry(3) = 0.75d0 * rminsame      ! 75% to nearest same type CP
-       if (idone > 0) then
-          rtry(4) = 1.01d0 * rfarmax       ! 101% of the farthest initial point up to now
-          rtry(5) = rfarsum / real(idone,8)  ! mean of the out-basin initial points up to now
-          rtry(6) = 1.2d0*rzfssum / real(idone,8) ! 120% of the mean of the r_{zfs} up to now
-          rtry(7) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3)) ! really, REALLY poor
-       else
-          rtry(4) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3))  ! VERY poor
-          rtry(5) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3))
-          rtry(6) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3))
-          rtry(7) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3))
-       end if
-       itry = (/ (k,k=1,ntries) /)       ! sort from smaller to larger
-       call qcksort(rtry,itry,1,ntries)
-       id2 = 0
-       raprox = rother
-       do k = 1,ntries                   ! find best initial point
-          ! If I already have a bracket, the try must be better than a bisection step.
-          ! Note that raprox is initialized to VBIG, so in case I do not have a bracket,
-          ! all the rtrys are tested
-          raprox = rtry(itry(k))
-          if (raprox > (rother+riaprox) / 2d0 .or. raprox < riaprox) then
-             raprox = rother
-             cycle
-          end if
-          xfin = xcar + raprox * unit
-          xtemp = xfin
-          call sy%f(sy%iref)%gradient(xtemp,iup,nstep,ier,.true.,plen)
-          if (ier == 3)  then
-             ! started outside molcell
-             ! it is in the inner part of the basin: is it better than riaprox?
-             if (raprox > riaprox) then
-                id1 = 0
-                riaprox = raprox
-             end if
-             ! default to rother
-             raprox = rother
+          ! unitary vector for the direction of the ray
+          unit = (/ sin(srf%th(j)) * cos(srf%ph(j)),&
+                    sin(srf%th(j)) * sin(srf%ph(j)),&
+                    cos(srf%th(j)) /)
+
+          ! initialize bracket
+          raprox = VBIG
+          rother = VBIG
+          riaprox = 0d0
+          ! possible initial radii for inner point
+          rtry(1) = 2d-5                   ! very poor
+          rtry(2) = 0.9d0 * rmin           ! 90% to nearest CP
+          rtry(3) = 0.99d0 * rmin          ! 99% to nearest CP
+          if (idone > 0) then
+             rtry(4) = 0.99d0 * rnearmin      ! 99% of the nearest initial point of the passes before
+             rtry(5) = rnearsum / real(idone,8) ! mean of the in-basin initial points of the passes before
+             rtry(6) = 0.8d0*rzfssum / real(idone,8) ! 80% of the mean of the r_{zfs} of the passes before
+             rtry(7) = 0d0  ! really REALLY poor
           else
-             if (ier > 0) nwarn = nwarn + 1
-             xtemp = xtemp - xcar
-             rr2 = norm2(xtemp)
-             if (rr2 > bsr) then
-                id2 = itry(k)
-                exit
+             rtry(4) = 0d0                 ! VERY poor
+             rtry(5) = 0d0
+             rtry(6) = 0d0
+             rtry(7) = 0d0
+          end if
+          itry = (/ (k,k=1,ntries) /)           ! sort from smaller to larger
+          call qcksort(rtry,itry,1,ntries)
+          id1 = 0
+          do k = ntries,1,-1                    ! find best initial point
+             riaprox = rtry(itry(k))
+             xin = xcar + riaprox * unit
+             xtemp = xin
+             call sy%f(sy%iref)%gradient(xtemp,iup,nstep,ier,.true.,plen)
+             if (ier == 3) then
+                ! started outside molcell
+                if (rtry(itry(k)) < rother) rother = rtry(itry(k))
              else
+                if (ier > 0) nwarn = nwarn + 1
+                xtemp = xtemp - xcar
+                rr2 = norm2(xtemp)
+                if (rr2 <= bsr) then
+                   id1 = itry(k)
+                   exit
+                else
+                   if (rtry(itry(k)) < rother) rother = rtry(itry(k))
+                end if
+             endif
+          end do
+
+          ! possible initial radii for outer point
+          rtry(1) = min(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3)) ! very poor
+          rtry(2) = 0.99d0 * rminsame      ! 99% to nearest same type CP
+          rtry(3) = 0.75d0 * rminsame      ! 75% to nearest same type CP
+          if (idone > 0) then
+             rtry(4) = 1.01d0 * rfarmax       ! 101% of the farthest initial point of the passes before
+             rtry(5) = rfarsum / real(idone,8)  ! mean of the out-basin initial points of the passes before
+             rtry(6) = 1.2d0*rzfssum / real(idone,8) ! 120% of the mean of the r_{zfs} of the passes before
+             rtry(7) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3)) ! really, REALLY poor
+          else
+             rtry(4) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3))  ! VERY poor
+             rtry(5) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3))
+             rtry(6) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3))
+             rtry(7) = max(sy%c%aa(1),sy%c%aa(2),sy%c%aa(3))
+          end if
+          itry = (/ (k,k=1,ntries) /)       ! sort from smaller to larger
+          call qcksort(rtry,itry,1,ntries)
+          id2 = 0
+          raprox = rother
+          do k = 1,ntries                   ! find best initial point
+             ! If I already have a bracket, the try must be better than a bisection step.
+             ! Note that raprox is initialized to VBIG, so in case I do not have a bracket,
+             ! all the rtrys are tested
+             raprox = rtry(itry(k))
+             if (raprox > (rother+riaprox) / 2d0 .or. raprox < riaprox) then
+                raprox = rother
+                cycle
+             end if
+             xfin = xcar + raprox * unit
+             xtemp = xfin
+             call sy%f(sy%iref)%gradient(xtemp,iup,nstep,ier,.true.,plen)
+             if (ier == 3)  then
+                ! started outside molcell
                 ! it is in the inner part of the basin: is it better than riaprox?
                 if (raprox > riaprox) then
                    id1 = 0
@@ -1486,49 +1500,54 @@ contains
                 end if
                 ! default to rother
                 raprox = rother
+             else
+                if (ier > 0) nwarn = nwarn + 1
+                xtemp = xtemp - xcar
+                rr2 = norm2(xtemp)
+                if (rr2 > bsr) then
+                   id2 = itry(k)
+                   exit
+                else
+                   ! it is in the inner part of the basin: is it better than riaprox?
+                   if (raprox > riaprox) then
+                      id1 = 0
+                      riaprox = raprox
+                   end if
+                   ! default to rother
+                   raprox = rother
+                end if
              end if
+          end do
+
+          ! Use final riaprox and raprox
+          if (raprox == VBIG .or. riaprox == 0d0) then
+             !$omp atomic
+             nfail = nfail + 1
+             cycle
           end if
-       end do
+          xin = xcar + riaprox * unit
+          xfin = xcar + raprox * unit
 
-       ! Use final riaprox and raprox
-       if (raprox == VBIG .or. riaprox == 0d0) then
-          !$omp atomic
-          nfail = nfail + 1
-          cycle
-       end if
-       xin = xcar + riaprox * unit
-       xfin = xcar + raprox * unit
+          call lim_surf(cpid,xin,xfin,prec,xmed,nstep,nwarn)
+          xmed = xmed - xcar
+          rlim = sqrt(dot_product(xmed,xmed))
+          if (verbose) then
+             !$omp critical (IO)
+             write (uout,'("  (",I5,"/",I5,") ",E14.6," ","(",I1,")"," ",E14.6,"  ",E14.6," ","(",I1,") ",I8)') &
+                j,srf%nv,riaprox*dunit0(iunit),id1,rlim*dunit0(iunit),raprox*dunit0(iunit),id2,nstep
+             !$omp end critical (IO)
+          end if
 
-       call lim_surf(cpid,xin,xfin,prec,xmed,nstep,nwarn)
-       xmed = xmed - xcar
-       rlim = sqrt(dot_product(xmed,xmed))
-       if (verbose) then
-          !$omp critical (IO)
-          write (uout,'("  (",I5,"/",I5,") ",E14.6," ","(",I1,")"," ",E14.6,"  ",E14.6," ","(",I1,") ",I8)') &
-             j,srf%nv,riaprox*dunit0(iunit),id1,rlim*dunit0(iunit),raprox*dunit0(iunit),id2,nstep
-          !$omp end critical (IO)
-       end if
-
-       ! accumulate
-       !$omp ATOMIC
-       nwarn0 = nwarn0 + nwarn
-       !$omp ATOMIC
-       rnearsum = rnearsum + riaprox
-       !$omp ATOMIC
-       rfarsum = rfarsum + raprox
-       !$omp ATOMIC
-       rzfssum = rzfssum + rlim
-       !$omp ATOMIC
-       rnearmin = min(rnearmin,riaprox)
-       !$omp ATOMIC
-       rfarmax = max(rfarmax,raprox)
-       !$omp ATOMIC
-       idone = idone + 1
-       !$omp critical (srfwrite)
-       srf%r(j) = rlim
-       !$omp end critical (srfwrite)
-    enddo
-    !$omp end parallel do
+          ! save the ray
+          !$omp ATOMIC
+          nwarn0 = nwarn0 + nwarn
+          rnear(j) = riaprox
+          rfar(j) = raprox
+          srf%r(j) = rlim
+       enddo
+       !$omp end parallel do
+       istride = istride / 2
+    end do
 
     if (verbose) then
        if (nwarn0 > 0) then

@@ -1,0 +1,19 @@
+## check: 008_integrals_qags.cro -a1e-3
+## grep: 008_integrals_qags.cro '^ +[0-9]+ +[0-9]+ +[0-9]+ +O '
+## labels: regression quick
+
+# QAGS radial integration with a small absolute error, which reaches
+# the extrapolation step of the quadrature: the integrals are finite
+# and the populations are those of the Gauss-Legendre radial
+# quadrature (7.924 with gauleg 3 3, 8.016 with lebedev 14). The error
+# is controlled by the largest of the properties first, then by the
+# population. Only the lines with the integrals are compared: QAGS
+# reports roundoff (error code 2) at this tolerance, in warnings that
+# may depend on the platform.
+molecule ../zz_source/fhiaims-251014/o2/geometry.in
+load ../zz_source/fhiaims-251014/o2/dgrid_aims.dat
+int_radial type qags abserr 1e-8 relerr 1e-6
+integrals gauleg 3 3 cp 1
+integrals lebedev 14 cp 1
+int_radial type qags abserr 1e-8 relerr 1e-6 errprop 2
+integrals gauleg 3 3 cp 1

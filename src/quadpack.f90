@@ -2181,7 +2181,6 @@ contains
     use global, only: INT_radquad_errprop
     use param, only: d1mach_
 
-    real*8, parameter :: VSMALL = 1d-40
 !***begin prologue  dqelg
 !***refer to  dqagie,dqagoe,dqagpe,dqagse
 !***routines called  d1mach
@@ -2330,10 +2329,18 @@ contains
 !           a part of the table by adjusting the value of n
 !
         if(err1.le.tol1.or.err2.le.tol2.or.err3.le.tol3) go to 20
-        where(delta1 < VSMALL) delta1 = VSMALL
-        where(delta2 < VSMALL) delta2 = VSMALL
-        where(delta3 < VSMALL) delta3 = VSMALL
-        ss = 0.1d+01/delta1+0.1d+01/delta2-0.1d+01/delta3
+!
+!           the new element is calculated property by property. a
+!           property whose differences are at the roundoff level
+!           has converged and takes e2, the newest element: ss = 0
+!           marks it. (the test above is on the property that
+!           controls the error, or on the maxima over the properties.)
+!
+        ss = 0.0d+00
+        where(dabs(delta1).gt.dmax1(dabs(e1),dabs(e3))*epmach.and.&
+           dabs(delta2).gt.dmax1(dabs(e2),dabs(e1))*epmach.and.&
+           dabs(delta3).gt.dmax1(dabs(e1),dabs(e0))*epmach) &
+           ss = 0.1d+01/delta1+0.1d+01/delta2-0.1d+01/delta3
         if (INT_radquad_errprop > 0 .and. INT_radquad_errprop <= sy%npropi) then
            epsinf = dabs(ss(INT_radquad_errprop)*e1(INT_radquad_errprop))
         else
@@ -2352,8 +2359,11 @@ contains
 !           compute a new element and eventually adjust
 !           the value of result.
 !
-   30   where(ss < VSMALL) ss = VSMALL
-        res = e1+0.1d+01/ss
+!           a property with irregular behaviour (the test above,
+!           property by property) is not extrapolated either.
+!
+   30   res = e2
+        where(dabs(ss*e1).gt.0.1d-03) res = e1+0.1d+01/ss
         epstab(:,k1) = res
         k1 = k1-2
         if (INT_radquad_errprop > 0 .and. INT_radquad_errprop <= sy%npropi) then
