@@ -163,11 +163,12 @@ module fhiaims_private
        character(len=:), allocatable, intent(out) :: errmsg
        type(thread_info), intent(in), optional :: ti
      end subroutine fhiaims_read
-     module subroutine rho2(f,xpos,nder,dospin,rho,grad,h,gkin)
+     module subroutine rho2(f,xpos,nder,dospin,dogkin,rho,grad,h,gkin)
        class(fhiaimswfn), intent(inout) :: f
        real*8, intent(in) :: xpos(3)
        integer, intent(in) :: nder
        logical, intent(in) :: dospin
+       logical, intent(in) :: dogkin
        real*8, intent(out) :: rho(3)
        real*8, intent(out) :: grad(3,3)
        real*8, intent(out) :: h(3,3,3)

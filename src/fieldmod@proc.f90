@@ -1074,7 +1074,7 @@ contains
     real*8 :: rho, grad(3), h(3,3), rhox(3), rhov(3), gradx(3,3), gradv(3,3)
     real*8 :: hx(3,3,3), hv(3,3,3), gkinx(3)
     real*8 :: fval(-ndif_jmax:ndif_jmax,3), fzero, virx, stressx(3,3)
-    logical :: isgrid, per, skipvalassign, valid, dospin
+    logical :: isgrid, per, skipvalassign, valid, dospin, dogkin
     character(len=:), allocatable :: errmsg
 
     real*8, parameter :: hini = 1d-3, errcnv = 1d-8
@@ -1280,11 +1280,16 @@ contains
        ! quantities have no numerical counterpart; if either is
        ! requested, evaluate up to the requested order
        if (nderl >= 0 .or. dospin) nderl = max(nderl,ndernum)
+       ! the kinetic energy density of an FHI-aims field with first
+       ! derivatives only (gradient paths) is calculated if it is asked
+       ! for, or with the spin densities: it takes three of the four
+       ! products with the density matrix
+       dogkin = request%avail(fieldeval_category_gkin) .or. dospin .or. nderl > 1
        if (nderl >= 0) then
           if (f%type == type_dftb) then
              call f%dftb%rho2(wcr,f%exact,nderl,res%f,res%gf,res%hf,res%gkin)
           else
-             call f%fhiaims%rho2(wcr,nderl,dospin,rhox,gradx,hx,gkinx)
+             call f%fhiaims%rho2(wcr,nderl,dospin,dogkin,rhox,gradx,hx,gkinx)
              res%f = rhox(1)
              res%gf = gradx(:,1)
              res%hf = hx(:,:,1)
@@ -1298,7 +1303,7 @@ contains
           res%ev%avail(fieldeval_category_f) = .true.
           if (nderl > 0) then
              res%ev%avail(fieldeval_category_fder1) = .true.
-             res%ev%avail(fieldeval_category_gkin) = .true.
+             res%ev%avail(fieldeval_category_gkin) = (f%type == type_dftb) .or. dogkin
              if (nderl > 1) then
                 res%ev%avail(fieldeval_category_fder2) = .true.
              end if
@@ -1578,7 +1583,7 @@ contains
     case(type_dftb)
        call f%dftb%rho2(wcr,f%exact,0,rho,grad,h,gkin)
     case(type_fhiaims)
-       call f%fhiaims%rho2(wcr,0,.false.,rhox,gradx,hx,gkinx)
+       call f%fhiaims%rho2(wcr,0,.false.,.false.,rhox,gradx,hx,gkinx)
        rho = rhox(1)
     case(type_promol)
        call f%c%promolecular_atom(wcr,icrd_cart,rho,grad,h,0)

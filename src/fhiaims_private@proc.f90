@@ -452,8 +452,11 @@ contains
   !> last index is 1 for the total, 2 for spin up and 3 for spin down.
   !> The spin components are filled only if dospin and the
   !> calculation is spin-polarized (at twice the cost of the total
-  !> alone on the density matrix route). This routine is thread-safe.
-  module subroutine rho2(f,xpos,nder,dospin,rho,grad,h,gkin)
+  !> alone on the density matrix route). The kinetic energy density
+  !> needs nder >= 1; on the density matrix route with nder = 1 it
+  !> is calculated only if dogkin (the orbital route always has it).
+  !> This routine is thread-safe.
+  module subroutine rho2(f,xpos,nder,dospin,dogkin,rho,grad,h,gkin)
     use crystalmod, only: crystal
     use iso_c_binding, only: c_f_pointer
     use tools_math, only: tosphere, genylm, ylmderiv_real
@@ -462,13 +465,14 @@ contains
     real*8, intent(in) :: xpos(3) !< Position in Cartesian
     integer, intent(in) :: nder  !< Number of derivatives
     logical, intent(in) :: dospin !< Compute the spin densities of a spin-polarized calculation
+    logical, intent(in) :: dogkin !< Compute the kinetic energy density (if nder >= 1)
     real*8, intent(out) :: rho(3) !< Density (total, spin up, spin down)
     real*8, intent(out) :: grad(3,3) !< Gradient (:,1:3 = total, spin up, spin down)
     real*8, intent(out) :: h(3,3,3) !< Hessian (:,:,1:3 = total, spin up, spin down)
     real*8, intent(out) :: gkin(3) !< G(r), kinetic energy density (total, spin up, spin down)
 
     integer :: nenv, ion, nenvl, ia, is, ifn, l, m, ip, im, iloc, ispl
-    integer :: nloc, nd, ndw, ie, je, ib, k, k1, k2, ir, ic, nr, mr, mc, n, n2, np, nbmax, maxrun, dt(3)
+    integer :: nloc, nd, ndw, ndp, ie, je, ib, k, k1, k2, ir, ic, nr, mr, mc, n, n2, np, nbmax, maxrun, dt(3)
     integer :: nsw, js
     logical :: trans
     real*8 :: r, tp(2), u, up, upp, rr, rp, rpp, dspl, tspl, iphas
@@ -584,14 +588,20 @@ contains
     ! the pairs of environment atoms that share a block: the pair
     ! (ir,ic) reads the stored block as rows of ir and columns of ic;
     ! pairs whose contribution, bounded by |D|max sum|p_a| sum|p_b|,
-    ! is below threshold are skipped (only the values and gradients
-    ! enter the products). Every pair is closer than the sum of the
-    ! cutoffs, both atoms being within their cutoff of the point.
-    ndw = min(nd,4)
+    ! is below threshold are skipped (the bound is on the values and
+    ! gradients, ndp columns). Every pair is closer than the sum of
+    ! the cutoffs, both atoms being within their cutoff of the point.
+    ! The products D p are needed for the values only (ndw = 1: rho =
+    ! p.Dp, grad = 2 grad(p).Dp), or for the values and gradients
+    ! (ndw = 4) if the kinetic energy density or the Hessian are
+    ! calculated.
+    ndp = min(nd,4)
+    ndw = 1
+    if (nder >= 2 .or. dogkin) ndw = ndp
     allocate(w(nloc,ndw,nsw),psum(nenvl))
     w = 0d0
     do ie = 1, nenvl
-       psum(ie) = sum(abs(p(loc0(ie)+1:loc0(ie)+nact(ie),1:ndw)))
+       psum(ie) = sum(abs(p(loc0(ie)+1:loc0(ie)+nact(ie),1:ndp)))
     end do
     allocate(pib(nenvl*(nenvl+1)/2),pir(nenvl*(nenvl+1)/2),pic(nenvl*(nenvl+1)/2),pboth(nenvl*(nenvl+1)/2))
     np = 0
@@ -620,7 +630,9 @@ contains
     ! on the leading sub-block of the functions that are non-zero at
     ! the point; the transposed product gives the (ic,ir) contribution.
     ! A block used by one pair multiplies p into w directly; several
-    ! pairs gather their columns in g and scatter the product from wk.
+    ! pairs gather their columns in g and scatter the product from wk,
+    ! unless there is one column per pair (ndw = 1), where the direct
+    ! products are faster.
     allocate(iord(np))
     call group_pairs(np,pib,iord)
     maxrun = 1
@@ -630,7 +642,7 @@ contains
        maxrun = max(maxrun,k - k1 + 1)
     end do
     nbmax = maxval(f%spc(:)%nbas)
-    if (maxrun > 1) allocate(g(nbmax,maxrun*ndw),wk(nbmax,maxrun*ndw))
+    if (maxrun > 1 .and. ndw > 1) allocate(g(nbmax,maxrun*ndw),wk(nbmax,maxrun*ndw))
     k1 = 1
     do while (k1 <= np)
        ib = pib(iord(k1))
@@ -642,15 +654,19 @@ contains
        ir = pir(iord(k1))
        ic = pic(iord(k1))
        nr = loc0(ir+1) - loc0(ir)
-       if (k2 == k1) then
-          mr = nact(ir)
-          mc = nact(ic)
-          do js = 1, nsw
-             call blockmul('N',mr,ndw,mc,f%dm(f%blkoff(ib)+1,js),nr,p(loc0(ic)+1,1),nloc,1d0,&
-                w(loc0(ir)+1,1,js),nloc)
-             if (pboth(iord(k1))) &
-                call blockmul('T',mc,ndw,mr,f%dm(f%blkoff(ib)+1,js),nr,p(loc0(ir)+1,1),nloc,1d0,&
-                w(loc0(ic)+1,1,js),nloc)
+       if (k2 == k1 .or. ndw == 1) then
+          do k = k1, k2
+             ir = pir(iord(k))
+             ic = pic(iord(k))
+             mr = nact(ir)
+             mc = nact(ic)
+             do js = 1, nsw
+                call blockmul('N',mr,ndw,mc,f%dm(f%blkoff(ib)+1,js),nr,p(loc0(ic)+1,1),nloc,1d0,&
+                   w(loc0(ir)+1,1,js),nloc)
+                if (pboth(iord(k))) &
+                   call blockmul('T',mc,ndw,mr,f%dm(f%blkoff(ib)+1,js),nr,p(loc0(ir)+1,1),nloc,1d0,&
+                   w(loc0(ic)+1,1,js),nloc)
+             end do
           end do
           k1 = k2 + 1
           cycle
@@ -1422,7 +1438,8 @@ contains
   !> derivatives (xx,xy,xz,yy,yz,zz), of basis functions and their
   !> density matrix contraction (x = p, y = D p) or of the orbitals
   !> (x = y = psi): rho = x1.y1, grad = 2 x_i.y1, G = 1/2 x_i.y_i,
-  !> H_ij = 2 (x_ij.y1 + x_i.y_j).
+  !> H_ij = 2 (x_ij.y1 + x_i.y_j). If y has only the value column,
+  !> the kinetic energy density is not calculated (nder <= 1).
   subroutine accum_props(x,y,nder,rho,grad,h,gkin)
     real*8, intent(in) :: x(:,:), y(:,:)
     integer, intent(in) :: nder
@@ -1437,7 +1454,7 @@ contains
     if (nder >= 1) then
        do i = 1, 3
           grad(i) = 2d0 * dot_product(x(:,1+i),y(:,1))
-          gkin = gkin + 0.5d0 * dot_product(x(:,1+i),y(:,1+i))
+          if (size(y,2) >= 4) gkin = gkin + 0.5d0 * dot_product(x(:,1+i),y(:,1+i))
        end do
     end if
     if (nder >= 2) then
