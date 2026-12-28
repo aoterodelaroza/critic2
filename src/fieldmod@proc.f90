@@ -1384,6 +1384,18 @@ contains
           res%gfmodval = norm2(res%gf) ! gfmod is not calculated until the end
        if (request%avail(fieldeval_category_fder2)) &
           res%del2fval = res%hf(1,1) + res%hf(2,2) + res%hf(3,3)
+
+       ! with numerical derivatives, the field and its derivatives
+       ! already have the core (grd0): take it out of the valence values
+       if (ndernum >= 0 .and. f%usecore .and. any(f%zpsp /= -1)) then
+          call f%c%promolecular_atom(wc,icrd_cart,rho,grad,h,ndernum,zpsp=f%zpsp)
+          if (request%avail(fieldeval_category_f)) &
+             res%fval = res%f - rho
+          if (request%avail(fieldeval_category_fder1)) &
+             res%gfmodval = norm2(res%gf - grad)
+          if (request%avail(fieldeval_category_fder2)) &
+             res%del2fval = res%del2fval - (h(1,1) + h(2,2) + h(3,3))
+       end if
     end if
 
     ! augment with the core if applicable

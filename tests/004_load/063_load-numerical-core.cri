@@ -1,0 +1,17 @@
+## check: 063_load-numerical-core.cro -a1e-10
+## labels: regression quick
+
+# A field with core density (ZPSP) and numerical derivatives (field 2)
+# against the same field with analytical derivatives (field 1): the
+# valence and core values are the same, and the valence Laplacian
+# agrees to within the error of the numerical derivatives (the total
+# Laplacian at this point is 6.13). Every point evaluates a
+# comparison, which is 1 if the two agree to within the tolerance and 0
+# otherwise.
+crystal ../zz_source/qe-6.5/mgo/rho.cube
+load ../zz_source/qe-6.5/mgo/rho.cube zpsp mg 2 o 6 analytical
+load ../zz_source/qe-6.5/mgo/rho.cube zpsp mg 2 o 6 numerical
+point 0.4 0.1 0.05 field "abs($2-$1) < 1e-10"
+point 0.4 0.1 0.05 field "abs($2:v-$1:v) < 1e-10"
+point 0.4 0.1 0.05 field "abs($2:c-$1:c) < 1e-10"
+point 0.4 0.1 0.05 field "abs($2:lv-$1:lv) < 1e-2"

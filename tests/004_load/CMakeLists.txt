@@ -60,6 +60,7 @@ set(TESTS
   060_load-fhiaims-cases   ## FHI-aims: spin-polarized metal, triclinic two-species, l = 5
   061_load-fhiaims-spgkpts ## FHI-aims with space-group-reduced k-points (refused)
   062_load-fhiaims-struct  ## FHI-aims structure read from the dgrid file itself
+  063_load-numerical-core  ## valence values of a field with core and numerical derivatives
   )
 
 runtests(${TESTS})

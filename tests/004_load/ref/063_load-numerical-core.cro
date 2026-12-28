@@ -1,0 +1,76 @@
++ Field number 1
+  Name: rho.cube
+  Source: ../zz_source/qe-6.5/mgo/rho.cube
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 32  32  32  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.17243  
+  First elements... 1.794300000000E-02  1.807000000000E-02  1.843900000000E-02  
+  Last elements... 1.626600000000E-02  1.649800000000E-02  1.701700000000E-02  
+  Sum of elements... 2.207003453430E+03
+  Sum of squares of elements... 7.612467667693E+02
+  Grid domain/cell volume = 118.7782/118.7782
+  Grid domain integral (1) = 7.99999893
+  Cell integral (1) = 7.99999893
+  Min: 9.82830000E-04
+  Average: 6.73524003E-02
+  Max: 1.03750000E+00
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? T
+  Core charges (ZPSP): Mg(2), O(6)
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 2
+  Alias for this field (1): $1
+
+* Field number 1 is now REFERENCE.
+
++ Field number 2
+  Name: rho.cube
+  Source: ../zz_source/qe-6.5/mgo/rho.cube
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 32  32  32  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.17243  
+  First elements... 1.794300000000E-02  1.807000000000E-02  1.843900000000E-02  
+  Last elements... 1.626600000000E-02  1.649800000000E-02  1.701700000000E-02  
+  Sum of elements... 2.207003453430E+03
+  Sum of squares of elements... 7.612467667693E+02
+  Grid domain/cell volume = 118.7782/118.7782
+  Grid domain integral (2) = 7.99999893
+  Cell integral (2) = 7.99999893
+  Min: 9.82830000E-04
+  Average: 6.73524003E-02
+  Max: 1.03750000E+00
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? T
+  Core charges (ZPSP): Mg(2), O(6)
+  Numerical derivatives? T
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 2
+  Alias for this field (1): $2
+
+* POINT 0.4000000  0.1000000  0.0500000  
+  Coordinates (bohr): 0.5852304  1.9507680  -1.7556912  
+  Coordinates (ang): 0.3096906  1.0323020  -0.9290718  
+  Expression (abs($2-$1) < 1e-10): 1.000000000E+00
+
+* POINT 0.4000000  0.1000000  0.0500000  
+  Coordinates (bohr): 0.5852304  1.9507680  -1.7556912  
+  Coordinates (ang): 0.3096906  1.0323020  -0.9290718  
+  Expression (abs($2:v-$1:v) < 1e-10): 1.000000000E+00
+
+* POINT 0.4000000  0.1000000  0.0500000  
+  Coordinates (bohr): 0.5852304  1.9507680  -1.7556912  
+  Coordinates (ang): 0.3096906  1.0323020  -0.9290718  
+  Expression (abs($2:c-$1:c) < 1e-10): 1.000000000E+00
+
+* POINT 0.4000000  0.1000000  0.0500000  
+  Coordinates (bohr): 0.5852304  1.9507680  -1.7556912  
+  Coordinates (ang): 0.3096906  1.0323020  -0.9290718  
+  Expression (abs($2:lv-$1:lv) < 1e-2): 1.000000000E+00
+

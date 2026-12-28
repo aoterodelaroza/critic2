@@ -21,6 +21,7 @@ submodule (grid1mod) proc
 
   !xx! private procedures
   ! subroutine read_fit_block(file,key,n,np,al,co,found,navail,ti)
+  ! subroutine interp_weights(g,r0,ir,i0,w)
   ! subroutine tabulate(g,z,np,al,co)
 
   ! logarithmic grid for the tabulated densities, r_i = exp(xmin + (i-1)*dx) / Z
@@ -114,8 +115,8 @@ contains
     real*8, intent(out) :: fp !< Interpolated first derivative
     real*8, intent(out) :: fpp !< Interpolated second derivative
 
-    integer :: ir, i, j, ii
-    real*8 :: r, prod, rr(4), dr1(4), x1dr12(4,4)
+    integer :: i, ir, i0
+    real*8 :: w(4)
 
     f = 0d0
     fp = 0d0
@@ -124,37 +125,12 @@ contains
     if (.not.g%isinit) return
     if (r0 >= g%rmax) return
 
-    ! careful with grid limits.
-    if (r0 <= g%r(1)) then
-       ir = 1
-       r = g%r(1)
-    else
-       ir = 1 + floor(log(r0/g%a)/g%b)
-       r = r0
-    end if
-
-    x1dr12 = 0d0
-    do i = 1, 4
-       ii = min(max(ir,2),g%ngrid-2) - 2 + i
-       rr(i) = g%r(ii)
-       dr1(i) = r - rr(i)
-       do j = 1, i-1
-          x1dr12(i,j) = 1d0 / (rr(i) - rr(j))
-          x1dr12(j,i) = -x1dr12(i,j)
-       end do
-    end do
-
     ! interpolate, lagrange 3rd order, 4 nodes
+    call interp_weights(g,r0,ir,i0,w)
     do i = 1, 4
-       ii = min(max(ir,2),g%ngrid-2) - 2 + i
-       prod = 1.d0
-       do j = 1 ,4
-          if (i == j) cycle
-          prod = prod * dr1(j) * x1dr12(i,j)
-       end do
-       f = f + g%f(ii) * prod
-       fp = fp + g%fp(ii) * prod
-       fpp = fpp + g%fpp(ii) * prod
+       f = f + g%f(i0+i) * w(i)
+       fp = fp + g%fp(i0+i) * w(i)
+       fpp = fpp + g%fpp(i0+i) * w(i)
     end do
 
   end subroutine interp
@@ -310,21 +286,54 @@ contains
 
   !> Reference density at distance r of an atom with Z = iz and xn
   !> electrons: the linear interpolation between the states with
-  !> floor(xn) and floor(xn)+1 electrons (grid1_states_bracket).
+  !> floor(xn) and floor(xn)+1 electrons (grid1_states_bracket). The
+  !> value of each state is the one interp gives; the two states have
+  !> the same radial grid, so they share the interpolation weights
+  !> (interp_weights) wherever both use the same nodes.
   module function grid1_states_rho(iz,xn,r) result(rho)
     integer, intent(in) :: iz
     real*8, intent(in) :: xn
     real*8, intent(in) :: r
     real*8 :: rho
 
-    integer :: n0
-    real*8 :: fmix, f, fp, fpp
+    integer :: n0, i, ir, i0, i1
+    real*8 :: fmix, f, w(4)
 
     call grid1_states_bracket(iz,xn,n0,fmix)
-    call sgrid(iz)%g(n0)%interp(r,f,fp,fpp)
+
+    ! the lower state; i0 < 0 if it gives no weights
+    f = 0d0
+    i0 = -1
+    ir = 0
+    associate(g0 => sgrid(iz)%g(n0))
+      if (g0%isinit) then
+         if (r < g0%rmax) then
+            call interp_weights(g0,r,ir,i0,w)
+            do i = 1, 4
+               f = f + g0%f(i0+i) * w(i)
+            end do
+         end if
+      end if
+    end associate
     rho = (1d0 - fmix) * f
+
+    ! the upper state
     if (fmix > 0d0) then
-       call sgrid(iz)%g(n0+1)%interp(r,f,fp,fpp)
+       f = 0d0
+       associate(g1 => sgrid(iz)%g(n0+1))
+         if (g1%isinit) then
+            if (r < g1%rmax) then
+               ! the weights of the lower state, if the nodes are the
+               ! same (i1 is the first node as in interp_weights)
+               i1 = -2
+               if (i0 >= 0) i1 = min(max(ir,2),g1%ngrid-2) - 2
+               if (i1 /= i0) call interp_weights(g1,r,ir,i1,w)
+               do i = 1, 4
+                  f = f + g1%f(i1+i) * w(i)
+               end do
+            end if
+         end if
+       end associate
        rho = rho + fmix * f
     end if
     rho = max(rho,0d0)
@@ -419,6 +428,52 @@ contains
     call realloc(navail,nav)
 
   end subroutine read_fit_block
+
+  !> The nodes and weights of the interpolation of interp for the
+  !> radial grid g at distance r0 < g%rmax: the value is the sum of
+  !> g%f(i0+i) * w(i) for i = 1..4 (and the same for the derivatives
+  !> with g%fp and g%fpp). ir is the interval of the logarithmic grid
+  !> that contains r0; the nodes follow from it and the size of the
+  !> grid.
+  subroutine interp_weights(g,r0,ir,i0,w)
+    type(grid1), intent(in) :: g
+    real*8, intent(in) :: r0
+    integer, intent(out) :: ir, i0
+    real*8, intent(out) :: w(4)
+
+    integer :: i, j
+    real*8 :: r, prod, rr(4), dr1(4), x1dr12(4,4)
+
+    ! careful with grid limits.
+    if (r0 <= g%r(1)) then
+       ir = 1
+       r = g%r(1)
+    else
+       ir = 1 + floor(log(r0/g%a)/g%b)
+       r = r0
+    end if
+    i0 = min(max(ir,2),g%ngrid-2) - 2
+
+    do i = 1, 4
+       rr(i) = g%r(i0+i)
+       dr1(i) = r - rr(i)
+       do j = 1, i-1
+          x1dr12(i,j) = 1d0 / (rr(i) - rr(j))
+          x1dr12(j,i) = -x1dr12(i,j)
+       end do
+    end do
+
+    ! lagrange 3rd order, 4 nodes
+    do i = 1, 4
+       prod = 1.d0
+       do j = 1 ,4
+          if (i == j) cycle
+          prod = prod * dr1(j) * x1dr12(i,j)
+       end do
+       w(i) = prod
+    end do
+
+  end subroutine interp_weights
 
   !> Tabulate the analytical density rho(r) = sum_i co_i r^np_i
   !> exp(-al_i r) and its exact first and second derivatives on the
