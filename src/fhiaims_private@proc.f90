@@ -36,6 +36,7 @@ submodule (fhiaims_private) proc
   ! function lexneg(t)
   ! function block_key(f,dt) result(key)
   ! function find_block(f,a,b,dt,trans) result(ib)
+  ! subroutine group_pairs(np,pib,iord)
   ! subroutine radial_index(s,r,i,dt,tp)
   ! subroutine radial_eval(s,ifn,r,i,dt,tp,nder,u,up,upp)
 
@@ -456,7 +457,6 @@ contains
     use crystalmod, only: crystal
     use iso_c_binding, only: c_f_pointer
     use tools_math, only: tosphere, genylm, ylmderiv_real
-    use tools, only: qcksort
     use param, only: icrd_cart
     class(fhiaimswfn), intent(inout) :: f !< Input field
     real*8, intent(in) :: xpos(3) !< Position in Cartesian
@@ -475,7 +475,7 @@ contains
     integer, allocatable :: eid(:), lvec(:,:), iat(:), tvec(:,:), loc0(:), nact(:)
     integer, allocatable :: pib(:), pir(:), pic(:), iord(:)
     logical, allocatable :: pboth(:)
-    real*8, allocatable :: dist(:), xenv(:,:), rc(:), psum(:), p(:,:), w(:,:,:), g(:,:), wk(:,:), psi(:,:)
+    real*8, allocatable :: dist(:), xenv(:,:), psum(:), p(:,:), w(:,:,:), g(:,:), wk(:,:), psi(:,:)
     complex*16, allocatable :: ylm(:)
     real*8 :: s(2), sg(3,2), sh(6,2)
     type(crystal), pointer :: c
@@ -491,7 +491,7 @@ contains
     call c_f_pointer(f%cptr,c)
     call c%list_near_atoms(xpos,icrd_cart,.false.,nenv,eid,dist,lvec,up2dsp=f%spcutoff)
     if (nenv == 0) return
-    allocate(iat(nenv),tvec(3,nenv),loc0(nenv+1),xenv(3,nenv),rc(nenv),nact(nenv))
+    allocate(iat(nenv),tvec(3,nenv),loc0(nenv+1),xenv(3,nenv),nact(nenv))
     nenvl = 0
     nloc = 0
     do ion = 1, nenv
@@ -499,7 +499,6 @@ contains
        if (dist(ion) > f%spc(f%ispc(ia))%rcut) cycle
        nenvl = nenvl + 1
        iat(nenvl) = ia
-       rc(nenvl) = f%spc(f%ispc(ia))%rcut
        tvec(:,nenvl) = lvec(:,ion) - f%ioff(:,eid(ion))
        xenv(:,nenvl) = xpos - (c%atcel(eid(ion))%r + c%x2c(real(lvec(:,ion),8)))
        loc0(nenvl) = nloc
@@ -586,7 +585,8 @@ contains
     ! (ir,ic) reads the stored block as rows of ir and columns of ic;
     ! pairs whose contribution, bounded by |D|max sum|p_a| sum|p_b|,
     ! is below threshold are skipped (only the values and gradients
-    ! enter the products)
+    ! enter the products). Every pair is closer than the sum of the
+    ! cutoffs, both atoms being within their cutoff of the point.
     ndw = min(nd,4)
     allocate(w(nloc,ndw,nsw),psum(nenvl))
     w = 0d0
@@ -597,7 +597,6 @@ contains
     np = 0
     do ie = 1, nenvl
        do je = ie, nenvl
-          if (norm2(xenv(:,ie)-xenv(:,je)) > rc(ie) + rc(je)) cycle
           dt = tvec(:,ie) - tvec(:,je)
           ib = find_block(f,iat(ie),iat(je),dt,trans)
           if (ib == 0) cycle
@@ -623,10 +622,7 @@ contains
     ! A block used by one pair multiplies p into w directly; several
     ! pairs gather their columns in g and scatter the product from wk.
     allocate(iord(np))
-    do k = 1, np
-       iord(k) = k
-    end do
-    call qcksort(pib,iord,1,np)
+    call group_pairs(np,pib,iord)
     maxrun = 1
     k1 = 1
     do k = 2, np
@@ -1542,6 +1538,59 @@ contains
     end do
 
   end function find_block
+
+  !> Order the np pairs of atoms so that those that use the same
+  !> stored block (pib, a positive index) are consecutive: iord(1:np)
+  !> is the permutation. The blocks come in order of first appearance
+  !> and the pairs of a block in their own order. It uses a hash
+  !> table on the block index, linear in np; a sort of the pairs at
+  !> every point costs several times more.
+  subroutine group_pairs(np,pib,iord)
+    integer, intent(in) :: np
+    integer, intent(in) :: pib(:)
+    integer, intent(inout) :: iord(:)
+
+    integer :: nh, k, ih, ig, ng
+    integer, allocatable :: hkey(:), hgrp(:), gid(:), gpos(:)
+
+    ! the table: its size is a power of two, at most half full
+    nh = 16
+    do while (nh < 2*np)
+       nh = 2 * nh
+    end do
+    allocate(hkey(0:nh-1),hgrp(0:nh-1),gid(np),gpos(np+1))
+    hkey = 0
+
+    ! the group of each pair and the number of pairs in each group
+    ! (gpos(ig+1))
+    ng = 0
+    gpos = 0
+    do k = 1, np
+       ih = iand(pib(k),nh-1)
+       do while (hkey(ih) /= 0 .and. hkey(ih) /= pib(k))
+          ih = iand(ih+1,nh-1)
+       end do
+       if (hkey(ih) == 0) then
+          ng = ng + 1
+          hkey(ih) = pib(k)
+          hgrp(ih) = ng
+       end if
+       ig = hgrp(ih)
+       gid(k) = ig
+       gpos(ig+1) = gpos(ig+1) + 1
+    end do
+
+    ! the position before the first pair of each group, then the pairs
+    do ig = 1, ng
+       gpos(ig+1) = gpos(ig+1) + gpos(ig)
+    end do
+    do k = 1, np
+       ig = gid(k)
+       gpos(ig) = gpos(ig) + 1
+       iord(gpos(ig)) = k
+    end do
+
+  end subroutine group_pairs
 
   !> Position of distance r in the logarithmic grid of species s:
   !> spline interval i, offset dt within it, and dt/dr (tp).

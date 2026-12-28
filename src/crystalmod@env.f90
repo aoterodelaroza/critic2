@@ -385,20 +385,16 @@ contains
        do i = i0(1), i1(1)
           do j = i0(2), i1(2)
              do k = i0(3), i1(3)
-                if (c%ismolecule) then
-                   if (i < 0 .or. i >= c%nblock(1) .or. j < 0 .or. j >= c%nblock(2) .or.&
-                      k < 0 .or. k >= c%nblock(3)) cycle
-                   ib = (/i, j, k/)
-                   lvecx = 0
-                   xdif = -xorigc
-                else
-                   ib = (/modulo(i,c%nblock(1)), modulo(j,c%nblock(2)), modulo(k,c%nblock(3))/)
-                   lvecx = matmul(c%m_xr2c,real(((/i,j,k/) - ib) / c%nblock,8))
-                   xdif = lvecx - xorigc
-                end if
+                ! the block (in a molecule, the region is inside the cell)
+                ib = (/i, j, k/)
+                if (.not.c%ismolecule) ib = modulo(ib,c%nblock)
 
-                ! run over atoms in this block
+                ! the atoms in this block, if any, and its lattice translation
                 idx = c%iblock0(ib(1),ib(2),ib(3))
+                if (idx == 0) cycle
+                lvecx = 0d0
+                if (.not.c%ismolecule) lvecx = matmul(c%m_xr2c,real(((/i,j,k/) - ib) / c%nblock,8))
+                xdif = lvecx - xorigc
                 do while (idx /= 0)
                    ! apply filters
                    docycle = .false.
@@ -1972,14 +1968,16 @@ contains
                 if (i < 0 .or. i >= c%nblock(1) .or. j < 0 .or. j >= c%nblock(2) .or.&
                    k < 0 .or. k >= c%nblock(3)) cycle
                 ib = (/i, j, k/)
-                lvecx = 0d0
              else
                 ib = (/modulo(i,c%nblock(1)), modulo(j,c%nblock(2)), modulo(k,c%nblock(3))/)
-                lvecx = matmul(c%m_xr2c,real(((/i,j,k/) - ib) / c%nblock,8))
              end if
-             xdif = lvecx - xorigc
 
+             ! the atoms in this block, if any, and its lattice translation
              idx = c%iblock0(ib(1),ib(2),ib(3))
+             if (idx == 0) cycle
+             lvecx = 0d0
+             if (.not.c%ismolecule) lvecx = matmul(c%m_xr2c,real(((/i,j,k/) - ib) / c%nblock,8))
+             xdif = lvecx - xorigc
              do while (idx /= 0)
                 ! apply filters
                 docycle = .false.
