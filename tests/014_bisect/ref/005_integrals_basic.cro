@@ -11,7 +11,7 @@
   Number of radial nodes: 50
   Error applies to ppty: Lap
 + IAS determination
-  Bisection precision: 1.0000E-05
+  Bisection precision: 1.0000E-04
   Use of precomputed files: F
 + BETA sphere integration details
   Method: Lebedev, non-adaptive quadrature 
@@ -50,9 +50,9 @@
 # (See key above for interpretation of column headings.)
 # Integrable properties 1 to 3
 # Id   cp   ncp   Name  Z   mult     Volume            Pop             Lap       
-  1    1    1      Mg   12  4    4.01110506E+01  1.07937862E+01  2.00042557E+00 
+  1    1    1      Mg   12  4    4.01100845E+01  1.07937588E+01  2.00036560E+00 
 --------------------------------------------------------------------------------
-  Sum                            1.60444202E+02  4.31751449E+01  8.00170227E+00 
+  Sum                            1.60440338E+02  4.31750351E+01  8.00146240E+00 
 
 * Integration of basin properties by bisection
   Basins of the scalar field: 0
@@ -66,7 +66,7 @@
   Number of radial nodes: 50
   Error applies to ppty: Lap
 + IAS determination
-  Bisection precision: 1.0000E-05
+  Bisection precision: 1.0000E-04
   Use of precomputed files: F
 + BETA sphere integration details
   Method: Lebedev, non-adaptive quadrature 
@@ -105,7 +105,7 @@
 # (See key above for interpretation of column headings.)
 # Integrable properties 1 to 3
 # Id   cp   ncp   Name  Z   mult     Volume            Pop             Lap       
-  1    1    1      Mg   12  4    2.36731318E+01  1.03452433E+01  2.96937516E-01 
+  1    1    1      Mg   12  4    2.36722148E+01  1.03452111E+01  2.96737630E-01 
 --------------------------------------------------------------------------------
-  Sum                            9.46925270E+01  4.13809731E+01  1.18775006E+00 
+  Sum                            9.46888591E+01  4.13808443E+01  1.18695052E+00 
 

@@ -927,7 +927,7 @@ contains
     INT_radquad_relerr = 1d-12
     INT_radquad_errprop = 3
     INT_radquad_errprop_default = .true.
-    INT_iasprec = 1d-5
+    INT_iasprec = 1d-4
 
     ! molecular mesh
     mesh_type = mesh_type_franchini
