@@ -1,0 +1,16 @@
+## check: 064_load-numerical-wfn.cro -a1e-10
+## labels: regression quick
+
+# A wavefunction with numerical derivatives (field 2) against the same
+# wavefunction with analytical derivatives (field 1): the spin
+# densities and the valence value and Laplacian are the same. Every
+# point evaluates a comparison, which is 1 if the two agree to within
+# the tolerance and 0 otherwise.
+molecule ../zz_source/g16A.03/oh/oh_uhf.wfx
+load ../zz_source/g16A.03/oh/oh_uhf.wfx
+load ../zz_source/g16A.03/oh/oh_uhf.wfx numerical
+point 0.1 0.2 0.3 field "abs($2-$1) < 1e-10"
+point 0.1 0.2 0.3 field "abs($2:up-$1:up) < 1e-10"
+point 0.1 0.2 0.3 field "abs($2:sp-$1:sp) < 1e-10"
+point 0.1 0.2 0.3 field "abs($2:v-$1:v) < 1e-10"
+point 0.1 0.2 0.3 field "abs($2:lv-$1:lv) < 1e-10"

@@ -61,6 +61,7 @@ set(TESTS
   061_load-fhiaims-spgkpts ## FHI-aims with space-group-reduced k-points (refused)
   062_load-fhiaims-struct  ## FHI-aims structure read from the dgrid file itself
   063_load-numerical-core  ## valence values of a field with core and numerical derivatives
+  064_load-numerical-wfn   ## spin and valence values of a wavefunction with numerical derivatives
   )
 
 runtests(${TESTS})

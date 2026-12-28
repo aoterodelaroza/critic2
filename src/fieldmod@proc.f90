@@ -1205,9 +1205,9 @@ contains
        nderl = nder
        if (request%avail(fieldeval_category_gkin)) nderl = max(nderl,1)
        if (request%avail(fieldeval_category_stress)) nderl = max(nderl,2)
-       ! numerical derivatives: if the wavefunction is evaluated anyway,
-       ! get the valence and spin quantities up to the requested order
-       if (nderl >= 0) nderl = max(nderl,ndernum)
+       ! numerical derivatives: the wavefunction is evaluated anyway,
+       ! for the valence and spin quantities up to the requested order
+       nderl = max(nderl,ndernum)
        if (nderl >= 0) then
           call f%wfn%rho2(wcr,nderl,rhox,rhov,gradx,gradv,hx,hv,gkinx,virx,stressx)
           ! transformation of gf and hf to Cartesian not needed

@@ -1,0 +1,54 @@
++ Field number 1
+  Name: oh_uhf.wfx
+  Source: ../zz_source/g16A.03/oh/oh_uhf.wfx
+  Type: molecular wavefunction
+  Wavefunction type: unrestricted
+  Number of MOs (total): 9 (alpha=5,beta=4)
+  Number of MOs (occupied): 9 (alpha=5,beta=4)
+  Number of primitives (GTO): 39
+  Number of EDFs: 0
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 2
+  Alias for this field (1): $1
+
+* Field number 1 is now REFERENCE.
+
++ Field number 2
+  Name: oh_uhf.wfx
+  Source: ../zz_source/g16A.03/oh/oh_uhf.wfx
+  Type: molecular wavefunction
+  Wavefunction type: unrestricted
+  Number of MOs (total): 9 (alpha=5,beta=4)
+  Number of MOs (occupied): 9 (alpha=5,beta=4)
+  Number of primitives (GTO): 39
+  Number of EDFs: 0
+  Use core densities? F
+  Numerical derivatives? T
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 2
+  Alias for this field (1): $2
+
+* POINT 0.1000000  0.2000000  0.3000000  
+  Coordinates (ang): 0.1000000  0.2000000  0.3000000  
+  Expression (abs($2-$1) < 1e-10): 1.000000000E+00
+
+* POINT 0.1000000  0.2000000  0.3000000  
+  Coordinates (ang): 0.1000000  0.2000000  0.3000000  
+  Expression (abs($2:up-$1:up) < 1e-10): 1.000000000E+00
+
+* POINT 0.1000000  0.2000000  0.3000000  
+  Coordinates (ang): 0.1000000  0.2000000  0.3000000  
+  Expression (abs($2:sp-$1:sp) < 1e-10): 1.000000000E+00
+
+* POINT 0.1000000  0.2000000  0.3000000  
+  Coordinates (ang): 0.1000000  0.2000000  0.3000000  
+  Expression (abs($2:v-$1:v) < 1e-10): 1.000000000E+00
+
+* POINT 0.1000000  0.2000000  0.3000000  
+  Coordinates (ang): 0.1000000  0.2000000  0.3000000  
+  Expression (abs($2:lv-$1:lv) < 1e-10): 1.000000000E+00
+
