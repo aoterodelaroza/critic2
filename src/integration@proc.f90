@@ -26,8 +26,8 @@ submodule (integration) proc
   ! subroutine intgrid_check(s,errmsg)
   ! subroutine int_reorder_gridout(ff,bas)
   ! subroutine intgrid_fields(s,bas,res)
-  ! subroutine intgrid_hirshfeld_fields(s,bas,res)
-  ! subroutine intgrid_hirshfeld_overlap(s,bas,res)
+  ! subroutine intgrid_hirshfeld_fields(s,bas,res,lspan)
+  ! subroutine intgrid_hirshfeld_overlap(s,bas,res,lspan)
   ! subroutine intgrid_deloc(s,bas,res)
   ! subroutine write_sijchk(sijfname,nbnd,nbndw,nlat,nmo,nlattot,nspin,nattr,sijtype,kpt,occ,sij)
   ! subroutine write_sijrestart(sijfname,nbnd,nbndw,nwan,nmo,nspin,nattr,sijtype,is,ibnd1,ibnd2,sij)
@@ -338,6 +338,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
 
     real*8, allocatable :: faux(:,:,:)
+    integer :: lspan(3)
 
     ! discard the results of a previous run
     call ytdata_clean(bas%yt)
@@ -396,7 +397,8 @@ contains
        bas%f = -s%f(s%iref)%grid%f
        bas%isov = -bas%isov
     elseif (bas%imtype == imtype_hirshfeld) then
-       ! hirshfeld -> the promolecular density, calculated in hirsh_grid
+       ! hirshfeld -> the promolecular density, calculated in
+       ! intgrid_hirshfeld_fields
        continue
     else
        ! rest -> reference field
@@ -456,8 +458,8 @@ contains
        write (uout,*)
     end if
 
-    ! Write weight cubes
-    call int_cubew(s,bas)
+    ! Write weight cubes (hirshfeld: after the promolecular density)
+    if (bas%imtype /= imtype_hirshfeld) call int_cubew(s,bas)
 
     ! Basins plotting
     call int_gridbasins(s,bas)
@@ -468,7 +470,7 @@ contains
 
     ! Integrate scalar fields and multipoles
     if (bas%imtype == imtype_hirshfeld) then
-       call intgrid_hirshfeld_fields(s,bas,res)
+       call intgrid_hirshfeld_fields(s,bas,res,lspan)
     else
        call intgrid_fields(s,bas,res)
     end if
@@ -476,12 +478,13 @@ contains
        call cleanup()
        return
     end if
+    if (bas%imtype == imtype_hirshfeld) call int_cubew(s,bas)
 
     ! localization and delocalization indices
     if (bas%imtype == imtype_bader .or. bas%imtype == imtype_yt) then
        call intgrid_deloc(s,bas,res)
     elseif (bas%imtype == imtype_hirshfeld) then
-       call intgrid_hirshfeld_overlap(s,bas,res)
+       call intgrid_hirshfeld_overlap(s,bas,res,lspan)
     end if
 
     ! clean up
@@ -1594,39 +1597,48 @@ contains
 
   end subroutine intgrid_fields
 
-  !> Integrate scalar fields in atomic basins, the outer loop goes
-  !> over atoms instead of integrable properties, for hirshfeld
-  !> integration only. bas = integration driver data, res(1:npropi) =
-  !> results.
-  subroutine intgrid_hirshfeld_fields(s,bas,res)
+  !> Integrate scalar fields with the Hirshfeld weights of the atoms,
+  !> for hirshfeld integration only: one pass over the grid calculates
+  !> the promolecular density for the reference populations
+  !> bas%hirsh_n (in bas%f on output) and the sums of the properties.
+  !> bas = integration driver data, res(1:npropi) = results. On
+  !> output, lspan is the largest difference between the lattice
+  !> vectors of two atoms in the environment of a grid point, in each
+  !> direction (for intgrid_hirshfeld_overlap).
+  subroutine intgrid_hirshfeld_fields(s,bas,res,lspan)
     use hirshfeld, only: hirsh_cutoffs, hirsh_rho
     use systemmod, only: system, itype_v, itype_f, itype_fval, itype_gmod, &
        itype_lap, itype_lapval, itype_mpoles, itype_expr
+    use crystalmod, only: nearcand
     use grid3mod, only: grid3
     use fieldmod, only: type_grid
-    use global, only: abort_poll
+    use global, only: abort_poll, progress_start, progress_step
     use tools_io, only: uout, string
     use types, only: basindat, int_result, out_field, realloc
     use param, only: ifformat_as_ft_lap, ifformat_as_ft_grad, icrd_crys, VSMALL
     type(system), intent(inout) :: s
-    type(basindat), intent(in) :: bas
+    type(basindat), intent(inout) :: bas
     type(int_result), intent(inout) :: res(:)
+    integer, intent(out) :: lspan(3)
 
     integer :: i, k, l, fid
-    integer :: i1, i2, i3
+    integer :: i1, i2, i3, ia, ib, nrun, ub(3)
     type(grid3) :: faux
     logical :: ok, fillgrd
     character(len=:), allocatable :: errmsg
     logical :: plmask(s%npropi)
-    real*8 :: lprop(s%npropi), x(3), x2(3), x0(3), xdelta(3,3)
-    real*8 :: rhoa, fac, tosum
+    real*8 :: lprop(s%npropi), x(3), x2(3), x0(3), xa(3), xb(3)
+    real*8 :: pro, fac, tosum
     integer :: nmap
     integer, allocatable :: idmap(:)
     real*8, allocatable :: fmap(:,:,:,:)
     integer :: nat
     integer, allocatable :: nid(:), lvec(:,:)
-    real*8, allocatable :: dist(:), rcutmax(:,:)
+    real*8, allocatable :: dist(:), rcutmax(:,:), rhoat(:)
     real*8, allocatable :: psuml(:,:)
+    type(nearcand) :: cand
+
+    lspan = 0
 
     if (bas%imtype /= imtype_hirshfeld) return
 
@@ -1739,12 +1751,6 @@ contains
        end if
     end do
 
-    ! grid dimensions
-    do i = 1, 3
-       xdelta(:,i) = 0d0
-       xdelta(i,i) = 1d0 / real(bas%n(i),8)
-    end do
-
     ! calculate the cutoffs
     call hirsh_cutoffs(s%c,bas%hirsh_n,rcutmax)
 
@@ -1752,42 +1758,68 @@ contains
     allocate(psuml(bas%nattr,s%npropi))
     psuml = 0d0
 
-    ! run over grid points
-    !$omp parallel do private(x0,nat,fac,rhoa,tosum) firstprivate(nid,dist,lvec) &
-    !$omp reduction(+:psuml) schedule(dynamic)
+    ! run over grid points: the atoms near the points of a run of
+    ! the first index come from one search (near_candidates)
+    ub = 0
+    nrun = s%c%near_run_length(bas%n(1))
+    call progress_start(bas%n(3)*bas%n(2),"lines")
+    !$omp parallel do private(x0,xa,xb,ib,nat,pro,fac,tosum) firstprivate(nid,dist,lvec,rhoat,cand) &
+    !$omp reduction(+:psuml) reduction(max:ub) schedule(dynamic)
     do i3 = 1, bas%n(3)
        do i2 = 1, bas%n(2)
           ! a cancelled calculation (the GUI): skip the rest
           if (abort_poll()) cycle
-          do i1 = 1, bas%n(1)
-             x0 = (i1-1) * xdelta(:,1) + (i2-1) * xdelta(:,2) + (i3-1) * xdelta(:,3)
-             call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
+          do ia = 1, bas%n(1), nrun
+             ib = min(ia+nrun-1,bas%n(1))
+             xa = real((/ia,i2,i3/)-1,8) / real(bas%n,8)
+             xb = real((/ib,i2,i3/)-1,8) / real(bas%n,8)
+             call s%c%near_candidates(xa,xb,icrd_crys,cand,up2dsp=rcutmax)
+             if (allocated(rhoat)) then
+                if (size(rhoat,1) < cand%n) deallocate(rhoat)
+             end if
+             if (.not.allocated(rhoat)) allocate(rhoat(max(2*cand%n,64)))
+             do i1 = ia, ib
+                x0 = real((/i1,i2,i3/)-1,8) / real(bas%n,8)
+                call s%c%near_from_candidates(cand,x0,icrd_crys,nat,nid,dist,lvec)
 
-             fac = 1d0 / max(bas%f(i1,i2,i3),VSMALL)
-
-             ! run over atoms in the environment
-             do i = 1, nat
-                if (.not.bas%docelatom(bas%icp(nid(i)))) cycle
-                ! calculate density and accumulate
-                rhoa = hirsh_rho(s%c,bas%hirsh_n,nid(i),dist(i))
-                tosum = fac * rhoa
-
-                ! add result
-                do l = 1, s%npropi
-                   if (res(l)%done.or..not.s%propi(l)%used) cycle
-                   if (s%propi(l)%itype == itype_v) then
-                      ! volume
-                      psuml(nid(i),l) = psuml(nid(i),l) + tosum
-                   elseif (idmap(l) > 0) then
-                      psuml(nid(i),l) = psuml(nid(i),l) + tosum * fmap(i1,i2,i3,idmap(l))
-                   end if
+                ! the densities of the atoms and the promolecular density
+                pro = 0d0
+                do i = 1, nat
+                   rhoat(i) = hirsh_rho(s%c,bas%hirsh_n,nid(i),dist(i))
+                   pro = pro + rhoat(i)
                 end do
-             end do ! i
-          end do ! i1
+                bas%f(i1,i2,i3) = pro
+                fac = 1d0 / max(pro,VSMALL)
+                if (nat > 0) then
+                   do i = 1, 3
+                      ub(i) = max(ub(i),maxval(lvec(i,1:nat)) - minval(lvec(i,1:nat)))
+                   end do
+                end if
+
+                ! run over atoms in the environment
+                do i = 1, nat
+                   if (.not.bas%docelatom(bas%icp(nid(i)))) cycle
+                   tosum = fac * rhoat(i)
+
+                   ! add result
+                   do l = 1, s%npropi
+                      if (res(l)%done.or..not.s%propi(l)%used) cycle
+                      if (s%propi(l)%itype == itype_v) then
+                         ! volume
+                         psuml(nid(i),l) = psuml(nid(i),l) + tosum
+                      elseif (idmap(l) > 0) then
+                         psuml(nid(i),l) = psuml(nid(i),l) + tosum * fmap(i1,i2,i3,idmap(l))
+                      end if
+                   end do
+                end do ! i
+             end do ! i1
+          end do ! ia
+          call progress_step()
        end do ! i2
     end do ! i3
     !$omp end parallel do
     if (abort_poll()) return
+    lspan = ub
 
     ! wrap up
     do l = 1, s%npropi
@@ -1804,28 +1836,38 @@ contains
 
   !> Calculate Hirshfeld overlap populations (bond orders):
   !>   B_AB = int wA * wB * rho(r) dr
-  !> Only for grids. bas = integration driver data, res(1:npropi) = results.
-  subroutine intgrid_hirshfeld_overlap(s,bas,res)
+  !> Only for grids. bas = integration driver data, with the
+  !> promolecular density in bas%f; res(1:npropi) = results; lspan =
+  !> the largest difference between the lattice vectors of two atoms
+  !> in the environment of a grid point (both from
+  !> intgrid_hirshfeld_fields).
+  subroutine intgrid_hirshfeld_overlap(s,bas,res,lspan)
     use hirshfeld, only: hirsh_cutoffs, hirsh_rho
     use systemmod, only: system, itype_hirshfeld_ovpop
+    use crystalmod, only: nearcand
     use fieldmod, only: type_grid
-    use global, only: abort_poll
+    use global, only: abort_poll, progress_start, progress_step
     use tools_io, only: uout, string
-    use types, only: basindat, int_result, realloc, out_hirsh_ovpop
+    use types, only: basindat, int_result, realloc, out_hirsh_ovpop, field_evaluation_avail, scalar_value
     use param, only: icrd_crys, VSMALL
     type(system), intent(inout) :: s
     type(basindat), intent(in) :: bas
     type(int_result), intent(inout) :: res(:)
+    integer, intent(in) :: lspan(3)
 
-    integer :: i, j, l, i1, i2, i3, fid
-    logical :: ok, fillgrd
-    integer, allocatable :: idmap(:)
+    integer :: i, j, k, l, m, i1, i2, i3, ia, ib, fid, nrun
+    logical :: ok
+    integer, allocatable :: idmap(:), lmap(:)
     real*8, allocatable :: fmap(:,:,:,:)
-    real*8 :: x(3), x2(3), x0(3), xdelta(3,3), tosum
-    real*8 :: fac
-    integer :: lb(3), ub(3), nat, lt(3), nmap
-    integer, allocatable :: nid(:), lvec(:,:)
-    real*8, allocatable :: dist(:), rcutmax(:,:), rhoat(:)
+    real*8 :: x(3), x2(3), x0(3), xa(3), xb(3), tosum
+    real*8 :: fac, rpair
+    integer :: lb(3), ub(3), nat, lt(3), nmap, ns, k1, k2
+    integer, allocatable :: nid(:), lvec(:,:), nid0(:), lvec0(:,:)
+    integer, allocatable :: islot(:,:,:,:,:), slot(:,:)
+    real*8, allocatable :: dist(:), rcutmax(:,:), rhoat(:), opl(:,:)
+    type(nearcand) :: cand
+    type(field_evaluation_avail) :: request
+    type(scalar_value) :: fres
 
     ! only for hirshfeld integration
     if (bas%imtype /= imtype_hirshfeld) return
@@ -1855,24 +1897,19 @@ contains
           call realloc(fmap,bas%n(1),bas%n(2),bas%n(3),nmap)
        end if
 
-       ! copy the grid if it is available
-       fillgrd = .false.
+       ! copy the grid if it is available. The overlap populations are
+       ! those of the field without its core density, like the
+       ! populations of the atoms (a core density is not integrable on
+       ! a grid).
        ok = (s%f(fid)%type == type_grid)
        if (ok) ok = all(s%f(fid)%grid%n == bas%n) .and. .not.s%f(fid)%grid%partial
        if (ok) then
-          if (.not.s%f(fid)%usecore) then
-             fmap(:,:,:,nmap) = s%f(fid)%grid%f
-          else
-             fillgrd = .true.
-          end if
+          fmap(:,:,:,nmap) = s%f(fid)%grid%f
        else
-          fillgrd = .true.
-       endif
-
-       ! otherwise generate the field on the grid (its value: grdall
-       ! does not know this property and gives zero)
-       if (fillgrd) then
-          !$omp parallel do private(x,x2)
+          ! otherwise generate the field on the grid (its value:
+          ! grdall does not know this property and gives zero)
+          call request%field_only()
+          !$omp parallel do private(x,x2,fres)
           do i1 = 1, bas%n(1)
              x(1) = real(i1-1,8) / bas%n(1)
              do i2 = 1, bas%n(2)
@@ -1882,7 +1919,8 @@ contains
                 do i3 = 1, bas%n(3)
                    x(3) = real(i3-1,8) / bas%n(3)
                    x2 = s%c%x2c(x)
-                   fmap(i1,i2,i3,nmap) = s%f(fid)%grd0(x2)
+                   call s%f(fid)%grd(x2,request,fres)
+                   fmap(i1,i2,i3,nmap) = fres%fval
                 end do
              end do
           end do
@@ -1897,41 +1935,23 @@ contains
        write (uout,'("+ Integrated property (number ",A,"): ",A)') string(l), string(s%propi(l)%prop_name)
     end do
 
-    ! grid dimensions
-    do i = 1, 3
-       xdelta(:,i) = 0d0
-       xdelta(i,i) = 1d0 / real(bas%n(i),8)
+    ! nothing to do without overlap properties
+    if (nmap == 0) return
+
+    ! the property of each grid
+    allocate(lmap(nmap))
+    do l = 1, s%npropi
+       if (idmap(l) > 0) lmap(idmap(l)) = l
     end do
 
     ! calculate the cutoffs
     call hirsh_cutoffs(s%c,bas%hirsh_n,rcutmax)
 
-    ! Pre-pass: determine the lattice-translation bounds so the accumulators can
-    ! be preallocated once and the main loop needs no lock-protected
-    ! reallocation. For any pair at a grid point, |lt(k)| is bounded by the
-    ! spread of the k-th lattice component over that point's environment; take
-    ! the maximum over all grid points. The bounds are symmetric (both lt and
-    ! -lt are accumulated).
-    ub = 0
-    !$omp parallel do private(x0,nat) firstprivate(nid,dist,lvec) reduction(max:ub) schedule(dynamic)
-    do i3 = 1, bas%n(3)
-       do i2 = 1, bas%n(2)
-          if (abort_poll()) cycle
-          do i1 = 1, bas%n(1)
-             x0 = (i1-1) * xdelta(:,1) + (i2-1) * xdelta(:,2) + (i3-1) * xdelta(:,3)
-             call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
-             if (nat <= 0) cycle
-             ub(1) = max(ub(1), maxval(lvec(1,1:nat)) - minval(lvec(1,1:nat)))
-             ub(2) = max(ub(2), maxval(lvec(2,1:nat)) - minval(lvec(2,1:nat)))
-             ub(3) = max(ub(3), maxval(lvec(3,1:nat)) - minval(lvec(3,1:nat)))
-          end do
-       end do
-    end do
-    !$omp end parallel do
-    if (abort_poll()) return
+    ! The lattice vector between the two atoms of a pair is within the
+    ! span of the environments of the grid points, in both senses:
+    ! allocate the results with those bounds.
+    ub = lspan
     lb = -ub
-
-    ! preallocate the overlap accumulators at the final (fixed) bounds
     do l = 1, s%npropi
        if (idmap(l) == 0) cycle
        if (allocated(res(l)%hirsh_op)) deallocate(res(l)%hirsh_op)
@@ -1939,57 +1959,112 @@ contains
        res(l)%hirsh_op = 0d0
     end do
 
+    ! Number the pairs of atoms that can overlap: each atom with the
+    ! atoms around it up to twice the longest cutoff (two atoms in the
+    ! environment of a point are not farther apart). The threads add
+    ! to their own list of pairs, instead of to the results.
+    allocate(islot(bas%nattr,bas%nattr,lb(1):ub(1),lb(2):ub(2),lb(3):ub(3)),slot(5,64))
+    islot = 0
+    ns = 0
+    rpair = 2d0 * maxval(rcutmax(:,2)) * (1d0 + 1d-6) + 1d-6
+    do i = 1, s%c%ncel
+       call s%c%list_near_atoms(s%c%atcel(i)%x,icrd_crys,.false.,nat,eid=nid0,lvec=lvec0,up2d=rpair)
+       do j = 1, nat
+          lt = lvec0(:,j)
+          if (any(abs(lt) > ub)) cycle
+          if (islot(i,nid0(j),lt(1),lt(2),lt(3)) /= 0) cycle
+          ns = ns + 1
+          if (ns > size(slot,2)) call realloc(slot,5,2*ns)
+          islot(i,nid0(j),lt(1),lt(2),lt(3)) = ns
+          slot(:,ns) = (/i,nid0(j),lt(1),lt(2),lt(3)/)
+       end do
+    end do
+
     ! run over grid points
-    !$omp parallel do private(x0,nat,fac,lt,tosum) firstprivate(nid,dist,lvec,rhoat) &
-    !$omp schedule(dynamic)
+    nrun = s%c%near_run_length(bas%n(1))
+    call progress_start(bas%n(3)*bas%n(2),"lines (overlap populations)")
+    !$omp parallel private(x0,xa,xb,ib,nat,fac,lt,tosum,k1,k2,opl) firstprivate(nid,dist,lvec,rhoat,cand)
+    allocate(opl(max(ns,1),nmap))
+    opl = 0d0
+    !$omp do schedule(dynamic)
     do i3 = 1, bas%n(3)
        do i2 = 1, bas%n(2)
+          ! a cancelled calculation (the GUI): skip the rest
           if (abort_poll()) cycle
-          do i1 = 1, bas%n(1)
-             x0 = (i1-1) * xdelta(:,1) + (i2-1) * xdelta(:,2) + (i3-1) * xdelta(:,3)
-             call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcutmax)
-
-             fac = 1d0 / max(bas%f(i1,i2,i3) * bas%f(i1,i2,i3),VSMALL)
-
-             ! atomic densities at this point
-             if (nat == 0) cycle
-             if (.not.allocated(rhoat)) then
-                allocate(rhoat(nat))
-             elseif (size(rhoat) < nat) then
-                call realloc(rhoat,nat)
+          do ia = 1, bas%n(1), nrun
+             ib = min(ia+nrun-1,bas%n(1))
+             xa = real((/ia,i2,i3/)-1,8) / real(bas%n,8)
+             xb = real((/ib,i2,i3/)-1,8) / real(bas%n,8)
+             call s%c%near_candidates(xa,xb,icrd_crys,cand,up2dsp=rcutmax)
+             if (allocated(rhoat)) then
+                if (size(rhoat,1) < cand%n) deallocate(rhoat)
              end if
-             do i = 1, nat
-                rhoat(i) = hirsh_rho(s%c,bas%hirsh_n,nid(i),dist(i))
-             end do
+             if (.not.allocated(rhoat)) allocate(rhoat(max(2*cand%n,64)))
+             do i1 = ia, ib
+                x0 = real((/i1,i2,i3/)-1,8) / real(bas%n,8)
+                call s%c%near_from_candidates(cand,x0,icrd_crys,nat,nid,dist,lvec)
+                if (nat == 0) cycle
 
-             ! run over pairs of atoms in the environment
-             do i = 1, nat
-                do j = i, nat
-                   if (.not.bas%docelatom(bas%icp(nid(i))).and..not.bas%docelatom(bas%icp(nid(j)))) cycle
-                   lt = lvec(:,j) - lvec(:,i)
+                fac = 1d0 / max(bas%f(i1,i2,i3) * bas%f(i1,i2,i3),VSMALL)
 
-                   ! accumulate
-                   tosum = fac * rhoat(i) * rhoat(j)
+                ! atomic densities at this point
+                do i = 1, nat
+                   rhoat(i) = hirsh_rho(s%c,bas%hirsh_n,nid(i),dist(i))
+                end do
 
-                   ! add result. Bounds are fixed (preallocated above), so only
-                   ! per-element atomic updates are needed, not a lock.
-                   do l = 1, s%npropi
-                      if (idmap(l) == 0) cycle
-                      !$omp atomic
-                      res(l)%hirsh_op(nid(i),nid(j),lt(1),lt(2),lt(3)) = &
-                         res(l)%hirsh_op(nid(i),nid(j),lt(1),lt(2),lt(3)) + tosum * fmap(i1,i2,i3,idmap(l))
-                      if (i /= j) then
-                         !$omp atomic
-                         res(l)%hirsh_op(nid(j),nid(i),-lt(1),-lt(2),-lt(3)) = &
-                            res(l)%hirsh_op(nid(j),nid(i),-lt(1),-lt(2),-lt(3)) + tosum * fmap(i1,i2,i3,idmap(l))
+                ! run over pairs of atoms in the environment; an atom
+                ! with zero density adds nothing
+                do i = 1, nat
+                   if (rhoat(i) == 0d0) cycle
+                   do j = i, nat
+                      if (rhoat(j) == 0d0) cycle
+                      if (.not.bas%docelatom(bas%icp(nid(i))).and..not.bas%docelatom(bas%icp(nid(j)))) cycle
+                      lt = lvec(:,j) - lvec(:,i)
+                      tosum = fac * rhoat(i) * rhoat(j)
+
+                      ! the pair and its reverse
+                      k1 = islot(nid(i),nid(j),lt(1),lt(2),lt(3))
+                      k2 = k1
+                      if (i /= j) k2 = islot(nid(j),nid(i),-lt(1),-lt(2),-lt(3))
+                      if (k1 > 0 .and. k2 > 0) then
+                         do m = 1, nmap
+                            opl(k1,m) = opl(k1,m) + tosum * fmap(i1,i2,i3,m)
+                            if (i /= j) opl(k2,m) = opl(k2,m) + tosum * fmap(i1,i2,i3,m)
+                         end do
+                      else
+                         ! a pair that is not in the list (there should
+                         ! be none): add it to the results
+                         !$omp critical (hirsh_op)
+                         do m = 1, nmap
+                            res(lmap(m))%hirsh_op(nid(i),nid(j),lt(1),lt(2),lt(3)) = &
+                               res(lmap(m))%hirsh_op(nid(i),nid(j),lt(1),lt(2),lt(3)) + tosum * fmap(i1,i2,i3,m)
+                            if (i /= j) then
+                               res(lmap(m))%hirsh_op(nid(j),nid(i),-lt(1),-lt(2),-lt(3)) = &
+                                  res(lmap(m))%hirsh_op(nid(j),nid(i),-lt(1),-lt(2),-lt(3)) + tosum * fmap(i1,i2,i3,m)
+                            end if
+                         end do
+                         !$omp end critical (hirsh_op)
                       end if
-                   end do
-                end do ! j
-             end do ! i
-          end do ! i1
+                   end do ! j
+                end do ! i
+             end do ! i1
+          end do ! ia
+          call progress_step()
        end do ! i2
     end do ! i3
-    !$omp end parallel do
+    !$omp end do
+
+    ! add the pairs of this thread to the results
+    !$omp critical (hirsh_op)
+    do m = 1, nmap
+       do k = 1, ns
+          res(lmap(m))%hirsh_op(slot(1,k),slot(2,k),slot(3,k),slot(4,k),slot(5,k)) = &
+             res(lmap(m))%hirsh_op(slot(1,k),slot(2,k),slot(3,k),slot(4,k),slot(5,k)) + opl(k,m)
+       end do
+    end do
+    !$omp end critical (hirsh_op)
+    deallocate(opl)
+    !$omp end parallel
     if (abort_poll()) return
 
     ! wrap up
@@ -4103,8 +4178,8 @@ contains
   !> Output the Hirshfeld overlap populations. bas = integration
   !> driver data, res(1:npropi) = results.
   subroutine int_output_hirshfeld_overlap(bas,res)
-    use global, only: iunit, iunitname0
-    use tools, only: qcksort
+    use global, only: iunit, iunitname0, dunit0
+    use tools, only: mergesort
     use tools_io, only: uout, string
     use tools_io, only: ioj_left, ioj_right
     use types, only: basindat, int_result, out_hirsh_ovpop
@@ -4176,8 +4251,10 @@ contains
              end do
           end do
 
-          ! sort by increasing distance and output for this atom
-          call qcksort(dist,io,1,n)
+          ! sort by increasing distance and output for this atom. The
+          ! pairs at the same distance, to the digits in the table,
+          ! keep their order (atom and lattice vector).
+          call mergesort(anint(dist(1:n) * dunit0(iunit) * 1d7),io,1,n)
 
           ! write the table
           hascycled = .false.
@@ -4192,12 +4269,11 @@ contains
                 hascycled = .true.
                 cycle
              end if
-             if (.not.bas%docelatom(bas%icp(idat(j)))) cycle
-             call assign_strings(j,bas%icp(idat(j)),.false.,scp,sncp,sname,smult,sz)
+             call assign_strings(idat(j),bas%icp(idat(j)),.false.,scp,sncp,sname,smult,sz)
              x1 = bas%xattr(:,idat(j)) + ilvec(:,j)
-             write (uout,'("  ",99(A," "))') string(j,4,ioj_left), scp, sncp, sname, sz,&
+             write (uout,'("  ",99(A," "))') string(idat(j),4,ioj_left), scp, sncp, sname, sz,&
                 (string(ilvec(k,j),3,ioj_right),k=1,3), (string(x1(k),'f',12,7,4),k=1,3),&
-                string(dist(j),'f',12,7,4), string(ovout(j),'f',12,8,4)
+                string(dist(j)*dunit0(iunit),'f',12,7,4), string(ovout(j),'f',12,8,4)
              asum = asum + ovout(j)
           end do
           if (.not.hascycled) &

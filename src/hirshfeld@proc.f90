@@ -22,7 +22,7 @@ submodule (hirshfeld) proc
   !xx! private procedures
   ! subroutine hirsh_register(c)
   ! function hirsh_irep(c) result(irep)
-  ! subroutine hirsh_point(c,x0,icrd,xn,rcut,val,acc,nid,dist,lvec,rhoa)
+  ! subroutine hirsh_point(c,xn,nat,nid,dist,val,acc,rhoa)
   ! subroutine hirsh_accumulate(c,xn,acc,gridf,mx,mw,mf)
   ! subroutine hirsh_iterate(c,xn,tol,maxit,ncore,gridf,mx,mw,mf,warn)
   ! subroutine hirsh_symmetrize(c,xn)
@@ -30,24 +30,21 @@ submodule (hirshfeld) proc
 
 contains
 
-  !> Set the attractors for Hirshfeld integration, calculate the
-  !> reference populations of the atoms (the neutral atoms, or the
-  !> Hirshfeld-I populations if bas%hirsh_iter), and fill bas%f with
-  !> the promolecular density for those populations. The integration
-  !> itself is done in intgrid_hirshfeld_fields.
+  !> Set the attractors for Hirshfeld integration and calculate the
+  !> reference populations of the atoms (bas%hirsh_n: the neutral
+  !> atoms, or the Hirshfeld-I populations if bas%hirsh_iter). The
+  !> promolecular density for those populations (bas%f) and the
+  !> integration itself are done in intgrid_hirshfeld_fields.
   module subroutine hirsh_grid(s,bas)
     use systemmod, only: system
-    use global, only: abort_requested, abort_poll, progress_start, progress_step
+    use global, only: abort_requested
     use types, only: basindat
     use tools_io, only: ferror, faterr, uout
-    use param, only: icrd_crys
     type(system), intent(inout) :: s
     type(basindat), intent(inout) :: bas
 
-    integer :: i, j, is, i1, i2, i3, nat
-    real*8 :: x0(3), f
-    real*8, allocatable :: rcut(:,:), ncore(:), dist(:)
-    integer, allocatable :: nid(:), lvec(:,:)
+    integer :: i, is
+    real*8, allocatable :: ncore(:)
 
     if (.not.s%isinit) &
        call ferror("hirsh_grid","system not initialized",faterr)
@@ -99,37 +96,17 @@ contains
        end if
     end if
 
-    ! the promolecular density for the reference populations
-    call hirsh_cutoffs(s%c,bas%hirsh_n,rcut)
-    call progress_start(bas%n(3)*bas%n(2),"lines")
-    !$omp parallel do private(x0,nat,f) firstprivate(nid,dist,lvec) schedule(dynamic)
-    do i3 = 1, bas%n(3)
-       do i2 = 1, bas%n(2)
-          ! a cancelled calculation (the GUI): the caller stops
-          if (abort_poll()) cycle
-          do i1 = 1, bas%n(1)
-             x0 = real((/i1,i2,i3/)-1,8) / real(bas%n,8)
-             call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcut)
-             f = 0d0
-             do j = 1, nat
-                f = f + hirsh_rho(s%c,bas%hirsh_n,nid(j),dist(j))
-             end do
-             bas%f(i1,i2,i3) = f
-          end do
-          call progress_step()
-       end do
-    end do
-    !$omp end parallel do
-
   end subroutine hirsh_grid
 
   !> For system s, calculate the hirshfeld weights for atom idb
   !> (complete list) on a grid and return it in w. The size of w bas%n
   !> determines the size of the grid, bas%f must contain the
-  !> promolecular density, and bas%hirsh_n the reference populations
-  !> (see hirsh_grid). The size of w must be consistent with bas%n.
+  !> promolecular density (see intgrid_hirshfeld_fields), and
+  !> bas%hirsh_n the reference populations (see hirsh_grid). The size
+  !> of w must be consistent with bas%n.
   module subroutine hirsh_weights(s,bas,idb,w)
     use systemmod, only: system
+    use crystalmod, only: nearcand
     use types, only: basindat
     use param, only: VSMALL, icrd_crys
     type(system), intent(inout) :: s
@@ -137,24 +114,33 @@ contains
     integer, intent(in) :: idb
     real*8, intent(out) :: w(:,:,:)
 
-    integer :: j, i1, i2, i3, nat
-    real*8 :: x0(3), f
+    integer :: j, i1, i2, i3, ia, ib, nat, nrun
+    real*8 :: x0(3), xa(3), xb(3), f
     real*8, allocatable :: rcut(:,:), dist(:)
-    integer, allocatable :: nid(:), lvec(:,:)
+    integer, allocatable :: nid(:)
+    type(nearcand) :: cand
 
     ! the sum over the periodic copies of atom idb, divided by the promolecule
     call hirsh_cutoffs(s%c,bas%hirsh_n,rcut)
-    !$omp parallel do private(x0,nat,f) firstprivate(nid,dist,lvec) schedule(dynamic)
+    nrun = s%c%near_run_length(bas%n(1))
+    !$omp parallel do private(x0,xa,xb,ib,nat,f) firstprivate(nid,dist,cand) schedule(dynamic)
     do i3 = 1, bas%n(3)
        do i2 = 1, bas%n(2)
-          do i1 = 1, bas%n(1)
-             x0 = real((/i1,i2,i3/)-1,8) / real(bas%n,8)
-             call s%c%list_near_atoms(x0,icrd_crys,.false.,nat,nid,dist,lvec,up2dsp=rcut,id0=idb)
-             f = 0d0
-             do j = 1, nat
-                f = f + hirsh_rho(s%c,bas%hirsh_n,idb,dist(j))
+          do ia = 1, bas%n(1), nrun
+             ! the atoms near the points of this run
+             ib = min(ia+nrun-1,bas%n(1))
+             xa = real((/ia,i2,i3/)-1,8) / real(bas%n,8)
+             xb = real((/ib,i2,i3/)-1,8) / real(bas%n,8)
+             call s%c%near_candidates(xa,xb,icrd_crys,cand,up2dsp=rcut,id0=idb)
+             do i1 = ia, ib
+                x0 = real((/i1,i2,i3/)-1,8) / real(bas%n,8)
+                call s%c%near_from_candidates(cand,x0,icrd_crys,nat,nid,dist)
+                f = 0d0
+                do j = 1, nat
+                   f = f + hirsh_rho(s%c,bas%hirsh_n,idb,dist(j))
+                end do
+                w(i1,i2,i3) = f / max(bas%f(i1,i2,i3),VSMALL)
              end do
-             w(i1,i2,i3) = f / max(bas%f(i1,i2,i3),VSMALL)
           end do
        end do
     end do
@@ -458,30 +444,28 @@ contains
 
   end function hirsh_irep
 
-  !> Hirshfeld partition at point x0 (icrd coordinates) of crystal
-  !> c: val(:) times the weight of each atom in the environment,
-  !> w_A = rho_A / sum_B rho_B, is added to acc(A,:), with A the
-  !> complete-cell atom. The reference densities are those of the
-  !> populations xn(1:ncel), cut off at rcut (hirsh_cutoffs). nid,
-  !> dist, lvec, and rhoa are work space.
-  subroutine hirsh_point(c,x0,icrd,xn,rcut,val,acc,nid,dist,lvec,rhoa)
+  !> Hirshfeld partition at a point of crystal c whose environment
+  !> is the nat atoms nid(1:nat) (complete list) at distances
+  !> dist(1:nat): val(:) times the weight of each atom in the
+  !> environment, w_A = rho_A / sum_B rho_B, is added to acc(A,:),
+  !> with A the complete-cell atom. The reference densities are those
+  !> of the populations xn(1:ncel). rhoa is work space.
+  subroutine hirsh_point(c,xn,nat,nid,dist,val,acc,rhoa)
     use crystalmod, only: crystal
     use types, only: realloc
     use param, only: VSMALL
-    type(crystal), intent(inout) :: c
-    real*8, intent(in) :: x0(3)
-    integer, intent(in) :: icrd
+    type(crystal), intent(in) :: c
     real*8, intent(in) :: xn(:)
-    real*8, intent(in) :: rcut(:,:)
+    integer, intent(in) :: nat
+    integer, intent(in) :: nid(:)
+    real*8, intent(in) :: dist(:)
     real*8, intent(in) :: val(:)
     real*8, intent(inout) :: acc(:,:)
-    integer, allocatable, intent(inout) :: nid(:), lvec(:,:)
-    real*8, allocatable, intent(inout) :: dist(:), rhoa(:)
+    real*8, allocatable, intent(inout) :: rhoa(:)
 
-    integer :: i, nat
+    integer :: i
     real*8 :: pro
 
-    call c%list_near_atoms(x0,icrd,.false.,nat,nid,dist,lvec,up2dsp=rcut)
     if (nat == 0) return
     if (.not.allocated(rhoa)) then
        allocate(rhoa(nat))
@@ -507,7 +491,7 @@ contains
   !> density is either a grid in the unit cell (gridf) or its values
   !> (mf) on a mesh with points mx (Cartesian) and weights mw.
   subroutine hirsh_accumulate(c,xn,acc,gridf,mx,mw,mf)
-    use crystalmod, only: crystal
+    use crystalmod, only: crystal, nearcand
     use param, only: icrd_crys, icrd_cart
     type(crystal), intent(inout) :: c
     real*8, intent(in) :: xn(:)
@@ -515,36 +499,47 @@ contains
     real*8, intent(in), optional :: gridf(:,:,:)
     real*8, intent(in), optional :: mx(:,:), mw(:), mf(:)
 
-    integer :: j, i1, i2, i3, n(3)
-    real*8 :: x0(3), val(size(acc,2))
+    integer :: j, i1, i2, i3, ia, ib, n(3), nat, nrun
+    real*8 :: x0(3), xa(3), xb(3), val(size(acc,2))
     real*8, allocatable :: rcut(:,:), rhoa(:), dist(:)
-    integer, allocatable :: nid(:), lvec(:,:)
+    integer, allocatable :: nid(:)
+    type(nearcand) :: cand
 
     call hirsh_cutoffs(c,xn,rcut)
     acc = 0d0
     if (present(gridf)) then
        n = shape(gridf)
-       !$omp parallel do private(x0,val) firstprivate(nid,dist,lvec,rhoa) reduction(+:acc) &
+       nrun = c%near_run_length(n(1))
+       !$omp parallel do private(x0,xa,xb,ib,nat,val) firstprivate(nid,dist,rhoa,cand) reduction(+:acc) &
        !$omp schedule(dynamic)
        do i3 = 1, n(3)
           do i2 = 1, n(2)
-             do i1 = 1, n(1)
-                x0 = real((/i1,i2,i3/)-1,8) / real(n,8)
-                val = 1d0
-                val(1) = gridf(i1,i2,i3)
-                call hirsh_point(c,x0,icrd_crys,xn,rcut,val,acc,nid,dist,lvec,rhoa)
+             do ia = 1, n(1), nrun
+                ! the atoms near the points of this run
+                ib = min(ia+nrun-1,n(1))
+                xa = real((/ia,i2,i3/)-1,8) / real(n,8)
+                xb = real((/ib,i2,i3/)-1,8) / real(n,8)
+                call c%near_candidates(xa,xb,icrd_crys,cand,up2dsp=rcut)
+                do i1 = ia, ib
+                   x0 = real((/i1,i2,i3/)-1,8) / real(n,8)
+                   val = 1d0
+                   val(1) = gridf(i1,i2,i3)
+                   call c%near_from_candidates(cand,x0,icrd_crys,nat,nid,dist)
+                   call hirsh_point(c,xn,nat,nid,dist,val,acc,rhoa)
+                end do
              end do
           end do
        end do
        !$omp end parallel do
        acc = acc * c%omega / real(product(n),8)
     else
-       !$omp parallel do private(val) firstprivate(nid,dist,lvec,rhoa) reduction(+:acc) &
+       !$omp parallel do private(nat,val) firstprivate(nid,dist,rhoa) reduction(+:acc) &
        !$omp schedule(dynamic)
        do j = 1, size(mw)
           val = mw(j)
           val(1) = mf(j) * mw(j)
-          call hirsh_point(c,mx(:,j),icrd_cart,xn,rcut,val,acc,nid,dist,lvec,rhoa)
+          call c%list_near_atoms(mx(:,j),icrd_cart,.false.,nat,nid,dist,up2dsp=rcut)
+          call hirsh_point(c,xn,nat,nid,dist,val,acc,rhoa)
        end do
        !$omp end parallel do
     end if

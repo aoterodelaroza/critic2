@@ -1162,15 +1162,20 @@ contains
 
   !> Calculate the nearest atom on a grid of points whose dimensions
   !> are given by n. Return the complete atom list IDs in the idg
-  !> array.
+  !> array. The atoms of the points of a run of the first index come
+  !> from one search of the environment (near_candidates); a point
+  !> with several atoms at the same distance is given the one
+  !> nearest_atom chooses.
   module subroutine nearest_atom_grid(c,n,idg)
     use param, only: icrd_crys
     class(crystal), intent(inout) :: c
     integer, intent(in) :: n(3)
     integer, allocatable, intent(inout) :: idg(:,:,:)
 
-    integer :: i, j, k, nid
-    real*8 :: xdelta(3,3), dist, x(3)
+    integer :: i, j, k, ia, ib, nid, nrun
+    real*8 :: xdelta(3,3), dist, x(3), xa(3), xb(3), xm(3), rpad
+    logical :: tie
+    type(nearcand) :: cand
 
     ! initialize
     if (allocated(idg)) deallocate(idg)
@@ -1179,14 +1184,33 @@ contains
        xdelta(:,i) = 0d0
        xdelta(i,i) = 1d0 / real(n(i),8)
     end do
+    nrun = c%near_run_length(n(1))
 
-    !$omp parallel do private(x,nid,dist)
+    !$omp parallel do private(x,xa,xb,xm,ib,rpad,nid,dist,tie) firstprivate(cand) schedule(dynamic)
     do k = 1, n(3)
        do j = 1, n(2)
-          do i = 1, n(1)
-             x = (i-1) * xdelta(:,1) + (j-1) * xdelta(:,2) + (k-1) * xdelta(:,3)
-             call c%nearest_atom(x,icrd_crys,nid,dist)
-             idg(i,j,k) = nid
+          do ia = 1, n(1), nrun
+             ! The nearest atom of a point of the run is not farther
+             ! than the one of the center plus the distance to the
+             ! center (half the length of the run, rpad).
+             ib = min(ia+nrun-1,n(1))
+             xa = (ia-1) * xdelta(:,1) + (j-1) * xdelta(:,2) + (k-1) * xdelta(:,3)
+             xb = (ib-1) * xdelta(:,1) + (j-1) * xdelta(:,2) + (k-1) * xdelta(:,3)
+             xm = 0.5d0 * (xa + xb)
+             rpad = 0.5d0 * norm2(c%x2c(xa) - c%x2c(xb))
+             call c%nearest_atom(xm,icrd_crys,nid,dist)
+             if (nid == 0) then
+                idg(ia:ib,j,k) = 0
+                cycle
+             end if
+             call c%near_candidates(xa,xb,icrd_crys,cand,up2d=(dist + rpad) * (1d0 + 1d-8) + 1d-8)
+
+             do i = ia, ib
+                x = (i-1) * xdelta(:,1) + (j-1) * xdelta(:,2) + (k-1) * xdelta(:,3)
+                call c%nearest_from_candidates(cand,x,icrd_crys,nid,dist,tie)
+                if (tie) call c%nearest_atom(x,icrd_crys,nid,dist)
+                idg(i,j,k) = nid
+             end do
           end do
        end do
     end do

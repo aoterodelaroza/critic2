@@ -1,0 +1,12 @@
+## check: 032_hirshfeld_overlap.cro -a1e-9
+## labels: regression
+
+## Hirshfeld overlap populations of a field with pseudopotential
+## charges: they are those of the field without its core density, and
+## the overlaps of an atom add up to its Hirshfeld population (the pairs
+## below 1e-8 are not written). With a list of atoms, the table has the
+## overlaps of those atoms with all the others.
+crystal ../zz_source/qe-6.5/mgo/rho.cube
+load ../zz_source/qe-6.5/mgo/rho.cube zpsp mg 2 o 6
+integrable 1 overlap
+hirshfeld only 1

@@ -536,6 +536,283 @@ contains
 
   end subroutine list_near_atoms
 
+  !> Number of consecutive points of a grid with n1 points along the
+  !> first crystallographic axis that share their candidate atoms
+  !> (near_candidates): the points of a run about runlen long.
+  module function near_run_length(c,n1) result(nrun)
+    class(crystal), intent(in) :: c
+    integer, intent(in) :: n1
+    integer :: nrun
+
+    real*8, parameter :: runlen = 3d0 ! length of a run (bohr)
+
+    nrun = max(1,int(runlen * n1 / norm2(c%m_x2c(:,1))))
+
+  end function near_run_length
+
+  !> Find the candidate atoms (cand) for the points of the segment
+  !> between xa and xb (in icrd coordinates): all the atoms that
+  !> list_near_atoms gives for any point of the segment with the same
+  !> criterion, in the same order. One of these must be given:
+  !> - up2d = atoms up to a distance up2d.
+  !> - up2dsp = between a minimum and a maximum species-dependent distance.
+  !> Optional input:
+  !> - id0 = consider only atoms with index id0 from the complete list.
+  !> The list of a point is taken from the candidates with
+  !> near_from_candidates. This routine is thread-safe.
+  module subroutine near_candidates(c,xa,xb,icrd,cand,up2d,up2dsp,id0)
+    use tools_io, only: ferror, faterr
+    use types, only: realloc
+    use param, only: icrd_cart, icrd_crys
+    class(crystal), intent(in) :: c
+    real*8, intent(in) :: xa(3), xb(3)
+    integer, intent(in) :: icrd
+    type(nearcand), intent(inout) :: cand
+    real*8, intent(in), optional :: up2d
+    real*8, intent(in), optional :: up2dsp(1:c%nspc,2)
+    integer, intent(in), optional :: id0
+
+    real*8 :: x1(3), x2(3), x(3), xorigc(3), lvecx(3), xdif(3), rpad, dmax, dd, rr
+    integer :: i, j, k, i0(3), i1(3), ib(3), idx, is, n
+
+    ! rpad is longer than the distance from the center to any point of
+    ! the segment by this much (relative and absolute), for the roundoff
+    real*8, parameter :: slack = 1d-8
+
+    if (.not.present(up2d) .and. .not.present(up2dsp)) &
+       call ferror("near_candidates","must give one of up2d or up2dsp",faterr)
+
+    ! the center of the segment (reduced crystallographic) and its
+    ! half length
+    if (icrd == icrd_crys) then
+       x1 = c%x2xr(xa)
+       x2 = c%x2xr(xb)
+    elseif (icrd == icrd_cart) then
+       x1 = c%c2xr(xa)
+       x2 = c%c2xr(xb)
+    else
+       x1 = xa
+       x2 = xb
+    end if
+    x = 0.5d0 * (x1 + x2)
+    xorigc = c%xr2c(x)
+    rpad = 0.5d0 * norm2(c%xr2c(x1) - c%xr2c(x2))
+    rpad = rpad * (1d0 + slack) + slack
+
+    ! the region of blocks that fits a sphere with the maximum radius
+    if (present(up2d)) then
+       dmax = up2d + rpad
+    elseif (present(id0)) then
+       dmax = up2dsp(c%atcel(id0)%is,2) + rpad
+    else
+       dmax = maxval(up2dsp) + rpad
+    end if
+    call blocks_inscribed_sphere(c,x,dmax,i0,i1)
+
+    ! space for the candidates
+    n = 0
+    if (.not.allocated(cand%id)) then
+       allocate(cand%id(64),cand%lvec(3,64),cand%r(3,64),cand%lvx(3,64),cand%d2min(64),cand%d2max(64))
+    end if
+
+    ! run over the atoms, in the same order as list_near_atoms
+    do i = i0(1), i1(1)
+       do j = i0(2), i1(2)
+          do k = i0(3), i1(3)
+             if (c%ismolecule) then
+                if (i < 0 .or. i >= c%nblock(1) .or. j < 0 .or. j >= c%nblock(2) .or.&
+                   k < 0 .or. k >= c%nblock(3)) cycle
+                ib = (/i, j, k/)
+                lvecx = 0d0
+             else
+                ib = (/modulo(i,c%nblock(1)), modulo(j,c%nblock(2)), modulo(k,c%nblock(3))/)
+                lvecx = matmul(c%m_xr2c,real(((/i,j,k/) - ib) / c%nblock,8))
+             end if
+             xdif = lvecx - xorigc
+
+             idx = c%iblock0(ib(1),ib(2),ib(3))
+             do while (idx /= 0)
+                if (present(id0)) then
+                   if (idx /= id0) then
+                      idx = c%atcel(idx)%inext
+                      cycle
+                   end if
+                end if
+
+                ! the atom is a candidate if it can be within the
+                ! maximum distance of a point of the segment
+                is = c%atcel(idx)%is
+                if (c%ismolecule) then
+                   dd = dot_product(c%atcel(idx)%r + xdif,c%atcel(idx)%r + xdif)
+                else
+                   dd = dot_product(c%atcel(idx)%rxc + xdif,c%atcel(idx)%rxc + xdif)
+                end if
+                if (present(up2d)) then
+                   rr = up2d + rpad
+                else
+                   rr = up2dsp(is,2) + rpad
+                end if
+                if (dd <= rr * rr) then
+                   n = n + 1
+                   if (n > size(cand%id,1)) then
+                      call realloc(cand%id,2*n)
+                      call realloc(cand%lvec,3,2*n)
+                      call realloc(cand%r,3,2*n)
+                      call realloc(cand%lvx,3,2*n)
+                      call realloc(cand%d2min,2*n)
+                      call realloc(cand%d2max,2*n)
+                   end if
+                   cand%id(n) = idx
+                   cand%lvx(:,n) = lvecx
+                   if (c%ismolecule) then
+                      cand%r(:,n) = c%atcel(idx)%r
+                      cand%lvec(:,n) = 0
+                   else
+                      cand%r(:,n) = c%atcel(idx)%rxc
+                      cand%lvec(:,n) = nint(matmul(c%m_c2x,c%atcel(idx)%rxc + lvecx) - c%atcel(idx)%x)
+                   end if
+                   if (present(up2d)) then
+                      cand%d2min(n) = 0d0
+                      cand%d2max(n) = up2d * up2d
+                   else
+                      cand%d2min(n) = up2dsp(is,1) * up2dsp(is,1)
+                      cand%d2max(n) = up2dsp(is,2) * up2dsp(is,2)
+                   end if
+                end if
+
+                idx = c%atcel(idx)%inext
+             end do
+          end do
+       end do
+    end do
+    cand%n = n
+
+  end subroutine near_candidates
+
+  !> The atoms near the point xp (in icrd coordinates), one of the
+  !> points of the segment of the candidates cand (near_candidates),
+  !> with the criterion given to near_candidates: the same nat atoms,
+  !> in the same order, as list_near_atoms without sorting. On output,
+  !> eid(1:nat) are the atoms in the complete list, dist(1:nat) their
+  !> distances and lvec(:,1:nat) their lattice vectors; the arrays
+  !> may be longer than nat. This routine is thread-safe.
+  module subroutine near_from_candidates(c,cand,xp,icrd,nat,eid,dist,lvec)
+    use param, only: icrd_cart, icrd_crys
+    class(crystal), intent(in) :: c
+    type(nearcand), intent(in) :: cand
+    real*8, intent(in) :: xp(3)
+    integer, intent(in) :: icrd
+    integer, intent(out) :: nat
+    integer, allocatable, intent(inout) :: eid(:)
+    real*8, allocatable, intent(inout) :: dist(:)
+    integer, allocatable, intent(inout), optional :: lvec(:,:)
+
+    real*8 :: x(3), xorigc(3), xdif(3), dd
+    integer :: m
+
+    ! space for the output: never shrinks
+    if (allocated(eid)) then
+       if (size(eid,1) < cand%n) deallocate(eid)
+    end if
+    if (.not.allocated(eid)) allocate(eid(max(2*cand%n,64)))
+    if (allocated(dist)) then
+       if (size(dist,1) < cand%n) deallocate(dist)
+    end if
+    if (.not.allocated(dist)) allocate(dist(max(2*cand%n,64)))
+    if (present(lvec)) then
+       if (allocated(lvec)) then
+          if (size(lvec,2) < cand%n) deallocate(lvec)
+       end if
+       if (.not.allocated(lvec)) allocate(lvec(3,max(2*cand%n,64)))
+    end if
+
+    ! the point, as in list_near_atoms
+    if (icrd == icrd_crys) then
+       x = c%x2xr(xp)
+    elseif (icrd == icrd_cart) then
+       x = c%c2xr(xp)
+    else
+       x = xp
+    end if
+    xorigc = c%xr2c(x)
+
+    nat = 0
+    do m = 1, cand%n
+       xdif = cand%lvx(:,m) - xorigc
+       dd = dot_product(cand%r(:,m) + xdif,cand%r(:,m) + xdif)
+       if (dd >= cand%d2min(m) .and. dd <= cand%d2max(m)) then
+          nat = nat + 1
+          eid(nat) = cand%id(m)
+          dist(nat) = sqrt(dd)
+          if (present(lvec)) lvec(:,nat) = cand%lvec(:,m)
+       end if
+    end do
+
+  end subroutine near_from_candidates
+
+  !> The atom nearest to the point xp (in icrd coordinates), one of
+  !> the points of the segment of the candidates cand, which must
+  !> contain the nearest atom of every point of the segment
+  !> (near_candidates with up2d equal to the distance to the nearest
+  !> atom from the center of the segment plus half its length). On
+  !> output, nid is the atom in the complete list and dist its
+  !> distance (nid = 0 if there are no candidates). If several atoms
+  !> are at that distance, to within the roundoff, tie is true and
+  !> nid is one of them, not necessarily the one nearest_atom gives.
+  !> This routine is thread-safe.
+  module subroutine nearest_from_candidates(c,cand,xp,icrd,nid,dist,tie)
+    use param, only: icrd_cart, icrd_crys
+    class(crystal), intent(in) :: c
+    type(nearcand), intent(in) :: cand
+    real*8, intent(in) :: xp(3)
+    integer, intent(in) :: icrd
+    integer, intent(out) :: nid
+    real*8, intent(out) :: dist
+    logical, intent(out) :: tie
+
+    real*8 :: x(3), xorigc(3), xdif(3), dd, ddmin, ddnext
+    integer :: m, mmin
+
+    ! two distances are the same if their squares differ by less than
+    ! this (relative): well above the roundoff of the distances
+    real*8, parameter :: epstie = 1d-12
+
+    nid = 0
+    dist = huge(1d0)
+    tie = .false.
+    if (cand%n == 0) return
+
+    ! the point, as in list_near_atoms
+    if (icrd == icrd_crys) then
+       x = c%x2xr(xp)
+    elseif (icrd == icrd_cart) then
+       x = c%c2xr(xp)
+    else
+       x = xp
+    end if
+    xorigc = c%xr2c(x)
+
+    ! the nearest candidate and the square of the next distance
+    mmin = 0
+    ddmin = huge(1d0)
+    ddnext = huge(1d0)
+    do m = 1, cand%n
+       xdif = cand%lvx(:,m) - xorigc
+       dd = dot_product(cand%r(:,m) + xdif,cand%r(:,m) + xdif)
+       if (dd < ddmin) then
+          ddnext = ddmin
+          ddmin = dd
+          mmin = m
+       elseif (dd < ddnext) then
+          ddnext = dd
+       end if
+    end do
+    nid = cand%id(mmin)
+    dist = sqrt(ddmin)
+    tie = (ddnext <= ddmin * (1d0 + epstie))
+
+  end subroutine nearest_from_candidates
+
   !> Given the point xp (in icrd coordinates), calculate the
   !> nearest atom up to a distance distmax (or up to infinity, if no
   !> distmax is given). The nearest atom has ID nid from the complete

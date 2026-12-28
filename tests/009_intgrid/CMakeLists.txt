@@ -28,6 +28,7 @@ set(TESTS
   029_yt_flux_cuo          ## yt: flux with area/distance on a monoclinic grid
   030_yt_fft_reference     ## yt: reference field from a Fourier transform of a grid
   031_bader_discard        ## discarded attractors in bader do not change the other basins
+  032_hirshfeld_overlap    ## hirshfeld overlap populations of a field with core, with a list of atoms
   )
 
 runtests(${TESTS})

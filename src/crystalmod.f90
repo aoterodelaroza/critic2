@@ -276,6 +276,24 @@ module crystalmod
   public :: vib_calculator_from_name
   public :: vib_calculator_name
 
+  !> Candidate atoms for the searches around a group of points that
+  !> are close to each other (a run of grid points): one search of
+  !> the environment finds the candidates of the whole group
+  !> (near_candidates), and the list of each point is taken from them
+  !> (near_from_candidates, nearest_from_candidates). The lists are
+  !> the same as those of list_near_atoms, atom by atom and in the
+  !> same order.
+  type nearcand
+     integer :: n = 0 !< number of candidates
+     integer, allocatable :: id(:) !< atom in the complete list
+     integer, allocatable :: lvec(:,:) !< lattice vector of the atom
+     real*8, allocatable :: r(:,:) !< position of the atom in its block (Cartesian)
+     real*8, allocatable :: lvx(:,:) !< translation of the block (Cartesian)
+     real*8, allocatable :: d2min(:) !< square of the minimum distance for the atom
+     real*8, allocatable :: d2max(:) !< square of the maximum distance for the atom
+  end type nearcand
+  public :: nearcand
+
   ! The molecular point group class.
 
   !> The crystal class. A crystal contains the structural information for the
@@ -423,6 +441,10 @@ module crystalmod
      ! atomic environments and distance calculations (env)
      procedure :: build_env
      procedure :: list_near_atoms
+     procedure :: near_run_length !< Number of consecutive grid points that share candidate atoms
+     procedure :: near_candidates !< Candidate atoms for the points of a segment
+     procedure :: near_from_candidates !< list_near_atoms for a point, from its candidates
+     procedure :: nearest_from_candidates !< nearest_atom for a point, from its candidates
      procedure :: nearest_atom
      procedure :: econ_atom !< Effective coordination number (ECoN) around a point
      procedure :: get_rnn2
@@ -944,6 +966,39 @@ module crystalmod
        integer, intent(in), optional :: ispc0
        logical, intent(in), optional :: nozero
      end subroutine list_near_atoms
+     module function near_run_length(c,n1) result(nrun)
+       class(crystal), intent(in) :: c
+       integer, intent(in) :: n1
+       integer :: nrun
+     end function near_run_length
+     module subroutine near_candidates(c,xa,xb,icrd,cand,up2d,up2dsp,id0)
+       class(crystal), intent(in) :: c
+       real*8, intent(in) :: xa(3), xb(3)
+       integer, intent(in) :: icrd
+       type(nearcand), intent(inout) :: cand
+       real*8, intent(in), optional :: up2d
+       real*8, intent(in), optional :: up2dsp(1:c%nspc,2)
+       integer, intent(in), optional :: id0
+     end subroutine near_candidates
+     module subroutine near_from_candidates(c,cand,xp,icrd,nat,eid,dist,lvec)
+       class(crystal), intent(in) :: c
+       type(nearcand), intent(in) :: cand
+       real*8, intent(in) :: xp(3)
+       integer, intent(in) :: icrd
+       integer, intent(out) :: nat
+       integer, allocatable, intent(inout) :: eid(:)
+       real*8, allocatable, intent(inout) :: dist(:)
+       integer, allocatable, intent(inout), optional :: lvec(:,:)
+     end subroutine near_from_candidates
+     module subroutine nearest_from_candidates(c,cand,xp,icrd,nid,dist,tie)
+       class(crystal), intent(in) :: c
+       type(nearcand), intent(in) :: cand
+       real*8, intent(in) :: xp(3)
+       integer, intent(in) :: icrd
+       integer, intent(out) :: nid
+       real*8, intent(out) :: dist
+       logical, intent(out) :: tie
+     end subroutine nearest_from_candidates
      module subroutine nearest_atom(c,xp,icrd,nid,dist,distmax,lvec,nid0,id0,iz0,ispc0,nozero)
        class(crystal), intent(inout) :: c
        real*8, intent(in) :: xp(3)
