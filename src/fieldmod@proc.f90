@@ -3176,7 +3176,7 @@ contains
 
     integer :: mstep
     integer :: npath, nhist, idcp
-    real*8 :: h0, hini, hdid, prune0, rcap, rsnap, dd, rate
+    real*8 :: h0, hini, hdid, prune0, rcap, rsnap, rnucmax, dd, rate
     real*8 :: scalhist(mhist), hd0(3), hd1(3)
     real*8 :: xlast(3), xlast2(3), glast(3), xcrys(3), xcaux(3)
     real*8 :: xcp(3), xcpr(3)
@@ -3216,6 +3216,14 @@ contains
     call cp_lookup_build(fid,iup,up2beta,rcap,lk)
     rsnap = rcap
     if (lk%n > 0) rsnap = min(rcap,lk%rmax)
+
+    ! the largest capture radius of the nuclei that can end the path:
+    ! a point farther than this from every nucleus is in none
+    rnucmax = 0d0
+    if (fid%typnuc==-3 .and. iup==1 .or. fid%typnuc==3 .and. iup==-1) then
+       rnucmax = rcap
+       if (up2beta) rnucmax = max(rnucmax,maxval(fid%cp(1:fid%c%nneq)%rbeta))
+    end if
 
     if (present(path)) then
        if (allocated(path)) deallocate(path)
@@ -3381,14 +3389,17 @@ contains
       xk = 0d0
       xkr = 0d0
       if (fid%typnuc==-3 .and. iup==1 .or. fid%typnuc==3 .and. iup==-1) then
-         call fid%c%nearest_atom(xx,icrd_crys,idnuc,dnuc,lvec=lvec)
-         rnuc = rc
-         if (beta) rnuc = fid%cp(fid%c%atcel(idnuc)%idx)%rbeta
-         if (dnuc <= rnuc) then
-            id = idnuc
-            dist = dnuc
-            xkr = fid%c%atcel(idnuc)%x + lvec
-            xk = fid%c%x2c(xkr)
+         ! the nearest nucleus, if it is close enough to capture the point
+         call fid%c%nearest_atom(xx,icrd_crys,idnuc,dnuc,distmax=rnucmax,lvec=lvec)
+         if (idnuc > 0) then
+            rnuc = rc
+            if (beta) rnuc = fid%cp(fid%c%atcel(idnuc)%idx)%rbeta
+            if (dnuc <= rnuc) then
+               id = idnuc
+               dist = dnuc
+               xkr = fid%c%atcel(idnuc)%x + lvec
+               xk = fid%c%x2c(xkr)
+            end if
          end if
       end if
       call cp_lookup_nearest(fid,lk,xc,beta,rc,id,dist,xk,xkr)

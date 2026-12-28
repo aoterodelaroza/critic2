@@ -22,6 +22,7 @@ submodule (crystalmod) env
   !xx! private procedures
   ! subroutine make_block_shell(c,n,nb,idb,dmax)
   ! subroutine blocks_inscribed_sphere(c,x,rmax,i0,i1)
+  ! subroutine nearest_atom_short(c,xp,icrd,distmax,nid,dist,lvec,nid0,id0,iz0,ispc0,nozero)
   ! function lvec_in_span(n,l,d)
 
 contains
@@ -372,8 +373,13 @@ contains
        ! search atoms up to a given distance (up2d*) !!!
 
        ! calculate the region of blocks in each direction that fits a
-       ! sphere with radius dmax
+       ! sphere with radius dmax; in a molecule, only the blocks of the
+       ! cell hold atoms
        call blocks_inscribed_sphere(c,x,dmax,i0,i1)
+       if (c%ismolecule) then
+          i0 = max(i0,0)
+          i1 = min(i1,c%nblock-1)
+       end if
 
        ! run over the atoms and compile the list
        do i = i0(1), i1(1)
@@ -816,7 +822,7 @@ contains
   !> Given the point xp (in icrd coordinates), calculate the
   !> nearest atom up to a distance distmax (or up to infinity, if no
   !> distmax is given). The nearest atom has ID nid from the complete
-  !> list (atcel) and is at a distance dist, or nid=0 and dist=distmax
+  !> list (atcel) and is at a distance dist, or nid=0 and dist=huge
   !> if the search did not produce any atoms up to distmax. On output,
   !> the optional argument lvec contains the lattice vector to the
   !> nearest atom (i.e. its position is atcel(nid)%x + lvec).
@@ -845,20 +851,18 @@ contains
     integer :: nat
     integer, allocatable :: eid(:), lvec_(:,:)
     real*8, allocatable :: dist_(:)
-    logical :: dodist
 
-    ! whether to use the distance (cannot be too long)
-    dodist = present(distmax)
-    if (dodist) dodist = (distmax < 1d0)
-
-    ! get just one atom or all sorted atoms up to distmax
-    if (dodist) then
-       call c%list_near_atoms(xp,icrd,.true.,nat,eid=eid,dist=dist_,lvec=lvec_,up2d=distmax,&
-          nid0=nid0,id0=id0,iz0=iz0,ispc0=ispc0,nozero=nozero)
-    else
-       call c%list_near_atoms(xp,icrd,.false.,nat,eid=eid,dist=dist_,lvec=lvec_,up2n=1,&
-          nid0=nid0,id0=id0,iz0=iz0,ispc0=ispc0,nozero=nozero)
+    ! a short distance: the atoms in the blocks around the point
+    if (present(distmax)) then
+       if (distmax < 1d0) then
+          call nearest_atom_short(c,xp,icrd,distmax,nid,dist,lvec,nid0,id0,iz0,ispc0,nozero)
+          return
+       end if
     end if
+
+    ! get just one atom
+    call c%list_near_atoms(xp,icrd,.false.,nat,eid=eid,dist=dist_,lvec=lvec_,up2n=1,&
+       nid0=nid0,id0=id0,iz0=iz0,ispc0=ispc0,nozero=nozero)
 
     ! if no atoms in output, return
     nid = 0
@@ -866,7 +870,7 @@ contains
     if (nat == 0) return
 
     ! if distance is higher than distmax, return
-    if (present(distmax).and..not.dodist) then
+    if (present(distmax)) then
        if (dist_(1) > distmax) return
     end if
 
@@ -1911,6 +1915,118 @@ contains
     rmax = min(rmax,minval((i1 + 1 - xn) * c%blockomega / c%blockcv))
 
   end subroutine blocks_inscribed_sphere
+
+  !> The atom nearest to the point xp (in icrd coordinates) up to a
+  !> distance distmax: the same atom, distance and lattice vector as
+  !> the first atom of list_near_atoms with up2d = distmax and the
+  !> list sorted, with the same filters (nid0, id0, iz0, ispc0,
+  !> nozero), or nid = 0 and dist = huge if there is none. It does
+  !> not build the list, for the callers that run this test at every
+  !> point (field evaluations, gradient paths). Meant for a distmax
+  !> shorter than the blocks. This routine is thread-safe.
+  subroutine nearest_atom_short(c,xp,icrd,distmax,nid,dist,lvec,nid0,id0,iz0,ispc0,nozero)
+    use param, only: icrd_cart, icrd_crys
+    type(crystal), intent(in) :: c
+    real*8, intent(in) :: xp(3)
+    integer, intent(in) :: icrd
+    real*8, intent(in) :: distmax
+    integer, intent(out) :: nid
+    real*8, intent(out) :: dist
+    integer, intent(out), optional :: lvec(3)
+    integer, intent(in), optional :: nid0
+    integer, intent(in), optional :: id0
+    integer, intent(in), optional :: iz0
+    integer, intent(in), optional :: ispc0
+    logical, intent(in), optional :: nozero
+
+    logical :: nozero_, docycle
+    real*8 :: x(3), xorigc(3), lvecx(3), lvecmin(3), xdif(3), dmax, dd, ddmin
+    integer :: i, j, k, i0(3), i1(3), ib(3), idx
+
+    real*8, parameter :: eps = 1d-20 ! as in list_near_atoms
+
+    nid = 0
+    dist = huge(1d0)
+    nozero_ = .false.
+    if (present(nozero)) nozero_ = nozero
+
+    ! the point and the blocks around it, as in list_near_atoms
+    if (icrd == icrd_crys) then
+       x = c%x2xr(xp)
+    elseif (icrd == icrd_cart) then
+       x = c%c2xr(xp)
+    else
+       x = xp
+    end if
+    xorigc = c%xr2c(x)
+    dmax = distmax
+    call blocks_inscribed_sphere(c,x,dmax,i0,i1)
+
+    ! run over the atoms in the blocks
+    ddmin = distmax * distmax
+    lvecmin = 0d0
+    do i = i0(1), i1(1)
+       do j = i0(2), i1(2)
+          do k = i0(3), i1(3)
+             if (c%ismolecule) then
+                if (i < 0 .or. i >= c%nblock(1) .or. j < 0 .or. j >= c%nblock(2) .or.&
+                   k < 0 .or. k >= c%nblock(3)) cycle
+                ib = (/i, j, k/)
+                lvecx = 0d0
+             else
+                ib = (/modulo(i,c%nblock(1)), modulo(j,c%nblock(2)), modulo(k,c%nblock(3))/)
+                lvecx = matmul(c%m_xr2c,real(((/i,j,k/) - ib) / c%nblock,8))
+             end if
+             xdif = lvecx - xorigc
+
+             idx = c%iblock0(ib(1),ib(2),ib(3))
+             do while (idx /= 0)
+                ! apply filters
+                docycle = .false.
+                if (present(nid0)) &
+                   docycle = (c%atcel(idx)%idx /= nid0)
+                if (present(ispc0)) &
+                   docycle = (c%atcel(idx)%is /= ispc0)
+                if (present(id0)) &
+                   docycle = (idx /= id0)
+                if (present(iz0)) &
+                   docycle = (c%spc(c%atcel(idx)%is)%z /= iz0)
+
+                if (.not.docycle) then
+                   if (c%ismolecule) then
+                      dd = dot_product(c%atcel(idx)%r + xdif,c%atcel(idx)%r + xdif)
+                   else
+                      dd = dot_product(c%atcel(idx)%rxc + xdif,c%atcel(idx)%rxc + xdif)
+                   end if
+
+                   ! the nearest up to now (the first, if several are
+                   ! at the same distance)
+                   if (.not.(nozero_ .and. dd < eps)) then
+                      if (dd < ddmin .or. (nid == 0 .and. dd <= ddmin)) then
+                         nid = idx
+                         ddmin = dd
+                         lvecmin = lvecx
+                      end if
+                   end if
+                end if
+
+                idx = c%atcel(idx)%inext
+             end do
+          end do
+       end do
+    end do
+    if (nid == 0) return
+
+    dist = sqrt(ddmin)
+    if (present(lvec)) then
+       if (c%ismolecule) then
+          lvec = 0
+       else
+          lvec = nint(matmul(c%m_c2x,c%atcel(nid)%rxc + lvecmin) - c%atcel(nid)%x)
+       end if
+    end if
+
+  end subroutine nearest_atom_short
 
   !> Perceive integer bond orders from the molecular geometry and
   !> store them in nstar(:)%ordcon. Uses a rule-based algorithm

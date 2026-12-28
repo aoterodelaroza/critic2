@@ -20,6 +20,7 @@ submodule (wfn_private) proc
   implicit none
 
   !xx! private procedures
+  ! subroutine atoms_in_range(f,c,xpos,nenv,eid,dist)
   ! subroutine calculate_mo_sto(f,xpos,phi,philb,imo0,imo1,nder,nenv,eid,dist)
   ! subroutine calculate_mo_gto(f,xpos,phi,rhoc,gradc,hc,philb,imo0,imo1,nder,nenv,eid,dist)
   ! subroutine calculate_edf(f,xpos,rhoc,gradc,hc,nder,nenv,eid,dist)
@@ -2639,7 +2640,6 @@ contains
   module subroutine rho2(f,xpos,nder,rho,rhoval,grad,gradval,h,hval,gkin,vir,stress,xmo)
     use iso_c_binding, only: c_f_pointer
     use crystalmod, only: crystal
-    use param, only: icrd_cart
     class(molwfn), intent(in) :: f !< Input field
     real*8, intent(in) :: xpos(3) !< Position in Cartesian
     integer, intent(in) :: nder  !< Number of derivatives
@@ -2678,7 +2678,7 @@ contains
     vir = 0d0
     stress = 0d0
     call c_f_pointer(f%cptr,c)
-    call c%list_near_atoms(xpos,icrd_cart,.false.,nenv,eid,dist,up2dcidx=f%spcutoff)
+    call atoms_in_range(f,c,xpos,nenv,eid,dist)
 
     ! calculate the MO values and derivatives at the point
     allocate(phi(1:f%nmoocc,imax(nder)))
@@ -3089,7 +3089,6 @@ contains
     use iso_c_binding, only: c_f_pointer
     use crystalmod, only: crystal
     use tools_io, only: lower, isinteger, string
-    use param, only: icrd_cart
     use types, only: id_mo_homo, id_mo_lumo, id_mo_ahomo, id_mo_alumo,&
        id_mo_bhomo, id_mo_blumo, id_mo_a, id_mo_b, id_mo_id
     class(molwfn), intent(in) :: f !< Input field
@@ -3145,7 +3144,7 @@ contains
     end if
 
     call c_f_pointer(f%cptr,c)
-    call c%list_near_atoms(xpos,icrd_cart,.false.,nenv,eid,dist,up2dcidx=f%spcutoff)
+    call atoms_in_range(f,c,xpos,nenv,eid,dist)
     if (f%issto) then
        ! STO wavefunction
        call calculate_mo_sto(f,xpos,phi_,imo,imo,imo,0,nenv,eid,dist)
@@ -3363,6 +3362,43 @@ contains
   end function get_mo_name
 
   !xx! private procedures
+
+  !> The atoms whose basis functions reach the point xpos (Cartesian),
+  !> those within their cutoff (f%spcutoff): their number (nenv),
+  !> their ids in the complete list (eid) and their distances to the
+  !> point (dist). In a molecule this is a loop over all the atoms,
+  !> which costs much less than the search in blocks and than the
+  !> evaluation of the orbitals that follows.
+  subroutine atoms_in_range(f,c,xpos,nenv,eid,dist)
+    use crystalmod, only: crystal
+    use param, only: icrd_cart
+    class(molwfn), intent(in) :: f !< Input field
+    type(crystal), intent(inout) :: c !< The structure of the field
+    real*8, intent(in) :: xpos(3) !< Position in Cartesian
+    integer, intent(out) :: nenv !< number of atoms in the environment
+    integer, allocatable, intent(out) :: eid(:) !< ids for the atoms in the environment
+    real*8, allocatable, intent(out) :: dist(:) !< distances for the atoms in the environment
+
+    integer :: i
+    real*8 :: d
+
+    if (.not.c%ismolecule) then
+       call c%list_near_atoms(xpos,icrd_cart,.false.,nenv,eid,dist,up2dcidx=f%spcutoff)
+       return
+    end if
+
+    allocate(eid(c%ncel),dist(c%ncel))
+    nenv = 0
+    do i = 1, c%ncel
+       d = norm2(xpos - c%atcel(i)%r)
+       if (d <= f%spcutoff(i)) then
+          nenv = nenv + 1
+          eid(nenv) = i
+          dist(nenv) = d
+       end if
+    end do
+
+  end subroutine atoms_in_range
 
   !> Calculate the MO values at position xpos (Cartesian). STO version.
   subroutine calculate_mo_sto(f,xpos,phi,philb,imo0,imo1,nder,nenv,eid,dist)
