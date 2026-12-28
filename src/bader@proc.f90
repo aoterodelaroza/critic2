@@ -52,6 +52,11 @@ submodule (bader) proc
   ! subroutine known_volnum_ongrid(p)
   ! function is_vol_edge(p)
   ! subroutine reassign_volnum_ongrid2(p)
+  ! subroutine bader_clean()
+  ! subroutine bin_init(c,ratom)
+  ! subroutine bin_add(x,l)
+  ! function bin_find(c,xattr,x,ratom,discard,isdisc) result(l)
+  ! function bin_index(x) result(ib)
 
   ! private to the module, initialized at the beginning of bader_integrate
   integer, allocatable :: volnum(:,:,:) !< Bader volume identifier
@@ -64,20 +69,38 @@ submodule (bader) proc
   real*8 :: lat2car(3,3) !< from integer to cartesian
   real*8 :: car2lat(3,3) !< from cartesian to integer
   integer :: n(3) !< grid dimensions
+  ! The grid index (1:n) of the indices -1:n+2 under periodic boundary
+  ! conditions, in each direction: the neighbors of a grid point and
+  ! the points a step away from it are at most two indices away.
+  integer, allocatable :: iw1(:), iw2(:), iw3(:)
+  ! The attractors in bins of the unit cell, to find the attractors
+  ! near a point without going over all of them.
+  integer :: nbin(3) !< number of bins in each crystallographic direction
+  integer, allocatable :: binhead(:,:,:) !< last attractor added to each bin (0 = none)
+  integer, allocatable :: binnext(:) !< the attractor before this one in its bin (0 = none)
 
 contains
 
   !> Do a grid integration using the BADER method. s is the system and
-  !> id is the field id. Return the number of basins (nbasin0), their
-  !> coordinates (crystallographic corods, xcoord). volnum0 gives the
-  !> id of the basin (from 1 to nbasin0) on the lattice. If the
-  !> arithmetic expression discexpr is not empty, then apply that
-  !> expression to the basin attractors. If the expression is
-  !> non-zero, discard the attractor. If atexist is true, then the
-  !> code is aware of the presence of atoms, which are added as
-  !> attractors at the beginning of the run. Two attractors are
-  !> considered equal if they are within a distance of ratom (bohr).
-  !> An invalid discard expression returns a non-empty errmsg.
+  !> iref is the id of the reference field, whose values on the grid
+  !> are in bas%f. Return the number of basins (bas%nattr), their
+  !> crystallographic coordinates (bas%xattr) and the basin of each
+  !> grid point (bas%idg; zero for the points in the basin of a
+  !> discarded attractor). If the arithmetic expression bas%expr is
+  !> not empty, then apply that expression to the new attractors, and
+  !> discard those where it is non-zero: the basins are calculated
+  !> with all the attractors, and the discarded ones are removed at
+  !> the end, so the other basins do not change. A maximum close to
+  !> a discarded attractor is not the same attractor unless it is
+  !> discarded as well. If bas%atexist is true, then the code
+  !> is aware of the presence of atoms, which are added as attractors
+  !> at the beginning of the run, followed by the known non-nuclear
+  !> maxima (the other critical points with the type of the nuclei).
+  !> Two attractors are considered equal if they are within a
+  !> distance of bas%ratom (bohr). The maxima given to an
+  !> atom from farther than bas%rfar are noted in bas%far
+  !> (basindat_note_far). An invalid discard expression returns a
+  !> non-empty errmsg.
   module subroutine bader_integrate(s,bas,iref,errmsg)
     use systemmod, only: system
     use global, only: abort_poll, progress_start, progress_set
@@ -94,8 +117,9 @@ contains
     integer :: i, j, k, l, path_volnum, p(3)
     integer :: ptemp(3), ref_itrs, irefine_edge, nid
     real*8 :: dlat(3), dcar(3), dv(3), x(3), fval, dist
-    integer :: bat(s%c%ncel)
-    logical :: isassigned, ok
+    logical :: isassigned, isdisc
+    logical, allocatable :: discard(:)
+    integer, allocatable :: inew(:)
 
     errmsg = ""
     if (.not.s%isinit) &
@@ -105,15 +129,14 @@ contains
 
     ! deallocate the arguments and private globals
     if (allocated(bas%idg)) deallocate(bas%idg)
-    if (allocated(volnum)) deallocate(volnum)
-    if (allocated(known)) deallocate(known)
-    if (allocated(path)) deallocate(path)
+    call bader_clean()
 
     ! Pre-allocate atoms and nnm as maxima: the atoms, which are the
     ! first in the list (attractor i is atom i), and the other
     ! critical points with the type of the nuclei.
-    allocate(bas%xattr(3,s%f(iref)%ncpcel))
+    allocate(bas%xattr(3,s%f(iref)%ncpcel),discard(s%f(iref)%ncpcel))
     bas%xattr = 0d0
+    discard = .false.
     nbasin = 0
     if (bas%atexist) then
        do i = 1, s%f(iref)%ncpcel
@@ -122,9 +145,6 @@ contains
           bas%xattr(:,nbasin) = s%f(iref)%cpcel(i)%x
        end do
     end if
-
-    ! initialize
-    bat = 0
 
     ! metrics
     do i = 1, 3
@@ -150,6 +170,26 @@ contains
        end do
     end do
 
+    ! the attractors known at this point, in bins
+    if (bas%ratom > vsmall) then
+       call bin_init(s%c,bas%ratom)
+       do i = 1, nbasin
+          call bin_add(bas%xattr(:,i),i)
+       end do
+    end if
+
+    ! periodic boundary conditions for the grid indices
+    allocate(iw1(-1:n(1)+2),iw2(-1:n(2)+2),iw3(-1:n(3)+2))
+    do i = -1, n(1)+2
+       iw1(i) = modulo(i-1,n(1)) + 1
+    end do
+    do i = -1, n(2)+2
+       iw2(i) = modulo(i-1,n(2)) + 1
+    end do
+    do i = -1, n(3)+2
+       iw3(i) = modulo(i-1,n(3)) + 1
+    end do
+
     allocate(volnum(n(1),n(2),n(3)),known(n(1),n(2),n(3)),path(3,10))
     volnum = 0
     known = 0
@@ -159,7 +199,7 @@ contains
        do j = 1, n(2)
           ! a cancelled calculation (the GUI): the caller stops
           if (abort_poll()) then
-             deallocate(volnum,known,path)
+             call bader_clean()
              bas%nattr = 0
              return
           end if
@@ -186,34 +226,44 @@ contains
                       end if
                    end if
                    ! check if it is a known nnm
-                   if (.not.isassigned .and. bas%ratom > vsmall) then
-                      do l = 1, nbasin
-                         if (s%c%are_lclose(dv,bas%xattr(:,l),bas%ratom)) then
-                            path_volnum = l
-                            isassigned = .true.
-                            exit
-                         end if
-                      end do
-                   end if
-                   ! well, it must be a new attractor then
                    if (.not.isassigned) then
-                      ok = .true.
+                      l = bin_find(s%c,bas%xattr,dv,bas%ratom,discard,.false.)
+                      if (l > 0) then
+                         path_volnum = l
+                         isassigned = .true.
+                      end if
+                   end if
+                   ! well, it must be a new attractor then; a discarded
+                   ! attractor has a basin like the others until the end
+                   if (.not.isassigned) then
+                      isdisc = .false.
                       if (len_trim(bas%expr) > 0) then
                          x = s%c%x2c(dv)
                          fval = s%eval(bas%expr,errmsg,x)
                          if (len_trim(errmsg) > 0) then
                             errmsg = "Invalid discard expression: " // trim(errmsg)
-                            deallocate(volnum,known,path)
+                            call bader_clean()
                             bas%nattr = 0
                             return
                          end if
-                         ok = (abs(fval) < 1d-30)
+                         isdisc = .not.(abs(fval) < 1d-30)
                       end if
-                      if (ok) then
+                      ! the discarded maxima close to each other are one
+                      ! attractor, like the ones that are kept
+                      l = 0
+                      if (isdisc) l = bin_find(s%c,bas%xattr,dv,bas%ratom,discard,.true.)
+                      if (l > 0) then
+                         path_volnum = l
+                      else
                          nbasin = nbasin + 1
-                         if (nbasin > size(bas%xattr,2)) call realloc(bas%xattr,3,2*nbasin)
+                         if (nbasin > size(bas%xattr,2)) then
+                            call realloc(bas%xattr,3,2*nbasin)
+                            call realloc(discard,2*nbasin)
+                         end if
                          path_volnum = nbasin
                          bas%xattr(:,nbasin) = dv
+                         discard(nbasin) = isdisc
+                         call bin_add(dv,nbasin)
                       end if
                    end if
                 end if
@@ -239,17 +289,43 @@ contains
     irefine_edge = -1
     do while (.true.)
        call refine_edge(bas%f,irefine_edge,ref_itrs)
+       ! a cancelled calculation (the GUI): the caller stops
+       if (abort_poll()) then
+          call bader_clean()
+          bas%nattr = 0
+          return
+       end if
        if (irefine_edge == 0) exit
        ref_itrs = ref_itrs + 1
     end do
 
+    ! remove the discarded attractors: their points are in no basin
+    if (any(discard(1:nbasin))) then
+       allocate(inew(0:nbasin))
+       inew = 0
+       l = 0
+       do i = 1, nbasin
+          if (discard(i)) cycle
+          l = l + 1
+          inew(i) = l
+          bas%xattr(:,l) = bas%xattr(:,i)
+       end do
+       nbasin = l
+       do k = 1, n(3)
+          do j = 1, n(2)
+             do i = 1, n(1)
+                volnum(i,j,k) = inew(volnum(i,j,k))
+             end do
+          end do
+       end do
+       deallocate(inew)
+    end if
+
     ! wrap up
-    deallocate(known,path)
     call realloc(bas%xattr,3,nbasin)
     call move_alloc(volnum,bas%idg)
     bas%nattr = nbasin
-    if (allocated(known)) deallocate(known)
-    if (allocated(path)) deallocate(path)
+    call bader_clean()
 
   end subroutine bader_integrate
 
@@ -317,20 +393,33 @@ contains
 
   !xx! private procedure
 
+  !> One pass of the refinement of the points on the edges of the
+  !> Bader volumes, number ref_itrs. Returns irefine_edge = 0 if no
+  !> point changed volume. Returns early if the calculation is
+  !> cancelled (abort_poll).
   subroutine refine_edge(f,irefine_edge,ref_itrs)
-    use tools_io, only: faterr, ferror
-    real*8, intent(in) :: f(:,:,:)
+    use global, only: abort_poll, progress_start, progress_set
+    use tools_io, only: string
+    real*8, intent(in), contiguous :: f(:,:,:)
     integer, intent(inout) :: irefine_edge
     integer, intent(inout) :: ref_itrs
 
     integer :: p(3), pt(3)
     integer :: n1, n2, n3, path_volnum, bvolnum, i
     integer :: num_edge, num_reassign, num_check
-    integer :: d1, d2, d3
+    integer :: d1, d2, d3, nprog
+
+    ! the progress of this pass: the search for the edge points in
+    ! the first pass, then the new paths from the marked points
+    nprog = 0
+    if (ref_itrs == 1) nprog = n(1)
+    call progress_start(nprog+n(1),"planes (refinement pass " // string(ref_itrs) // ")")
 
     if(ref_itrs == 1) then
        num_edge = 0
        do n1 = 1, n(1)
+          if (abort_poll()) return
+          call progress_set(n1-1)
           do n2 = 1, n(2)
              do n3 = 1, n(3)
                 p = (/n1,n2,n3/)
@@ -410,16 +499,19 @@ contains
 
     num_reassign = 0
     do n1 = 1, n(1)
+       if (abort_poll()) return
+       call progress_set(nprog+n1-1)
        do n2 = 1, n(2)
           do n3 = 1, n(3)
              p = (/n1,n2,n3/)
              bvolnum = volnum(n1,n2,n3)
              if (bvolnum < 0) then
                 call max_neargrid(f,p)
-                path_volnum = volnum(p(1),p(2),p(3))
-                if (path_volnum < 0 .or. path_volnum > nbasin) then
-                   call ferror('refine_edge','should be no new maxima in edge refinement',faterr)
-                end if
+                ! The path ends at a maximum or at a known point, and
+                ! neither is marked. If it stopped at a marked point
+                ! anyway (a tie in the step), use the volume that
+                ! point had.
+                path_volnum = abs(volnum(p(1),p(2),p(3)))
                 volnum(n1,n2,n3) = path_volnum
                 if (abs(bvolnum) /= path_volnum) then
                    num_reassign = num_reassign + 1
@@ -446,7 +538,7 @@ contains
   ! assign the maximum found to the volnum array.
   subroutine max_neargrid(f,p)
     use types, only: realloc
-    real*8, intent(in) :: f(:,:,:)
+    real*8, intent(in), contiguous :: f(:,:,:)
     integer, dimension(3), intent(inout) :: p
 
     pnum = 1
@@ -473,7 +565,7 @@ contains
   ! Do a single iteration of a maximization on the charge density
   ! grid from the point (px,py,pz).
   subroutine step_neargrid(f,p)
-    real*8, intent(in) :: f(:,:,:)
+    real*8, intent(in), contiguous :: f(:,:,:)
     integer, intent(inout) :: p(3)
 
     real*8, save :: dr(3)
@@ -503,6 +595,9 @@ contains
     end if
     known(p(1),p(2),p(3)) = 1
 
+    ! pm is at most two points away from p, unless the field is not
+    ! finite at p
+    if (any(pm < -1 .or. pm > n+2)) pm = p
     call pbc(pm)
     if (known(pm(1),pm(2),pm(3)) == 1) then
        pm=p
@@ -518,7 +613,7 @@ contains
   ! grid from the point (px,py,pz).  Return a logical indicating
   ! if the current  point is a charge density maximum.
   subroutine step_ongrid(f,p)
-    real*8, intent(in) :: f(:,:,:)
+    real*8, intent(in), contiguous :: f(:,:,:)
     integer, intent(inout) :: p(3)
 
     integer :: pm(3), pt(3)
@@ -550,7 +645,7 @@ contains
   ! Return the direction of the gradient in lattice vectors
   ! at the grid position p
   function rho_grad_dir(f,p) result(res)
-    real*8, intent(in) :: f(:,:,:)
+    real*8, intent(in), contiguous :: f(:,:,:)
     integer, intent(in) :: p(3)
     real*8 :: res(3)
 
@@ -589,7 +684,7 @@ contains
   ! is_max
   ! return .true. if the grid point is a maximum of charge density
   function is_max(f,p)
-    real*8, intent(in) :: f(:,:,:)
+    real*8, intent(in), contiguous :: f(:,:,:)
     integer, intent(in) :: p(3)
     logical :: is_max
 
@@ -617,65 +712,37 @@ contains
   end function is_max
 
   ! pbc
-  ! Wrap the point (p(1),p(2),p(3)) to the boundary conditions [0,pmax].
+  ! Wrap the point p, at most two points away from the grid, to the
+  ! periodic boundary conditions [1,n].
   subroutine pbc(p)
     integer, intent(inout) :: p(3)
 
-    integer :: i
-
-    do i = 1, 3
-      do
-        if(p(i) > 0) exit
-        p(i) = p(i) + n(i)
-      end do
-      do
-        if(p(i) <= n(i)) exit
-        p(i) = p(i) - n(i)
-      end do
-    end do
+    p(1) = iw1(p(1))
+    p(2) = iw2(p(2))
+    p(3) = iw3(p(3))
 
   end subroutine pbc
 
+  ! rho_val
+  ! The value of the field at the grid point (p1,p2,p3), at most
+  ! two points away from the grid.
   function rho_val(ff,p1,p2,p3)
-    real*8, intent(in) :: ff(:,:,:)
+    real*8, intent(in), contiguous :: ff(:,:,:)
     integer, intent(in) :: p1, p2, p3
     real*8 :: rho_val
 
-    integer :: p(3), i
-
-    p=(/p1,p2,p3/)
-    do i = 1, 3
-       do while (.true.)
-          if(p(i) >= 1) exit
-          p(i) = p(i) + n(i)
-       end do
-       do while (.true.)
-          if(p(i) <= n(i)) exit
-          p(i) = p(i) - n(i)
-       end do
-    end do
-    rho_val = ff(p(1),p(2),p(3))
+    rho_val = ff(iw1(p1),iw2(p2),iw3(p3))
 
   end function rho_val
 
+  ! volnum_val
+  ! The Bader volume of the grid point (p1,p2,p3), at most two
+  ! points away from the grid.
   function volnum_val(p1,p2,p3)
     integer, intent(in) :: p1, p2, p3
     integer :: volnum_val
 
-    integer :: p(3), i
-
-    p=(/p1,p2,p3/)
-    do i = 1, 3
-       do while (.true.)
-          if(p(i) >= 1) exit
-          p(i) = p(i) + n(i)
-       end do
-       do while (.true.)
-          if(p(i) <= n(i)) exit
-          p(i) = p(i) - n(i)
-       end do
-    end do
-    volnum_val = volnum(p(1),p(2),p(3))
+    volnum_val = volnum(iw1(p1),iw2(p2),iw3(p3))
 
   end function volnum_val
 
@@ -789,5 +856,116 @@ contains
     end do
 
   end subroutine reassign_volnum_ongrid2
+
+  ! bader_clean
+  ! Deallocate the work arrays of the submodule.
+  subroutine bader_clean()
+
+    if (allocated(volnum)) deallocate(volnum)
+    if (allocated(known)) deallocate(known)
+    if (allocated(path)) deallocate(path)
+    if (allocated(iw1)) deallocate(iw1)
+    if (allocated(iw2)) deallocate(iw2)
+    if (allocated(iw3)) deallocate(iw3)
+    if (allocated(binhead)) deallocate(binhead)
+    if (allocated(binnext)) deallocate(binnext)
+
+  end subroutine bader_clean
+
+  ! bin_init
+  ! Divide the unit cell of crystal c into bins along the
+  ! crystallographic axes, for the search of the attractors within a
+  ! distance ratom (bohr) of a point: the bins are thicker than ratom,
+  ! so those attractors are in the bin of the point or in one of the
+  ! bins around it.
+  subroutine bin_init(c,ratom)
+    use crystalmod, only: crystal
+    type(crystal), intent(in) :: c
+    real*8, intent(in) :: ratom
+
+    integer, parameter :: nbinmax = 128 ! maximum number of bins in a direction
+
+    integer :: i
+    real*8 :: dplane
+
+    do i = 1, 3
+       ! distance between the planes of the cell perpendicular to axis i
+       dplane = 1d0 / norm2(c%m_c2x(i,:))
+       nbin(i) = max(1,floor(0.999d0 * min(dplane / ratom,real(nbinmax,8))))
+    end do
+    allocate(binhead(0:nbin(1)-1,0:nbin(2)-1,0:nbin(3)-1),binnext(64))
+    binhead = 0
+
+  end subroutine bin_init
+
+  ! bin_add
+  ! Add attractor number l, at crystallographic coordinates x, to
+  ! its bin. Does nothing if the bins are not in use.
+  subroutine bin_add(x,l)
+    use types, only: realloc
+    real*8, intent(in) :: x(3)
+    integer, intent(in) :: l
+
+    integer :: ib(3)
+
+    if (.not.allocated(binhead)) return
+    if (l > size(binnext,1)) call realloc(binnext,2*l)
+    ib = bin_index(x)
+    binnext(l) = binhead(ib(1),ib(2),ib(3))
+    binhead(ib(1),ib(2),ib(3)) = l
+
+  end subroutine bin_add
+
+  ! bin_find
+  ! The first of the attractors (the one with the lowest number) at
+  ! a distance less than ratom (bohr) from the point with
+  ! crystallographic coordinates x, or zero if there is none or the
+  ! bins are not in use. Only the attractors whose discard flag is
+  ! isdisc are considered. xattr are the crystallographic coordinates
+  ! of the attractors, and c is the crystal.
+  function bin_find(c,xattr,x,ratom,discard,isdisc) result(l)
+    use crystalmod, only: crystal
+    type(crystal), intent(in) :: c
+    real*8, intent(in) :: xattr(:,:)
+    real*8, intent(in) :: x(3), ratom
+    logical, intent(in) :: discard(:), isdisc
+    integer :: l
+
+    integer :: ib(3), i1, i2, i3, j1, j2, j3, nd(3), m
+
+    l = 0
+    if (.not.allocated(binhead)) return
+    ib = bin_index(x)
+    ! the bins around: all of them if there are fewer than three
+    nd = min(nbin,3)
+    do i1 = 0, nd(1)-1
+       j1 = modulo(ib(1) - 1 + i1,nbin(1))
+       do i2 = 0, nd(2)-1
+          j2 = modulo(ib(2) - 1 + i2,nbin(2))
+          do i3 = 0, nd(3)-1
+             j3 = modulo(ib(3) - 1 + i3,nbin(3))
+             m = binhead(j1,j2,j3)
+             do while (m > 0)
+                if ((l == 0 .or. m < l) .and. (discard(m) .eqv. isdisc)) then
+                   if (c%are_lclose(x,xattr(:,m),ratom)) l = m
+                end if
+                m = binnext(m)
+             end do
+          end do
+       end do
+    end do
+
+  end function bin_find
+
+  ! bin_index
+  ! The bin (from zero) of the point with crystallographic
+  ! coordinates x.
+  function bin_index(x) result(ib)
+    real*8, intent(in) :: x(3)
+    integer :: ib(3)
+
+    ib = min(floor((x - floor(x)) * nbin),nbin-1)
+
+  end function bin_index
 
 end submodule proc

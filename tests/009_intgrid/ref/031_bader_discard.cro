@@ -1,0 +1,228 @@
++ Field number 1
+  Name: rho.cube
+  Source: ../zz_source/qe-6.5/mgo/rho.cube
+  Type: grid
+  Spans the unit cell? Yes
+  Grid dimensions : 32  32  32  
+  Grid origin (cryst. coords.) : 0.00000000  0.00000000  0.00000000  
+  Max. length Voronoi-relevant vector (bohr):  0.17243  
+  First elements... 1.794300000000E-02  1.807000000000E-02  1.843900000000E-02  
+  Last elements... 1.626600000000E-02  1.649800000000E-02  1.701700000000E-02  
+  Grid domain/cell volume = 118.7782/118.7782
+  Grid domain integral (1) = 7.99999893
+  Cell integral (1) = 7.99999893
+  Min: 9.82830000E-04
+  Average: 6.73524003E-02
+  Max: 1.03750000E+00
+  Interpolation mode (1=nearest,2=linear,3=spline,4=tricubic,5=smoothrho): 4
+  Use core densities? T
+  Core charges (ZPSP): Mg(2), O(6)
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 2
+  Alias for this field (1): $1
+
+* Field number 1 is now REFERENCE.
+
+* Henkelman et al. integration 
+  Please cite:
+    G. Henkelman, A. Arnaldsson, and H. Jonsson, Comput. Mater. Sci. 36 (2006) 354-360. (doi:10.1016/j.commatsci.2005.04.010)
+    E. Sanville, S. D. Kenny, R. Smith, and G. Henkelman, J. Comput. Chem. 28 (2007) 899-908. (doi:10.1002/jcc.20575)
+    W. Tang, E. Sanville, and G. Henkelman, J. Phys.: Condens. Matter 21 (2009) 084204. (doi:10.1088/0953-8984/21/8/084204)
++ Distance for atomic assignment (bohr): 1.0000E+00
++ Attractors in BADER: 2
++ Attractors after reordering: 2
+
++ Integrating atomic properties
+
++ Integrated property (number 1): Volume
++ Integrated property (number 2): Pop
++ Integrated property (number 3): Lap
+
+* List of properties integrated in the attractor basins
++ The "Label" entries will be used to identify the integrable property
+  in the tables of integrated atomic properties. The entries with
+  an "x" will not be integrated.
+# id    Label      fid  Field       Additional
+  1       Volume    -- Volume        
+  2        Pop       1 Field (v)     
+  3        Lap       1 Laplcn (v)    
+
+* Key for the interpretation of table headings
+# Id = attractor identifier
+# cp/at = critical point/atom from the complete CP/atom list
+# (lvec) = lattice translation from CP/atom to the main cell's representative
+# ncp/nat = critical point/atom from the non-equivalent CP/atom list
+# Name = atomic name
+# Z = atomic number
+# Position = attractor position
+# Mol = molecule identifier (see corresponding table above)
+# Volume = volume of the reference field basins.
+# Pop (population) = the reference field integrated in its own basins.
+# Lap = Laplacian of the reference field integrated in the reference field basins.
+# $xxx = field xxx integrated in the basins of the reference field.
+
+* List of attractors integrated
+# Id   cp   ncp   Name  Z   mult           Position (cryst.) 
+  1     --   --    ??   --  --    0.0000000    0.5000000    0.5000000  
+  2     --   --    ??   --  --    0.5000000    0.0000000    0.0000000  
+
+* Integrated atomic properties
+# (See key above for interpretation of column headings.)
+# Integrable properties 1 to 3
+# Id   cp   ncp   Name  Z   mult     Volume            Pop             Lap       
+  1     --   --    ??   --  --   8.80795967E+01  7.65132329E+00 -1.14578301E+00 
+  2     --   --    ??   --  --   3.06986339E+01  3.48675646E-01  1.14578301E+00 
+--------------------------------------------------------------------------------
+
+* Henkelman et al. integration 
+  Please cite:
+    G. Henkelman, A. Arnaldsson, and H. Jonsson, Comput. Mater. Sci. 36 (2006) 354-360. (doi:10.1016/j.commatsci.2005.04.010)
+    E. Sanville, S. D. Kenny, R. Smith, and G. Henkelman, J. Comput. Chem. 28 (2007) 899-908. (doi:10.1002/jcc.20575)
+    W. Tang, E. Sanville, and G. Henkelman, J. Phys.: Condens. Matter 21 (2009) 084204. (doi:10.1088/0953-8984/21/8/084204)
++ Distance for atomic assignment (bohr): 1.0000E+00
++ Discard attractor expression: $1 < 500
++ Attractors in BADER: 1
++ Attractors after reordering: 1
+
++ Integrating atomic properties
+
++ Integrated property (number 1): Volume
++ Integrated property (number 2): Pop
++ Integrated property (number 3): Lap
+
+* List of properties integrated in the attractor basins
++ The "Label" entries will be used to identify the integrable property
+  in the tables of integrated atomic properties. The entries with
+  an "x" will not be integrated.
+# id    Label      fid  Field       Additional
+  1       Volume    -- Volume        
+  2        Pop       1 Field (v)     
+  3        Lap       1 Laplcn (v)    
+
+* Key for the interpretation of table headings
+# Id = attractor identifier
+# cp/at = critical point/atom from the complete CP/atom list
+# (lvec) = lattice translation from CP/atom to the main cell's representative
+# ncp/nat = critical point/atom from the non-equivalent CP/atom list
+# Name = atomic name
+# Z = atomic number
+# Position = attractor position
+# Mol = molecule identifier (see corresponding table above)
+# Volume = volume of the reference field basins.
+# Pop (population) = the reference field integrated in its own basins.
+# Lap = Laplacian of the reference field integrated in the reference field basins.
+# $xxx = field xxx integrated in the basins of the reference field.
+
+* List of attractors integrated
+# Id   cp   ncp   Name  Z   mult           Position (cryst.) 
+  1     --   --    ??   --  --    0.5000000    0.0000000    0.0000000  
+
+* Integrated atomic properties
+# (See key above for interpretation of column headings.)
+# Integrable properties 1 to 3
+# Id   cp   ncp   Name  Z   mult     Volume            Pop             Lap       
+  1     --   --    ??   --  --   3.06986339E+01  3.48675646E-01  1.14578301E+00 
+--------------------------------------------------------------------------------
+
+* Henkelman et al. integration 
+  Please cite:
+    G. Henkelman, A. Arnaldsson, and H. Jonsson, Comput. Mater. Sci. 36 (2006) 354-360. (doi:10.1016/j.commatsci.2005.04.010)
+    E. Sanville, S. D. Kenny, R. Smith, and G. Henkelman, J. Comput. Chem. 28 (2007) 899-908. (doi:10.1002/jcc.20575)
+    W. Tang, E. Sanville, and G. Henkelman, J. Phys.: Condens. Matter 21 (2009) 084204. (doi:10.1088/0953-8984/21/8/084204)
++ Distance for atomic assignment (bohr): 1.0000E+00
++ Discard attractor expression: $1 > 500
++ Attractors in BADER: 1
++ Attractors after reordering: 1
+
++ Integrating atomic properties
+
++ Integrated property (number 1): Volume
++ Integrated property (number 2): Pop
++ Integrated property (number 3): Lap
+
+* List of properties integrated in the attractor basins
++ The "Label" entries will be used to identify the integrable property
+  in the tables of integrated atomic properties. The entries with
+  an "x" will not be integrated.
+# id    Label      fid  Field       Additional
+  1       Volume    -- Volume        
+  2        Pop       1 Field (v)     
+  3        Lap       1 Laplcn (v)    
+
+* Key for the interpretation of table headings
+# Id = attractor identifier
+# cp/at = critical point/atom from the complete CP/atom list
+# (lvec) = lattice translation from CP/atom to the main cell's representative
+# ncp/nat = critical point/atom from the non-equivalent CP/atom list
+# Name = atomic name
+# Z = atomic number
+# Position = attractor position
+# Mol = molecule identifier (see corresponding table above)
+# Volume = volume of the reference field basins.
+# Pop (population) = the reference field integrated in its own basins.
+# Lap = Laplacian of the reference field integrated in the reference field basins.
+# $xxx = field xxx integrated in the basins of the reference field.
+
+* List of attractors integrated
+# Id   cp   ncp   Name  Z   mult           Position (cryst.) 
+  1     --   --    ??   --  --    0.0000000    0.5000000    0.5000000  
+
+* Integrated atomic properties
+# (See key above for interpretation of column headings.)
+# Integrable properties 1 to 3
+# Id   cp   ncp   Name  Z   mult     Volume            Pop             Lap       
+  1     --   --    ??   --  --   8.80795967E+01  7.65132329E+00 -1.14578301E+00 
+--------------------------------------------------------------------------------
+
+* Henkelman et al. integration 
+  Please cite:
+    G. Henkelman, A. Arnaldsson, and H. Jonsson, Comput. Mater. Sci. 36 (2006) 354-360. (doi:10.1016/j.commatsci.2005.04.010)
+    E. Sanville, S. D. Kenny, R. Smith, and G. Henkelman, J. Comput. Chem. 28 (2007) 899-908. (doi:10.1002/jcc.20575)
+    W. Tang, E. Sanville, and G. Henkelman, J. Phys.: Condens. Matter 21 (2009) 084204. (doi:10.1088/0953-8984/21/8/084204)
++ Distance for atomic assignment (bohr): 5.0000E+00
++ Discard attractor expression: $1 < 500
++ Attractors in BADER: 1
++ Attractors after reordering: 1
+
++ Integrating atomic properties
+
++ Integrated property (number 1): Volume
++ Integrated property (number 2): Pop
++ Integrated property (number 3): Lap
+
+* List of properties integrated in the attractor basins
++ The "Label" entries will be used to identify the integrable property
+  in the tables of integrated atomic properties. The entries with
+  an "x" will not be integrated.
+# id    Label      fid  Field       Additional
+  1       Volume    -- Volume        
+  2        Pop       1 Field (v)     
+  3        Lap       1 Laplcn (v)    
+
+* Key for the interpretation of table headings
+# Id = attractor identifier
+# cp/at = critical point/atom from the complete CP/atom list
+# (lvec) = lattice translation from CP/atom to the main cell's representative
+# ncp/nat = critical point/atom from the non-equivalent CP/atom list
+# Name = atomic name
+# Z = atomic number
+# Position = attractor position
+# Mol = molecule identifier (see corresponding table above)
+# Volume = volume of the reference field basins.
+# Pop (population) = the reference field integrated in its own basins.
+# Lap = Laplacian of the reference field integrated in the reference field basins.
+# $xxx = field xxx integrated in the basins of the reference field.
+
+* List of attractors integrated
+# Id   cp   ncp   Name  Z   mult           Position (cryst.) 
+  1     --   --    ??   --  --    0.5000000    0.0000000    0.0000000  
+
+* Integrated atomic properties
+# (See key above for interpretation of column headings.)
+# Integrable properties 1 to 3
+# Id   cp   ncp   Name  Z   mult     Volume            Pop             Lap       
+  1     --   --    ??   --  --   3.06986339E+01  3.48675646E-01  1.14578301E+00 
+--------------------------------------------------------------------------------
+

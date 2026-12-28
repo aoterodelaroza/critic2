@@ -1,0 +1,17 @@
+## check: 031_bader_discard.cro -a1e-10
+## sed: 031_bader_discard.cro '/^  Sum /d'
+## labels: regression quick
+
+## a discarded attractor has a basin like the others during the
+## calculation and is removed at the end: the basin that is kept is the
+## same as in the calculation with both attractors
+crystal ../zz_source/qe-6.5/mgo/rho.cube
+load ../zz_source/qe-6.5/mgo/rho.cube zpsp mg 2 o 6
+bader noatoms
+bader noatoms discard "$1 < 500"
+bader noatoms discard "$1 > 500"
+
+## a maximum close to a discarded attractor is not the same attractor:
+## the expression is applied to it as well (here the first maximum found
+## is discarded and the other, 4 bohr away, is kept)
+bader noatoms ratom 5 discard "$1 < 500"
