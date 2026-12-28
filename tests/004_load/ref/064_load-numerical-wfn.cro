@@ -52,3 +52,51 @@
   Coordinates (ang): 0.1000000  0.2000000  0.3000000  
   Expression (abs($2:lv-$1:lv) < 1e-10): 1.000000000E+00
 
++ Field number 1
+  Name: dgrid_aims.dat
+  Source: ../zz_source/fhiaims-251014/o2/dgrid_aims.dat
+  Type: fhi-aims
+  Number of states: 14
+  Number of spin channels: 2
+  Number of basis functions: 28
+  Number of kpoints: 1
+  Real wavefunction? T
+  Occupied orbitals: 16
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 2
+  Alias for this field (1): $1
+
+* Field number 1 is now REFERENCE.
+
++ Field number 2
+  Name: dgrid_aims.dat
+  Source: ../zz_source/fhiaims-251014/o2/dgrid_aims.dat
+  Type: fhi-aims
+  Number of states: 14
+  Number of spin channels: 2
+  Number of basis functions: 28
+  Number of kpoints: 1
+  Real wavefunction? T
+  Occupied orbitals: 16
+  Use core densities? F
+  Numerical derivatives? T
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 2
+  Number of critical points in the unit cell: 2
+  Alias for this field (1): $2
+
+* POINT 0.1000000  0.2000000  0.3000000  
+  Coordinates (ang): 0.1000000  0.2000000  0.3000000  
+  Expression (abs($2-$1) < 1e-10): 1.000000000E+00
+
+* POINT 0.1000000  0.2000000  0.3000000  
+  Coordinates (ang): 0.1000000  0.2000000  0.3000000  
+  Expression (abs($2:up-$1:up) < 1e-10): 1.000000000E+00
+
+* POINT 0.1000000  0.2000000  0.3000000  
+  Coordinates (ang): 0.1000000  0.2000000  0.3000000  
+  Expression (abs($2:sp-$1:sp) < 1e-10): 1.000000000E+00
+

@@ -1205,8 +1205,9 @@ contains
        nderl = nder
        if (request%avail(fieldeval_category_gkin)) nderl = max(nderl,1)
        if (request%avail(fieldeval_category_stress)) nderl = max(nderl,2)
-       ! numerical derivatives: the wavefunction is evaluated anyway,
-       ! for the valence and spin quantities up to the requested order
+       ! numerical derivatives: the valence and spin quantities have no
+       ! numerical counterpart, so the wavefunction is always evaluated
+       ! up to the requested order (no effect otherwise: ndernum = -1)
        nderl = max(nderl,ndernum)
        if (nderl >= 0) then
           call f%wfn%rho2(wcr,nderl,rhox,rhov,gradx,gradv,hx,hv,gkinx,virx,stressx)
@@ -1270,15 +1271,19 @@ contains
     case(type_dftb,type_fhiaims)
        nderl = nder
        if (request%avail(fieldeval_category_gkin)) nderl = max(nderl,1)
-       ! numerical derivatives: same as in the wfn case
-       if (nderl >= 0) nderl = max(nderl,ndernum)
+       ! spin densities of a spin-polarized calculation (FHI-aims), only
+       ! when asked for (twice the cost)
+       dospin = .false.
+       if (f%type == type_fhiaims) &
+          dospin = request%avail(fieldeval_category_spin) .and. f%fhiaims%nspin == 2
+       ! numerical derivatives: the kinetic energy density and the spin
+       ! quantities have no numerical counterpart; if either is
+       ! requested, evaluate up to the requested order
+       if (nderl >= 0 .or. dospin) nderl = max(nderl,ndernum)
        if (nderl >= 0) then
           if (f%type == type_dftb) then
              call f%dftb%rho2(wcr,f%exact,nderl,res%f,res%gf,res%hf,res%gkin)
           else
-             ! spin densities of a spin-polarized calculation, only when
-             ! asked for (twice the cost)
-             dospin = request%avail(fieldeval_category_spin) .and. f%fhiaims%nspin == 2
              call f%fhiaims%rho2(wcr,nderl,dospin,rhox,gradx,hx,gkinx)
              res%f = rhox(1)
              res%gf = gradx(:,1)
