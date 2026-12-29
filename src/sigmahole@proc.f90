@@ -46,7 +46,7 @@ contains
     real*8 :: xc(3), xx(3), u, v, th, ph, xl(3)
     real*8 :: umat(3,3), rat, rini, rfin, rmid, mep, maxang
     integer :: iu, iv, i, lu, lug, nmax, iunext, iuprev
-    integer :: i1st, lp, ic, ix, nu, nv
+    integer :: i1st, lp, ic, ix, nu, nv, nup
     type(scalar_value) :: res
     real*8, allocatable :: mval(:,:), rval(:,:), ms(:), ls(:), rs(:), ss(:), ds(:)
     integer, allocatable :: iassign(:,:), uvmax(:,:), ival(:)
@@ -88,8 +88,9 @@ contains
              call ferror('sigmahole_driver','Error reading NPTS in SIGMAHOLE',faterr,line,syntax=.true.)
              return
           end if
-          if (nu < 0 .or. nv < 0) then
-             call ferror('sigmahole_driver','Invalid NPTS in SIGMAHOLE',faterr,line,syntax=.true.)
+          if (nu < 4 .or. nv < 3) then
+             call ferror('sigmahole_driver','NPTS in SIGMAHOLE: at least 4 u-points and 3 v-points',&
+                faterr,line,syntax=.true.)
              return
           end if
        elseif (equal(word,"isoval")) then
@@ -98,10 +99,19 @@ contains
              call ferror('sigmahole_driver','Error reading ISOVAL in SIGMAHOLE',faterr,line,syntax=.true.)
              return
           end if
-       elseif (equal(word,"maxangle")) then
+          if (isoval <= 0d0) then
+             call ferror('sigmahole_driver','ISOVAL in SIGMAHOLE must be positive',faterr,line,syntax=.true.)
+             return
+          end if
+       elseif (equal(word,"maxang") .or. equal(word,"maxangle")) then
           ok = eval_next(maxang,line,lp)
           if (.not.ok) then
-             call ferror('sigmahole_driver','Error reading MAXANGLE in SIGMAHOLE',faterr,line,syntax=.true.)
+             call ferror('sigmahole_driver','Error reading MAXANG in SIGMAHOLE',faterr,line,syntax=.true.)
+             return
+          end if
+          if (maxang <= 0d0 .or. maxang >= 180d0) then
+             call ferror('sigmahole_driver','MAXANG in SIGMAHOLE must be between 0 and 180 degrees',&
+                faterr,line,syntax=.true.)
              return
           end if
        elseif (len_trim(word) > 0) then
@@ -113,10 +123,19 @@ contains
     end do
 
     ! some more checks
-    if (ic < 0 .or. ic > s%c%ncel) &
-       call ferror('sigmahole_driver','erroneous atomic ID for basal atom',faterr)
-    if (ix < 0 .or. ix > s%c%ncel) &
-       call ferror('sigmahole_driver','erroneous atomic ID for hole-bearing atom',faterr)
+    if (ic < 1 .or. ic > s%c%ncel) then
+       call ferror('sigmahole_driver','erroneous atomic ID for basal atom',faterr,line,syntax=.true.)
+       return
+    end if
+    if (ix < 1 .or. ix > s%c%ncel) then
+       call ferror('sigmahole_driver','erroneous atomic ID for hole-bearing atom',faterr,line,syntax=.true.)
+       return
+    end if
+    if (ic == ix) then
+       call ferror('sigmahole_driver','the basal and the hole-bearing atoms must be different',&
+          faterr,line,syntax=.true.)
+       return
+    end if
 
     ! some info to the output
     write (uout,'("+ Data file: ",A)') trim(filename)
@@ -145,13 +164,18 @@ contains
 
     ! minimum v value
     minv = (cos(maxang * pi / 180d0) + 1d0) / 2d0
-    write (uout,'("  Solid angle per uv-point (sphere = 4*pi): ",A)') string(4 * pi * (1-minv) / real(nu*nv,8),'e',decimal=4)
+
+    ! the last u-point (u = 1) is the same ray as the first (u = 0): it
+    ! is kept in the data file to close the surface, but there are
+    ! nup different rays for each v
+    nup = nu - 1
+    write (uout,'("  Solid angle per uv-point (sphere = 4*pi): ",A)') string(4 * pi * (1-minv) / real(nup*nv,8),'e',decimal=4)
 
     allocate(mval(nu,nv),rval(nu,nv))
 
     ! calculate and plot
-    !$omp parallel do private (u,v,ph,th,xl,uvec,rini,rat,rfin,xp,res,rmid,mep) schedule(dynamic)
-    do iu = 1, nu
+    !$omp parallel do private (u,v,ph,th,xl,uvec,rini,rat,rfin,xp,res,rmid,mep,ok) schedule(dynamic)
+    do iu = 1, nup
        u = real(iu-1,8) / real(nu-1,8)
        do iv = 1, nv
           ! calculate the unitary vector
@@ -202,6 +226,9 @@ contains
           mval(iu,iv) = mep
        end do
     end do
+    !$omp end parallel do
+    rval(nu,:) = rval(1,:)
+    mval(nu,:) = mval(1,:)
 
     ! write the data file
     lu = fopen_write(filename)
@@ -252,9 +279,9 @@ contains
     write (lug,'("pause -1")')
     call fclose(lug)
 
-    ! prepare for assignment
-    allocate(iassign(nu,nv))
-    where(mval < 0d0)
+    ! prepare for assignment (only the nup different rays)
+    allocate(iassign(nup,nv))
+    where(mval(1:nup,:) < 0d0)
        iassign = -1
     elsewhere
        iassign = 0
@@ -271,17 +298,19 @@ contains
        if (mval(1,nv) > 0d0) iassign(:,nv) = nmax
     end if
     do iv = 2, nv-1
-       do iu = 1, nu
-          iunext = modulo(iu-1 +1,nu)+1
-          iuprev = modulo(iu-1 -1,nu)+1
+       do iu = 1, nup
+          iunext = modulo(iu-1 +1,nup)+1
+          iuprev = modulo(iu-1 -1,nup)+1
 
-          if (mval(iu,iv) > mval(iunext,iv) .and. mval(iu,iv) > mval(iuprev,iv) .and.&
+          ! two neighbors in u with the same value (rays related by a
+          ! symmetry plane) count as one maximum, the first of them
+          if (mval(iu,iv) >= mval(iunext,iv) .and. mval(iu,iv) > mval(iuprev,iv) .and.&
              mval(iu,iv) > mval(iu,iv-1) .and. mval(iu,iv) > mval(iu,iv+1)) then
              nmax = nmax + 1
              if (nmax > size(uvmax,2)) call realloc(uvmax,2,2*nmax)
              uvmax(1,nmax) = iu
              uvmax(2,nmax) = iv
-             iassign(iu,iv) = nmax
+             if (mval(iu,iv) > 0d0) iassign(iu,iv) = nmax
           end if
        end do
     end do
@@ -357,11 +386,11 @@ contains
     changed = .true.
     do while (changed)
        changed = .false.
-       do iu = 1, nu
+       do iu = 1, nup
           do iv = 1, nv-1
              if (iassign(iu,iv) == 0) then
-                iunext = modulo(iu-1 +1,nu)+1
-                iuprev = modulo(iu-1 -1,nu)+1
+                iunext = modulo(iu-1 +1,nup)+1
+                iuprev = modulo(iu-1 -1,nup)+1
                 ival(1) = iassign(iunext,iv)
                 ival(2) = iassign(iuprev,iv)
                 ival(3) = iassign(iu,iv+1)
@@ -397,10 +426,10 @@ contains
     end do
     deallocate(ival)
     if (iassign(1,nv) == 0) then
-       allocate(ival(nu))
+       allocate(ival(nup))
        ival = iassign(:,nv-1)
        i1st = 0
-       do iu = 1, nu
+       do iu = 1, nup
           if (ival(iu) > 0) then
              i1st = ival(iu)
              exit
@@ -411,7 +440,7 @@ contains
           iassign(:,nv) = -1
        else
           doit = .true.
-          do iu = 1, nu
+          do iu = 1, nup
              if (ival(iu) > 0 .and. ival(iu) /= i1st) then
                 where (iassign == ival(iu) .or. iassign == i1st)
                    iassign = -1
@@ -428,14 +457,14 @@ contains
     ss = 0d0
     do i = 1, nmax
        if (any(iassign == i)) then
-          do iu = 1, nu
+          do iu = 1, nup
              do iv = 1, nv
                 if (iassign(iu,iv) == i) then
                    ss(i) = ss(i) + rval(iu,iv)**2
                 end if
              end do
           end do
-          ss(i) = 4 * pi * (1-minv) / real(nu*nv,8) * ss(i)
+          ss(i) = 4 * pi * (1-minv) / real(nup*nv,8) * ss(i)
        else
           ss(i) = -1d0
        end if
@@ -457,7 +486,7 @@ contains
        else
           strrs = "   n/a   "
        end if
-       if (rs(i) > 0) then
+       if (ss(i) > 0) then
           strss = string(ss(i)*dunit0(iunit)**2,'f',length=9,decimal=4,justify=ioj_center)
        else
           strss = "   n/a   "
