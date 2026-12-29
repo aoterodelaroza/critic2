@@ -21,7 +21,7 @@ submodule (bisect) proc
   implicit none
 
   !xx! private procedures
-  ! subroutine lim_surf(cpid, xin, xfin, delta, xmed, tstep, nwarn)
+  ! subroutine lim_surf(cpid, xin, xfin, delta, xmed, tstep, nwarn, ishrink)
   ! subroutine lim_bundle(xup, xdn, xin, xfin, delta, xmed, tstep, nwarn)
   ! subroutine bisect_msurface(srf,cpid,prec,verbose,nfail)
   ! subroutine bundle_msurface(srf,prec,verbose)
@@ -1119,8 +1119,11 @@ contains
   !> precision of the surface determination.  xmed is the final point
   !> on the IAS. All xnuc, xin, xfin and xmed are given in
   !> crystallographic coordinates. The cpid is an index from the non
-  !> -equivalent CP list
-  subroutine lim_surf(cpid, xin, xfin, delta, xmed, tstep, nwarn)
+  !> -equivalent CP list. If the limit is inside the beta-sphere of a
+  !> CP of the type of cpid, or on its surface, ishrink is the index
+  !> of that CP in the non-equivalent list (zero otherwise): the
+  !> caller has to reduce the sphere and find the limit again.
+  subroutine lim_surf(cpid, xin, xfin, delta, xmed, tstep, nwarn, ishrink)
     use systemmod, only: sy
     use fieldmod, only: type_grid
     integer, intent(in) :: cpid
@@ -1129,12 +1132,13 @@ contains
     real*8, dimension(3), intent(out) :: xmed
     integer, intent(out) :: tstep
     integer, intent(inout) :: nwarn
+    integer, intent(out) :: ishrink
 
     real*8 :: dist
     real*8, dimension(3) :: xpoint, xnuc
     integer :: nstep, iup
     integer :: i, imin, ier
-    real*8 :: xtemp(3), dtemp, plen
+    real*8 :: xtemp(3), dtemp, plen, rb
     real*8 :: xin_(3), xfin_(3)
     real*8 :: bsr
 
@@ -1146,7 +1150,6 @@ contains
     end if
 
     tstep = 0
-1   continue
     xin_ = xin
     xfin_ = xfin
 
@@ -1191,19 +1194,20 @@ contains
     enddo
     xmed = 0.5d0 * (xin_ + xfin_)
 
-    ! check if it is on the surface of a beta-sphere
+    ! A limit inside a beta-sphere or on its surface: the sphere is
+    ! not contained in its basin and the limit may be that of the
+    ! sphere (the mid point is within delta of it). A sphere that is
+    ! already smaller than delta is left alone.
+    ishrink = 0
     xpoint = sy%c%c2x(xmed)
-
-    ! check if it is inside a beta-sphere
     do i = 1, sy%f(sy%iref)%ncpcel
        if (sy%f(sy%iref)%cpcel(i)%typ /= sy%f(sy%iref)%cp(cpid)%typ) cycle
        xtemp = sy%f(sy%iref)%cpcel(i)%x - xpoint
        call sy%c%shortest(xtemp,dtemp)
-       if (dtemp <= sy%f(sy%iref)%cp(sy%f(sy%iref)%cpcel(i)%idx)%rbeta) then
-          sy%f(sy%iref)%cp(sy%f(sy%iref)%cpcel(i)%idx)%rbeta = &
-             0.75d0 * sy%f(sy%iref)%cp(sy%f(sy%iref)%cpcel(i)%idx)%rbeta
-          ! start over again
-          goto 1
+       rb = sy%f(sy%iref)%cp(sy%f(sy%iref)%cpcel(i)%idx)%rbeta
+       if (dtemp <= rb + delta .and. rb > delta) then
+          ishrink = sy%f(sy%iref)%cpcel(i)%idx
+          exit
        end if
     end do
 
@@ -1317,8 +1321,10 @@ contains
     real*8  :: rnearsum, rfarsum, rzfssum, rnearmin, rfarmax, rlim
     integer :: ier, nwarn, nwarn0, nf
     real*8 :: bsr
-    integer :: istride
+    integer :: istride, istride0
     real*8, allocatable :: rnear(:), rfar(:)
+    integer, allocatable :: ishrink(:)
+    logical :: reduced
 
     ! rays of the first pass, which are bracketed without the
     ! statistics of other rays: about this number at most
@@ -1372,16 +1378,24 @@ contains
     ! passes halves the stride and does the rays that are left, with
     ! the statistics of the rays of the passes before it (rnear and
     ! rfar, the initial radii; srf%r, the limits) in the initial radii.
+    ! A pass with a limit inside the beta-sphere of a CP (ishrink) is
+    ! followed by the reduction of that sphere, which is done here and
+    ! not by the threads. The pass is repeated, which does the rays
+    ! with such a limit (they are not saved), until there are none;
+    ! then all the rays are bisected again with the reduced spheres.
     nwarn0 = 0
     nfail = 0
-    allocate(rnear(srf%nv),rfar(srf%nv))
+    reduced = .false.
+    allocate(rnear(srf%nv),rfar(srf%nv),ishrink(srf%nv))
     rnear = 0d0
     rfar = 0d0
-    istride = 1
-    do while (srf%nv / istride > nsample)
-       istride = 2 * istride
+    istride0 = 1
+    do while (srf%nv / istride0 > nsample)
+       istride0 = 2 * istride0
     end do
+    istride = istride0
     do while (istride >= 1 .and. nfail == 0)
+       ishrink = 0
        idone = 0
        rnearsum = 0d0
        rfarsum = 0d0
@@ -1528,7 +1542,8 @@ contains
           xin = xcar + riaprox * unit
           xfin = xcar + raprox * unit
 
-          call lim_surf(cpid,xin,xfin,prec,xmed,nstep,nwarn)
+          call lim_surf(cpid,xin,xfin,prec,xmed,nstep,nwarn,ishrink(j))
+          if (ishrink(j) > 0) cycle
           xmed = xmed - xcar
           rlim = sqrt(dot_product(xmed,xmed))
           if (verbose) then
@@ -1546,7 +1561,27 @@ contains
           srf%r(j) = rlim
        enddo
        !$omp end parallel do
-       istride = istride / 2
+
+       if (any(ishrink > 0) .and. nfail == 0) then
+          do k = 1, sy%f(sy%iref)%ncp
+             if (.not.any(ishrink == k)) cycle
+             sy%f(sy%iref)%cp(k)%rbeta = 0.75d0 * sy%f(sy%iref)%cp(k)%rbeta
+             if (verbose) &
+                write (uout,'("+ Limit inside the beta-sphere of CP ",A,": radius reduced to ",A)') &
+                string(k), string(sy%f(sy%iref)%cp(k)%rbeta*dunit0(iunit),'e',decimal=4)
+          end do
+          reduced = .true.
+       else if (reduced .and. nfail == 0) then
+          if (verbose) write (uout,'("+ Beta-spheres reduced: all the rays are bisected again")')
+          where (rnear > 0d0) srf%r(1:srf%nv) = -1d0
+          rnear = 0d0
+          rfar = 0d0
+          nwarn0 = 0
+          reduced = .false.
+          istride = istride0
+       else
+          istride = istride / 2
+       end if
     end do
 
     if (verbose) then

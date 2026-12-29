@@ -7,6 +7,7 @@ set(TESTS
   006_integrals_radial ## integrals keyword, with int_radial
   007_sphereintegrals  ## sphereintegrals keyword
   008_integrals_qags   ## integrals keyword, qags radial quadrature with extrapolation
+  009_integrals_betasphere ## integrals keyword, a basin smaller than the capture radius
   )
 
 runtests(${TESTS})

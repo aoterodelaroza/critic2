@@ -1,0 +1,16 @@
+## check: 009_integrals_betasphere.cro -a1e-3
+## grep: 009_integrals_betasphere.cro '^ +[0-9]+ +[0-9]+ +[0-9]+ +(He|H) '
+## labels: regression quick nodata
+
+# A basin smaller than the capture radius of the gradient paths (0.1
+# bohr): the H basin of the promolecular density reaches 0.057 bohr
+# towards He. The capture sphere of H is reduced until it fits in the
+# basin and all the rays are bisected again, so the limits depend
+# neither on the order of the rays nor on the number of threads: the
+# He ray towards H ends 0.057 bohr from H (population 2.810), not at
+# the capture sphere (2.789).
+molecule
+ He 0.0 0.0 0.0
+ H 0.0 0.0 0.476
+endmolecule
+integrals lebedev 110
