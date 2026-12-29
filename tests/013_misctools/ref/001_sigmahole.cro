@@ -35,5 +35,5 @@
 # ss (size) = average aperture angle for MEP-positive region on isosurface (ang_^2)
 # 
 #id dist     ls       ms         rs       ss
-1  1.8592   180.00  3.1577E-02  2.8440    6.3204   
+1  1.8592   179.99  3.1577E-02  2.8440    6.3204   
 

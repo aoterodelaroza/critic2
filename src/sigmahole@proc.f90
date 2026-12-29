@@ -41,17 +41,25 @@ contains
     real*8, parameter :: brak_max = 10d0
     real*8, parameter :: range_max = 50d0
     real*8, parameter :: bisect_eps = 1d-5
+    ! refinement of the maxima: precision of the isosurface position
+    ! (bohr), last step of the search (rad), angle below which two
+    ! refined maxima are the same one (rad), and maximum number of
+    ! MEP evaluations per maximum
+    real*8, parameter :: refine_eps = 1d-10
+    real*8, parameter :: refine_tol = 1d-4
+    real*8, parameter :: refine_merge = 1d-3
+    integer, parameter :: refine_maxeval = 300
 
     real*8 :: minv, xp(3), uvec(3), isoval
     real*8 :: xc(3), xx(3), u, v, th, ph, xl(3)
-    real*8 :: umat(3,3), rat, rini, rfin, rmid, mep, maxang
-    integer :: iu, iv, i, lu, lug, nmax, iunext, iuprev
-    integer :: i1st, lp, ic, ix, nu, nv, nup
-    type(scalar_value) :: res
-    real*8, allocatable :: mval(:,:), rval(:,:), ms(:), ls(:), rs(:), ss(:), ds(:)
+    real*8 :: umat(3,3), rat, rini, rfin, rmid, mep, maxang, h0(2)
+    integer :: iu, iv, i, j, lu, lug, nmax, nhole, iunext, iuprev
+    integer :: i1st, lp, ic, ix, nu, nv, nup, istat
+    real*8, allocatable :: mval(:,:), rval(:,:), ms(:), ls(:), rs(:), ss(:), ds(:), dmax(:,:)
     integer, allocatable :: iassign(:,:), uvmax(:,:), ival(:)
     character*(:), allocatable :: strrs, strss, word, filename, gnuname
     logical :: doit, changed, ok
+    logical, allocatable :: keep(:), refined(:)
     type(field_evaluation_avail) :: request
 
     ! checks
@@ -174,7 +182,7 @@ contains
     allocate(mval(nu,nv),rval(nu,nv))
 
     ! calculate and plot
-    !$omp parallel do private (u,v,ph,th,xl,uvec,rini,rat,rfin,xp,res,rmid,mep,ok) schedule(dynamic)
+    !$omp parallel do private (u,v,ph,th,xl,uvec,xp,rmid,mep,ok,istat) schedule(dynamic)
     do iu = 1, nup
        u = real(iu-1,8) / real(nu-1,8)
        do iv = 1, nv
@@ -187,37 +195,13 @@ contains
           xl(3) = cos(ph)
           uvec = xl(1) * umat(:,1) + xl(2) * umat(:,2) + xl(3) * umat(:,3)
 
-          ! bracket the value
-          rini = brak_init
-          rat = brak_init
-          rfin = -1d0
-          do while(rat < brak_max)
-             xp = xx + rat * uvec
-             call s%f(s%iref)%grd(xp,request,res)
-             if (res%f < isoval) then
-                if (rat == brak_init) &
-                   call ferror('sigmahole_driver','failed bracketing: lower than isovalue at first point',faterr)
-                rfin = rat
-                exit
-             else
-                rini = rat
-             end if
-             rat = rat * brak_rat
-          end do
-          if (rfin < 0d0) &
+          ! the point on the isosurface
+          call surface_point(uvec,bisect_eps,rmid,istat)
+          if (istat == 1) &
+             call ferror('sigmahole_driver','failed bracketing: lower than isovalue at first point',faterr)
+          if (istat == 2) &
              call ferror('sigmahole_driver','failed bracketing: isovalue not found at rmax',faterr)
-
-          ! bisect the value
-          do while (abs(rfin-rini) > bisect_eps)
-             rmid = 0.5d0 * (rini + rfin)
-             xp = xx + rmid * uvec
-             call s%f(s%iref)%grd(xp,request,res)
-             if (res%f > isoval) then
-                rini = rmid
-             else
-                rfin = rmid
-             end if
-          end do
+          xp = xx + rmid * uvec
           call s%f(s%iref)%wfn%mep(xp,mep,ok)
           if (.not.ok) &
              call ferror("sigmahole_driver","could not compute the MEP",faterr)
@@ -316,29 +300,63 @@ contains
     end do
     call realloc(uvmax,2,2*nmax)
 
-    ! calculate maxima properties
+    ! magnitude and distance: the position of each grid maximum is
+    ! refined on the isosurface, so they do not depend on the grid
     allocate(ms(max(nmax,1)),ls(max(nmax,1)),rs(max(nmax,1)),ss(max(nmax,1)),ds(max(nmax,1)))
+    allocate(dmax(3,max(nmax,1)),keep(max(nmax,1)),refined(max(nmax,1)))
+    keep = .true.
+    refined = .false.
     do i = 1, nmax
        iu = uvmax(1,i)
        iv = uvmax(2,i)
-       u = real(iu-1,8) / real(nu-1,8)
-       v = (real(iv-1,8) / real(nv-1,8)) * (1-minv) + minv
-       ph = acos(2*v-1)
-       th = 2*pi*u
-       xl(1) = cos(th)*sin(ph)
-       xl(2) = sin(th)*sin(ph)
-       xl(3) = cos(ph)
-       uvec = xl(1) * umat(:,1) + xl(2) * umat(:,2) + xl(3) * umat(:,3)
-
-       ! magnitude and distance
+       dmax(:,i) = grid_direction(iu,iv)
        ms(i) = mval(iu,iv)
        ds(i) = rval(iu,iv)
+
+       ! the size of the grid cell at the maximum: the angle to its
+       ! neighbors along the parallel and along the meridian. At the
+       ! zenith all the neighbors are in the first ring.
+       if (iv == nv) then
+          h0 = vecangle(dmax(:,i),grid_direction(1,nv-1)) / sqrt(2d0)
+       else
+          iunext = modulo(iu-1 +1,nup)+1
+          h0(1) = vecangle(dmax(:,i),grid_direction(iunext,iv))
+          h0(2) = max(vecangle(dmax(:,i),grid_direction(iu,iv+1)),vecangle(dmax(:,i),grid_direction(iu,iv-1)))
+       end if
+
+       call refine_maximum(dmax(:,i),h0,uvec,rmid,mep,refined(i))
+       if (refined(i)) then
+          dmax(:,i) = uvec
+          ds(i) = rmid
+          ms(i) = mep
+       end if
+    end do
+
+    ! two grid maxima that refine to the same point are one sigma-hole
+    do i = 2, nmax
+       if (.not.refined(i)) cycle
+       do j = 1, i-1
+          if (.not.keep(j) .or. .not.refined(j)) cycle
+          if (vecangle(dmax(:,i),dmax(:,j)) < refine_merge) then
+             keep(i) = .false.
+             where (iassign == i)
+                iassign = j
+             end where
+             exit
+          end if
+       end do
+    end do
+
+    ! range and linearity
+    do i = 1, nmax
+       if (.not.keep(i)) cycle
+       uvec = dmax(:,i)
 
        ! range, bracket and bisect
        if (ms(i) > 0d0) then
           ! bracket
-          rini = rval(iu,iv)
-          rat = rval(iu,iv) * brak_rat
+          rini = ds(i)
+          rat = ds(i) * brak_rat
           rfin = -1d0
           do while(rat < range_max)
              xp = xx + rat * uvec
@@ -375,10 +393,8 @@ contains
           rs(i) = -1d0
        end if
 
-       ! linearity
-       xp = xx + rval(iu,iv) * uvec - xx
-       xl = xc - xx
-       ls(i) = acos(min(max(dot_product(xp,xl) / norm2(xp) / norm2(xl),-1d0),1d0)) * 180d0 / pi
+       ! linearity (umat(:,3) is the unit vector from B to X)
+       ls(i) = vecangle(uvec,-umat(:,3)) * 180d0 / pi
     end do
 
     ! build mapping for calculating size
@@ -471,7 +487,7 @@ contains
     end do
 
     ! write results
-    write (uout,'("+ List of sigma-holes found (",A,"): ")') string(nmax)
+    write (uout,'("+ List of sigma-holes found (",A,"): ")') string(count(keep(1:nmax)))
     write (uout,'("# See Figure 7 of ",A)') cite_line(cite_sigmahole_2016)
     write (uout,'("# dist = distance between X and the sigma-hole (",A,")")') iunitname0(iunit)
     write (uout,'("# ls (linearity) = base-X-sigma_hole angle (degree)")')
@@ -480,7 +496,10 @@ contains
     write (uout,'("# ss (size) = average aperture angle for MEP-positive region on isosurface (",A,"^2)")') iunitname0(iunit)
     write (uout,'("# ")')
     write (uout,'("#id dist     ls       ms         rs       ss")')
+    nhole = 0
     do i = 1, nmax
+       if (.not.keep(i)) cycle
+       nhole = nhole + 1
        if (rs(i) > 0) then
           strrs = string(rs(i)*dunit0(iunit),'f',length=9,decimal=4,justify=ioj_center)
        else
@@ -492,11 +511,237 @@ contains
           strss = "   n/a   "
        end if
 
-       write (uout,'(99(A," "))') string(i,2), string(ds(i)*dunit0(iunit),'f',length=8,decimal=4),&
+       write (uout,'(99(A," "))') string(nhole,2), string(ds(i)*dunit0(iunit),'f',length=8,decimal=4),&
           string(ls(i),'f',length=7,decimal=2), string(ms(i),'e',decimal=4),&
           strrs, strss
+       if (.not.refined(i)) &
+          write (uout,'("# ",A,": the position of the maximum could not be refined, values at the grid point")') &
+          string(nhole)
     end do
     write (uout,*)
+
+  contains
+    !> Unit vector from X to the point iu,iv of the grid.
+    function grid_direction(iu,iv) result(d)
+      integer, intent(in) :: iu, iv
+      real*8 :: d(3)
+
+      real*8 :: u, v, th, ph
+
+      u = real(iu-1,8) / real(nu-1,8)
+      v = (real(iv-1,8) / real(nv-1,8)) * (1-minv) + minv
+      ph = acos(2*v-1)
+      th = 2*pi*u
+      d = cos(th)*sin(ph) * umat(:,1) + sin(th)*sin(ph) * umat(:,2) + cos(ph) * umat(:,3)
+
+    end function grid_direction
+
+    !> Angle between the unit vectors a and b (rad).
+    function vecangle(a,b)
+      real*8, intent(in) :: a(3), b(3)
+      real*8 :: vecangle
+
+      vecangle = acos(min(max(dot_product(a,b),-1d0),1d0))
+
+    end function vecangle
+
+    !> Find the point where the electron density equals the isovalue
+    !> along the ray that starts at X with direction uvec (unit
+    !> vector), by bracketing outwards and bisection down to eps
+    !> (bohr). On output, r is the distance from X to that point.
+    !> istat is 0 on success, 1 if the density is below the isovalue
+    !> at the first point and 2 if it is still above at the end.
+    subroutine surface_point(uvec,eps,r,istat)
+      real*8, intent(in) :: uvec(3), eps
+      real*8, intent(out) :: r
+      integer, intent(out) :: istat
+
+      real*8 :: rini, rfin, rat, x(3)
+      type(scalar_value) :: res
+
+      ! bracket the value
+      r = 0d0
+      istat = 0
+      rini = brak_init
+      rat = brak_init
+      rfin = -1d0
+      do while(rat < brak_max)
+         x = xx + rat * uvec
+         call s%f(s%iref)%grd(x,request,res)
+         if (res%f < isoval) then
+            if (rat == brak_init) then
+               istat = 1
+               return
+            end if
+            rfin = rat
+            exit
+         else
+            rini = rat
+         end if
+         rat = rat * brak_rat
+      end do
+      if (rfin < 0d0) then
+         istat = 2
+         return
+      end if
+
+      ! bisect the value
+      do while (abs(rfin-rini) > eps)
+         r = 0.5d0 * (rini + rfin)
+         x = xx + r * uvec
+         call s%f(s%iref)%grd(x,request,res)
+         if (res%f > isoval) then
+            rini = r
+         else
+            rfin = r
+         end if
+      end do
+
+    end subroutine surface_point
+
+    !> MEP on the isosurface in the direction d0 + c(1) * e1 + c(2) *
+    !> e2 from X (not normalized). On output, d is the unit vector, r
+    !> the distance from X to the isosurface and val the MEP. If ok
+    !> is false, the point could not be calculated.
+    subroutine tangent_point(d0,e1,e2,c,d,r,val,ok)
+      real*8, intent(in) :: d0(3), e1(3), e2(3), c(2)
+      real*8, intent(out) :: d(3), r, val
+      logical, intent(out) :: ok
+
+      integer :: istat
+
+      d = d0 + c(1) * e1 + c(2) * e2
+      d = d / norm2(d)
+      call surface_point(d,refine_eps,r,istat)
+      ok = (istat == 0)
+      if (ok) call s%f(s%iref)%wfn%mep(xx + r * d,val,ok)
+      if (.not.ok) val = -huge(1d0)
+
+    end subroutine tangent_point
+
+    !> Refine the position of a maximum of the MEP on the isosurface.
+    !> d0 is the direction from X of the grid maximum (unit vector)
+    !> and h0 the size of the grid cell around it: the angles to its
+    !> neighbors along the parallel and along the meridian (rad). The
+    !> search uses the nine points of a rectangle of sides 2h in the
+    !> plane tangent to d0, which starts as the grid cell, so that the
+    !> first points are not beyond the neighbors of the grid maximum.
+    !> It goes to the maximum of the second-order model built from the
+    !> nine points (finite differences) if it is inside the rectangle,
+    !> or else to the best of them, and h is reduced when neither is
+    !> better than the center. On output, d is the direction of the
+    !> maximum (unit vector), r the distance from X to the isosurface
+    !> and val the MEP at that point. If ok is false, the search did
+    !> not end in a maximum less than two grid cells away from d0, and
+    !> d, r and val are not defined.
+    subroutine refine_maximum(d0,h0,d,r,val,ok)
+      real*8, intent(in) :: d0(3), h0(2)
+      real*8, intent(out) :: d(3), r, val
+      logical, intent(out) :: ok
+
+      real*8 :: e1(3), e2(3), c(2), cn(2), cb(2), sn(2), g(2), dn(3)
+      real*8 :: h(2), lim, fn, rn, fb, rb, fs(-1:1,-1:1)
+      real*8 :: haa, hbb, hab, det
+      integer :: ia, ib, neval
+      logical :: okp, allok, moved, atlimit
+
+      ok = .false.
+
+      ! axes of the tangent plane: e1 along the parallel, e2 along the meridian
+      e1 = cross(umat(:,3),d0)
+      if (norm2(e1) < 1d-6) e1 = umat(:,1)
+      e1 = e1 - dot_product(e1,d0) * d0
+      e1 = e1 / norm2(e1)
+      e2 = cross(d0,e1)
+
+      ! the starting point
+      c = 0d0
+      call tangent_point(d0,e1,e2,c,d,r,val,okp)
+      if (.not.okp) return
+      neval = 1
+
+      h = h0
+      lim = 2d0 * maxval(h0)
+      atlimit = .false.
+      do while (any(h > refine_tol) .and. neval < refine_maxeval)
+         atlimit = .false.
+         ! the eight points around the current one
+         fb = -huge(1d0)
+         cb = c
+         rb = r
+         allok = .true.
+         do ia = -1, 1
+            do ib = -1, 1
+               if (ia == 0 .and. ib == 0) cycle
+               cn = c + h * real((/ia,ib/),8)
+               okp = all(abs(cn) <= lim)
+               if (.not.okp) atlimit = .true.
+               if (okp) then
+                  call tangent_point(d0,e1,e2,cn,dn,rn,fn,okp)
+                  neval = neval + 1
+               end if
+               if (okp) then
+                  fs(ia,ib) = fn
+                  if (fn > fb) then
+                     fb = fn
+                     cb = cn
+                     rb = rn
+                  end if
+               else
+                  allok = .false.
+               end if
+            end do
+         end do
+
+         ! the maximum of the second-order model from the nine points
+         moved = .false.
+         if (allok) then
+            g(1) = (fs(1,0) - fs(-1,0)) / (2d0 * h(1))
+            g(2) = (fs(0,1) - fs(0,-1)) / (2d0 * h(2))
+            haa = (fs(1,0) - 2d0 * val + fs(-1,0)) / h(1)**2
+            hbb = (fs(0,1) - 2d0 * val + fs(0,-1)) / h(2)**2
+            hab = (fs(1,1) - fs(1,-1) - fs(-1,1) + fs(-1,-1)) / (4d0 * h(1) * h(2))
+            det = haa * hbb - hab**2
+            if (haa < 0d0 .and. det > 0d0) then
+               sn(1) = -(hbb * g(1) - hab * g(2)) / det
+               sn(2) = -(haa * g(2) - hab * g(1)) / det
+               cn = c + sn
+               if (all(abs(sn) <= h) .and. all(abs(cn) <= lim)) then
+                  call tangent_point(d0,e1,e2,cn,dn,rn,fn,okp)
+                  neval = neval + 1
+                  if (okp .and. fn >= max(val,fb)) then
+                     c = cn
+                     r = rn
+                     val = fn
+                     h = max(0.25d0 * h,min(h,refine_tol))
+                     moved = .true.
+                  end if
+               end if
+            end if
+         end if
+
+         ! otherwise, the best of the eight points or a smaller rectangle
+         ! (each side is reduced down to the tolerance, not below)
+         if (.not.moved) then
+            if (fb > val) then
+               c = cb
+               r = rb
+               val = fb
+            else
+               h = max(0.5d0 * h,min(h,refine_tol))
+            end if
+         end if
+      end do
+
+      ! not a maximum if the search did not finish, or if the limit cut
+      ! the last set of points
+      if (any(h > refine_tol)) return
+      if (atlimit) return
+      d = d0 + c(1) * e1 + c(2) * e2
+      d = d / norm2(d)
+      ok = .true.
+
+    end subroutine refine_maximum
 
   end subroutine sigmahole_driver
 
