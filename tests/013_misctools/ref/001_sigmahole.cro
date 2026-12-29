@@ -16,7 +16,7 @@
 
 * Field number 1 is now REFERENCE.
 
-* SIGMAHOLE: charaterization of molecular sigma-hole regions
+* SIGMAHOLE: characterization of molecular sigma-hole regions
 + Data file: 001_sigmahole_sigmahole.dat
 + gnuplot file: 001_sigmahole_sigmahole.gnu
   Base atom (B): C_ (1)

@@ -21,12 +21,14 @@ submodule (sigmahole) proc
 
 contains
 
-  ! Driver for the Hirshfeld routines.
+  ! Driver for the SIGMAHOLE keyword: characterization of the
+  ! sigma-holes of an atom in a molecule. s = system, line = the
+  ! rest of the input line.
   module subroutine sigmahole_driver(s,line)
     use citations, only: cite_line, cite_sigmahole_2016
     use systemmod, only: system
     use fieldmod, only: type_wfn
-    use global, only: iunit, dunit0, iunitname0, eval_next, fileroot
+    use global, only: iunit, iunit_bohr, dunit0, iunitname0, eval_next, fileroot
     use tools_math, only: cross
     use tools_io, only: ferror, faterr, uout, fopen_write, fclose, string, ioj_center,&
        isinteger, lgetword, equal
@@ -62,7 +64,7 @@ contains
     real*8, allocatable :: mval(:,:), rval(:,:), ms(:), ls(:), rs(:), ss(:), ds(:), dmax(:,:)
     real*8, allocatable :: sreg(:)
     integer, allocatable :: iassign(:,:), uvmax(:,:), stack(:,:), ireg(:), nmaxreg(:)
-    character*(:), allocatable :: strrs, strss, word, filename, gnuname
+    character*(:), allocatable :: strrs, strss, word, filename, gnuname, uname
     logical :: ok
     logical, allocatable :: keep(:), refined(:)
     type(field_evaluation_avail) :: request
@@ -84,7 +86,7 @@ contains
     nv = 101
     isoval = 1d-3
     maxang = 90d0
-    write (uout,'("* SIGMAHOLE: charaterization of molecular sigma-hole regions")')
+    write (uout,'("* SIGMAHOLE: characterization of molecular sigma-hole regions")')
     lp = 1
     ok = isinteger(ic,line,lp)
     ok = ok .and. isinteger(ix,line,lp)
@@ -259,9 +261,14 @@ contains
     write (lug,'("unset key")')
     write (lug,'("")')
     write (lug,'("set view equal xyz")')
-    write (lug,'("set xlabel ""x (ang)""")')
-    write (lug,'("set ylabel ""y (ang)""")')
-    write (lug,'("set zlabel ""z (ang)""")')
+    if (iunit == iunit_bohr) then
+       uname = "bohr"
+    else
+       uname = "ang"
+    end if
+    write (lug,'("set xlabel ""x (",A,")""")') uname
+    write (lug,'("set ylabel ""y (",A,")""")') uname
+    write (lug,'("set zlabel ""z (",A,")""")') uname
     write (lug,'("set view 45")')
     write (lug,'("set pm3d depthorder # interpolate 0,0")')
     write (lug,'("set cbrange [-0.03:0.03]")')
