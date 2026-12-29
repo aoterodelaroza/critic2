@@ -25,15 +25,15 @@
   Number of u-points: 11
   Number of v-points: 11
   Maximum B-X-sigma_hole angle (degrees): 90.00
-  Solid angle per uv-point (sphere = 4*pi): 5.7120E-02
+  Solid angle per grid cell (sphere = 4*pi): 6.2832E-02
 + List of sigma-holes found (1): 
 # See Figure 7 of M. H. Kolar and P. Hobza, Chem. Rev. 116 (2016) 5155-5187. (doi:10.1021/acs.chemrev.5b00560)
 # dist = distance between X and the sigma-hole (ang_)
 # ls (linearity) = base-X-sigma_hole angle (degree)
 # ms (magnitude) = value of the MEP at the sigma-hole (a.u.)
 # rs (range) = distance between X and the point at which the MEP changes sign (ang_)
-# ss (size) = average aperture angle for MEP-positive region on isosurface (ang_^2)
+# ss (size) = area of the isosurface region with positive MEP around the sigma-hole (ang_^2)
 # 
 #id dist     ls       ms         rs       ss
-1  1.8592   179.99  3.1577E-02  2.8440    6.3204   
+1  1.8592   179.99  3.1577E-02  2.8440    5.0063   
 

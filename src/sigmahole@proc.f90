@@ -49,12 +49,15 @@ contains
     real*8, parameter :: refine_tol = 1d-4
     real*8, parameter :: refine_merge = 1d-3
     integer, parameter :: refine_maxeval = 300
+    ! corners of the two triangles of a grid cell
+    integer, parameter :: cell_triangle(3,2) = reshape((/1,2,3,1,3,4/),(/3,2/))
 
     real*8 :: minv, xp(3), uvec(3), isoval
     real*8 :: xc(3), xx(3), u, v, th, ph, xl(3)
     real*8 :: umat(3,3), rat, rini, rfin, rmid, mep, maxang, h0(2)
+    real*8 :: pc(3,4), mc(4)
     integer :: iu, iv, i, j, lu, lug, nmax, nhole, iunext, iuprev
-    integer :: i1st, lp, ic, ix, nu, nv, nup, istat
+    integer :: i1st, lp, ic, ix, nu, nv, nup, istat, idc(4), tv(3), k
     real*8, allocatable :: mval(:,:), rval(:,:), ms(:), ls(:), rs(:), ss(:), ds(:), dmax(:,:)
     integer, allocatable :: iassign(:,:), uvmax(:,:), ival(:)
     character*(:), allocatable :: strrs, strss, word, filename, gnuname
@@ -175,9 +178,11 @@ contains
 
     ! the last u-point (u = 1) is the same ray as the first (u = 0): it
     ! is kept in the data file to close the surface, but there are
-    ! nup different rays for each v
+    ! nup different rays for each v. The solid angle is that of a grid
+    ! cell, and there are nup*(nv-1) of them.
     nup = nu - 1
-    write (uout,'("  Solid angle per uv-point (sphere = 4*pi): ",A)') string(4 * pi * (1-minv) / real(nup*nv,8),'e',decimal=4)
+    write (uout,'("  Solid angle per grid cell (sphere = 4*pi): ",A)') &
+       string(4 * pi * (1-minv) / real(nup*(nv-1),8),'e',decimal=4)
 
     allocate(mval(nu,nv),rval(nu,nv))
 
@@ -469,21 +474,38 @@ contains
        deallocate(ival)
     end if
 
-    ! calculate size
+    ! calculate size: the area of the isosurface with positive MEP
+    ! around each maximum. The isosurface is triangulated with the
+    ! grid points, two triangles per grid cell, and the MEP is linear
+    ! inside each triangle, so the edge of the region is located
+    ! inside the cells. The cells next to the zenith have two corners
+    ! at the same point, and one of their triangles has zero area. The
+    ! size of a maximum with no points assigned is zero. In the
+    ! triangles of a maximum, a point with positive MEP that is not
+    ! assigned to it (it belongs to another maximum or to none) counts
+    ! with the MEP changed of sign: the edge is halfway between them.
     ss = 0d0
-    do i = 1, nmax
-       if (any(iassign == i)) then
-          do iu = 1, nup
-             do iv = 1, nv
-                if (iassign(iu,iv) == i) then
-                   ss(i) = ss(i) + rval(iu,iv)**2
-                end if
+    do iu = 1, nup
+       iunext = modulo(iu-1 +1,nup)+1
+       do iv = 1, nv-1
+          idc = (/iassign(iu,iv),iassign(iunext,iv),iassign(iunext,iv+1),iassign(iu,iv+1)/)
+          if (all(idc <= 0)) cycle
+          pc(:,1) = rval(iu,iv) * grid_direction(iu,iv)
+          pc(:,2) = rval(iunext,iv) * grid_direction(iunext,iv)
+          pc(:,3) = rval(iunext,iv+1) * grid_direction(iunext,iv+1)
+          pc(:,4) = rval(iu,iv+1) * grid_direction(iu,iv+1)
+          mc = (/mval(iu,iv),mval(iunext,iv),mval(iunext,iv+1),mval(iu,iv+1)/)
+          do j = 1, 2
+             tv = cell_triangle(:,j)
+             do k = 1, 3
+                ! once for each maximum with points in the triangle
+                i = idc(tv(k))
+                if (i <= 0) cycle
+                if (any(idc(tv(1:k-1)) == i)) cycle
+                ss(i) = ss(i) + positive_area(pc(:,tv),merge(mc(tv),-abs(mc(tv)),idc(tv) == i))
              end do
           end do
-          ss(i) = 4 * pi * (1-minv) / real(nup*nv,8) * ss(i)
-       else
-          ss(i) = -1d0
-       end if
+       end do
     end do
 
     ! write results
@@ -493,7 +515,8 @@ contains
     write (uout,'("# ls (linearity) = base-X-sigma_hole angle (degree)")')
     write (uout,'("# ms (magnitude) = value of the MEP at the sigma-hole (a.u.)")')
     write (uout,'("# rs (range) = distance between X and the point at which the MEP changes sign (",A,")")') iunitname0(iunit)
-    write (uout,'("# ss (size) = average aperture angle for MEP-positive region on isosurface (",A,"^2)")') iunitname0(iunit)
+    write (uout,'("# ss (size) = area of the isosurface region with positive MEP around the sigma-hole (",A,"^2)")') &
+       iunitname0(iunit)
     write (uout,'("# ")')
     write (uout,'("#id dist     ls       ms         rs       ss")')
     nhole = 0
@@ -544,6 +567,43 @@ contains
       vecangle = acos(min(max(dot_product(a,b),-1d0),1d0))
 
     end function vecangle
+
+    !> Area of the part of a triangle where a function is positive.
+    !> p(:,i) are the vertices and m(i) the values of the function at
+    !> them; the function is linear inside the triangle.
+    function positive_area(p,m) result(a)
+      real*8, intent(in) :: p(3,3), m(3)
+      real*8 :: a
+
+      integer :: i, j, k, npos
+      real*8 :: frac
+
+      a = 0.5d0 * norm2(cross(p(:,2)-p(:,1),p(:,3)-p(:,1)))
+      npos = count(m > 0d0)
+      if (npos == 3) return
+      if (npos == 0) then
+         a = 0d0
+         return
+      end if
+
+      ! the vertex i has the sign that the other two do not have, and
+      ! the zero line cuts next to it a triangle with a fraction frac
+      ! of the area
+      if (npos == 1) then
+         i = maxloc(m,1)
+      else
+         i = minloc(m,1)
+      end if
+      j = modulo(i,3) + 1
+      k = modulo(j,3) + 1
+      frac = (m(i) / (m(i) - m(j))) * (m(i) / (m(i) - m(k)))
+      if (npos == 1) then
+         a = a * frac
+      else
+         a = a * (1d0 - frac)
+      end if
+
+    end function positive_area
 
     !> Find the point where the electron density equals the isovalue
     !> along the ray that starts at X with direction uvec (unit
