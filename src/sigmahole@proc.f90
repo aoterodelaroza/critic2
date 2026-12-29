@@ -57,11 +57,13 @@ contains
     real*8 :: umat(3,3), rat, rini, rfin, rmid, mep, maxang, h0(2)
     real*8 :: pc(3,4), mc(4)
     integer :: iu, iv, i, j, lu, lug, nmax, nhole, iunext, iuprev
-    integer :: i1st, lp, ic, ix, nu, nv, nup, istat, idc(4), tv(3), k
+    integer :: lp, ic, ix, nu, nv, nup, istat, idc(4), tv(3), k
+    integer :: nreg, nstack, nb(2,4), iri, irj
     real*8, allocatable :: mval(:,:), rval(:,:), ms(:), ls(:), rs(:), ss(:), ds(:), dmax(:,:)
-    integer, allocatable :: iassign(:,:), uvmax(:,:), ival(:)
+    real*8, allocatable :: sreg(:)
+    integer, allocatable :: iassign(:,:), uvmax(:,:), stack(:,:), ireg(:), nmaxreg(:)
     character*(:), allocatable :: strrs, strss, word, filename, gnuname
-    logical :: doit, changed, ok
+    logical :: ok
     logical, allocatable :: keep(:), refined(:)
     type(field_evaluation_avail) :: request
 
@@ -268,13 +270,51 @@ contains
     write (lug,'("pause -1")')
     call fclose(lug)
 
-    ! prepare for assignment (only the nup different rays)
-    allocate(iassign(nup,nv))
-    where(mval(1:nup,:) < 0d0)
-       iassign = -1
-    elsewhere
+    ! regions of positive MEP on the isosurface (only the nup different
+    ! rays): iassign is -1 at the grid points where the MEP is not
+    ! positive and the number of the region (1 to nreg) at the others.
+    ! A region is a set of points connected through their four
+    ! neighbors in the grid, which is periodic in u. The points of the
+    ! last row are all the zenith and have the same MEP, so they are
+    ! neighbors of each other and of all the points in the row before.
+    allocate(iassign(nup,nv),stack(2,nup*nv))
+    where(mval(1:nup,:) > 0d0)
        iassign = 0
+    elsewhere
+       iassign = -1
     end where
+    nreg = 0
+    do i = 1, nup
+       do j = 1, nv
+          if (iassign(i,j) /= 0) cycle
+
+          ! a new region: label all the points connected to this one
+          nreg = nreg + 1
+          iassign(i,j) = nreg
+          nstack = 1
+          stack(:,1) = (/i,j/)
+          do while (nstack > 0)
+             iu = stack(1,nstack)
+             iv = stack(2,nstack)
+             nstack = nstack - 1
+
+             ! at the first and last rows, the neighbor that does not
+             ! exist is the point itself, already labeled
+             nb(:,1) = (/modulo(iu-1 +1,nup)+1,iv/)
+             nb(:,2) = (/modulo(iu-1 -1,nup)+1,iv/)
+             nb(:,3) = (/iu,min(iv+1,nv)/)
+             nb(:,4) = (/iu,max(iv-1,1)/)
+             do k = 1, 4
+                if (iassign(nb(1,k),nb(2,k)) == 0) then
+                   iassign(nb(1,k),nb(2,k)) = nreg
+                   nstack = nstack + 1
+                   stack(:,nstack) = nb(:,k)
+                end if
+             end do
+          end do
+       end do
+    end do
+    deallocate(stack)
 
     ! locate maxima
     nmax = 0
@@ -284,7 +324,6 @@ contains
        nmax = 1
        uvmax(1,nmax) = 1
        uvmax(2,nmax) = nv
-       if (mval(1,nv) > 0d0) iassign(:,nv) = nmax
     end if
     do iv = 2, nv-1
        do iu = 1, nup
@@ -299,7 +338,6 @@ contains
              if (nmax > size(uvmax,2)) call realloc(uvmax,2,2*nmax)
              uvmax(1,nmax) = iu
              uvmax(2,nmax) = iv
-             if (mval(iu,iv) > 0d0) iassign(iu,iv) = nmax
           end if
        end do
     end do
@@ -344,9 +382,19 @@ contains
           if (.not.keep(j) .or. .not.refined(j)) cycle
           if (vecangle(dmax(:,i),dmax(:,j)) < refine_merge) then
              keep(i) = .false.
-             where (iassign == i)
-                iassign = j
-             end where
+
+             ! the regions of the two grid points are one, that of the
+             ! sigma-hole. If the grid point of the maximum that stays
+             ! is not in a region, it takes the other grid point.
+             iri = iassign(uvmax(1,i),uvmax(2,i))
+             irj = iassign(uvmax(1,j),uvmax(2,j))
+             if (irj <= 0) then
+                uvmax(:,j) = uvmax(:,i)
+             elseif (iri > 0 .and. iri /= irj) then
+                where (iassign == iri)
+                   iassign = irj
+                end where
+             end if
              exit
           end if
        end do
@@ -402,89 +450,16 @@ contains
        ls(i) = vecangle(uvec,-umat(:,3)) * 180d0 / pi
     end do
 
-    ! build mapping for calculating size
-    allocate(ival(4))
-    changed = .true.
-    do while (changed)
-       changed = .false.
-       do iu = 1, nup
-          do iv = 1, nv-1
-             if (iassign(iu,iv) == 0) then
-                iunext = modulo(iu-1 +1,nup)+1
-                iuprev = modulo(iu-1 -1,nup)+1
-                ival(1) = iassign(iunext,iv)
-                ival(2) = iassign(iuprev,iv)
-                ival(3) = iassign(iu,iv+1)
-                if (iv == 1) then
-                   ival(4) = 0
-                else
-                   ival(4) = iassign(iu,iv-1)
-                end if
-                if (any(ival > 0)) then
-                   do i = 1, 4
-                      if (ival(i) > 0) then
-                         i1st = ival(i)
-                         exit
-                      end if
-                   end do
-
-                   doit = .true.
-                   do i = 1, 4
-                      if (ival(i) > 0 .and. ival(i) /= i1st) then
-                         where (iassign == ival(i) .or. iassign == i1st)
-                            iassign = -1
-                         end where
-                         doit = .false.
-                      end if
-                   end do
-
-                   if (doit) iassign(iu,iv) = i1st
-                   changed = .true.
-                end if
-             end if
-          end do
-       end do
-    end do
-    deallocate(ival)
-    if (iassign(1,nv) == 0) then
-       allocate(ival(nup))
-       ival = iassign(:,nv-1)
-       i1st = 0
-       do iu = 1, nup
-          if (ival(iu) > 0) then
-             i1st = ival(iu)
-             exit
-          end if
-       end do
-
-       if (i1st == 0) then
-          iassign(:,nv) = -1
-       else
-          doit = .true.
-          do iu = 1, nup
-             if (ival(iu) > 0 .and. ival(iu) /= i1st) then
-                where (iassign == ival(iu) .or. iassign == i1st)
-                   iassign = -1
-                end where
-                doit = .false.
-             end if
-          end do
-          if (doit) iassign(:,nv) = i1st
-       end if
-       deallocate(ival)
-    end if
-
-    ! calculate size: the area of the isosurface with positive MEP
-    ! around each maximum. The isosurface is triangulated with the
-    ! grid points, two triangles per grid cell, and the MEP is linear
-    ! inside each triangle, so the edge of the region is located
-    ! inside the cells. The cells next to the zenith have two corners
-    ! at the same point, and one of their triangles has zero area. The
-    ! size of a maximum with no points assigned is zero. In the
-    ! triangles of a maximum, a point with positive MEP that is not
-    ! assigned to it (it belongs to another maximum or to none) counts
-    ! with the MEP changed of sign: the edge is halfway between them.
-    ss = 0d0
+    ! area of the regions of positive MEP. The isosurface is
+    ! triangulated with the grid points, two triangles per grid cell,
+    ! and the MEP is linear inside each triangle, so the edge of the
+    ! region is located inside the cells. The cells next to the zenith
+    ! have two corners at the same point, and one of their triangles
+    ! has zero area. In the triangles of a region, a point with
+    ! positive MEP that belongs to another region counts with the MEP
+    ! changed of sign, so the edge passes between them.
+    allocate(sreg(max(nreg,1)),nmaxreg(max(nreg,1)),ireg(max(nmax,1)))
+    sreg = 0d0
     do iu = 1, nup
        iunext = modulo(iu-1 +1,nup)+1
        do iv = 1, nv-1
@@ -498,14 +473,30 @@ contains
           do j = 1, 2
              tv = cell_triangle(:,j)
              do k = 1, 3
-                ! once for each maximum with points in the triangle
+                ! once for each region with points in the triangle
                 i = idc(tv(k))
                 if (i <= 0) cycle
                 if (any(idc(tv(1:k-1)) == i)) cycle
-                ss(i) = ss(i) + positive_area(pc(:,tv),merge(mc(tv),-abs(mc(tv)),idc(tv) == i))
+                sreg(i) = sreg(i) + positive_area(pc(:,tv),merge(mc(tv),-abs(mc(tv)),idc(tv) == i))
              end do
           end do
        end do
+    end do
+
+    ! size: the area of the region where the maximum is (ireg), if
+    ! there are no other maxima in it. Otherwise the region is not
+    ! that of one sigma-hole, and no size is given.
+    nmaxreg = 0
+    ireg = -1
+    do i = 1, nmax
+       if (.not.keep(i)) cycle
+       ireg(i) = iassign(uvmax(1,i),uvmax(2,i))
+       if (ireg(i) > 0) nmaxreg(ireg(i)) = nmaxreg(ireg(i)) + 1
+    end do
+    ss = -1d0
+    do i = 1, nmax
+       if (ireg(i) <= 0) cycle
+       if (nmaxreg(ireg(i)) == 1) ss(i) = sreg(ireg(i))
     end do
 
     ! write results
@@ -540,6 +531,15 @@ contains
        if (.not.refined(i)) &
           write (uout,'("# ",A,": the position of the maximum could not be refined, values at the grid point")') &
           string(nhole)
+       if (ireg(i) > 0) then
+          if (nmaxreg(ireg(i)) > 1) then
+             write (uout,'("# ",A,": the region of positive MEP has ",A," maxima, no size")') &
+                string(nhole), string(nmaxreg(ireg(i)))
+          elseif (any(iassign(:,1) == ireg(i))) then
+             write (uout,'("# ",A,": the region of positive MEP reaches the maximum angle, size of the part inside")') &
+                string(nhole)
+          end if
+       end if
     end do
     write (uout,*)
 
