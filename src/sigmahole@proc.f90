@@ -48,17 +48,17 @@ contains
     real*8, parameter :: refine_eps = 1d-10
     real*8, parameter :: refine_tol = 1d-4
     real*8, parameter :: refine_merge = 1d-3
-    integer, parameter :: refine_maxeval = 300
+    integer, parameter :: refine_maxeval = 1000
     ! corners of the two triangles of a grid cell
     integer, parameter :: cell_triangle(3,2) = reshape((/1,2,3,1,3,4/),(/3,2/))
 
     real*8 :: minv, xp(3), uvec(3), isoval
     real*8 :: xc(3), xx(3), u, v, th, ph, xl(3)
-    real*8 :: umat(3,3), rat, rini, rfin, rmid, mep, maxang, h0(2)
+    real*8 :: umat(3,3), rat, rini, rfin, rmid, mep, maxang, h0(2), hv(2), hlim
     real*8 :: pc(3,4), mc(4)
     integer :: iu, iv, i, j, lu, lug, nmax, nhole, iunext, iuprev
     integer :: lp, ic, ix, nu, nv, nup, istat, idc(4), tv(3), k
-    integer :: nreg, nstack, nb(2,4), iri, irj
+    integer :: nreg, nstack, nb(2,4), iri, irj, ndrop
     real*8, allocatable :: mval(:,:), rval(:,:), ms(:), ls(:), rs(:), ss(:), ds(:), dmax(:,:)
     real*8, allocatable :: sreg(:)
     integer, allocatable :: iassign(:,:), uvmax(:,:), stack(:,:), ireg(:), nmaxreg(:)
@@ -330,10 +330,14 @@ contains
           iunext = modulo(iu-1 +1,nup)+1
           iuprev = modulo(iu-1 -1,nup)+1
 
-          ! two neighbors in u with the same value (rays related by a
-          ! symmetry plane) count as one maximum, the first of them
+          ! a maximum is higher than its eight neighbors in the grid:
+          ! with the four nearest only, a ridge that is not along u or
+          ! v gives many more false maxima. Two neighbors in u with the
+          ! same value (rays related by a symmetry plane) count as
+          ! one maximum, the first of them.
           if (mval(iu,iv) >= mval(iunext,iv) .and. mval(iu,iv) > mval(iuprev,iv) .and.&
-             mval(iu,iv) > mval(iu,iv-1) .and. mval(iu,iv) > mval(iu,iv+1)) then
+             all(mval(iu,iv) > mval((/iuprev,iu,iunext/),iv-1)) .and.&
+             all(mval(iu,iv) > mval((/iuprev,iu,iunext/),iv+1))) then
              nmax = nmax + 1
              if (nmax > size(uvmax,2)) call realloc(uvmax,2,2*nmax)
              uvmax(1,nmax) = iu
@@ -349,6 +353,7 @@ contains
     allocate(dmax(3,max(nmax,1)),keep(max(nmax,1)),refined(max(nmax,1)))
     keep = .true.
     refined = .false.
+    ndrop = 0
     do i = 1, nmax
        iu = uvmax(1,i)
        iv = uvmax(2,i)
@@ -357,21 +362,36 @@ contains
        ds(i) = rval(iu,iv)
 
        ! the size of the grid cell at the maximum: the angle to its
-       ! neighbors along the parallel and along the meridian. At the
-       ! zenith all the neighbors are in the first ring.
+       ! neighbors along the parallel and along the meridian. The two
+       ! neighbors along the meridian are not at the same angle (near
+       ! the zenith one is more than twice as far as the other): the
+       ! first points of the search use the nearest, and its limit is
+       ! twice the farthest. At the zenith all the neighbors are in
+       ! the first ring.
        if (iv == nv) then
           h0 = vecangle(dmax(:,i),grid_direction(1,nv-1)) / sqrt(2d0)
+          hlim = 2d0 * h0(1)
        else
           iunext = modulo(iu-1 +1,nup)+1
           h0(1) = vecangle(dmax(:,i),grid_direction(iunext,iv))
-          h0(2) = max(vecangle(dmax(:,i),grid_direction(iu,iv+1)),vecangle(dmax(:,i),grid_direction(iu,iv-1)))
+          hv(1) = vecangle(dmax(:,i),grid_direction(iu,iv+1))
+          hv(2) = vecangle(dmax(:,i),grid_direction(iu,iv-1))
+          h0(2) = minval(hv)
+          hlim = 2d0 * max(h0(1),maxval(hv))
        end if
 
-       call refine_maximum(dmax(:,i),h0,uvec,rmid,mep,refined(i))
+       call refine_maximum(dmax(:,i),h0,hlim,uvec,rmid,mep,istat)
+       refined(i) = (istat == 0)
        if (refined(i)) then
           dmax(:,i) = uvec
           ds(i) = rmid
           ms(i) = mep
+       elseif (istat == 2) then
+          ! the MEP increases away from this point up to the limit of
+          ! the search: it is not a maximum (a ridge that is not along
+          ! u or v gives such points)
+          keep(i) = .false.
+          ndrop = ndrop + 1
        end if
     end do
 
@@ -500,6 +520,8 @@ contains
     end do
 
     ! write results
+    if (ndrop > 0) &
+       write (uout,'("+ Maxima of the grid discarded, the MEP increases away from them: ",A)') string(ndrop)
     write (uout,'("+ List of sigma-holes found (",A,"): ")') string(count(keep(1:nmax)))
     write (uout,'("# See Figure 7 of ",A)') cite_line(cite_sigmahole_2016)
     write (uout,'("# dist = distance between X and the sigma-hole (",A,")")') iunitname0(iunit)
@@ -680,32 +702,35 @@ contains
     end subroutine tangent_point
 
     !> Refine the position of a maximum of the MEP on the isosurface.
-    !> d0 is the direction from X of the grid maximum (unit vector)
-    !> and h0 the size of the grid cell around it: the angles to its
-    !> neighbors along the parallel and along the meridian (rad). The
-    !> search uses the nine points of a rectangle of sides 2h in the
-    !> plane tangent to d0, which starts as the grid cell, so that the
-    !> first points are not beyond the neighbors of the grid maximum.
+    !> d0 is the direction from X of the grid maximum (unit vector),
+    !> h0 the size of the grid cell around it, the angles to its
+    !> nearest neighbors along the parallel and along the meridian
+    !> (rad), and lim the limit of the search, the largest angle from
+    !> d0 along either axis (rad). The search uses the nine points of
+    !> a rectangle of sides 2h in the plane tangent to d0, which
+    !> starts as the grid cell, so that the first points are not
+    !> beyond the neighbors of the grid maximum.
     !> It goes to the maximum of the second-order model built from the
     !> nine points (finite differences) if it is inside the rectangle,
     !> or else to the best of them, and h is reduced when neither is
     !> better than the center. On output, d is the direction of the
     !> maximum (unit vector), r the distance from X to the isosurface
-    !> and val the MEP at that point. If ok is false, the search did
-    !> not end in a maximum less than two grid cells away from d0, and
-    !> d, r and val are not defined.
-    subroutine refine_maximum(d0,h0,d,r,val,ok)
-      real*8, intent(in) :: d0(3), h0(2)
+    !> and val the MEP at that point, defined only if istat is 0.
+    !> istat is 1 if the search did not finish and 2 if it reached the
+    !> limit with the MEP still increasing: d0 is not next to a
+    !> maximum.
+    subroutine refine_maximum(d0,h0,lim,d,r,val,istat)
+      real*8, intent(in) :: d0(3), h0(2), lim
       real*8, intent(out) :: d(3), r, val
-      logical, intent(out) :: ok
+      integer, intent(out) :: istat
 
       real*8 :: e1(3), e2(3), c(2), cn(2), cb(2), sn(2), g(2), dn(3)
-      real*8 :: h(2), lim, fn, rn, fb, rb, fs(-1:1,-1:1)
+      real*8 :: h(2), fn, rn, fb, rb, fs(-1:1,-1:1)
       real*8 :: haa, hbb, hab, det
       integer :: ia, ib, neval
       logical :: okp, allok, moved, atlimit
 
-      ok = .false.
+      istat = 1
 
       ! axes of the tangent plane: e1 along the parallel, e2 along the meridian
       e1 = cross(umat(:,3),d0)
@@ -721,7 +746,6 @@ contains
       neval = 1
 
       h = h0
-      lim = 2d0 * maxval(h0)
       atlimit = .false.
       do while (any(h > refine_tol) .and. neval < refine_maxeval)
          atlimit = .false.
@@ -793,13 +817,17 @@ contains
          end if
       end do
 
-      ! not a maximum if the search did not finish, or if the limit cut
-      ! the last set of points
+      ! the search did not finish
       if (any(h > refine_tol)) return
-      if (atlimit) return
+
+      ! the limit cut the last set of points
+      if (atlimit) then
+         istat = 2
+         return
+      end if
       d = d0 + c(1) * e1 + c(2) * e2
       d = d / norm2(d)
-      ok = .true.
+      istat = 0
 
     end subroutine refine_maximum
 
