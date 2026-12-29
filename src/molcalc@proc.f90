@@ -285,17 +285,13 @@ contains
   end subroutine molcalc_expression
 
   subroutine molcalc_hfenergy(savevar)
-    use tools_io, only: ferror, faterr
-#ifdef HAVE_CINT
-    use tools_io, only: uout, string
+    use tools_io, only: ferror, faterr, uout, string
     use arithmetic, only: setvariable
     use systemmod, only: sy
     use fieldmod, only: type_wfn
     use wfn_private, only: wfn_rhf
-#endif
     character*(*), intent(in) :: savevar
 
-#ifdef HAVE_CINT
     integer :: ioff, joff
     integer :: nbas, nbast
     integer :: i, j, k, l, di, dj, dk, dl, is0, shls(4), i1, j1
@@ -350,17 +346,17 @@ contains
 
                ! nuclear attraction
                if (cint%lsph) then
-                  is0 = CINT1e_nuc_sph(buf1e,shls,cint%atm,cint%natm,cint%bas,cint%nbas,cint%env)
+                  is0 = CINT1e_nuc_sph(buf1e,shls,cint%atm,cint%natm,cint%bas,cint%nbas,cint%env,0_8)
                else
-                  is0 = CINT1e_nuc_cart(buf1e,shls,cint%atm,cint%natm,cint%bas,cint%nbas,cint%env)
+                  is0 = CINT1e_nuc_cart(buf1e,shls,cint%atm,cint%natm,cint%bas,cint%nbas,cint%env,0_8)
                end if
                hmn(ioff+1:ioff+di,joff+1:joff+dj) = hmn(ioff+1:ioff+di,joff+1:joff+dj) + buf1e(:,:,1)
 
                ! overlap
                if (cint%lsph) then
-                  is0 = CINT1e_ovlp_sph(buf1e,shls,cint%atm,cint%natm,cint%bas,cint%nbas,cint%env)
+                  is0 = CINT1e_ovlp_sph(buf1e,shls,cint%atm,cint%natm,cint%bas,cint%nbas,cint%env,0_8)
                else
-                  is0 = CINT1e_ovlp_cart(buf1e,shls,cint%atm,cint%natm,cint%bas,cint%nbas,cint%env)
+                  is0 = CINT1e_ovlp_cart(buf1e,shls,cint%atm,cint%natm,cint%bas,cint%nbas,cint%env,0_8)
                end if
                smn(ioff+1:ioff+di,joff+1:joff+dj) = buf1e(:,:,1)
 
@@ -460,9 +456,6 @@ contains
          CINTcgto = CINTcgto_cart(i, sy%f(sy%iref)%wfn%cint%bas)
       end if
     end function CINTcgto
-#else
-    call ferror("molcalc_hfenergy","HF requires the CINT library",faterr)
-#endif
   end subroutine molcalc_hfenergy
 
 end submodule proc

@@ -58,9 +58,8 @@ Lastly, a number of
 can be used to extend critic2's capabilities, including readline
 (shell-like features in the critic2 command line),
 [Libxc](https://gitlab.com/libxc/libxc) (exchange-correlation energies
-and potentials), [NLOPT](https://github.com/stevengj/nlopt)
-(variable-cell comparison between crystal structures), and
-[Libcint](https://github.com/sunqm/libcint) (molecular integrals).
+and potentials), and [NLOPT](https://github.com/stevengj/nlopt)
+(variable-cell comparison between crystal structures).
 
 ## Using critic2
 

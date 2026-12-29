@@ -1024,9 +1024,6 @@ contains
     call xc_f03_version(iver(1),iver(2),iver(3))
     str = str // " LibXC-" // string(iver(1)) // "." // string(iver(2)) // "." // string(iver(3))
 #endif
-#ifdef HAVE_CINT
-    str = str // " CINT"
-#endif
 #ifdef HAVE_READLINE
     str = str // " Readline"
 #endif

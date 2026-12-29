@@ -159,7 +159,7 @@ module arithmetic
   integer, parameter, public :: arithreq_none = 0 !< any field
   integer, parameter, public :: arithreq_gkin = 1 !< fields with the kinetic energy density (wavefunctions)
   integer, parameter, public :: arithreq_stress = 2 !< fields with the stress tensor (molecular wavefunctions)
-  integer, parameter, public :: arithreq_basis = 3 !< wavefunctions with basis set, and libcint
+  integer, parameter, public :: arithreq_basis = 3 !< wavefunctions with basis set
   integer, parameter, public :: arithreq_rhf = 4 !< restricted molecular wavefunctions
   integer, parameter, public :: arithreq_libxc = 5 !< critic2 compiled with libxc
   type arith_name

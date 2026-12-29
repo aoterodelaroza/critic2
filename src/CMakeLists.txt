@@ -17,7 +17,8 @@ set(SOURCES_Fortran abinit_private.f90 abinit_private@proc.f90 autocp.f90
   hashmod.f90 hashmod@proc.f90
   hirshfeld.f90 hirshfeld@proc.f90 integration.f90
   integration@proc.f90 isosurfacemod.f90 isosurfacemod@proc.f90 keast.f90 meshmod.f90
-  meshmod@proc.f90 molcalc.f90 molsymmod.f90 molsymmod@proc.f90 nci.f90 nci@proc.f90 nlopt_f.F90
+  meshmod@proc.f90 molcalc.f90 molcalc@proc.f90 molsymmod.f90 molsymmod@proc.f90
+  nci.f90 nci@proc.f90 nlopt_f.F90
   pi_private.f90 pi_private@proc.f90 qe_private.f90
   qe_private@proc.f90 qtree_basic.f90
   qtree_basic@proc.f90 qtree.f90 qtree_gpaths.f90
@@ -31,12 +32,12 @@ set(SOURCES_Fortran abinit_private.f90 abinit_private@proc.f90 autocp.f90
   systemmod@proc.f90 tools.f90 tools_io.f90 tools_math.f90
   tools_math@lebedev.f90 tools_math@proc.f90 tools_math@rotations.f90 tools_math@sobol.f90
   tools@proc.f90
-  tricks.F90 types.f90 types@proc.f90 wfn_private.f90
+  tricks.F90 types.f90 types@proc.f90 wfn_private.f90 wfn_private@proc.f90
   wien_private.f90 wien_private@proc.f90 xdm.f90
   xdm@proc.f90 yt.f90 yt@proc.f90
   arithmetic.F90 arithmetic@proc.F90
-  molcalc@proc.F90 param.F90 param@proc.f90
-  tools_io@proc.F90 wfn_private@proc.F90
+  param.F90 param@proc.f90
+  tools_io@proc.F90
   "${CMAKE_CURRENT_BINARY_DIR}/config@proc.F90"
   )
 set(SOURCES_C doqhull.c mkdir_c.c exepath_c.c uid_c.c)
@@ -162,6 +163,10 @@ link_bundled_lib(qhull)
 add_subdirectory(spglib)
 link_bundled_lib(spglib)
 
+## libcint
+add_subdirectory(cint)
+link_bundled_lib(cint)
+
 ## json-fortran
 add_subdirectory(json-fortran)
 link_bundled_lib(json-fortran)
@@ -173,12 +178,6 @@ if (USE_LIBXC AND LIBXC_FOUND)
   target_include_directories(critic2_defs INTERFACE "${LIBXC_INCLUDE_DIRS}")
   target_link_libraries(critic2_defs INTERFACE ${LIBXC_xcf03_LIBRARY} ${LIBXC_xc_LIBRARY})
   target_compile_definitions(critic2_defs INTERFACE HAVE_LIBXC)
-endif()
-
-## libcint
-if (USE_LIBCINT AND LIBCINT_FOUND)
-  target_link_libraries(critic2_defs INTERFACE ${LIBCINT_LIBRARY})
-  target_compile_definitions(critic2_defs INTERFACE HAVE_CINT)
 endif()
 
 ## readline

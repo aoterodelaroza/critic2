@@ -26,7 +26,6 @@
 #                                  binary would not have served here anyway.
 #   * nlopt          (optional) -- global optimization: variable-cell structure
 #                                  comparison and XRPD profile fitting.
-#   * libcint        (optional) -- molecular integrals over Gaussian functions.
 #   * xtb            (optional) -- GFN-FF energies and forces for the
 #                                  interactive dynamics. critic2 drives it
 #                                  through its C API only, so no Fortran module
@@ -58,7 +57,6 @@
 #   FREETYPE_VERSION  FreeType version to build   (default 2.13.3)
 #   LIBXC_VERSION     libxc version to build      (default 7.0.0)
 #   NLOPT_VERSION     nlopt version to build      (default 2.10.0)
-#   LIBCINT_VERSION   libcint version to build    (default 6.1.2)
 #   XTB_VERSION       xtb version to build        (default 6.7.1)
 #   MCTCLIB_VERSION   mctc-lib version (for xtb)  (default 0.4.1)
 #   TESTDRIVE_VERSION test-drive version (for xtb) (default 0.5.0)
@@ -69,7 +67,6 @@
 #   FETCH_READLINE    set to 0 to skip readline   (default 1)
 #   FETCH_LIBXC       set to 0 to skip libxc      (default 1)
 #   FETCH_NLOPT       set to 0 to skip nlopt      (default 1)
-#   FETCH_LIBCINT     set to 0 to skip libcint    (default 1)
 #   FETCH_XTB         set to 0 to skip xtb        (default 1)
 #   JOBS              parallel compile jobs       (default: nproc)
 
@@ -86,7 +83,6 @@ FREETYPE_VERSION="${FREETYPE_VERSION:-2.13.3}"
 WINEDITLINE_VERSION="${WINEDITLINE_VERSION:-2.206}"
 LIBXC_VERSION="${LIBXC_VERSION:-7.0.0}"
 NLOPT_VERSION="${NLOPT_VERSION:-2.10.0}"
-LIBCINT_VERSION="${LIBCINT_VERSION:-6.1.2}"
 XTB_VERSION="${XTB_VERSION:-6.7.1}"
 MCTCLIB_VERSION="${MCTCLIB_VERSION:-0.4.1}"
 TESTDRIVE_VERSION="${TESTDRIVE_VERSION:-0.5.0}"
@@ -96,7 +92,6 @@ FETCH_FREETYPE="${FETCH_FREETYPE:-1}"
 FETCH_READLINE="${FETCH_READLINE:-1}"
 FETCH_LIBXC="${FETCH_LIBXC:-1}"
 FETCH_NLOPT="${FETCH_NLOPT:-1}"
-FETCH_LIBCINT="${FETCH_LIBCINT:-1}"
 FETCH_XTB="${FETCH_XTB:-1}"
 DEST="${1:-$(pwd)/windows-deps}"
 
@@ -421,29 +416,6 @@ if [ "$FETCH_NLOPT" = 1 ] && cross_build nlopt "nlopt" \
    have_nlopt=1
 fi
 
-# --- libcint (optional) ---
-# libcint predates C23 and declares old-style function pointers (int (*f)()),
-# which gcc >= 15 rejects under its default -std=gnu23, so pin the C dialect.
-libcint_root="$DEST/libcint-${LIBCINT_VERSION}-mingw"
-
-build_libcint() {
-   local src="$DEST/libcint-${LIBCINT_VERSION}"
-   echo ">> downloading and cross-building libcint ${LIBCINT_VERSION} ..." >&2
-   fetch_source "https://github.com/sunqm/libcint/archive/refs/tags/v${LIBCINT_VERSION}.tar.gz" \
-      "$src" || return 1
-   cmake_cross_build "$src" "$libcint_root" \
-      -DBUILD_SHARED_LIBS=1 -DCMAKE_C_FLAGS="-std=gnu17" \
-      -DWITH_FORTRAN=on -DWITH_CINT2_INTERFACE=on \
-      -DENABLE_EXAMPLE=0 -DENABLE_TEST=0
-}
-
-have_libcint=0
-if [ "$FETCH_LIBCINT" = 1 ] && cross_build libcint "libcint" \
-   "molecular integrals over Gaussians will be unavailable" \
-   "$libcint_root/lib/libcint.dll.a"; then
-   have_libcint=1
-fi
-
 # --- xtb (optional) ---
 # critic2 drives xtb through its C API only (bind(c,name="xtb_...")), so unlike
 # libxc there are no Fortran module files that have to match. xtb itself is
@@ -457,8 +429,8 @@ fi
 # the search at the prefix built here, which also pins the versions instead of
 # tracking a moving HEAD.
 #
-# -std=gnu17 is needed for the same reason as libcint: symmetry_i.c defines its
-# own true/false, which gcc >= 15 rejects under its default -std=gnu23.
+# -std=gnu17 is needed because symmetry_i.c defines its own true/false, which
+# gcc >= 15 rejects under its default -std=gnu23.
 xtb_root="$DEST/xtb-${XTB_VERSION}-mingw"
 xtb_deps="$DEST/xtb-deps-mingw"
 
@@ -513,7 +485,6 @@ find_roots=()
 [ "$have_readline" = 1 ] && find_roots+=("$rl_root")
 [ "$have_libxc" = 1 ]    && find_roots+=("$libxc_root")
 [ "$have_nlopt" = 1 ]    && find_roots+=("$nlopt_root")
-[ "$have_libcint" = 1 ]  && find_roots+=("$libcint_root")
 [ "$have_xtb" = 1 ]      && find_roots+=("$xtb_root")
 _oldifs=$IFS; IFS=';'; find_roots_joined="${find_roots[*]}"; IFS=$_oldifs
 
@@ -524,7 +495,6 @@ missing() { notfetched="${notfetched:+$notfetched, }$1"; }
 [ "$have_readline" = 1 ] || missing readline
 [ "$have_libxc" = 1 ]    || missing libxc
 [ "$have_nlopt" = 1 ]    || missing nlopt
-[ "$have_libcint" = 1 ]  || missing libcint
 [ "$have_xtb" = 1 ]      || missing xtb
 missing "HDF5, tblite"
 
@@ -554,7 +524,6 @@ cacheuse() { if [ "$2" = 1 ]; then cacheset "USE_$1" BOOL ON; else cacheset "USE
    cacheuse READLINE "$have_readline"
    cacheuse LIBXC    "$have_libxc"
    cacheuse NLOPT    "$have_nlopt"
-   cacheuse LIBCINT  "$have_libcint"
    cacheuse XTB      "$have_xtb"
    [ -n "$find_roots_joined" ] && cacheset CRITIC2_FIND_ROOT STRING "$find_roots_joined"
    cacheset USE_HDF5 BOOL OFF
@@ -572,7 +541,6 @@ cacheuse() { if [ "$2" = 1 ]; then cacheset "USE_$1" BOOL ON; else cacheset "USE
    [ "$have_readline" = 1 ] && echo "  readline ${WINEDITLINE_VERSION} (wineditline; CLI editing/history)"
    [ "$have_libxc" = 1 ]    && echo "  libxc    ${LIBXC_VERSION} (exchange-correlation functionals)"
    [ "$have_nlopt" = 1 ]    && echo "  nlopt    ${NLOPT_VERSION} (COMPAREVC, XRPD profile fitting)"
-   [ "$have_libcint" = 1 ]  && echo "  libcint  ${LIBCINT_VERSION} (molecular integrals over Gaussians)"
    [ "$have_xtb" = 1 ]      && echo "  xtb      ${XTB_VERSION} (GFN-FF energies and forces)"
    echo ""
    echo "Optional libraries NOT included: ${notfetched}."

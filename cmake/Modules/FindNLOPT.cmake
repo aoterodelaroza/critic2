@@ -24,7 +24,7 @@ find_package(PkgConfig QUIET)
 pkg_check_modules(PC_NLOPT nlopt QUIET)
 
 # NLOPT_DIR may point outside the cross-compilation sysroot (same convention as
-# FindLIBXC/FindLIBCINT/FindREADLINE in this directory)
+# FindLIBXC/FindREADLINE in this directory)
 if (DEFINED ENV{NLOPT_DIR})
   set(NLOPT_DIR "$ENV{NLOPT_DIR}")
 endif()

@@ -70,15 +70,11 @@ skip to section 3; sections 1 and 2 explain what goes into it and why.
      all in the C core, and omitting it keeps libstdc++ off the CLI's DLL list.
      https://github.com/stevengj/nlopt
 
-   * libcint -- molecular integrals over Gaussian functions. Needs
-     -DCMAKE_C_FLAGS=-std=gnu17: it declares old-style function pointers
-     (int (*f)()), which gcc >= 15 rejects under its default -std=gnu23.
-     https://github.com/sunqm/libcint
-
    * xtb -- GFN-FF energies and forces for the interactive dynamics. critic2
      drives it through its C API only, so no Fortran module files have to match.
-     Needs the same -std=gnu17 as libcint (symmetry_i.c defines its own
-     true/false), LAPACK, and two build-time-only libraries of its own,
+     Needs -DCMAKE_C_FLAGS=-std=gnu17 (symmetry_i.c defines its own
+     true/false, which gcc >= 15 rejects under its default -std=gnu23),
+     LAPACK, and two build-time-only libraries of its own,
      mctc-lib and test-drive. Those must be supplied rather than left to xtb's
      FetchContent fallback, which clones mctc-lib's HEAD and then collides with
      the alias target mctc-lib now defines itself; they are built static and
@@ -139,10 +135,10 @@ skip to section 3; sections 1 and 2 explain what goes into it and why.
    have. Delete a source directory under DEST to force a clean rebuild of it.
 
    Set FETCH_MESA / FETCH_LAPACK / FETCH_FREETYPE / FETCH_READLINE /
-   FETCH_LIBXC / FETCH_NLOPT / FETCH_LIBCINT / FETCH_XTB to 0 to skip a
+   FETCH_LIBXC / FETCH_NLOPT / FETCH_XTB to 0 to skip a
    dependency, JOBS to cap the compile parallelism, and GLFW_VERSION /
    MESA_VERSION / OPENBLAS_VERSION / FREETYPE_VERSION / WINEDITLINE_VERSION /
-   LIBXC_VERSION / NLOPT_VERSION / LIBCINT_VERSION / XTB_VERSION /
+   LIBXC_VERSION / NLOPT_VERSION / XTB_VERSION /
    MCTCLIB_VERSION / TESTDRIVE_VERSION to pick versions.
 
    Then run the three commands it prints and you are done. The configure
@@ -171,7 +167,6 @@ skip to section 3; sections 1 and 2 explain what goes into it and why.
      READLINE=/path/to/wineditline-mingw
      LIBXC=/path/to/libxc-mingw
      NLOPT=/path/to/nlopt-mingw
-     LIBCINT=/path/to/libcint-mingw           # DLL is in lib/, not bin/
      XTB=/path/to/xtb-mingw
 
      cmake -S . -B build-win \
@@ -183,8 +178,8 @@ skip to section 3; sections 1 and 2 explain what goes into it and why.
        -DMESA_DIR=$MESA \
        -DUSE_EXTERNAL_LAPACK=ON -DBLA_VENDOR=OpenBLAS \
        -DUSE_FREETYPE=ON -DUSE_READLINE=ON \
-       -DUSE_LIBXC=ON -DUSE_NLOPT=ON -DUSE_LIBCINT=ON -DUSE_XTB=ON \
-       -DCRITIC2_FIND_ROOT="$OPENBLAS;$FREETYPE;$READLINE;$LIBXC;$NLOPT;$LIBCINT;$XTB" \
+       -DUSE_LIBXC=ON -DUSE_NLOPT=ON -DUSE_XTB=ON \
+       -DCRITIC2_FIND_ROOT="$OPENBLAS;$FREETYPE;$READLINE;$LIBXC;$NLOPT;$XTB" \
        -DUSE_HDF5=OFF -DUSE_TBLITE=OFF
 
    Set the -DUSE_* flag to OFF for every prefix you did not build, and drop it
@@ -196,7 +191,7 @@ skip to section 3; sections 1 and 2 explain what goes into it and why.
    Verify what you got before packaging -- the configure summary lists every
    library, and the built binary reports the same set on startup:
 
-     features: LAPACK(external) LibXC-7.0.0 CINT Readline NLopt xtb GUI(freetype)
+     features: LAPACK(external) LibXC-7.0.0 Readline NLopt xtb GUI(freetype)
 
    Notes:
    * Drop -DMESA_DIR to omit the software fallback (the GUI then needs the target

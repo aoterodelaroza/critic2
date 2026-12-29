@@ -1302,13 +1302,11 @@ contains
 
   !> Read the wavefunction from a Gaussian formatted checkpoint file (fchk)
   module subroutine read_fchk(f,cptr,file,readvirtual,errmsg,ti)
-    use tools_io, only: fopen_read, getline_raw, isinteger, ferror, fclose, equalsub
-#ifdef HAVE_CINT
-    use tools_io, only: warning
+    use tools_io, only: fopen_read, getline_raw, isinteger, ferror, fclose, equalsub,&
+       warning
     use iso_c_binding, only: c_f_pointer
     use crystalmod, only: crystal
     use param, only: sqpi
-#endif
     class(molwfn), intent(inout) :: f !< Output field
     type(c_ptr), intent(in) :: cptr
     character*(*), intent(in) :: file !< Input file
@@ -1328,12 +1326,10 @@ contains
     real*8, allocatable :: motemp2(:), ene2(:)
     integer, allocatable :: iord(:)
     logical, allocatable :: icdup(:)
-#ifdef HAVE_CINT
     type(crystal), pointer :: c
     integer :: off
     real*8, external :: CINTgto_norm
     integer, external :: CINTcgto_cart, CINTcgto_spheric
-#endif
     ! translation between primitive ordering fchk -> critic2
     !           1   2 3 4    5  6  7  8  9 10    11  12  13  14  15  16  17  18  19  20
     ! fchk:     s   x y z   xx yy zz xy xz yz   xxx yyy zzz xyy xxy xxz xzz yzz yyz xyz
@@ -1351,7 +1347,6 @@ contains
        23, 29, 32, 27, 22, 28, 35, 34, 26, 31, 33, 30, 25, 24, 21&
        /)
 
-#ifdef HAVE_CINT
     ! Delta for reordering the MO coefficients when interfacing with libCINT (Cartesian):
     ! cint:  s   x y z   xx xy xz yy yz zz   xxx xxy xxz xyy xyz xzz yyy yyz yzz zzz
     !        1   2 3 4    5  6  7  8  9 10    11  12  13  14  15  16  17  18  19  20
@@ -1377,7 +1372,6 @@ contains
     integer, parameter :: icintsph(25) = (/&
        0, 0, 0, 0, 2, 2, -1, 1, -4, 3, 3, 0, 2, -3, 1, -6, 4, 4, 1, 3, -2, 2, -5, 1, -8 /)
     !  s  <- p ->  <---   d   --->  <---       f     --->  <---          g         --->
-#endif
 
     ! initialize
     errmsg = "Error reading file: " // trim(file)
@@ -1727,7 +1721,6 @@ contains
     ! Build the information for the libCINT interface - calculation of
     ! molecular integrals.
     doexit = .false.
-#ifdef HAVE_CINT
     call c_f_pointer(cptr,c)
     ! For now, only for restricted wavefunctions, although the
     ! following code also works for unrestricted.
@@ -1759,6 +1752,7 @@ contains
        f%cint%lsph = any(ishlt(1:ncshel) < -1)
        if (f%cint%lsph .and. any(ishlt(1:ncshel) > 1)) then
           call ferror('read_fchk','libcint cannot mix cartesian and spherical primitives - skipping',warning)
+          deallocate(f%cint)
           goto 99
        end if
 
@@ -1840,7 +1834,6 @@ contains
        end do
     end if
 99  continue
-#endif
     deallocate(mosph)
     if (doexit) goto 999
 
@@ -2861,15 +2854,12 @@ contains
 
   !> Calculate the molecular electrostatic potential at point xpos (Cartesian).
   module subroutine mep(f,xpos,m,valid)
-#ifdef HAVE_CINT
     use iso_c_binding, only: c_f_pointer
     use crystalmod, only: crystal
-#endif
     class(molwfn), intent(in) :: f
     real*8, intent(in) :: xpos(3)
     real*8, intent(out) :: m
     logical, intent(out) :: valid
-#ifdef HAVE_CINT
     integer :: i, j, is0
     integer :: nbast, ioff, di, joff, dj
     integer :: shls(4)
@@ -2939,10 +2929,6 @@ contains
     ! final result
     m = vnuc - m
     valid = .true.
-#else
-    m = 0d0
-    valid = .false.
-#endif
   end subroutine mep
 
   !> Calculate the Slater potential at point xpos (Cartesian).
@@ -2953,7 +2939,6 @@ contains
     logical, intent(out) :: valid
     real*8, intent(out) :: ux
     real*8, intent(out), optional :: nheff
-#ifdef HAVE_CINT
     integer :: i, j, is0, nder
     integer :: nbast, ioff, di, joff, dj
     integer :: shls(4)
@@ -3040,11 +3025,6 @@ contains
        call xlnorm(rhos,quads,ux,nheff)
     end if
     valid = .true.
-#else
-    valid = .false.
-    ux = 0d0
-    if (present(nheff)) nheff = 0d0
-#endif
   end subroutine uslater
 
   !> Calculate the exchange hole at position xpos (Cartesian) and

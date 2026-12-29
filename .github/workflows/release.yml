@@ -78,7 +78,7 @@ jobs:
           cache=windows-deps/critic2-windows.cmake
           cat "$cache"
           missing=""
-          for opt in USE_EXTERNAL_LAPACK USE_FREETYPE USE_READLINE USE_LIBXC USE_NLOPT USE_LIBCINT USE_XTB; do
+          for opt in USE_EXTERNAL_LAPACK USE_FREETYPE USE_READLINE USE_LIBXC USE_NLOPT USE_XTB; do
             grep -q "^set($opt \"ON\"" "$cache" || missing="$missing $opt"
           done
           grep -q '^set(MESA_DIR ' "$cache" || missing="$missing MESA_DIR"

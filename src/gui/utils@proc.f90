@@ -3332,8 +3332,7 @@ contains
     case (arithreq_basis)
        en = (f%type == type_wfn)
        if (en) en = allocated(f%wfn%cint)
-       why = "Needs a molecular wavefunction with the basis set (fchk or molden) and critic2&
-          & compiled with libcint"
+       why = "Needs a restricted molecular wavefunction with the basis set (fchk)"
     case (arithreq_rhf)
        en = (f%type == type_wfn)
        if (en) en = (f%wfn%wfntyp == wfn_rhf)

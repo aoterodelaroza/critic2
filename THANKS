@@ -59,6 +59,15 @@ copyright notice is included in the corresponding files.
   of the 1.9.0 version of spglib is shipped with critic2 (src/spglib).
   See src/spglib/COPYING for license details.
 
+* libcint: the libcint library is used to calculate the molecular
+  integrals over Gaussian functions (the Hartree-Fock energy in
+  MOLCALC, the molecular electrostatic potential, and the Slater
+  exchange potential). libcint was created and is maintained by Qiming
+  Sun (https://github.com/sunqm/libcint). A subset of the 6.2.1
+  version of libcint is shipped with critic2 (src/cint), distributed
+  under the Apache License 2.0. See src/cint/LICENSE for license
+  details.
+
 * phonopy: phonopy is used to calculate second-order force constants
   and vibrational properties of solids using the finite displacement
   method. Part of the phonopy code has been adapted in the vibrations
