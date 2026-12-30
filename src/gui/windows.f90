@@ -3509,12 +3509,13 @@ module windows
        logical, intent(inout) :: ttshown
        logical :: changed
      end function colormap_widget
-     module function maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown) result(changed)
+     module function maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown,scale) result(changed)
        real*8, intent(inout) :: maprange(2)
        logical, intent(inout) :: maprange_auto
        logical, intent(in) :: known
        character(len=*), intent(in) :: idsuffix, tooltip
        logical, intent(inout) :: ttshown
+       real*8, intent(in), optional :: scale
        logical :: changed
      end function maprange_widgets
      module function opacity_widget(alpha,idsuffix,what,ttshown) result(changed)

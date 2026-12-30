@@ -93,7 +93,8 @@ contains
     use sigmahole, only: sigmahole_options, sigmahole_results, sigmahole_check
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
        iw_separatortext, iw_combo_simple, iw_inputint, iw_dragfloat_real8, iw_calcheight,&
-       iw_table_column, iw_table_headers_row, iw_cell_right, iw_highlight_selectable, iw_checkbox
+       iw_table_column, iw_table_headers_row, iw_cell_right, iw_highlight_selectable, iw_checkbox,&
+       iw_colorbar
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
@@ -259,12 +260,23 @@ contains
              if (ch) w%sh%meshdirty = .true.
              ch = maprange_widgets(w%sh%maprange,w%sh%maprange_auto,w%sh%hasres,"sigmahole",&
                 "Span the colormap over the electrostatic potential on this surface, in a range&
-                & symmetric about zero. Give a range (in atomic units) to compare the colors of&
-                & several calculations",ttshown)
+                & symmetric about zero. Give a range (in the magnitude units of the table) to&
+                & compare the colors of several calculations",ttshown,scale=shunit_fac(w%sh%iunit))
              if (ch) then
                 call sh_autorange(w%sh)
                 w%sh%meshdirty = .true.
              end if
+          end if
+
+          ! the scale of the colors, in the units of the magnitude
+          ! (empty until there are results)
+          if (w%sh%showsurf) then
+             call iw_text("Potential (" // trim(shunit_name(w%sh%iunit)) // ")",alignframe=.true.)
+             call iw_tooltip("The colors of the electrostatic potential on the surface, in the&
+                & magnitude units of the table",ttshown)
+             call igSameLine(0._c_float,-1._c_float)
+             call iw_colorbar(w%sh%icmap,shunit_fac(w%sh%iunit) * w%sh%maprange(1),&
+                shunit_fac(w%sh%iunit) * w%sh%maprange(2),w%sh%hasres)
           end if
        end if
 
@@ -429,8 +441,8 @@ contains
          "kJ/mol" // c_null_char // "eV" // c_null_char,w%sh%iunit,sameline=.true.,changed=ch)
       if (ch) call w%table_write_cancel()
       iu = w%sh%iunit
-      call iw_tooltip("Units of the electrostatic potential in the table: atomic units, or the&
-         & energy of a unit positive charge at the point",ttshown)
+      call iw_tooltip("Units of the electrostatic potential in the table and in the scale of the&
+         & colors: atomic units, or the energy of a unit positive charge at the point",ttshown)
       ! (in this line, which is always there: nothing moves when the
       ! note comes and goes)
       if (w%sh%hasres .and. stale) call iw_text("Press Calculate to update",danger=.true.,gap=.true.)

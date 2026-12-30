@@ -3936,8 +3936,10 @@ contains
   !> line: whether it follows the values (maprange_auto; tooltip says
   !> which values) and the range, to type if it does not and
   !> otherwise as text, if it is known (the object was drawn with it).
-  !> idsuffix makes the IDs unique. Returns whether any changed.
-  module function maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown) result(changed)
+  !> With scale, the range is shown and typed multiplied by it (other
+  !> units). idsuffix makes the IDs unique. Returns whether any
+  !> changed.
+  module function maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown,scale) result(changed)
     use utils, only: iw_text, iw_tooltip, iw_checkbox, iw_dragfloat_real8
     use tools_io, only: string
     real*8, intent(inout) :: maprange(2)
@@ -3945,22 +3947,25 @@ contains
     logical, intent(in) :: known
     character(len=*), intent(in) :: idsuffix, tooltip
     logical, intent(inout) :: ttshown
+    real*8, intent(in), optional :: scale
     logical :: changed
 
     logical :: ch
-    real*8 :: speed
+    real*8 :: speed, sc
 
+    sc = 1d0
+    if (present(scale)) sc = scale
     changed = iw_checkbox("Auto range##" // idsuffix // "auto",maprange_auto,labelleft=.true.)
     call iw_tooltip(tooltip,ttshown)
     call iw_text("Range",alignframe=.true.,gap=.true.)
     if (.not.maprange_auto) then
-       speed = max(0.01d0 * maxval(abs(maprange)),1d-6)
-       ch = iw_dragfloat_real8("##" // idsuffix // "range",x2=maprange,speed=speed,sig=4,sameline=.true.)
+       speed = max(0.01d0 * maxval(abs(maprange)) * sc,1d-6)
+       ch = iw_dragfloat_real8("##" // idsuffix // "range",x2=maprange,speed=speed,scale=sc,sig=4,sameline=.true.)
        changed = changed .or. ch
        call iw_tooltip("Values at the two ends of the colormap",ttshown)
     elseif (known) then
-       call iw_text("[" // string(maprange(1),'e',decimal=4) // ", " // string(maprange(2),'e',decimal=4) // "]",&
-          sameline=.true.)
+       call iw_text("[" // string(sc*maprange(1),'e',decimal=4) // ", " // string(sc*maprange(2),'e',decimal=4) //&
+          "]",sameline=.true.)
     else
        call iw_text("[--, --]",sameline=.true.)
     end if
@@ -5991,13 +5996,12 @@ contains
        iso_hscale_name, iso_hscale_y, iso_map_color, iso_map_field, iso_map_expr, iso_map_optstr,&
        iso_explen, iso_region_to_box, iso_region_point_from_cart, rep_shape, iso_slot_hascolors
     use grid3mod, only: hscale_num, hscale_log, hscale_asinh
-    use utils, only: iw_table_headers_row, iw_text, iw_tooltip, iw_coloredit, iw_dragfloat_real8, iw_textwidth,&
+    use utils, only: iw_table_headers_row, iw_text, iw_tooltip, iw_coloredit, iw_dragfloat_real8,&
        iw_calcwidth, iw_calcheight, iw_combo_simple, iw_button, iw_intstepper, iw_checkbox,&
        iw_close_button, iw_table_column, iw_highlight_selectable,&
-       iw_field_combo, iw_colormap_lut, iw_arith_help,&
+       iw_field_combo, iw_colorbar, iw_arith_help,&
        iw_expression_helper, iw_exprctx_iso, iw_helpermark, iw_inputtext,&
        duration_string, iw_separatortext
-    use gui_main, only: fontsize
     use param, only: newline
     use tools_io, only: string
     class(window), intent(inout), target :: w
@@ -6012,7 +6016,7 @@ contains
     real(c_float), parameter :: hist_lwdrag = 5.5_c_float ! isovalue line width (px)
     real*8 :: box(3,0:3), prev0(3), prevv(3,3), flo(3), fhi(3), xpick(3), xlo, xhi, xeps, costest
     logical :: measure
-    real*8 :: xnew, dx, dmin, alpha8, rlo, rhi, reps
+    real*8 :: xnew, dx, dmin, alpha8
     logical :: ch, ldum, goodf, isgrid, navail, okbox, capped, lapply, haverange, okquant, isexpr0
     logical :: ismapped, hascolors, plotted, addcb, wasauto
     real(c_float) :: rgba(4)
@@ -6591,14 +6595,7 @@ contains
        if (s%maprange_auto .and. .not.wasauto) s%imap_built = -1
 
        ! the legend
-       rlo = s%maprange(1)
-       rhi = s%maprange(2)
-       if (rhi <= rlo) then
-          reps = max(1d-6 * abs(rlo),1d-12)
-          rlo = rlo - reps
-          rhi = rhi + reps
-       end if
-       call draw_colorbar(s%icmap,rlo,rhi,hascolors)
+       call iw_colorbar(s%icmap,s%maprange(1),s%maprange(2),hascolors)
        if (.not.ismapped) call igEndDisabled()
 
        ! a color bar object in the view for this isosurface; it is made
@@ -6620,33 +6617,6 @@ contains
     if (addcb) call editrep_add_colorbar(w,iview)
 
   contains
-    !> A "nice" step (1, 2 or 5 times a power of ten) that divides span
-    !> into about ntarget intervals.
-    function nice_step(span,ntarget) result(step)
-      real*8, intent(in) :: span
-      integer, intent(in) :: ntarget
-      real*8 :: step
-
-      real*8 :: raw, f
-      integer :: ie
-
-      step = 1d0
-      if (span <= 0d0) return
-      raw = span / real(max(ntarget,1),8)
-      ie = floor(log10(raw))
-      f = raw / 10d0**ie
-      if (f <= 1d0) then
-         step = 10d0**ie
-      elseif (f <= 2d0) then
-         step = 2d0 * 10d0**ie
-      elseif (f <= 5d0) then
-         step = 5d0 * 10d0**ie
-      else
-         step = 10d0**(ie+1)
-      end if
-
-    end function nice_step
-
     !> Decade tick values between vlo and vhi (both positive) for a
     !> logarithmic axis wpix pixels long, thinned so that the labels do
     !> not overlap. Returns how many were written into tv.
@@ -6677,96 +6647,6 @@ contains
       if (nt < 2) nt = 0
 
     end function log_ticks
-
-    !> Draw the color legend of a field map: the colormap icmap as a
-    !> horizontal bar from vlo (left) to vhi (right), with tick labels at
-    !> round values underneath. With filled false the bar is drawn empty:
-    !> nothing is mapped, but the legend keeps its height so that picking
-    !> a row in the table does not shift what is under it. Drawn here
-    !> rather than with implot's ColormapScale, which labels the ticks its
-    !> locator places outside the range and then clips them.
-    subroutine draw_colorbar(icmap,vlo,vhi,filled)
-      integer, intent(in) :: icmap
-      real*8, intent(in) :: vlo, vhi
-      logical, intent(in) :: filled
-
-      integer, parameter :: nband = 64 ! bands the gradient is drawn with
-
-      integer :: i, ndec, nlab
-      integer*8 :: i8
-      logical :: usesci
-      real*8 :: step, v, span
-      real(c_float) :: barw, barh, pad, xa, xb, wl
-      real(c_float) :: lut(3,nband)
-      type(ImVec2) :: p0, pa, pb, szdum
-      type(ImVec4) :: col
-      type(c_ptr) :: dl
-      character(kind=c_char,len=:), allocatable, target :: strl
-
-      span = vhi - vlo
-
-      ! a wide, short bar: the window is short of height, not of width
-      barh = 1.2_c_float * fontsize%y
-      pad = 0.3_c_float * fontsize%y
-      call igGetContentRegionAvail(szdum)
-      barw = max(szdum%x - 2._c_float * fontsize%x,iw_calcwidth(20,0))
-      call igGetCursorScreenPos(p0)
-      dl = igGetWindowDrawList()
-
-      ! the gradient, in bands from the left (vlo) to the right (vhi), then
-      ! labels at round values under the bar: as many as fit without touching,
-      ! centered on their value but kept inside the bar, so the ends are not
-      ! cut off. One format for the whole scale, so they read as one row: the
-      ! values are round multiples of the step, so fixed point needs exactly
-      ! the step's decimals; very large or very small ones go scientific
-      ! instead of growing a tail of zeros
-      if (filled .and. span > 0d0) then
-         call iw_colormap_lut(icmap,lut)
-         do i = 1, nband
-            xa = p0%x + barw * real(i-1,c_float) / real(nband,c_float)
-            xb = p0%x + barw * real(i,c_float) / real(nband,c_float)
-            pa = ImVec2(xa,p0%y)
-            pb = ImVec2(xb + 1._c_float,p0%y + barh)
-            col = ImVec4(lut(1,i),lut(2,i),lut(3,i),1._c_float)
-            call ImDrawList_AddRectFilled(dl,pa,pb,igGetColorU32_Vec4(col),0._c_float,0_c_int)
-         end do
-
-         nlab = max(int(barw / iw_calcwidth(12,0)),1)
-         step = nice_step(span,nlab)
-         ndec = max(-floor(log10(step)),0)
-         usesci = (ndec > 8 .or. max(abs(vlo),abs(vhi)) >= 1d5)
-         ! 64-bit bounds: v/step is unbounded for a small user-typed range
-         ! at a large offset, even though the tick count itself is bounded
-         do i8 = ceiling(vlo/step - 1d-10,8), floor(vhi/step + 1d-10,8)
-            v = real(i8,8) * step
-            if (v < vlo .or. v > vhi) cycle
-            if (usesci) then
-               strl = string(v,'e',decimal=2) // c_null_char
-            elseif (ndec == 0) then
-               strl = string(nint(v)) // c_null_char ! whole numbers, without a trailing dot
-            else
-               strl = string(v,'f',decimal=ndec) // c_null_char
-            end if
-            wl = iw_textwidth(strl)
-            xa = p0%x + barw * real((v - vlo) / span,c_float) - 0.5_c_float * wl
-            xa = min(max(xa,p0%x),p0%x + barw - wl)
-            pa = ImVec2(xa,p0%y + barh + pad)
-            call ImDrawList_AddText_Vec2(dl,pa,igGetColorU32_Col(ImGuiCol_Text,1._c_float),&
-               c_loc(strl),c_null_ptr)
-         end do
-      end if
-
-      ! the frame goes on top of the bands, and stands alone when there are none
-      pa = ImVec2(p0%x,p0%y)
-      pb = ImVec2(p0%x + barw,p0%y + barh)
-      call ImDrawList_AddRect(dl,pa,pb,igGetColorU32_Col(ImGuiCol_Border,1._c_float),&
-         0._c_float,0_c_int,1._c_float)
-
-      ! reserve the space the bar and its labels occupy
-      szdum = ImVec2(barw,barh + pad + fontsize%y)
-      call igDummy(szdum)
-
-    end subroutine draw_colorbar
 
     !> ImPlot axis scale for one of the hscale_* ids.
     function implot_scale(is) result(isc_)

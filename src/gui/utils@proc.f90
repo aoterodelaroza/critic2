@@ -3735,6 +3735,33 @@ contains
 
   !xx! private procedures !xx!
 
+  !> A "nice" step (1, 2 or 5 times a power of ten) that divides span
+  !> into about ntarget intervals.
+  function nice_step(span,ntarget) result(step)
+    real*8, intent(in) :: span
+    integer, intent(in) :: ntarget
+    real*8 :: step
+
+    real*8 :: raw, f
+    integer :: ie
+
+    step = 1d0
+    if (span <= 0d0) return
+    raw = span / real(max(ntarget,1),8)
+    ie = floor(log10(raw))
+    f = raw / 10d0**ie
+    if (f <= 1d0) then
+       step = 10d0**ie
+    elseif (f <= 2d0) then
+       step = 2d0 * 10d0**ie
+    elseif (f <= 5d0) then
+       step = 5d0 * 10d0**ie
+    else
+       step = 10d0**(ie+1)
+    end if
+
+  end function nice_step
+
   !> Record str as the text of the current table cell while capturing
   !> (iw_capturing; inside a table, and not blank). If label, str is a
   !> widget label: its ImGui id is not part of the text. If skip, it
@@ -4120,6 +4147,109 @@ contains
     end select
 
   end function iw_colormap_id
+
+  !> Draw the color legend of values drawn through a colormap: the
+  !> colormap icmap as a horizontal bar that takes the rest of the
+  !> line, with tick labels at round values underneath. vlo and vhi
+  !> are the values at the two ends of the colormap: the lower is on
+  !> the left whichever comes first, as the colors are assigned, and
+  !> two equal values are a narrow range around them. With filled
+  !> false (nothing is mapped) the bar is drawn empty, but it keeps
+  !> its height, so what is under it does not move. Drawn here rather
+  !> than with implot's ColormapScale, which labels the ticks its
+  !> locator places outside the range and then clips them.
+  module subroutine iw_colorbar(icmap,vlo,vhi,filled)
+    use interfaces_cimgui
+    use gui_main, only: fontsize
+    use tools_io, only: string
+    integer, intent(in) :: icmap
+    real*8, intent(in) :: vlo, vhi
+    logical, intent(in) :: filled
+
+    integer, parameter :: nband = 64 ! bands the gradient is drawn with
+
+    integer :: i, ndec, nlab
+    integer*8 :: i8
+    logical :: usesci
+    real*8 :: step, v, span, lo, hi, reps
+    real(c_float) :: barw, barh, pad, xa, xb, wl
+    real(c_float) :: lut(3,nband)
+    type(ImVec2) :: p0, pa, pb, szdum
+    type(ImVec4) :: col
+    type(c_ptr) :: dl
+    character(kind=c_char,len=:), allocatable, target :: strl
+
+    lo = min(vlo,vhi)
+    hi = max(vlo,vhi)
+    if (hi <= lo) then
+       reps = max(1d-6 * abs(lo),1d-12)
+       lo = lo - reps
+       hi = hi + reps
+    end if
+    span = hi - lo
+
+    ! a wide, short bar: the window is short of height, not of width
+    barh = 1.2_c_float * fontsize%y
+    pad = 0.3_c_float * fontsize%y
+    call igGetContentRegionAvail(szdum)
+    barw = max(szdum%x - 2._c_float * fontsize%x,iw_calcwidth(20,0))
+    call igGetCursorScreenPos(p0)
+    dl = igGetWindowDrawList()
+
+    ! the gradient, in bands from the left (lo) to the right (hi), then
+    ! labels at round values under the bar: as many as fit without touching,
+    ! centered on their value but kept inside the bar, so the ends are not
+    ! cut off. One format for the whole scale, so they read as one row: the
+    ! values are round multiples of the step, so fixed point needs exactly
+    ! the step's decimals; very large or very small ones go scientific
+    ! instead of growing a tail of zeros
+    if (filled .and. span > 0d0) then
+       call iw_colormap_lut(icmap,lut)
+       do i = 1, nband
+          xa = p0%x + barw * real(i-1,c_float) / real(nband,c_float)
+          xb = p0%x + barw * real(i,c_float) / real(nband,c_float)
+          pa = ImVec2(xa,p0%y)
+          pb = ImVec2(xb + 1._c_float,p0%y + barh)
+          col = ImVec4(lut(1,i),lut(2,i),lut(3,i),1._c_float)
+          call ImDrawList_AddRectFilled(dl,pa,pb,igGetColorU32_Vec4(col),0._c_float,0_c_int)
+       end do
+
+       nlab = max(int(barw / iw_calcwidth(12,0)),1)
+       step = nice_step(span,nlab)
+       ndec = max(-floor(log10(step)),0)
+       usesci = (ndec > 8 .or. max(abs(lo),abs(hi)) >= 1d5)
+       ! 64-bit bounds: v/step is unbounded for a small user-typed range
+       ! at a large offset, even though the tick count itself is bounded
+       do i8 = ceiling(lo/step - 1d-10,8), floor(hi/step + 1d-10,8)
+          v = real(i8,8) * step
+          if (v < lo .or. v > hi) cycle
+          if (usesci) then
+             strl = string(v,'e',decimal=2) // c_null_char
+          elseif (ndec == 0) then
+             strl = string(nint(v)) // c_null_char ! whole numbers, without a trailing dot
+          else
+             strl = string(v,'f',decimal=ndec) // c_null_char
+          end if
+          wl = iw_textwidth(strl)
+          xa = p0%x + barw * real((v - lo) / span,c_float) - 0.5_c_float * wl
+          xa = min(max(xa,p0%x),p0%x + barw - wl)
+          pa = ImVec2(xa,p0%y + barh + pad)
+          call ImDrawList_AddText_Vec2(dl,pa,igGetColorU32_Col(ImGuiCol_Text,1._c_float),&
+             c_loc(strl),c_null_ptr)
+       end do
+    end if
+
+    ! the frame goes on top of the bands, and stands alone when there are none
+    pa = ImVec2(p0%x,p0%y)
+    pb = ImVec2(p0%x + barw,p0%y + barh)
+    call ImDrawList_AddRect(dl,pa,pb,igGetColorU32_Col(ImGuiCol_Border,1._c_float),&
+       0._c_float,0_c_int,1._c_float)
+
+    ! reserve the space the bar and its labels occupy
+    szdum = ImVec2(barw,barh + pad + fontsize%y)
+    call igDummy(szdum)
+
+  end subroutine iw_colorbar
 
   !> Draw a plot of the given curves with id strid (## and the name),
   !> axis labels xlabel and ylabel, and size width times height (as in

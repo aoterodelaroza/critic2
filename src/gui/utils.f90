@@ -139,6 +139,7 @@ module utils
   public :: iw_field_combo
   public :: iw_periodicity_widget
   public :: iw_colormap_id
+  public :: iw_colorbar
   public :: iw_setposx_fromend
   public :: iw_setpos_bottomright
   public :: iw_bottomrow_begin
@@ -425,6 +426,11 @@ module utils
        integer, intent(in) :: icmap
        integer(c_int) :: id
      end function iw_colormap_id
+     module subroutine iw_colorbar(icmap,vlo,vhi,filled)
+       integer, intent(in) :: icmap
+       real*8, intent(in) :: vlo, vhi
+       logical, intent(in) :: filled
+     end subroutine iw_colorbar
      module function iw_calcheight(npadline,nline,endpad)
        integer, intent(in) :: npadline
        integer, intent(in) :: nline

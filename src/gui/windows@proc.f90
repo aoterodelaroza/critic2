@@ -2107,7 +2107,7 @@ contains
        elseif (w%type == wintype_stm) then
           call init_window("STM Image",64,36,grow=.true.)
        elseif (w%type == wintype_sigmahole) then
-          call init_window("Sigma-Holes",80,22,grow=.true.)
+          call init_window("Sigma-Holes",80,24,grow=.true.)
        elseif (w%type == wintype_atprop) then
           call init_window("Atomic Properties",72,41,grow=.true.)
        elseif (w%type == wintype_display) then
