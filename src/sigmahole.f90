@@ -75,6 +75,7 @@ module sigmahole
   public :: sigmahole_calc
   public :: sigmahole_write_dat
   public :: sigmahole_write_gnu
+  public :: sigmahole_mesh
 
   interface
      module subroutine sigmahole_driver(s,line)
@@ -106,6 +107,11 @@ module sigmahole
        character(len=:), allocatable, intent(out) :: errmsg
        integer, intent(in), optional :: units
      end subroutine sigmahole_write_gnu
+     module subroutine sigmahole_mesh(res,xv,xn,idx,val)
+       type(sigmahole_results), intent(in) :: res
+       real*8, allocatable, intent(out) :: xv(:,:), xn(:,:), val(:)
+       integer, allocatable, intent(out) :: idx(:,:)
+     end subroutine sigmahole_mesh
   end interface
 
 end module sigmahole

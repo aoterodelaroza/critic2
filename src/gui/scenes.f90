@@ -19,7 +19,7 @@
 module scenes
   use iso_c_binding
   use shapes, only: scene_objects, scene_glbuffers, glb_cone, glb_plane, glb_tri,&
-     glb_conescr, dl_cylinder_over
+     glb_conescr, dl_cylinder_over, dl_mesh
   use representations, only: representation, rep_shape, shapekind_arrow, arrow_radius_def,&
      arrow_length_def, shape_rgb_def, reptype_NUM
   use display, only: scene_display
@@ -84,6 +84,15 @@ module scenes
   end type scene_camera
   public :: scene_camera
 
+  !> A triangle mesh that a window shows in the scene for as long as
+  !> it asks for it in every frame (show_transient_mesh).
+  type scene_transmesh
+     integer*8 :: owner = 0 ! uid of the window that shows it
+     integer :: itag = 0 ! which of the meshes of that window it is
+     logical :: armed = .false. ! asked for in this frame
+     type(dl_mesh) :: mesh ! the mesh, in the frame of the scene
+  end type scene_transmesh
+
   !> Scene: objects from the system to be drawn and plot settings
   type scene
      integer :: isinit = 0 ! 0=uninitialized, 1=initialized but not built, 2=init and built
@@ -140,6 +149,9 @@ module scenes
      ! transient representations: rearmed every frame
      integer :: nreptrans = 0 ! number of transient representation slots (may contain holes)
      type(representation), allocatable :: reptrans(:) ! transient representations (slot in use iff reptrans(i)%isinit)
+     ! transient meshes: rearmed every frame
+     integer :: nmshtrans = 0 ! number of transient meshes
+     type(scene_transmesh), allocatable :: mshtrans(:) ! transient meshes (1:nmshtrans, no holes)
      ! the whole cell in the vacuum directions (show_full_cell), rearmed every frame
      logical :: fullcell = .false. ! the unit cell objects draw the whole cell
      logical :: fullcell_armed = .false. ! asked for in this frame
@@ -211,6 +223,7 @@ module scenes
      procedure :: reap_transient_representations => scene_reap_transient_representations
      procedure :: show_full_cell => scene_show_full_cell
      procedure :: show_transient_shapes => scene_show_transient_shapes
+     procedure :: show_transient_mesh => scene_show_transient_mesh
      procedure :: show_transient_vibarrows => scene_show_transient_vibarrows
      procedure :: show_transient_text => scene_show_transient_text
      procedure :: show_transient_symelems => scene_show_transient_symelems
@@ -436,6 +449,13 @@ module scenes
        type(rep_shape), intent(in), optional :: shp(:)
        logical, intent(out), optional :: found
      end subroutine scene_show_transient_shapes
+     module subroutine scene_show_transient_mesh(s,owner,tag,mesh,found)
+       class(scene), intent(inout), target :: s
+       integer*8, intent(in) :: owner
+       integer, intent(in) :: tag
+       type(dl_mesh), intent(in), optional :: mesh
+       logical, intent(out), optional :: found
+     end subroutine scene_show_transient_mesh
      module subroutine scene_show_transient_vibarrows(s,owner,tag)
        class(scene), intent(inout), target :: s
        integer*8, intent(in) :: owner

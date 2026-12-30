@@ -999,6 +999,78 @@ contains
 
   end subroutine sigmahole_write_gnu
 
+  !> The part of the isosurface examined in a sigma-hole calculation
+  !> (res) as a triangle mesh: the positions of the vertices (xv,
+  !> Cartesian, bohr, as the atoms of the cell), the unit normals at
+  !> them, pointing away from X (xn), the vertices of each triangle
+  !> (idx, from one) and the MEP at the vertices (val, a.u.). The
+  !> vertices are the grid points of the different rays, one polar
+  !> angle after another from the maximum angle, and the zenith, which
+  !> is the last. Nothing is allocated if res has no surface.
+  module subroutine sigmahole_mesh(res,xv,xn,idx,val)
+    use tools_math, only: cross
+    type(sigmahole_results), intent(in) :: res
+    real*8, allocatable, intent(out) :: xv(:,:), xn(:,:), val(:)
+    integer, allocatable, intent(out) :: idx(:,:)
+
+    integer :: nup, nvert, ntri, iu, iv, iunext, i, k, it
+    real*8 :: u, v, th, ph, xl(3), fn(3)
+
+    if (.not.allocated(res%rval) .or. .not.allocated(res%mval)) return
+    if (res%nu < 4 .or. res%nv < 2) return
+
+    ! the vertices: the last u-point is the first again and all the
+    ! points of the last v are the zenith
+    nup = res%nu - 1
+    nvert = nup * (res%nv - 1) + 1
+    allocate(xv(3,nvert),xn(3,nvert),val(nvert))
+    do iv = 1, res%nv
+       do iu = 1, merge(1,nup,iv == res%nv)
+          k = (iv - 1) * nup + iu
+          call grid_ray(res%nu,res%nv,res%minv,iu,iv,u,v,th,ph,xl)
+          xv(:,k) = res%x0 + res%rval(iu,iv) * matmul(res%umat,xl)
+          val(k) = res%mval(iu,iv)
+       end do
+    end do
+
+    ! the triangles: two in each cell of the grid (split as in the
+    ! areas of the calculation, cell_triangle), one in the cells that
+    ! have the zenith. Seen from outside, their vertices go
+    ! counterclockwise.
+    ntri = nup * (2 * (res%nv - 2) + 1)
+    allocate(idx(3,ntri))
+    it = 0
+    do iv = 1, res%nv - 1
+       k = (iv - 1) * nup
+       do iu = 1, nup
+          iunext = mod(iu,nup) + 1
+          if (iv < res%nv - 1) then
+             idx(:,it+1) = (/k + iu,k + iunext,k + nup + iunext/)
+             idx(:,it+2) = (/k + iu,k + nup + iunext,k + nup + iu/)
+             it = it + 2
+          else
+             idx(:,it+1) = (/k + iu,k + iunext,nvert/)
+             it = it + 1
+          end if
+       end do
+    end do
+
+    ! the normals: the sum of those of the triangles of each vertex,
+    ! weighted by their area. They point away from X because of the
+    ! order of the vertices of the triangles.
+    xn = 0d0
+    do it = 1, ntri
+       fn = cross(xv(:,idx(2,it)) - xv(:,idx(1,it)),xv(:,idx(3,it)) - xv(:,idx(1,it)))
+       do i = 1, 3
+          xn(:,idx(i,it)) = xn(:,idx(i,it)) + fn
+       end do
+    end do
+    do k = 1, nvert
+       xn(:,k) = xn(:,k) / max(norm2(xn(:,k)),1d-40)
+    end do
+
+  end subroutine sigmahole_mesh
+
   !xx! private procedures
 
   !> Ray iu,iv of a grid with nu points in the azimuth and nv in the

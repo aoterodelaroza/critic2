@@ -207,6 +207,8 @@ contains
     ! transient representations (none on init)
     if (allocated(s%reptrans)) deallocate(s%reptrans)
     s%nreptrans = 0
+    if (allocated(s%mshtrans)) deallocate(s%mshtrans)
+    s%nmshtrans = 0
     s%vibarrow_owner = 0
 
     if (s%space == space_recip) then
@@ -279,6 +281,8 @@ contains
     if (allocated(s%iord)) deallocate(s%iord)
     if (allocated(s%reptrans)) deallocate(s%reptrans)
     s%nreptrans = 0
+    if (allocated(s%mshtrans)) deallocate(s%mshtrans)
+    s%nmshtrans = 0
     s%nrep = 0
     s%iqpt_selected = 0
     s%ifreq_selected = 0
@@ -394,6 +398,7 @@ contains
     use representations, only: reptype_atoms, reptype_polyhedra, reptype_axes, reptype_symelem,&
        reptype_shapes, reptype_legend, reptype_colorbar, axes_winfrac_def, axplace_window, colorbar_rep,&
        reptype_recaxes, reptype_kpath, reptype_unitcell, reptype_guest
+    use shapes, only: dl_append
     use interfaces_glfw, only: glfwGetTime
     use utils, only: translate
     use systems, only: sys, sys_ready, ok_system, sysc, cp_anchor_resolve
@@ -748,6 +753,11 @@ contains
     end do
     if (s%nreptrans > 0) call apply_radcaps()
 
+    ! Transient meshes: the same.
+    do i = 1, s%nmshtrans
+       call dl_append(s%obj%msh,s%obj%nmsh,s%mshtrans(i)%mesh)
+    end do
+
     ! flag whether any object is anchored to the window borders (the view
     ! window uses this to re-render when the window geometry changes)
     s%hasanchoredobj = (s%obj%ncylover > 0 .or. s%obj%nconeover > 0 .or. s%obj%nstringover > 0 .or.&
@@ -995,14 +1005,17 @@ contains
     ! draw the translucent isosurface meshes: keep the depth test but
     ! disable the depth writes, so objects behind them still show through.
     ! Blending is order-dependent, so their triangles are depth-sorted
-    ! back to front for the current camera first
+    ! back to front for the current camera first. The alpha of the
+    ! render texture is blended apart, so that it stays opaque: the
+    ! texture is blended again over the window, which would darken the
+    ! surfaces
     if (s%obj%nmsh > 0) then
        vw3 = vw(3,1:3) ! contiguous copy of the depth row (a row section would make a temporary)
        call s%gl%sort_meshes(vw3)
        call setup_shader(shader_iso)
        call glDisable(GL_CULL_FACE)
        call glEnable(GL_BLEND)
-       call glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+       call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
        call glDepthMask(int(GL_FALSE,c_signed_char))
        call s%gl%draw_meshes(.false.)
        call glDepthMask(int(GL_TRUE,c_signed_char))
@@ -3656,10 +3669,10 @@ contains
   module subroutine scene_reap_transient_representations(s)
     class(scene), intent(inout), target :: s
 
-    integer :: i
+    integer :: i, n
     logical :: died
 
-    if (s%nreptrans == 0 .and. .not.s%fullcell) return
+    if (s%nreptrans == 0 .and. s%nmshtrans == 0 .and. .not.s%fullcell) return
 
     died = .false.
     do i = 1, s%nreptrans
@@ -3683,6 +3696,18 @@ contains
        if (s%reptrans(s%nreptrans)%isinit) exit
        s%nreptrans = s%nreptrans - 1
     end do
+
+    ! the transient meshes: the ones that were asked for are kept, in
+    ! their order
+    n = 0
+    do i = 1, s%nmshtrans
+       if (.not.s%mshtrans(i)%armed) cycle
+       n = n + 1
+       if (n < i) s%mshtrans(n) = s%mshtrans(i)
+       s%mshtrans(n)%armed = .false.
+    end do
+    if (n < s%nmshtrans) died = .true.
+    s%nmshtrans = n
 
     if (died) call transient_dirty(s)
 
@@ -3760,6 +3785,58 @@ contains
     end associate
 
   end subroutine scene_show_transient_shapes
+
+  !> Show the triangle mesh as a transient object identified by
+  !> (owner,tag). The mesh is in the frame of the scene (Cartesian
+  !> bohr, as the atoms of the cell: without the molecular origin
+  !> molx0 that the shapes of show_transient_shapes have), with its
+  !> colors and opacity. Without mesh, the one the scene has is only
+  !> kept for this frame, and found says whether there was one: the
+  !> caller passes the mesh if there was not, or whenever it changes
+  !> (it is not compared with the one in the scene). A scene in
+  !> reciprocal space takes none.
+  module subroutine scene_show_transient_mesh(s,owner,tag,mesh,found)
+    class(scene), intent(inout), target :: s
+    integer*8, intent(in) :: owner
+    integer, intent(in) :: tag
+    type(dl_mesh), intent(in), optional :: mesh
+    logical, intent(out), optional :: found
+
+    integer :: i, id
+    type(scene_transmesh), allocatable :: aux(:)
+
+    if (present(found)) found = .false.
+    if (s%space == space_recip) return
+
+    id = 0
+    do i = 1, s%nmshtrans
+       if (s%mshtrans(i)%owner == owner .and. s%mshtrans(i)%itag == tag) then
+          id = i
+          exit
+       end if
+    end do
+    if (present(found)) found = (id > 0)
+    if (id > 0) s%mshtrans(id)%armed = .true.
+    if (.not.present(mesh)) return
+
+    if (id == 0) then
+       if (.not.allocated(s%mshtrans)) then
+          allocate(s%mshtrans(4))
+       elseif (s%nmshtrans == size(s%mshtrans,1)) then
+          allocate(aux(2*s%nmshtrans))
+          aux(1:s%nmshtrans) = s%mshtrans
+          call move_alloc(aux,s%mshtrans)
+       end if
+       s%nmshtrans = s%nmshtrans + 1
+       id = s%nmshtrans
+       s%mshtrans(id)%owner = owner
+       s%mshtrans(id)%itag = tag
+       s%mshtrans(id)%armed = .true.
+    end if
+    s%mshtrans(id)%mesh = mesh
+    call transient_dirty(s)
+
+  end subroutine scene_show_transient_mesh
 
   !> Show the vibration displacement arrows for the mode currently selected
   !> in the scene (iqpt_selected/ifreq_selected) as a transient shapes object

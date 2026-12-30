@@ -32,7 +32,7 @@ module windows
   use sigmahole, only: sigmahole_options, sigmahole_results
   use fragmentmod, only: fragment
   use interfaces_cimgui, only: ImVec2
-  use utils, only: iw_section, iw_plotcurve, iw_cmap_hot
+  use utils, only: iw_section, iw_plotcurve, iw_cmap_hot, iw_cmap_rdbu
   use global, only: rborder_def
   use meshmod, only: mesh_level_small, mesh_level_good
   use hirshfeld, only: hirsh_tol_def, hirsh_maxit_def
@@ -908,6 +908,7 @@ module windows
      type(sys_ref) :: sys ! system the form is set up for
      type(iw_section) :: secatoms ! the atoms section
      type(iw_section) :: secsurf ! the surface section
+     type(iw_section) :: secdisp ! the display section
      type(iw_section) :: secres ! the section of the results
      integer :: ix = 0 ! the atom with the sigma-holes (cell atom; 0 = none yet)
      integer :: ib = 0 ! the atom bonded to it, opposite to the sigma-holes (cell atom; 0 = none yet)
@@ -915,6 +916,13 @@ module windows
      real*8 :: maxang = 90d0 ! the surface up to this angle from the continuation of the bond (degrees)
      integer(c_int) :: npts(2) = 101 ! points around the bond axis and along the angle from it
      integer :: iunit = 0 ! units of the magnitude in the table (shunit_*)
+     ! the surface of the results in the view, colored by the potential
+     logical :: showsurf = .true. ! whether it is drawn
+     real*8 :: surfalpha = 0.75d0 ! opacity (1 = opaque)
+     integer :: icmap = iw_cmap_rdbu ! colormap (index into iw_cmap_name)
+     real*8 :: maprange(2) = 0d0 ! potential at the two ends of the colormap (a.u.)
+     logical :: maprange_auto = .true. ! the range is that of the results, symmetric about zero
+     logical :: meshdirty = .false. ! the surface in the view is not the one of the results and these settings
      ! pending pick of the atom in the view
      logical :: picking = .false.
      integer :: pickview = 0
@@ -3493,6 +3501,28 @@ module windows
        logical, intent(inout) :: ttshown
        logical :: changed
      end function draw_editrep_latvec
+     module function colormap_widget(icmap,icmap_auto,idsuffix,tooltip,gap,ttshown) result(changed)
+       integer, intent(inout) :: icmap
+       logical, intent(inout) :: icmap_auto
+       character(len=*), intent(in) :: idsuffix, tooltip
+       logical, intent(in) :: gap
+       logical, intent(inout) :: ttshown
+       logical :: changed
+     end function colormap_widget
+     module function maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown) result(changed)
+       real*8, intent(inout) :: maprange(2)
+       logical, intent(inout) :: maprange_auto
+       logical, intent(in) :: known
+       character(len=*), intent(in) :: idsuffix, tooltip
+       logical, intent(inout) :: ttshown
+       logical :: changed
+     end function maprange_widgets
+     module function opacity_widget(alpha,idsuffix,what,ttshown) result(changed)
+       real*8, intent(inout) :: alpha
+       character(len=*), intent(in) :: idsuffix, what
+       logical, intent(inout) :: ttshown
+       logical :: changed
+     end function opacity_widget
      module function draw_editrep_surface(w,ttshown) result(changed)
        class(window), intent(inout), target :: w
        logical, intent(inout) :: ttshown

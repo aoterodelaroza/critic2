@@ -1807,10 +1807,7 @@ contains
             ch = colormap_widget(sf%icmap,sf%icmap_auto,"surfmap","Colors the values are drawn with",&
                .false.,ttshown)
             changed = changed .or. ch
-            call iw_text("Opacity",alignframe=.true.,gap=.true.)
-            ch = iw_dragfloat_real8("##surfmapalpha",x1=sf%alpha,speed=0.005d0,min=0d0,max=1d0,&
-               decimal=3,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
-            call iw_tooltip("Opacity of the surface (0 = transparent, 1 = opaque)",ttshown)
+            ch = opacity_widget(sf%alpha,"surfmap","surface",ttshown)
             changed = changed .or. ch
 
             ! the range the colormap spans, and whether it follows the values
@@ -3912,7 +3909,7 @@ contains
   !> and tooltip explains what is colored; with gap, the line
   !> continues one that has widgets already. Returns whether it
   !> changed.
-  function colormap_widget(icmap,icmap_auto,idsuffix,tooltip,gap,ttshown) result(changed)
+  module function colormap_widget(icmap,icmap_auto,idsuffix,tooltip,gap,ttshown) result(changed)
     use utils, only: iw_text, iw_tooltip, iw_combo_simple, iw_cmap_optstr, iw_ncmap
     integer, intent(inout) :: icmap
     logical, intent(inout) :: icmap_auto
@@ -3940,7 +3937,7 @@ contains
   !> which values) and the range, to type if it does not and
   !> otherwise as text, if it is known (the object was drawn with it).
   !> idsuffix makes the IDs unique. Returns whether any changed.
-  function maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown) result(changed)
+  module function maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown) result(changed)
     use utils, only: iw_text, iw_tooltip, iw_checkbox, iw_dragfloat_real8
     use tools_io, only: string
     real*8, intent(inout) :: maprange(2)
@@ -3975,7 +3972,7 @@ contains
   !> tooltips; with gap, the line continues one that has widgets
   !> already. Returns whether any changed.
   function color_opacity_widgets(rgb,alpha,idsuffix,what,gap,ttshown) result(changed)
-    use utils, only: iw_text, iw_tooltip, iw_coloredit, iw_dragfloat_real8
+    use utils, only: iw_text, iw_tooltip, iw_coloredit
     real(c_float), intent(inout) :: rgb(3)
     real*8, intent(inout) :: alpha
     character(len=*), intent(in) :: idsuffix, what
@@ -3989,13 +3986,28 @@ contains
     changed = iw_coloredit("##" // idsuffix // "color",rgb=rgb,sameline=.true.)
     call iw_tooltip("Color of the " // what,ttshown)
 
-    call iw_text("Opacity",alignframe=.true.,gap=.true.)
-    ch = iw_dragfloat_real8("##" // idsuffix // "alpha",x1=alpha,speed=0.005d0,min=0d0,max=1d0,&
-       decimal=3,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
-    call iw_tooltip("Opacity of the " // what // " (0 = transparent, 1 = opaque)",ttshown)
+    ch = opacity_widget(alpha,idsuffix,what,ttshown)
     changed = changed .or. ch
 
   end function color_opacity_widgets
+
+  !> The opacity widget of an object, with its label, continuing a
+  !> line that has widgets already. idsuffix makes the ID unique and
+  !> what names what is drawn in the tooltip. Returns whether it
+  !> changed.
+  module function opacity_widget(alpha,idsuffix,what,ttshown) result(changed)
+    use utils, only: iw_text, iw_tooltip, iw_dragfloat_real8
+    real*8, intent(inout) :: alpha
+    character(len=*), intent(in) :: idsuffix, what
+    logical, intent(inout) :: ttshown
+    logical :: changed
+
+    call iw_text("Opacity",alignframe=.true.,gap=.true.)
+    changed = iw_dragfloat_real8("##" // idsuffix // "alpha",x1=alpha,speed=0.005d0,min=0d0,max=1d0,&
+       decimal=3,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+    call iw_tooltip("Opacity of the " // what // " (0 = transparent, 1 = opaque)",ttshown)
+
+  end function opacity_widget
 
   !> The border size and color widgets of the spheres of an object
   !> (border_size in bohr, or bohr^-1 drawn in the reciprocal scene of

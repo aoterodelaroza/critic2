@@ -32,6 +32,7 @@ submodule (windows) sigmahole
   !xx! private procedures
   ! function sh_options(sh,isys) result(opts)
   ! function sh_atom_label(isys,iat) result(str)
+  ! subroutine sh_autorange(sh)
 
   ! the units of the magnitude (shunit_*), numbered as the entries of
   ! their combo: names, factors from atomic units, and decimals
@@ -75,6 +76,11 @@ submodule (windows) sigmahole
   real*8, parameter :: hole_radhover = 0.45d0
   real*8, parameter :: line_rad = 0.04d0
 
+  ! tags of the transient objects of the window in the view: the
+  ! markers (shapes) and the surface (mesh)
+  integer, parameter :: itag_markers = 1
+  integer, parameter :: itag_surface = 2
+
 contains
 
   !> Draw the sigma-holes window: the sigma-holes of an atom of the
@@ -87,7 +93,7 @@ contains
     use sigmahole, only: sigmahole_options, sigmahole_results, sigmahole_check
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
        iw_separatortext, iw_combo_simple, iw_inputint, iw_dragfloat_real8, iw_calcheight,&
-       iw_table_column, iw_table_headers_row, iw_cell_right, iw_highlight_selectable
+       iw_table_column, iw_table_headers_row, iw_cell_right, iw_highlight_selectable, iw_checkbox
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
@@ -237,6 +243,31 @@ contains
           end if
        end if
 
+       ! the surface of the results in the view
+       call iw_separatortext("Display",w%sh%secdisp,hasmore=.true.)
+       if (w%sh%secdisp%open) then
+          ! (a surface that was hidden is made again when it is shown)
+          ch = iw_checkbox("Show surface",w%sh%showsurf,labelleft=.true.)
+          call iw_tooltip("Draw in the view the part of the surface that was examined, colored by&
+             & the electrostatic potential on it",ttshown)
+          ch = opacity_widget(w%sh%surfalpha,"sigmahole","surface",ttshown)
+          if (ch) w%sh%meshdirty = .true.
+          if (w%sh%secdisp%more) then
+             ldum = .false. ! no automatic colormap here
+             ch = colormap_widget(w%sh%icmap,ldum,"sigmahole","Colors the electrostatic potential is&
+                & drawn with",.false.,ttshown)
+             if (ch) w%sh%meshdirty = .true.
+             ch = maprange_widgets(w%sh%maprange,w%sh%maprange_auto,w%sh%hasres,"sigmahole",&
+                "Span the colormap over the electrostatic potential on this surface, in a range&
+                & symmetric about zero. Give a range (in atomic units) to compare the colors of&
+                & several calculations",ttshown)
+             if (ch) then
+                call sh_autorange(w%sh)
+                w%sh%meshdirty = .true.
+             end if
+          end if
+       end if
+
        ! whether the form can be calculated, and whether the results
        ! are those of the form
        opts = sh_options(w%sh,isys)
@@ -262,9 +293,10 @@ contains
        end if
        if (w%sh%secres%open) call draw_results()
 
-       ! the atoms of the form and the sigma-holes of the results, in
-       ! the view (whichever sections are open)
+       ! the atoms of the form, and the sigma-holes and the surface of
+       ! the results, in the view (whichever sections are open)
        call draw_markers()
+       call draw_surface()
 
        ! the notes, what is wrong with the form, and the messages
        if (len(dropmsg) > 0) call iw_text(dropmsg,wrap=.true.)
@@ -548,9 +580,47 @@ contains
          shp(2*i+2) = rep_shape(kind=shapekind_cylinder,x1=x0,&
             v=reshape((/xh-x0,0d0,0d0,0d0,0d0,0d0,0d0/),(/3,3/)),rad=radl,rgb=rgb)
       end do
-      call win(iview)%sc%show_transient_shapes(w%uid,1,shp)
+      call win(iview)%sc%show_transient_shapes(w%uid,itag_markers,shp)
 
     end subroutine draw_markers
+
+    !> Show in the anchor view the surface of the results, colored by
+    !> the electrostatic potential on it. The scene keeps the mesh: it
+    !> is made again only when the scene does not have it or when the
+    !> results or the display settings changed (meshdirty).
+    subroutine draw_surface()
+      use shapes, only: dl_mesh
+      use representations, only: colormap_colors
+      use sigmahole, only: sigmahole_mesh
+      type(dl_mesh) :: m
+      real*8, allocatable :: xv(:,:), xn(:,:), val(:)
+      integer, allocatable :: idx(:,:)
+      logical, allocatable :: vok(:)
+      logical :: found
+
+      if (.not.w%sh%showsurf .or. .not.w%sh%hasres) return
+      if (.not.associated(win(iview)%sc)) return
+      if (win(iview)%sc%isinit == 0) return
+      call win(iview)%sc%show_transient_mesh(w%uid,itag_surface,found=found)
+      if (found .and. .not.w%sh%meshdirty) return
+
+      ! the mesh is in the frame of the atoms of the cell, which is
+      ! the one of the scene
+      call sigmahole_mesh(w%sh%res,xv,xn,idx,val)
+      if (.not.allocated(xv)) return
+      m%nv = size(xv,2)
+      m%nf = size(idx,2)
+      m%x = real(xv,c_float)
+      m%nrm = real(xn,c_float)
+      m%idx = int(idx - 1,c_int)
+      m%alpha = real(w%sh%surfalpha,c_float)
+      allocate(m%rgbv(3,m%nv),vok(m%nv))
+      vok = .true.
+      call colormap_colors(val,vok,w%sh%icmap,.false.,w%sh%maprange,.false.,m%rgbv)
+      call win(iview)%sc%show_transient_mesh(w%uid,itag_surface,mesh=m)
+      w%sh%meshdirty = .false.
+
+    end subroutine draw_surface
 
     !> The halo around cell atom iat, with color rgb (the shapes are in
     !> the absolute frame of the molecule: molx0 is added).
@@ -741,6 +811,8 @@ contains
        ", density " // strden // " a.u., up to " // string_nozeros(opts%maxang,1) //&
        "°, " // string(opts%nu) // " × " // string(opts%nv) // " points"
     w%sh%hasres = .true.
+    call sh_autorange(w%sh)
+    w%sh%meshdirty = .true.
     w%errmsg = ""
 
   end subroutine run_sigmahole
@@ -777,5 +849,18 @@ contains
     str = anchor_label(isys,int((/iat,0,0,0/),c_int),"?",species=.true.)
 
   end function sh_atom_label
+
+  !> If the range of the colormap of the surface of sh is automatic,
+  !> set it: that of the electrostatic potential of its results,
+  !> symmetric about zero, so that the neutral middle of the colormap
+  !> is at zero. Nothing is done without results.
+  subroutine sh_autorange(sh)
+    type(sigmahole_state), intent(inout) :: sh
+
+    if (.not.sh%hasres .or. .not.sh%maprange_auto) return
+    sh%maprange(2) = maxval(abs(sh%res%mval))
+    sh%maprange(1) = -sh%maprange(2)
+
+  end subroutine sh_autorange
 
 end submodule sigmahole

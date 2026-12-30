@@ -1706,6 +1706,7 @@ module representations
   public :: iso_default_isovalue
   public :: atprop_region_rgb
   public :: colormap_auto
+  public :: colormap_colors
   public :: iso_slot_hascolors
   public :: atoms_hascolors
   public :: colorbar_rep
