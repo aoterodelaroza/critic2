@@ -1,0 +1,59 @@
+title: Sigma-Holes
+manual: misc/#c2-sigmahole
+cite: sigmahole_2016
+
+Finds and characterizes the sigma-holes of an atom of a molecule. A sigma-hole is a region
+of positive electrostatic potential on the surface of an atom, on the side opposite to one
+of its covalent bonds; it is what makes halogen, chalcogen and pnictogen bonds possible.
+Here the surface of the molecule is an isosurface of the electron density, and a sigma-hole
+is a maximum of the electrostatic potential on the part of that surface around the
+continuation of the bond.
+
+The system must be a molecule, and its reference field a closed-shell wavefunction read
+with its basis set (a Gaussian formatted checkpoint file), which is what the calculation of
+the electrostatic potential needs.
+
+# Options
+
+- "Atom": the atom whose sigma-holes are calculated. "Pick" chooses it in the view. The
+  window starts with the heaviest atom that has a bond.
+- "Bonded to": the atom at the other end of the bond. The sigma-holes are searched for
+  around the continuation of the line that goes from this atom to the first one. The list
+  has the atoms bonded to the first one (all the others, if it has no bonds).
+- "Density (a.u.)": the electron density of the isosurface. The usual value is 0.001 a.u.
+- "Maximum angle (°)" (More): the part of the surface that is examined, up to this angle
+  from the continuation of the bond as seen from the atom. With 90°, it is the half of the
+  surface of the atom on the far side of the bond. With a wider angle more than one
+  sigma-hole of the atom may appear (for instance, those opposite to the other bonds of a
+  sulfur or phosphorus atom), and also weaker maxima that are not sigma-holes; if the
+  surface reaches the rest of the molecule, it is not found and the calculation stops.
+- "Points" (More): the number of points around the axis of the bond and along the angle
+  from it. The time of the calculation is proportional to their product.
+
+# Results
+
+"Calculate" finds the surface and the potential on it, which takes from seconds to minutes
+depending on the size of the molecule and the number of points (Esc cancels it). The table
+has one row for each sigma-hole:
+
+- "Distance (Å)": the distance from the atom to the sigma-hole.
+- "Angle (°)": the linearity, the angle between the bond and the line from the atom to the
+  sigma-hole (180° if it is on the continuation of the bond).
+- "Magnitude": the electrostatic potential at the sigma-hole, in the "Magnitude units"
+  chosen. A value that is not positive means that the atom has a maximum of the potential
+  there, but not a sigma-hole that can attract a nucleophile.
+- "Range (Å)": the distance from the atom to the point where the potential changes sign,
+  going away from the atom through the sigma-hole. It is not available (n/a) if the
+  potential does not change sign nearby.
+- "Size (Å²)": the area of the region of the surface around the sigma-hole where the
+  potential is positive. It is not available if that region has more than one maximum
+  ("Region with 2 maxima" in the notes, or more) or if the potential is not positive; if
+  the region reaches the maximum angle ("At maximum angle" in the notes), it is the area of
+  the part inside.
+
+The positions are refined from the points of the grid; "Not refined" in the notes marks a
+sigma-hole whose values are those of a point of the grid. A right click on the headers of
+the table writes it to the output console or to a file.
+
+"Write Files..." writes the surface of the last calculation with the potential on it to a
+data file (lengths in Å, potential in a.u.), and a gnuplot script that plots it.

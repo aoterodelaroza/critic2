@@ -54,7 +54,8 @@ The tool windows, described in the other help topics.
 - "Simulated Experiments": "Powder Diffraction..." (it opens with no system loaded too, for
   the patterns read from files) and "STM Image...".
 - "Field Plots": "Point Properties...", "Line Profile...", "Plane Map...",
-  "Isosurface...", "Calculate Grid...", "NCI Plot...", "Molecular Orbitals...".
+  "Isosurface...", "Calculate Grid...", "NCI Plot...", "Sigma-Holes...", "Molecular
+  Orbitals...".
 - "QTAIM": "Critical Points...", "Trace Gradient Paths...".
 - "Integration": "Atomic Properties...".
 

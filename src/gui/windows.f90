@@ -29,6 +29,7 @@ module windows
   use systems, only: sys_ref
   use nci, only: nci_options, nci_result
   use stm, only: stm_frame
+  use sigmahole, only: sigmahole_options, sigmahole_results
   use fragmentmod, only: fragment
   use interfaces_cimgui, only: ImVec2
   use utils, only: iw_section, iw_plotcurve, iw_cmap_hot
@@ -895,6 +896,42 @@ module windows
      logical :: refit = .false.
   end type stm_state
   public :: stm_state
+
+  !> Per-window state of the sigma-holes window (Tools > Field Plots >
+  !> Sigma-Holes, the SIGMAHOLE keyword): the atom that has the
+  !> sigma-holes and the atom it is bonded to, the isosurface of the
+  !> electron density on which the electrostatic potential is
+  !> examined, a pending pick in the view, the results of the last
+  !> calculation with what they were calculated for, and the pending
+  !> job.
+  type sigmahole_state
+     type(sys_ref) :: sys ! system the form is set up for
+     type(iw_section) :: secatoms ! the atoms section
+     type(iw_section) :: secsurf ! the surface section
+     type(iw_section) :: secres ! the section of the results
+     integer :: ix = 0 ! the atom with the sigma-holes (cell atom; 0 = none yet)
+     integer :: ib = 0 ! the atom bonded to it, opposite to the sigma-holes (cell atom; 0 = none yet)
+     real*8 :: isoval = 1d-3 ! electron density of the isosurface (a.u.)
+     real*8 :: maxang = 90d0 ! the surface up to this angle from the continuation of the bond (degrees)
+     integer(c_int) :: npts(2) = 101 ! points around the bond axis and along the angle from it
+     integer :: iunit = 0 ! units of the magnitude in the table (shunit_*)
+     ! pending pick of the atom in the view
+     logical :: picking = .false.
+     integer :: pickview = 0
+     type(pairpick) :: pick
+     ! the results of the last calculation (if hasres), the options and
+     ! the field they were calculated with, the time of the last change
+     ! of the geometry then, and what they are of, for the titles
+     logical :: hasres = .false.
+     type(sigmahole_results) :: res
+     type(sigmahole_options) :: ropts
+     type(field_ref) :: rfield
+     real*8 :: rtime = 0d0
+     character(len=:), allocatable :: rtitle
+     ! the system of the job requested (run_sigmahole)
+     integer :: jsys = 0
+  end type sigmahole_state
+  public :: sigmahole_state
 
   ! Grid spacing the crystal voids window starts from (Å)
   real*8, parameter, public :: voids_spacing_def = 0.15d0
@@ -2403,6 +2440,7 @@ module windows
      type(slicemap_state) :: smap ! the plot of the map of a plane map object (editrep window); szmap, lims, imgscale: also the plots of the NCI plot, atomic environments, compare structures and powder diffraction windows; tex, tmin, tmax, szmap, lims, imgscale: the image of the STM image window
      type(cube_state) :: cu ! the quantity, region, and grid of the cube window
      type(stm_state) :: stm ! the form and the image of the STM image window
+     type(sigmahole_state) :: sh ! the form and the results of the sigma-holes window
      type(atprop_state) :: ap ! the form of the atomic properties window
      type(nci_state) :: nc ! the form, fragments, and results of the NCI plot window
      ! help window
@@ -2582,6 +2620,10 @@ module windows
      procedure :: draw_stm
      procedure :: block_stm
      procedure :: run_stm
+     ! sigma-holes
+     procedure :: draw_sigmahole
+     procedure :: block_sigmahole
+     procedure :: run_sigmahole
      ! atomic properties
      procedure :: draw_atprop
      procedure :: block_atprop
@@ -2675,6 +2717,7 @@ module windows
   integer, parameter, public :: wintype_powder = 39
   integer, parameter, public :: wintype_stm = 40
   integer, parameter, public :: wintype_atprop = 41
+  integer, parameter, public :: wintype_sigmahole = 42
 
   ! window purposes
   integer, parameter, public :: wpurp_unknown = 0
@@ -2699,6 +2742,7 @@ module windows
   integer, parameter, public :: wpurp_dialog_savencifiles = 19
   integer, parameter, public :: wpurp_dialog_savestmfiles = 20
   integer, parameter, public :: wpurp_dialog_openfieldfiles = 21
+  integer, parameter, public :: wpurp_dialog_savesigmaholefiles = 22
   ! largest size of the font atlas glyphs of an image for print (pixels; ipPrintContextCreate)
   real(c_float), parameter :: print_bakemax = 128._c_float
 
@@ -3785,6 +3829,16 @@ module windows
      module subroutine run_stm(w)
        class(window), intent(inout), target :: w
      end subroutine run_stm
+     !xx! sigmahole submodule !xx!
+     module subroutine draw_sigmahole(w)
+       class(window), intent(inout), target :: w
+     end subroutine draw_sigmahole
+     module subroutine block_sigmahole(w)
+       class(window), intent(inout), target :: w
+     end subroutine block_sigmahole
+     module subroutine run_sigmahole(w)
+       class(window), intent(inout), target :: w
+     end subroutine run_sigmahole
      !xx! atprop submodule !xx!
      module subroutine draw_atprop(w)
        class(window), intent(inout), target :: w

@@ -66,7 +66,8 @@ contains
        w%purpose == wpurp_dialog_savecpfile.or.w%purpose == wpurp_dialog_savetablefile.or.&
        w%purpose == wpurp_dialog_saveobjfile.or.w%purpose == wpurp_dialog_savetextfile.or.&
        w%purpose == wpurp_dialog_savemapfile.or.w%purpose == wpurp_dialog_savegridfile.or.&
-       w%purpose == wpurp_dialog_savencifiles.or.w%purpose == wpurp_dialog_savestmfiles) then
+       w%purpose == wpurp_dialog_savencifiles.or.w%purpose == wpurp_dialog_savestmfiles.or.&
+       w%purpose == wpurp_dialog_savesigmaholefiles) then
        ! file dialogs => quit if the caller window is gone
        doquit = (idp == 0)
     end if
@@ -178,8 +179,9 @@ contains
              w%purpose == wpurp_dialog_savecpfile.or.w%purpose == wpurp_dialog_savetablefile.or.&
              w%purpose == wpurp_dialog_savetextfile.or.w%purpose == wpurp_dialog_savemapfile.or.&
              w%purpose == wpurp_dialog_savegridfile.or.w%purpose == wpurp_dialog_savencifiles.or.&
-             w%purpose == wpurp_dialog_savestmfiles) then
-             !! save dialogs: image, structure, CPs, text file, plane map image, grid, NCI files, STM files, table !!
+             w%purpose == wpurp_dialog_savestmfiles.or.w%purpose == wpurp_dialog_savesigmaholefiles) then
+             !! save dialogs: image, structure, CPs, text file, plane map image, grid, NCI files, STM files,
+             !! sigma-hole files, table !!
              cstr = IGFD_GetFilePathName(w%dptr)
              call C_F_string_alloc(cstr,name)
              call c_free(cstr)

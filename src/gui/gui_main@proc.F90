@@ -951,19 +951,20 @@ contains
        wintype_vibrations, wintype_dynamics, wintype_builder, wintype_extract,&
        wintype_rattle, wintype_mo, wintype_voids, wintype_kpoints, wintype_environ, wintype_cp,&
        wintype_gpaths, wintype_point, wintype_line, wintype_cube, wintype_nci, wintype_compare, win,&
-       wintype_powder, wintype_stm, wintype_atprop
+       wintype_powder, wintype_stm, wintype_atprop, wintype_sigmahole
     use utils, only: iw_tooltip, iw_menuitem, iw_beginmenu
     use representations, only: reptype_slice, repflavor_slice, reptype_isosurface,&
        repflavor_isosurface, reptype_kpath, repflavor_kpath
     use keybindings, only: BIND_GEOMETRY, BIND_RECALC_BONDS, BIND_BUILDER
     use types, only: field_evaluation_avail, fieldeval_category_mo
+    use fieldmod, only: type_wfn
     integer, intent(in) :: isys
     integer, intent(in) :: idparent
     logical, intent(inout) :: ttshown
     logical, intent(inout), optional :: launchgeometry
 
     integer(c_int) :: idum
-    logical :: enabled, ok
+    logical :: enabled, ok, okmep
     type(field_evaluation_avail) :: av
 
     enabled = ok_system(isys,sys_init)
@@ -1121,13 +1122,25 @@ contains
           & density gradient and the signed density of a field on a grid and plot the&
           & isosurfaces of the former colored by the latter",ttshown)
 
-       ! molecular orbitals: enabled only if the reference field of the
-       ! system can calculate them
+       ! molecular orbitals and sigma-holes: enabled only if the
+       ! reference field of the system can calculate the orbitals and
+       ! the electrostatic potential (a wavefunction of a molecule
+       ! with the data for the molecular integrals)
        ok = sys(isys)%goodfield(sys(isys)%iref)
+       okmep = .false.
        if (ok) then
           call sys(isys)%f(sys(isys)%iref)%eval_avail(av)
           ok = av%avail(fieldeval_category_mo)
+          okmep = sys(isys)%c%ismolecule .and. sys(isys)%f(sys(isys)%iref)%type == type_wfn
+          if (okmep) okmep = allocated(sys(isys)%f(sys(isys)%iref)%wfn%cint)
        end if
+
+       ! sigma-holes of an atom (SIGMAHOLE)
+       if (iw_menuitem("Sigma-Holes...",enabled=okmep)) &
+          idum = stack_create_window(wintype_sigmahole,.true.,idparent=idparent,orraise=-1)
+       call iw_tooltip("Find the sigma-holes of an atom of a molecule: the maxima of the&
+          & electrostatic potential on an isosurface of the electron density, opposite to one of&
+          & its bonds, from the wavefunction that is the reference field",ttshown)
        if (iw_menuitem("Molecular Orbitals...",enabled=ok)) &
           idum = stack_create_window(wintype_mo,.true.,idparent=idparent,orraise=-1)
        call iw_tooltip("Display the molecular orbitals of the reference field for this system",ttshown)

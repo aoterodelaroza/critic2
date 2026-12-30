@@ -31,14 +31,14 @@ submodule (windows) help
 
   ! the topics, in the order of the list; the key is the name of the
   ! file in helpdoc/ and the key window_help_topic gives
-  integer, parameter :: nhelp = 28
+  integer, parameter :: nhelp = 29
   character(len=10), parameter :: help_key(nhelp) = (/&
      "index     ",&
      "menus     ","tree      ","console   ","view      ",&
      "geometry  ","builder   ","extract   ",&
      "vibrations","dynamics  ","rattle    ",&
      "environ   ","voids     ","kpoints   ","kpath     ","compare   ","powder    ","stm       ",&
-     "point     ","line      ","planemap  ","isosurface","cube      ","nci       ","mo        ",&
+     "point     ","line      ","planemap  ","isosurface","cube      ","nci       ","sigmahole ","mo        ",&
      "cp        ","gpaths    ",&
      "atprop    "/)
 
@@ -48,7 +48,7 @@ submodule (windows) help
      "Overview             ","Critic2 interface    ","Structure            ","Dynamics             ",&
      "Structure analysis   ","Simulated experiments","Field plots          ","QTAIM                ",&
      "Integration          "/)
-  integer, parameter :: help_igroup(nhelp) = (/1, 2,2,2,2, 3,3,3, 4,4,4, 5,5,5,5,5, 6,6, 7,7,7,7,7,7,7, 8,8, 9/)
+  integer, parameter :: help_igroup(nhelp) = (/1, 2,2,2,2, 3,3,3, 4,4,4, 5,5,5,5,5, 6,6, 7,7,7,7,7,7,7,7, 8,8, 9/)
 
   ! width of the topic list (characters)
   integer, parameter :: help_list_width = 27
@@ -258,6 +258,8 @@ contains
        key = "line"
     elseif (w%type == wintype_cube) then
        key = "cube"
+    elseif (w%type == wintype_sigmahole) then
+       key = "sigmahole"
     elseif (w%type == wintype_nci) then
        key = "nci"
     elseif (w%type == wintype_mo) then

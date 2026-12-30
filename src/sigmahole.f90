@@ -95,14 +95,16 @@ module sigmahole
        type(sigmahole_results), intent(out) :: res
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine sigmahole_calc
-     module subroutine sigmahole_write_dat(res,file,errmsg)
+     module subroutine sigmahole_write_dat(res,file,errmsg,units)
        type(sigmahole_results), intent(in) :: res
        character*(*), intent(in) :: file
        character(len=:), allocatable, intent(out) :: errmsg
+       integer, intent(in), optional :: units
      end subroutine sigmahole_write_dat
-     module subroutine sigmahole_write_gnu(file,datname,errmsg)
+     module subroutine sigmahole_write_gnu(file,datname,errmsg,units)
        character*(*), intent(in) :: file, datname
        character(len=:), allocatable, intent(out) :: errmsg
+       integer, intent(in), optional :: units
      end subroutine sigmahole_write_gnu
   end interface
 

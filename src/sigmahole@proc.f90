@@ -906,20 +906,24 @@ contains
   end subroutine sigmahole_calc
 
   !> Write the isosurface and the electrostatic potential on it (res,
-  !> from sigmahole_calc) to a data file, one line per ray, in the
-  !> output units. Returns a non-empty errmsg if the file could not be
-  !> written.
-  module subroutine sigmahole_write_dat(res,file,errmsg)
+  !> from sigmahole_calc) to a data file, one line per ray, with the
+  !> lengths in the given units (iunit_bohr or iunit_ang; by default,
+  !> the output units). Returns a non-empty errmsg if the file could
+  !> not be written.
+  module subroutine sigmahole_write_dat(res,file,errmsg,units)
     use global, only: iunit, dunit0
     use tools_io, only: fopen_write, fclose, string
     type(sigmahole_results), intent(in) :: res
     character*(*), intent(in) :: file
     character(len=:), allocatable, intent(out) :: errmsg
+    integer, intent(in), optional :: units
 
-    integer :: lu, iu, iv, i
+    integer :: lu, iu, iv, i, iun
     real*8 :: u, v, th, ph, xl(3)
 
     errmsg = ""
+    iun = iunit
+    if (present(units)) iun = units
     lu = fopen_write(file,errstop=.false.)
     if (lu < 0) then
        errmsg = "Error opening the file: " // trim(file)
@@ -933,8 +937,8 @@ contains
 
           write (lu,'(99(A," "))') string(u,'e',decimal=8), string(v,'e',decimal=8), &
              string(th,'e',decimal=8), string(ph,'e',decimal=8), &
-             (string(xl(i)*dunit0(iunit),'e',decimal=8),i=1,3), &
-             string(res%rval(iu,iv)*dunit0(iunit),'e',decimal=8), string(res%mval(iu,iv),'e',decimal=8)
+             (string(xl(i)*dunit0(iun),'e',decimal=8),i=1,3), &
+             string(res%rval(iu,iv)*dunit0(iun),'e',decimal=8), string(res%mval(iu,iv),'e',decimal=8)
        end do
        write (lu,*)
     end do
@@ -943,18 +947,22 @@ contains
   end subroutine sigmahole_write_dat
 
   !> Write a gnuplot script that plots the data file datname (from
-  !> sigmahole_write_dat). Returns a non-empty errmsg if the file could
-  !> not be written.
-  module subroutine sigmahole_write_gnu(file,datname,errmsg)
+  !> sigmahole_write_dat), whose lengths are in the given units
+  !> (iunit_bohr or iunit_ang; by default, the output units). Returns a
+  !> non-empty errmsg if the file could not be written.
+  module subroutine sigmahole_write_gnu(file,datname,errmsg,units)
     use global, only: iunit, iunit_bohr
     use tools_io, only: fopen_write, fclose
     character*(*), intent(in) :: file, datname
     character(len=:), allocatable, intent(out) :: errmsg
+    integer, intent(in), optional :: units
 
-    integer :: lu
+    integer :: lu, iun
     character*(:), allocatable :: uname
 
     errmsg = ""
+    iun = iunit
+    if (present(units)) iun = units
     lu = fopen_write(file,errstop=.false.)
     if (lu < 0) then
        errmsg = "Error opening the file: " // trim(file)
@@ -973,7 +981,7 @@ contains
     write (lu,'("unset key")')
     write (lu,'("")')
     write (lu,'("set view equal xyz")')
-    if (iunit == iunit_bohr) then
+    if (iun == iunit_bohr) then
        uname = "bohr"
     else
        uname = "ang"

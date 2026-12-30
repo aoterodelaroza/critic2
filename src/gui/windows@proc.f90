@@ -352,7 +352,7 @@ contains
              if (ok.and.type == wintype_dialog.and.present(purpose).and.present(idparent)) then
                 if (purpose == wpurp_dialog_savegridfile .or. purpose == wpurp_dialog_savencifiles .or.&
                    purpose == wpurp_dialog_savemapfile .or. purpose == wpurp_dialog_savetextfile .or.&
-                   purpose == wpurp_dialog_savestmfiles) &
+                   purpose == wpurp_dialog_savestmfiles .or. purpose == wpurp_dialog_savesigmaholefiles) &
                    ok = (win(i)%parent() == idparent)
              end if
              if (ok.and.type == wintype_editrep.and.present(isys).and.present(irep).and.present(idparent)) then
@@ -384,6 +384,7 @@ contains
              if (ok.and.type == wintype_cube.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_nci.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_stm.and.present(idparent)) ok = (win(i)%parent() == idparent)
+             if (ok.and.type == wintype_sigmahole.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_atprop.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_display.and.present(idparent)) ok = (win(i)%parent() == idparent)
              if (ok.and.type == wintype_water_cluster.and.present(idparent)) ok = (win(i)%parent() == idparent)
@@ -1012,6 +1013,10 @@ contains
        ! STM image window
        if (.not.present(idparent)) &
           call ferror('window_init','STM image window requires idparent',faterr)
+    elseif (type == wintype_sigmahole) then
+       ! sigma-holes window
+       if (.not.present(idparent)) &
+          call ferror('window_init','sigma-holes window requires idparent',faterr)
     elseif (type == wintype_atprop) then
        ! atomic properties window
        if (.not.present(idparent)) &
@@ -1175,6 +1180,8 @@ contains
        call w%block_nci()
     elseif (w%type == wintype_stm) then
        call w%block_stm()
+    elseif (w%type == wintype_sigmahole) then
+       call w%block_sigmahole()
     elseif (w%type == wintype_atprop) then
        call w%block_atprop()
     end if
@@ -1208,6 +1215,8 @@ contains
        call w%run_nci()
     elseif (w%type == wintype_stm) then
        call w%run_stm()
+    elseif (w%type == wintype_sigmahole) then
+       call w%run_sigmahole()
     elseif (w%type == wintype_atprop) then
        call w%run_atprop()
     end if
@@ -1460,6 +1469,7 @@ contains
     w%cs = compare_state() ! the comparison, with the patterns of the structures
     w%pw = powder_state() ! the patterns, with their reflections
     w%stm = stm_state() ! the image
+    w%sh = sigmahole_state() ! the results
     w%ap = atprop_state() ! the files of the recipe
     w%cp = cp_state() ! the seed list and the pending job
     w%env = environ_state() ! the neighbour lists
@@ -1967,6 +1977,15 @@ contains
              call dialog_initial_file(idp,"stm.dat",str2,str3)
              call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
                 1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
+          elseif (w%purpose == wpurp_dialog_savesigmaholefiles) then
+             ! the files of the sigma-holes window: the data file, and
+             ! the gnuplot script with the same name and its extension
+             w%name = "Write Sigma-Hole Files##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
+             str1 = "Sigma-hole surface data (*.dat) {.dat}" // c_null_char
+             idp = w%parent()
+             call dialog_initial_file(idp,"sigmahole.dat",str2,str3)
+             call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
+                1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
           elseif (w%purpose == wpurp_dialog_savencifiles) then
              ! the files of the NCI plot window: the root of their names
              ! is the chosen name without its extension
@@ -2087,6 +2106,8 @@ contains
           call init_window("NCI Plot",72,40,grow=.true.)
        elseif (w%type == wintype_stm) then
           call init_window("STM Image",64,36,grow=.true.)
+       elseif (w%type == wintype_sigmahole) then
+          call init_window("Sigma-Holes",80,20,grow=.true.)
        elseif (w%type == wintype_atprop) then
           call init_window("Atomic Properties",72,41,grow=.true.)
        elseif (w%type == wintype_display) then
@@ -2335,6 +2356,8 @@ contains
                 call w%draw_nci()
              elseif (w%type == wintype_stm) then
                 call w%draw_stm()
+             elseif (w%type == wintype_sigmahole) then
+                call w%draw_sigmahole()
              elseif (w%type == wintype_atprop) then
                 call w%draw_atprop()
              elseif (w%type == wintype_display) then

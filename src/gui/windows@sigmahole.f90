@@ -1,0 +1,697 @@
+! Copyright (c) 2019-2022 Alberto Otero de la Roza <aoterodelaroza@gmail.com>,
+! Ángel Martín Pendás <angel@fluor.quimica.uniovi.es> and Víctor Luaña
+! <victor@fluor.quimica.uniovi.es>.
+!
+! critic2 is free software: you can redistribute it and/or modify
+! it under the terms of the GNU General Public License as published by
+! the Free Software Foundation, either version 3 of the License, or (at
+! your option) any later version.
+!
+! critic2 is distributed in the hope that it will be useful,
+! but WITHOUT ANY WARRANTY; without even the implied warranty of
+! MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+! GNU General Public License for more details.
+!
+! You should have received a copy of the GNU General Public License
+! along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+! The sigma-holes window (the SIGMAHOLE keyword): the sigma-holes of
+! an atom of a molecule, which are the maxima of the electrostatic
+! potential on an isosurface of the electron density, on the side of
+! the atom opposite to one of its bonds, from the wavefunction that
+! is the reference field of the system. The table gives the position
+! of each sigma-hole (distance to the atom and angle with the bond),
+! its magnitude, its range and its size, and the surface with the
+! potential on it is written to the files of the keyword.
+submodule (windows) sigmahole
+  use interfaces_cimgui
+  use param, only: bohrtoa, hartokjmol, hartoev
+  use sigmahole, only: sigmahole_maxpts
+  implicit none
+
+  !xx! private procedures
+  ! function sh_options(sh,isys) result(opts)
+  ! function sh_atom_label(isys,iat) result(str)
+
+  ! the units of the magnitude (shunit_*), numbered as the entries of
+  ! their combo: names, factors from atomic units, and decimals
+  integer, parameter :: shunit_au = 0
+  integer, parameter :: shunit_kcal = 1
+  integer, parameter :: shunit_kj = 2
+  integer, parameter :: shunit_ev = 3
+  character(len=8), parameter :: shunit_name(0:3) = (/"a.u.    ","kcal/mol","kJ/mol  ","eV      "/)
+  real*8, parameter :: shunit_fac(0:3) = (/1d0,hartokjmol/4.184d0,hartokjmol,hartoev/)
+  integer, parameter :: shunit_dec(0:3) = (/6,2,2,4/)
+
+  ! the electron density of the isosurface (a.u.)
+  real*8, parameter :: isoval_min = 1d-6
+  real*8, parameter :: isoval_max = 1d0
+
+  ! the maximum angle (degrees)
+  real*8, parameter :: maxang_min = 1d0
+  real*8, parameter :: maxang_max = 179d0
+
+  ! the least number of points around the axis and along the angle
+  integer(c_int), parameter :: npts_min(2) = (/4_c_int,3_c_int/)
+
+  ! minimum height of the table (rows, with the header)
+  integer, parameter :: table_minlines = 5
+
+contains
+
+  !> Draw the sigma-holes window: the sigma-holes of an atom of the
+  !> molecule shown by the anchor view, on the side opposite to its
+  !> bond with another atom, from the reference field, as SIGMAHOLE
+  !> calculates them. The calculation is a blocking job
+  !> (run_sigmahole), requested with Calculate.
+  module subroutine draw_sigmahole(w)
+    use systems, only: sys, sysc, sys_init, ok_system
+    use sigmahole, only: sigmahole_options, sigmahole_results, sigmahole_check
+    use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
+       iw_separatortext, iw_combo_simple, iw_inputint, iw_dragfloat_real8, iw_calcheight,&
+       iw_table_column, iw_table_headers_row, iw_cell_right
+    use tools_io, only: string
+    class(window), intent(inout), target :: w
+
+    integer, parameter :: itable_holes = 1 ! the table, for table_write_*
+
+    logical :: doquit, goodsys, syschanged, ismol, okset, stale, ch, ldum
+    integer :: isys, iview, idum, istat, iref, ncand, icand, i
+    integer :: atpick(4)
+    integer, allocatable :: cand(:)
+    real*8 :: xc(3)
+    type(sigmahole_options) :: opts
+    character(len=:), allocatable :: errset, dropmsg
+    character(len=:,kind=c_char), allocatable :: strcand
+
+    logical, save :: ttshown = .false. ! tooltip flag
+
+    ! this window operates on the system shown by its anchor view
+    doquit = .not.w%anchor(iview,isys,syschanged)
+    goodsys = .not.doquit
+    if (goodsys) goodsys = ok_system(isys,sys_init)
+    ismol = .false.
+    if (goodsys) ismol = sys(isys)%c%ismolecule .and. sys(isys)%c%ncel > 1
+
+    ! initialize the state on the first pass
+    if (w%firstpass) then
+       w%sh = sigmahole_state()
+       w%errmsg = ""
+       w%okmsg = ""
+    end if
+
+    ! a new system: no atoms chosen and no results; the rest of the
+    ! form stays as it is
+    if (goodsys) then
+       if (.not.w%sh%sys%is(isys) .or. syschanged) then
+          call w%sh%sys%set(isys)
+          call cancel_pick()
+          w%errmsg = ""
+          w%okmsg = ""
+          call drop_results()
+          w%sh%ix = 0
+          w%sh%ib = 0
+          w%okfile = okfile_default(isys,"molecule","dat")
+          w%okfile = w%okfile(1:len(w%okfile)-4) // "_sigmahole.dat"
+          ! (a file chosen for the system before is not for this one)
+          w%okfile_set = .false.
+       end if
+       ! the results are not those of the molecule if its geometry
+       ! changed or their field is gone
+       if (w%sh%hasres) then
+          if (.not.w%sh%rfield%ok(sys(isys)) .or. sysc(isys)%timelastchange_geometry /= w%sh%rtime) then
+             call drop_results()
+             w%okmsg = ""
+          end if
+       end if
+    end if
+
+    ! a pending pick in the view it was armed on; dropped, releasing the
+    ! view, if the system is not ready or the window moved to another view
+    if (w%sh%picking) then
+       if (goodsys .and. ismol .and. iview == w%sh%pickview) then
+          call view_pick_result(iview,w%id,isys,w%sh%pick,istat,xc,atidx=atpick)
+          if (istat == ipick_point .and. atpick(1) > 0) w%sh%ix = atpick(1)
+          if (istat /= ipick_pending) w%sh%picking = .false.
+       else
+          call cancel_pick()
+       end if
+    end if
+
+    okset = .false.
+    stale = .false.
+    if (goodsys) then
+       ! the system and the field
+       iref = sys(isys)%iref
+       call iw_text("System",highlight=.true.)
+       call iw_text(string(isys) // ": " // trim(sysc(isys)%seed%name),sameline=.true.)
+       call iw_text("Field")
+       if (sys(isys)%goodfield(iref)) then
+          call iw_text(string(iref) // ": " // trim(sys(isys)%f(iref)%name),sameline=.true.)
+       else
+          call iw_text("<field not available>",sameline=.true.)
+       end if
+       call iw_tooltip("The reference field of the system: the wavefunction the electron density&
+          & and the electrostatic potential are calculated from",ttshown)
+    end if
+
+    if (goodsys .and. ismol) then
+       ! the atoms: those of the form if they are still atoms of the
+       ! molecule, and the second one of those the first can go with
+       call set_atoms()
+
+       call iw_separatortext("Atoms",w%sh%secatoms)
+       if (w%sh%secatoms%open) then
+          call iw_text("Atom",alignframe=.true.)
+          ldum = draw_anchor_button(iview,isys,int((/w%sh%ix,0,0,0/),c_int),"##sigmaholeatom",&
+             sameline=.true.,inert=.true.)
+          call iw_tooltip("Atom whose sigma-holes are calculated: its species and its index in the&
+             & molecule",ttshown)
+          if (iw_button("Pick##sigmaholepick",sameline=.true.,disabled=w%sh%picking)) then
+             w%sh%picking = .true.
+             w%sh%pickview = iview
+             call w%sh%pick%arm()
+             call win(iview)%viewmode_set_forced(vm_pick_atom,"Pick the atom with the sigma-holes",w%id)
+          end if
+          call iw_tooltip("Pick the atom in the view",ttshown)
+          strcand = ""
+          do i = 1, ncand
+             strcand = strcand // sh_atom_label(isys,cand(i)) // c_null_char
+          end do
+          call iw_text("Bonded to",alignframe=.true.,gap=.true.)
+          call iw_combo_simple("##sigmaholebase",strcand,icand,sameline=.true.,changed=ch)
+          if (ch .and. icand >= 0 .and. icand < ncand) w%sh%ib = cand(icand+1)
+          call iw_tooltip("The sigma-holes are searched for on the side of the atom opposite to its&
+             & bond with this one: around the continuation of the line that goes from this atom to&
+             & it. The atoms listed are those bonded to the atom (all the others if it has no&
+             & bonds)",ttshown)
+       end if
+
+       ! the surface
+       call iw_separatortext("Surface",w%sh%secsurf,hasmore=.true.)
+       if (w%sh%secsurf%open) then
+          call iw_text("Density (a.u.)",alignframe=.true.)
+          ch = iw_dragfloat_real8("##sigmaholeisoval",x1=w%sh%isoval,speed=0.01d0*max(w%sh%isoval,isoval_min),&
+             min=isoval_min,max=isoval_max,sig=4,sameline=.true.)
+          w%sh%isoval = max(min(w%sh%isoval,isoval_max),isoval_min)
+          call iw_tooltip("Electron density of the isosurface on which the electrostatic potential is&
+             & examined: the surface of the molecule (ctrl+click to type a value, e.g. 2e-3)",ttshown)
+          if (w%sh%secsurf%more) then
+             call iw_text("Maximum angle (°)",alignframe=.true.,gap=.true.)
+             ch = iw_dragfloat_real8("##sigmaholemaxang",x1=w%sh%maxang,speed=0.5d0,min=maxang_min,&
+                max=maxang_max,decimal=1,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+             w%sh%maxang = max(min(w%sh%maxang,maxang_max),maxang_min)
+             call iw_tooltip("The part of the surface examined: up to this angle from the continuation&
+                & of the bond, seen from the atom (90° is the half of the surface on the far side&
+                & of the bond). With a wide angle the surface may reach the rest of the molecule,&
+                & where it is not found",ttshown)
+             call iw_text("Points",alignframe=.true.)
+             ch = iw_inputint("##sigmaholenu",w%sh%npts(1),width=6,sameline=.true.,notlive=.true.)
+             call iw_tooltip("Number of points around the axis of the bond (" // string(npts_min(1)) //&
+                " to " // string(sigmahole_maxpts) // "). The time of the calculation is proportional&
+                & to the product of the two numbers of points",ttshown)
+             call iw_text("×",sameline=.true.)
+             ch = iw_inputint("##sigmaholenv",w%sh%npts(2),width=6,sameline=.true.,notlive=.true.)
+             call iw_tooltip("Number of points along the angle from the axis of the bond (" //&
+                string(npts_min(2)) // " to " // string(sigmahole_maxpts) // ")",ttshown)
+             w%sh%npts = max(min(w%sh%npts,int(sigmahole_maxpts,c_int)),npts_min)
+          end if
+       end if
+
+       ! whether the form can be calculated, and whether the results
+       ! are those of the form
+       opts = sh_options(w%sh,isys)
+       call sigmahole_check(sys(isys),opts,errset)
+       okset = (len_trim(errset) == 0)
+       if (w%sh%hasres) then
+          associate(ro => w%sh%ropts)
+            stale = (ro%ifield /= opts%ifield .or. ro%ix /= opts%ix .or. ro%ib /= opts%ib .or.&
+               ro%nu /= opts%nu .or. ro%nv /= opts%nv .or. ro%isoval /= opts%isoval .or.&
+               ro%maxang /= opts%maxang)
+          end associate
+       end if
+
+       ! the results
+       dropmsg = ""
+       if (w%sh%hasres) then
+          if (w%sh%res%ndrop > 0) &
+             dropmsg = "Maxima on the grid of points left out, the potential increases away from them: " //&
+             string(w%sh%res%ndrop)
+          call iw_separatortext("Sigma-holes (" // string(w%sh%res%nhole) // ")",w%sh%secres)
+       else
+          call iw_separatortext("Sigma-holes",w%sh%secres)
+       end if
+       if (w%sh%secres%open) call draw_results()
+
+       ! the notes, what is wrong with the form, and the messages
+       if (len(dropmsg) > 0) call iw_text(dropmsg,wrap=.true.)
+       if (.not.okset) call iw_text(errset,danger=.true.,wrap=.true.)
+    elseif (goodsys) then
+       call iw_text("Sigma-holes can be calculated only in molecules with two or more atoms",&
+          danger=.true.,wrap=.true.)
+    end if
+    if (goodsys) then
+       if (len_trim(w%errmsg) > 0) then
+          call iw_text(w%errmsg,danger=.true.,wrap=.true.)
+       elseif (len_trim(w%okmsg) > 0) then
+          call iw_text(w%okmsg,wrap=.true.)
+       end if
+
+       ! the files, with the name chosen in the dialog
+       if (w%okfile_set) call write_files()
+    end if
+    w%okfile_set = .false.
+
+    ! bottom row: calculate, write the files, close
+    call iw_setpos_bottomright(len("Calculate") + len("Write Files...") + len("Close"),3)
+    if (iw_button("Calculate##sigmaholecalc",danger=.true.,&
+       disabled=.not.(okset .and. (stale .or. .not.w%sh%hasres)))) call request_job()
+    call iw_tooltip("Calculate the sigma-holes of the atom (Esc cancels the calculation)",ttshown,&
+       whendisabled=.true.)
+    if (iw_button("Write Files...##sigmaholewrite",sameline=.true.,disabled=.not.w%sh%hasres)) &
+       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savesigmaholefiles,idparent=w%id,orraise=-1)
+    call iw_tooltip("Write the surface examined in the last calculation, with the electrostatic&
+       & potential on it, to a data file, with a gnuplot script that plots it",ttshown,whendisabled=.true.)
+    if (iw_button("Close",sameline=.true.)) doquit = .true.
+
+    ! exit if focused and received the close keybinding
+    if (iw_close_event(w%focused(),okcloses=.false.)) doquit = .true.
+
+    ! quit = close the window
+    if (doquit) then
+       call cancel_pick()
+       call w%end()
+    end if
+
+  contains
+
+    !> Forget the results, and the request to write their table.
+    subroutine drop_results()
+
+      w%sh%hasres = .false.
+      w%sh%res = sigmahole_results()
+      call w%table_write_cancel()
+
+    end subroutine drop_results
+
+    !> Number of atoms bonded to cell atom iat.
+    function nbonded(iat) result(n)
+      integer, intent(in) :: iat
+      integer :: n
+
+      n = 0
+      associate(c => sys(isys)%c)
+        if (.not.allocated(c%nstar)) return
+        if (iat > size(c%nstar,1)) return
+        n = c%nstar(iat)%ncon
+      end associate
+
+    end function nbonded
+
+    !> Set the atoms of the form. The atom with the sigma-holes: the
+    !> one it has, if it is an atom of the molecule; otherwise, the
+    !> heaviest atom with a bond (the first atom, if there are no
+    !> bonds). The atom bonded to it: the one of the form, if it is
+    !> one of the atoms it can go with (cand(1:ncand); the atoms bonded
+    !> to the first or, if it has none, all the other atoms), otherwise
+    !> the first of them, and its position in cand (icand, from zero).
+    subroutine set_atoms()
+      integer :: zmax, z, j
+
+      associate(c => sys(isys)%c)
+        if (w%sh%ix < 1 .or. w%sh%ix > c%ncel) then
+           w%sh%ix = 1
+           zmax = 0
+           do i = 1, c%ncel
+              if (nbonded(i) == 0) cycle
+              z = c%spc(c%atcel(i)%is)%z
+              if (z > zmax) then
+                 zmax = z
+                 w%sh%ix = i
+              end if
+           end do
+        end if
+
+        ncand = 0
+        allocate(cand(c%ncel))
+        do i = 1, nbonded(w%sh%ix)
+           j = c%nstar(w%sh%ix)%idcon(i)
+           if (j < 1 .or. j > c%ncel .or. j == w%sh%ix) cycle
+           if (any(cand(1:ncand) == j)) cycle
+           ncand = ncand + 1
+           cand(ncand) = j
+        end do
+        if (ncand == 0) then
+           do i = 1, c%ncel
+              if (i == w%sh%ix) cycle
+              ncand = ncand + 1
+              cand(ncand) = i
+           end do
+        end if
+      end associate
+
+      icand = 0
+      do i = 1, ncand
+         if (cand(i) == w%sh%ib) icand = i - 1
+      end do
+      w%sh%ib = cand(icand+1)
+
+    end subroutine set_atoms
+
+    !> The section of the results: the units of the magnitude, what the
+    !> results are of (with a note if they are not those of the form),
+    !> and the table of the sigma-holes.
+    subroutine draw_results()
+      integer(c_int) :: tflags
+      integer :: iwrite, iu
+      type(ImVec2) :: sz0
+      character(len=:,kind=c_char), allocatable, target :: str1
+      character(len=:), allocatable :: note
+      real(c_float) :: hbelow
+
+      call iw_text("Magnitude units",alignframe=.true.)
+      call iw_combo_simple("##sigmaholeunit","a.u." // c_null_char // "kcal/mol" // c_null_char //&
+         "kJ/mol" // c_null_char // "eV" // c_null_char,w%sh%iunit,sameline=.true.,changed=ch)
+      if (ch) call w%table_write_cancel()
+      iu = w%sh%iunit
+      call iw_tooltip("Units of the electrostatic potential in the table: atomic units, or the&
+         & energy of a unit positive charge at the point",ttshown)
+      ! (in this line, which is always there: nothing moves when the
+      ! note comes and goes)
+      if (w%sh%hasres .and. stale) call iw_text("Press Calculate to update",danger=.true.,gap=.true.)
+
+      if (.not.w%sh%hasres) then
+         if (okset) call iw_text("Press Calculate to find the sigma-holes",disabled=.true.)
+         return
+      end if
+
+      ! what the results are of
+      call iw_text(w%sh%rtitle,disabled=.true.)
+      if (w%sh%res%nhole == 0) then
+         call iw_text("The electrostatic potential has no maximum on this part of the surface",wrap=.true.)
+         return
+      end if
+
+      ! the table takes the rest of the window, leaving room for the
+      ! messages that come after it, but at least a few rows (the
+      ! stretch beyond them is elastic)
+      hbelow = message_height(dropmsg)
+      if (.not.okset) hbelow = hbelow + message_height(errset)
+      if (len_trim(w%errmsg) > 0) then
+         hbelow = hbelow + message_height(w%errmsg)
+      else
+         hbelow = hbelow + message_height(w%okmsg)
+      end if
+      tflags = ImGuiTableFlags_None
+      tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
+      tflags = ior(tflags,ImGuiTableFlags_RowBg)
+      tflags = ior(tflags,ImGuiTableFlags_Borders)
+      tflags = ior(tflags,ImGuiTableFlags_SizingFixedFit)
+      tflags = ior(tflags,ImGuiTableFlags_ScrollX)
+      tflags = ior(tflags,ImGuiTableFlags_ScrollY)
+      str1 = "##sigmaholetable" // c_null_char
+      call igGetContentRegionAvail(sz0)
+      sz0%x = 0._c_float
+      sz0%y = max(sz0%y - hbelow,iw_calcheight(table_minlines,0,.false.))
+      w%heightslack = sz0%y - iw_calcheight(table_minlines,0,.false.)
+      if (.not.igBeginTable(c_loc(str1),7,tflags,sz0,0._c_float)) return
+      call iw_table_column("Id",id=0_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+      call iw_table_column("Distance (Å)",id=1_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+      call iw_table_column("Angle (°)",id=2_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+      call iw_table_column("Magnitude (" // trim(shunit_name(iu)) // ")",id=3_c_int,&
+         flags=ImGuiTableColumnFlags_WidthFixed)
+      call iw_table_column("Range (Å)",id=4_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+      call iw_table_column("Size (Å²)",id=5_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+      call iw_table_column("Notes",id=6_c_int,flags=ImGuiTableColumnFlags_WidthFixed)
+      call iw_table_headers_row(freezetop=.true.,writemenu=iwrite,ttshown=ttshown,tooltips=&
+         "" // c_null_char //&
+         "Distance from the atom to the sigma-hole" // c_null_char //&
+         "Linearity: the angle between the bond and the line from the atom to the sigma-hole (180°&
+         & on the continuation of the bond)" // c_null_char //&
+         "Electrostatic potential at the sigma-hole" // c_null_char //&
+         "Distance from the atom to the point where the electrostatic potential changes sign, going&
+         & away from the atom through the sigma-hole (n/a if it does not change sign nearby)" // c_null_char //&
+         "Area of the region of the surface around the sigma-hole where the electrostatic potential&
+         & is positive (n/a if the region has several maxima or the potential is not&
+         & positive)" // c_null_char //&
+         "Not refined: the position could not be refined, and the values are those of a point of&
+         & the grid. Region with several maxima: the region of positive potential around the&
+         & sigma-hole has other maxima, and no size is given. At maximum angle: that region reaches&
+         & the edge of the part of the surface examined, and the size is that of the part&
+         & inside" // c_null_char)
+
+      call w%table_write_begin(itable_holes,iwrite)
+      do i = 1, w%sh%res%nhole
+         associate(h => w%sh%res%hole(i))
+           call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
+           if (cell(0)) &
+              call iw_cell_right(string(i))
+           if (cell(1)) &
+              call iw_cell_right(string(h%dist*bohrtoa,'f',decimal=4))
+           if (cell(2)) &
+              call iw_cell_right(string(h%ls,'f',decimal=2))
+           if (cell(3)) &
+              call iw_cell_right(string(h%ms*shunit_fac(iu),'f',decimal=shunit_dec(iu)))
+           if (cell(4)) then
+              if (h%rs > 0d0) then
+                 call iw_cell_right(string(h%rs*bohrtoa,'f',decimal=4))
+              else
+                 call iw_cell_right("n/a")
+              end if
+           end if
+           if (cell(5)) then
+              if (h%ss > 0d0) then
+                 call iw_cell_right(string(h%ss*bohrtoa**2,'f',decimal=4))
+              else
+                 call iw_cell_right("n/a")
+              end if
+           end if
+           if (cell(6)) then
+              note = ""
+              if (.not.h%refined) note = "Not refined"
+              if (h%nmaxreg > 1) then
+                 if (len(note) > 0) note = note // "; "
+                 note = note // "Region with " // string(h%nmaxreg) // " maxima"
+              elseif (h%nmaxreg == 1 .and. h%atlimit) then
+                 if (len(note) > 0) note = note // "; "
+                 note = note // "At maximum angle"
+              end if
+              call iw_text(note)
+           end if
+         end associate
+      end do
+      call w%table_write_end(itable_holes,table_title("Sigma-holes of " // w%sh%rtitle,isys))
+      call igEndTable()
+
+    end subroutine draw_results
+
+    !> Move to column icol (from zero) of the current row of the
+    !> table. True if its cell has to be drawn: it is in view, or the
+    !> table is being written (the columns scrolled out of view are
+    !> written too).
+    function cell(icol)
+      use utils, only: iw_capturing
+      integer, intent(in) :: icol
+      logical :: cell
+
+      cell = igTableSetColumnIndex(int(icol,c_int))
+      cell = cell .or. iw_capturing
+
+    end function cell
+
+    !> Height that a message of the window takes under the table,
+    !> wrapped at the width of the window (zero if it is empty).
+    function message_height(msg) result(h)
+      use gui_main, only: g
+      character(len=*), intent(in) :: msg
+      real(c_float) :: h
+
+      character(kind=c_char,len=:), allocatable, target :: str1
+      type(ImVec2) :: sz, szavail
+
+      h = 0._c_float
+      if (len_trim(msg) == 0) return
+      call igGetContentRegionAvail(szavail)
+      str1 = trim(msg) // c_null_char
+      call igCalcTextSize(sz,c_loc(str1),c_null_ptr,.false._c_bool,szavail%x)
+      h = sz%y + g%Style%ItemSpacing%y
+
+    end function message_height
+
+    !> Request the blocking job that calculates the sigma-holes of the
+    !> form (run_sigmahole).
+    subroutine request_job()
+
+      w%errmsg = ""
+      w%okmsg = ""
+      call cancel_pick()
+      if (.not.w%request_block()) return
+      w%sh%jsys = isys
+
+    end subroutine request_job
+
+    !> Write the surface of the results, with the electrostatic
+    !> potential on it, to the data file chosen in the dialog
+    !> (w%okfile), and the gnuplot script that plots it, with the same
+    !> name and the gnu extension. The lengths are in angstrom.
+    subroutine write_files()
+      use sigmahole, only: sigmahole_write_dat, sigmahole_write_gnu
+      use global, only: iunit_ang
+      use utils, only: file_name_root, file_name_base
+      use tools_io, only: uout, lower
+      character(len=:), allocatable :: file, root, errmsg
+
+      w%errmsg = ""
+      w%okmsg = ""
+      if (.not.w%sh%hasres) then
+         w%errmsg = "There are no results to write"
+         return
+      end if
+      file = trim(w%okfile)
+      root = file_name_root(file)
+      ! (whatever its case: some file systems do not tell them apart)
+      if (lower(root // ".gnu") == lower(file)) then
+         w%errmsg = "The data file cannot have the gnu extension: no file was written"
+         return
+      end if
+
+      call sigmahole_write_dat(w%sh%res,file,errmsg,units=iunit_ang)
+      if (len_trim(errmsg) == 0) &
+         call sigmahole_write_gnu(root // ".gnu",file_name_base(file),errmsg,units=iunit_ang)
+      if (len_trim(errmsg) > 0) then
+         w%errmsg = errmsg
+         return
+      end if
+      w%okmsg = "Files written: " // file_name_base(file) // ", " // file_name_base(root) // ".gnu"
+      write (uout,'("* Sigma-holes of ",A)') w%sh%rtitle
+      write (uout,'("  Surface and electrostatic potential written to files: ",A,", ",A)') file, root // ".gnu"
+      write (uout,*)
+      call okfile_save_dir(w%okfile)
+
+    end subroutine write_files
+
+    !> Forget a pending pick and release the view it was armed on.
+    subroutine cancel_pick()
+      if (.not.w%sh%picking) return
+      if (w%sh%pickview >= 1 .and. w%sh%pickview <= nwin) &
+         call win(w%sh%pickview)%viewmode_release_forced(w%id)
+      w%sh%picking = .false.
+    end subroutine cancel_pick
+
+  end subroutine draw_sigmahole
+
+  !> Draw the overlay of the pending job of the sigma-holes window.
+  module subroutine block_sigmahole(w)
+    use systems, only: sysc, ok_system, sys_init
+    use utils, only: iw_wait_overlay
+    use tools_io, only: string
+    use param, only: newline
+    class(window), intent(inout), target :: w
+
+    character(len=:), allocatable :: info
+    integer :: isys
+
+    info = ""
+    isys = w%sh%jsys
+    if (ok_system(isys,sys_init)) then
+       info = "System: " // string(isys) // ": " // trim(sysc(isys)%seed%name)
+       if (w%sh%sys%is(isys)) &
+          info = info // newline // "Atom:   " // sh_atom_label(isys,w%sh%ix)
+    end if
+    call iw_wait_overlay("Calculating the sigma-holes...",info,.true.)
+
+  end subroutine block_sigmahole
+
+  !> Run the pending job of the sigma-holes window, called by the main
+  !> loop after the frame with the overlay: calculate the sigma-holes
+  !> of the form. The calculation can be cancelled with Esc, and then
+  !> the results stay as they were.
+  module subroutine run_sigmahole(w)
+    use systems, only: sys, sysc, ok_system, sys_init
+    use sigmahole, only: sigmahole_options, sigmahole_results, sigmahole_check, sigmahole_calc
+    use gui_main, only: begin_cancellable, end_cancellable
+    use utils, only: string_nozeros
+    use tools_io, only: string
+    class(window), intent(inout), target :: w
+
+    integer :: isys
+    type(sigmahole_options) :: opts
+    type(sigmahole_results) :: res
+    character(len=:), allocatable :: errmsg, strden
+
+    isys = w%sh%jsys
+    if (.not.ok_system(isys,sys_init)) return
+    if (.not.w%sh%sys%is(isys)) return
+
+    ! the options, as the window had them when it requested the job
+    opts = sh_options(w%sh,isys)
+    call sigmahole_check(sys(isys),opts,errmsg)
+    if (len_trim(errmsg) > 0) then
+       w%errmsg = errmsg
+       return
+    end if
+
+    call begin_cancellable()
+    call sigmahole_calc(sys(isys),opts,res,errmsg)
+    if (end_cancellable()) then
+       w%errmsg = "The calculation was cancelled: nothing was updated"
+       return
+    end if
+    if (len_trim(errmsg) > 0) then
+       w%errmsg = errmsg
+       return
+    end if
+
+    ! the results, and what they are of
+    call w%table_write_cancel()
+    w%sh%res = res
+    w%sh%ropts = opts
+    call w%sh%rfield%set(sys(isys),opts%ifield)
+    w%sh%rtime = sysc(isys)%timelastchange_geometry
+    if (opts%isoval >= 1d-3) then
+       strden = string_nozeros(opts%isoval,6)
+    else
+       strden = string(opts%isoval,'e',decimal=3)
+    end if
+    w%sh%rtitle = sh_atom_label(isys,opts%ix) // " opposite to " // sh_atom_label(isys,opts%ib) //&
+       ", density " // strden // " a.u., up to " // string_nozeros(opts%maxang,1) //&
+       "°, " // string(opts%nu) // " × " // string(opts%nv) // " points"
+    w%sh%hasres = .true.
+    w%errmsg = ""
+
+  end subroutine run_sigmahole
+
+  !xx! private procedures
+
+  !> The options of the calculation of the form sh, for system isys
+  !> (which must be available): its reference field, the atoms, and
+  !> the surface.
+  function sh_options(sh,isys) result(opts)
+    use systems, only: sys
+    use sigmahole, only: sigmahole_options
+    type(sigmahole_state), intent(in) :: sh
+    integer, intent(in) :: isys
+    type(sigmahole_options) :: opts
+
+    opts%ifield = sys(isys)%iref
+    opts%ix = sh%ix
+    opts%ib = sh%ib
+    opts%nu = int(sh%npts(1))
+    opts%nv = int(sh%npts(2))
+    opts%isoval = sh%isoval
+    opts%maxang = sh%maxang
+
+  end function sh_options
+
+  !> The name of cell atom iat of system isys (which must be
+  !> available), as in the button of the atom: its species and its
+  !> index, or "?" if there is no such atom.
+  function sh_atom_label(isys,iat) result(str)
+    integer, intent(in) :: isys, iat
+    character(len=:), allocatable :: str
+
+    str = anchor_label(isys,int((/iat,0,0,0/),c_int),"?",species=.true.)
+
+  end function sh_atom_label
+
+end submodule sigmahole
