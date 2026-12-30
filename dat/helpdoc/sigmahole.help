@@ -51,6 +51,11 @@ has one row for each sigma-hole:
   the region reaches the maximum angle ("At maximum angle" in the notes), it is the area of
   the part inside.
 
+In the view, the atom is marked in orange and the atom it is bonded to in blue. Each
+sigma-hole is a small sphere at its place on the surface (gray if the potential there is not
+positive), joined to the atom by a line; putting the mouse over a row of the table
+highlights its sigma-hole.
+
 The positions are refined from the points of the grid; "Not refined" in the notes marks a
 sigma-hole whose values are those of a point of the grid. A right click on the headers of
 the table writes it to the output console or to a file.

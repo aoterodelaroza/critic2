@@ -57,6 +57,24 @@ submodule (windows) sigmahole
   ! minimum height of the table (rows, with the header)
   integer, parameter :: table_minlines = 5
 
+  ! the markers in the view: halos on the atom with the sigma-holes and
+  ! on the atom bonded to it (colors, opacity, radius relative to the
+  ! covalent radius, and least radius in bohr)
+  real(c_float), parameter :: atom_rgb(3) = (/1.0_c_float,0.6_c_float,0.1_c_float/)
+  real(c_float), parameter :: base_rgb(3) = (/0.2_c_float,0.7_c_float,1.0_c_float/)
+  real(c_float), parameter :: halo_alpha = 0.35_c_float
+  real*8, parameter :: halo_scale = 0.85d0
+  real*8, parameter :: halo_radmin = 0.5d0
+  ! and spheres at the sigma-holes, joined to the atom by lines: colors
+  ! (potential positive, not positive, and row under the mouse) and
+  ! radii (bohr)
+  real(c_float), parameter :: hole_rgb(3) = (/0.85_c_float,0.15_c_float,0.75_c_float/)
+  real(c_float), parameter :: nohole_rgb(3) = (/0.5_c_float,0.5_c_float,0.5_c_float/)
+  real(c_float), parameter :: hover_rgb(3) = (/1.0_c_float,1.0_c_float,0.2_c_float/)
+  real*8, parameter :: hole_rad = 0.3d0
+  real*8, parameter :: hole_radhover = 0.45d0
+  real*8, parameter :: line_rad = 0.04d0
+
 contains
 
   !> Draw the sigma-holes window: the sigma-holes of an atom of the
@@ -69,14 +87,14 @@ contains
     use sigmahole, only: sigmahole_options, sigmahole_results, sigmahole_check
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
        iw_separatortext, iw_combo_simple, iw_inputint, iw_dragfloat_real8, iw_calcheight,&
-       iw_table_column, iw_table_headers_row, iw_cell_right
+       iw_table_column, iw_table_headers_row, iw_cell_right, iw_highlight_selectable
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
     integer, parameter :: itable_holes = 1 ! the table, for table_write_*
 
     logical :: doquit, goodsys, syschanged, ismol, okset, stale, ch, ldum
-    integer :: isys, iview, idum, istat, iref, ncand, icand, i
+    integer :: isys, iview, idum, istat, iref, ncand, icand, i, ihover
     integer :: atpick(4)
     integer, allocatable :: cand(:)
     real*8 :: xc(3)
@@ -140,6 +158,7 @@ contains
 
     okset = .false.
     stale = .false.
+    ihover = 0
     if (goodsys) then
        ! the system and the field
        iref = sys(isys)%iref
@@ -165,8 +184,8 @@ contains
           call iw_text("Atom",alignframe=.true.)
           ldum = draw_anchor_button(iview,isys,int((/w%sh%ix,0,0,0/),c_int),"##sigmaholeatom",&
              sameline=.true.,inert=.true.)
-          call iw_tooltip("Atom whose sigma-holes are calculated: its species and its index in the&
-             & molecule",ttshown)
+          call iw_tooltip("Atom whose sigma-holes are calculated (marked in orange in the view): its&
+             & species and its index in the molecule",ttshown)
           if (iw_button("Pick##sigmaholepick",sameline=.true.,disabled=w%sh%picking)) then
              w%sh%picking = .true.
              w%sh%pickview = iview
@@ -182,9 +201,9 @@ contains
           call iw_combo_simple("##sigmaholebase",strcand,icand,sameline=.true.,changed=ch)
           if (ch .and. icand >= 0 .and. icand < ncand) w%sh%ib = cand(icand+1)
           call iw_tooltip("The sigma-holes are searched for on the side of the atom opposite to its&
-             & bond with this one: around the continuation of the line that goes from this atom to&
-             & it. The atoms listed are those bonded to the atom (all the others if it has no&
-             & bonds)",ttshown)
+             & bond with this one (marked in blue in the view): around the continuation of the line&
+             & that goes from this atom to it. The atoms listed are those bonded to the atom (all the&
+             & others if it has no bonds)",ttshown)
        end if
 
        ! the surface
@@ -242,6 +261,10 @@ contains
           call iw_separatortext("Sigma-holes",w%sh%secres)
        end if
        if (w%sh%secres%open) call draw_results()
+
+       ! the atoms of the form and the sigma-holes of the results, in
+       ! the view (whichever sections are open)
+       call draw_markers()
 
        ! the notes, what is wrong with the form, and the messages
        if (len(dropmsg) > 0) call iw_text(dropmsg,wrap=.true.)
@@ -446,6 +469,10 @@ contains
            call igTableNextRow(ImGuiTableRowFlags_None,0._c_float)
            if (cell(0)) &
               call iw_cell_right(string(i))
+           ! selectable spans the row (outside the column block, so it
+           ! survives column 0 being clipped); hovering it marks its
+           ! sigma-hole in the view
+           if (iw_highlight_selectable("##sigmaholerow" // string(i))) ihover = i
            if (cell(1)) &
               call iw_cell_right(string(h%dist*bohrtoa,'f',decimal=4))
            if (cell(2)) &
@@ -484,6 +511,63 @@ contains
       call igEndTable()
 
     end subroutine draw_results
+
+    !> Mark in the anchor view the atom with the sigma-holes and the
+    !> atom bonded to it, as the form has them, with translucent halos,
+    !> and the sigma-holes of the results, each with a sphere on the
+    !> surface joined to its atom by a line; the one of the row under
+    !> the mouse (ihover) is larger and in another color.
+    subroutine draw_markers()
+      use representations, only: rep_shape, shapekind_sphere, shapekind_cylinder
+      type(rep_shape), allocatable :: shp(:)
+      real*8 :: x0(3), xh(3), rad, radl
+      real(c_float) :: rgb(3)
+
+      if (.not.associated(win(iview)%sc)) return
+      if (win(iview)%sc%isinit == 0) return
+
+      ! the atoms
+      allocate(shp(2 + 2 * w%sh%res%nhole))
+      shp(1) = atom_halo(w%sh%ix,atom_rgb)
+      shp(2) = atom_halo(w%sh%ib,base_rgb)
+
+      ! the sigma-holes (none if there are no results)
+      x0 = w%sh%res%x0 + sys(isys)%c%molx0
+      do i = 1, w%sh%res%nhole
+         xh = w%sh%res%hole(i)%x + sys(isys)%c%molx0
+         rgb = hole_rgb
+         if (w%sh%res%hole(i)%ms <= 0d0) rgb = nohole_rgb
+         rad = hole_rad
+         radl = line_rad
+         if (i == ihover) then
+            rgb = hover_rgb
+            rad = hole_radhover
+            radl = 2d0 * line_rad
+         end if
+         shp(2*i+1) = rep_shape(kind=shapekind_sphere,x1=xh,rad=rad,rgb=rgb,rim=.true.)
+         shp(2*i+2) = rep_shape(kind=shapekind_cylinder,x1=x0,&
+            v=reshape((/xh-x0,0d0,0d0,0d0,0d0,0d0,0d0/),(/3,3/)),rad=radl,rgb=rgb)
+      end do
+      call win(iview)%sc%show_transient_shapes(w%uid,1,shp)
+
+    end subroutine draw_markers
+
+    !> The halo around cell atom iat, with color rgb (the shapes are in
+    !> the absolute frame of the molecule: molx0 is added).
+    function atom_halo(iat,rgb) result(sh)
+      use representations, only: rep_shape, shapekind_sphere
+      use param, only: atmcov0
+      integer, intent(in) :: iat
+      real(c_float), intent(in) :: rgb(3)
+      type(rep_shape) :: sh
+
+      associate(c => sys(isys)%c)
+        sh = rep_shape(kind=shapekind_sphere,x1=c%atcel(iat)%r + c%molx0,&
+           rad=max(halo_scale * atmcov0(c%spc(c%atcel(iat)%is)%z),halo_radmin),&
+           rgb=rgb,alpha=halo_alpha,rim=.true.)
+      end associate
+
+    end function atom_halo
 
     !> Move to column icol (from zero) of the current row of the
     !> table. True if its cell has to be drawn: it is in view, or the
