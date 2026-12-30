@@ -306,16 +306,29 @@ contains
     real*8 :: ee, enuc, etot, dij
 
     if (.not.sy%goodfield(id=sy%iref,type=type_wfn)) then
-       call ferror("molcalc_hfenergy","HF requires a molecular wavefunction",faterr)
+       call ferror("molcalc_hfenergy","HF requires a molecular wavefunction",faterr,syntax=.true.)
+       return
     end if
     if (.not.allocated(sy%f(sy%iref)%wfn%cint)) then
-       call ferror("molcalc_hfenergy","No basis set information present in this field",faterr)
+       call ferror("molcalc_hfenergy","No basis set information present in this field",faterr,syntax=.true.)
+       return
     end if
     if (sy%f(sy%iref)%wfn%wfntyp /= wfn_rhf) then
-       call ferror("molcalc_hfenergy","HF only implemented for restricted wavefunctions",faterr)
+       call ferror("molcalc_hfenergy","HF only implemented for restricted wavefunctions",faterr,syntax=.true.)
+       return
     end if
 
     associate(cint => sy%f(sy%iref)%wfn%cint)
+
+      ! if the wavefunction was calculated with effective core
+      ! potentials, the nuclear charges in the file are not the atomic
+      ! numbers (which the integrals below use), and the integrals of
+      ! the potentials would be needed: they are not available
+      if (any(abs(cint%zeff - cint%atm(1,:)) > 1d-6)) then
+         call ferror("molcalc_hfenergy","HF cannot be calculated for this wavefunction: the nuclear charges in the&
+            & file are not the atomic numbers (effective core potentials?)",faterr,syntax=.true.)
+         return
+      end if
 
       nbas = cint%nbas
       nbast = cint%nbast

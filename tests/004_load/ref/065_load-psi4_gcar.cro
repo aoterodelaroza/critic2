@@ -1,0 +1,1 @@
+WARNING (read_fchk): Cartesian g functions in a fchk file written by psi4: psi4 up to version 1.11 writes them in an order that is not the one of Gaussian, which is the one used to read this file. If the file comes from one of those versions, the density and all the properties of this field are wrong: use the molden file or pure (spherical) functions instead

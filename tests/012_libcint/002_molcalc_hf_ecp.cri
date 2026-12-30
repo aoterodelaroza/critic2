@@ -1,0 +1,7 @@
+## willfail: 'HF cannot be calculated for this wavefunction: the nuclear charges'
+## labels: regression quick
+## MOLCALC HF is refused for a wavefunction calculated with effective
+## core potentials (CF3I, ECP on I): their integrals are not available.
+molecule ../zz_source/g16A.03/cf3i/cf3i.fchk
+load ../zz_source/g16A.03/cf3i/cf3i.fchk
+molcalc hf

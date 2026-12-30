@@ -1,0 +1,10 @@
+## check: 065_load-psi4_gcar.cro -a1e-10
+## grep: 065_load-psi4_gcar.cro 'WARNING'
+## labels: regression quick
+## fchk files from psi4 1.9.1: the one with Cartesian g functions gives
+## a warning when it is loaded (see 056_load-psi4_lmax for the reason);
+## the others do not.
+molecule ../zz_source/psi4-1.9.1/h2o_lmax/h2o_gcar.fchk
+load ../zz_source/psi4-1.9.1/h2o_lmax/h2o_gcar.fchk
+load ../zz_source/psi4-1.9.1/h2o_lmax/h2o_gsph.fchk
+load ../zz_source/psi4-1.9.1/h2o_lmax/h2o_fcar.fchk

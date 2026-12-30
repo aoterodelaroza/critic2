@@ -62,6 +62,7 @@ set(TESTS
   062_load-fhiaims-struct  ## FHI-aims structure read from the dgrid file itself
   063_load-numerical-core  ## valence values of a field with core and numerical derivatives
   064_load-numerical-wfn   ## spin and valence values of wavefunctions with numerical derivatives
+  065_load-psi4_gcar       ## warning for psi4 fchk files with Cartesian g functions
   )
 
 runtests(${TESTS})

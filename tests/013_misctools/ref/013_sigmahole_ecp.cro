@@ -1,0 +1,39 @@
++ Field number 1
+  Name: cf3i.fchk
+  Source: ../zz_source/g16A.03/cf3i/cf3i.fchk
+  Type: molecular wavefunction
+  Wavefunction type: restricted
+  Number of MOs (total): 29
+  Number of MOs (occupied): 29
+  Number of primitives (GTO): 313
+  Number of EDFs: 0
+  Use core densities? F
+  Numerical derivatives? F
+  Nuclear CP signature: -3
+  Number of non-equivalent critical points: 5
+  Number of critical points in the unit cell: 5
+  Alias for this field (1): $1
+
+* Field number 1 is now REFERENCE.
+
+* SIGMAHOLE: characterization of molecular sigma-hole regions
++ Data file: 013_sigmahole_ecp_sigmahole.dat
++ gnuplot file: 013_sigmahole_ecp_sigmahole.gnu
+  Base atom (B): C_ (1)
+  Electronegative atom (X): I_ (2)
+  Electron density isosurface (a.u.): 2.0000E-03
+  Number of u-points: 11
+  Number of v-points: 11
+  Maximum B-X-sigma_hole angle (degrees): 90.00
+  Solid angle per grid cell (sphere = 4*pi): 6.2832E-02
++ List of sigma-holes found (1): 
+# See Figure 7 of M. H. Kolar and P. Hobza, Chem. Rev. 116 (2016) 5155-5187. (doi:10.1021/acs.chemrev.5b00560)
+# dist = distance between X and the sigma-hole (ang_)
+# ls (linearity) = base-X-sigma_hole angle (degree)
+# ms (magnitude) = value of the MEP at the sigma-hole (a.u.)
+# rs (range) = distance between X and the point at which the MEP changes sign (ang_)
+# ss (size) = area of the isosurface region with positive MEP around the sigma-hole (ang_^2)
+# 
+#id dist     ls       ms         rs       ss
+1  1.9863   180.00  6.4337E-02    n/a     24.1388  
+

@@ -11,6 +11,7 @@ set(TESTS
   010_stm_axis     ## stm, vacuum along a, field that is not a grid
   011_stm_adatom   ## stm, adsorbed atom, slab across the cell face
   012_stm_lower    ## stm, lower face of the slab
+  013_sigmahole_ecp ## sigmahole, wavefunction with an effective core potential
   )
 
 runtests(${TESTS})

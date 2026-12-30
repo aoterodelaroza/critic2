@@ -1,0 +1,12 @@
+## check: 013_sigmahole_ecp.cro -a1e-10
+## check: 013_sigmahole_ecp_sigmahole.gnu -a1e-10
+## check: 013_sigmahole_ecp_sigmahole.dat -a1e-10
+## labels: regression
+## Sigma-hole of the iodine in CF3I, calculated with an effective core
+## potential on I: the nuclear term of the electrostatic potential uses
+## the nuclear charges in the fchk file (25 for I), not the atomic
+## numbers.
+
+molecule ../zz_source/g16A.03/cf3i/cf3i.fchk
+load ../zz_source/g16A.03/cf3i/cf3i.fchk
+sigmahole 1 2 npts 11 11 isoval 0.002 maxangle 90
