@@ -1323,11 +1323,11 @@ contains
     integer, allocatable :: ishlt(:), ishlpri(:), ishlat(:), itemp(:,:)
     real*8, allocatable :: exppri(:), ccontr(:), pccontr(:), motemp(:), mocoef(:,:), mosph(:,:)
     real*8, allocatable :: cnorm(:), cpri(:), rtemp(:,:), enea(:), eneb(:)
-    real*8, allocatable :: motemp2(:), ene2(:)
+    real*8, allocatable :: motemp2(:), ene2(:), znuc(:)
     integer, allocatable :: iord(:)
     logical, allocatable :: icdup(:)
     type(crystal), pointer :: c
-    integer :: off
+    integer :: off, nznuc
     real*8, external :: CINTgto_norm
     integer, external :: CINTcgto_cart, CINTcgto_spheric
     ! translation between primitive ordering fchk -> critic2
@@ -1498,6 +1498,16 @@ contains
           do i = 0, (ncshel-1)/6
              read(luwfn,'(6I12)',err=999,end=999) (ishlt(6*i+j),j=1,min(6,ncshel-6*i))
           enddo
+       elseif (equalsub(line,1,15,"Nuclear charges")) then
+          ! with an effective core potential, the atomic number minus
+          ! the number of core electrons
+          lp = 50
+          ok = isinteger(nznuc,line,lp)
+          if (ok .and. nznuc > 0) then
+             if (allocated(znuc)) deallocate(znuc)
+             allocate(znuc(nznuc))
+             read(luwfn,'(5E16.8)',err=999,end=999) (znuc(i),i=1,nznuc)
+          end if
        elseif (equalsub(line,1,30,"Number of primitives per shell")) then
           do i = 0, (ncshel-1)/6
              read(luwfn,'(6I12)',err=999,end=999) (ishlpri(6*i+j),j=1,min(6,ncshel-6*i))
@@ -1747,6 +1757,16 @@ contains
           f%cint%env(off+4) = 0d0
           off = off + 4
        end do
+
+       ! charges of the nuclei: those in the file or, if it does not
+       ! have them, the atomic numbers
+       allocate(f%cint%zeff(c%ncel))
+       do i = 1, c%ncel
+          f%cint%zeff(i) = c%spc(c%atcel(i)%is)%z
+       end do
+       if (allocated(znuc)) then
+          if (size(znuc,1) == c%ncel) f%cint%zeff = znuc
+       end if
 
        ! cartesian/primitive
        f%cint%lsph = any(ishlt(1:ncshel) < -1)
@@ -2923,7 +2943,7 @@ contains
     ! calculate the nuclear contribution
     vnuc = 0d0
     do i = 1, c%ncel
-       vnuc = vnuc + c%spc(c%atcel(i)%is)%z / norm2(xpos - c%atcel(i)%r)
+       vnuc = vnuc + f%cint%zeff(i) / norm2(xpos - c%atcel(i)%r)
     end do
 
     ! final result

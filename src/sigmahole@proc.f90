@@ -15,28 +15,224 @@
 ! You should have received a copy of the GNU General Public License
 ! along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-! sigmahole integration
+! characterization of sigma-holes
 submodule (sigmahole) proc
   implicit none
 
 contains
 
-  ! Driver for the SIGMAHOLE keyword: characterization of the
-  ! sigma-holes of an atom in a molecule. s = system, line = the
-  ! rest of the input line.
+  !> Driver for the SIGMAHOLE keyword: characterization of the
+  !> sigma-holes of an atom in a molecule. s = system, line = the
+  !> rest of the input line.
   module subroutine sigmahole_driver(s,line)
     use citations, only: cite_line, cite_sigmahole_2016
     use systemmod, only: system
-    use fieldmod, only: type_wfn
-    use global, only: iunit, iunit_bohr, dunit0, iunitname0, eval_next, fileroot
-    use tools_math, only: cross
-    use tools_io, only: ferror, faterr, uout, fopen_write, fclose, string, ioj_center,&
-       isinteger, lgetword, equal
-    use types, only: scalar_value, realloc, field_evaluation_avail
+    use global, only: iunit, dunit0, iunitname0, eval_next, fileroot, abort_requested
+    use tools_io, only: ferror, faterr, uout, string, ioj_center, isinteger, lgetword, equal
     use param, only: pi
 
     type(system), intent(inout) :: s
     character*(*), intent(in) :: line
+
+    integer :: i, lp
+    character*(:), allocatable :: strrs, strss, word, filename, gnuname, errmsg
+    logical :: ok
+    type(sigmahole_options) :: opts
+    type(sigmahole_results) :: res
+
+    ! parse input
+    filename = trim(fileroot) // "_sigmahole.dat"
+    gnuname = trim(fileroot) // "_sigmahole.gnu"
+
+    write (uout,'("* SIGMAHOLE: characterization of molecular sigma-hole regions")')
+    lp = 1
+    ok = isinteger(opts%ib,line,lp)
+    ok = ok .and. isinteger(opts%ix,line,lp)
+    if (.not.ok) then
+       call ferror('sigmahole_driver','Must indicate identifiers for basal and electronegative atoms',faterr,line,syntax=.true.)
+       return
+    end if
+    do while (.true.)
+       word = lgetword(line,lp)
+       if (equal(word,"npts")) then
+          ok = isinteger(opts%nu,line,lp)
+          ok = ok .and. isinteger(opts%nv,line,lp)
+          if (.not.ok) then
+             call ferror('sigmahole_driver','Error reading NPTS in SIGMAHOLE',faterr,line,syntax=.true.)
+             return
+          end if
+       elseif (equal(word,"isoval")) then
+          ok = eval_next(opts%isoval,line,lp)
+          if (.not.ok) then
+             call ferror('sigmahole_driver','Error reading ISOVAL in SIGMAHOLE',faterr,line,syntax=.true.)
+             return
+          end if
+       elseif (equal(word,"maxang") .or. equal(word,"maxangle")) then
+          ok = eval_next(opts%maxang,line,lp)
+          if (.not.ok) then
+             call ferror('sigmahole_driver','Error reading MAXANG in SIGMAHOLE',faterr,line,syntax=.true.)
+             return
+          end if
+       elseif (len_trim(word) > 0) then
+          call ferror('sigmahole_driver','Unknown extra keyword',faterr,line,syntax=.true.)
+          return
+       else
+          exit
+       end if
+    end do
+
+    ! check the system, the field and the options
+    call sigmahole_check(s,opts,errmsg)
+    if (len(errmsg) > 0) then
+       call ferror('sigmahole_driver',errmsg,faterr,line,syntax=.true.)
+       return
+    end if
+
+    ! some info to the output
+    write (uout,'("+ Data file: ",A)') trim(filename)
+    write (uout,'("+ gnuplot file: ",A)') trim(gnuname)
+    write (uout,'("  Base atom (B): ",A," (",A,")")') trim(s%c%at(opts%ib)%name), string(opts%ib)
+    write (uout,'("  Electronegative atom (X): ",A," (",A,")")') trim(s%c%at(opts%ix)%name), string(opts%ix)
+    write (uout,'("  Electron density isosurface (a.u.): ",A)') string(opts%isoval,'e',decimal=4)
+    write (uout,'("  Number of u-points: ",A)') string(opts%nu)
+    write (uout,'("  Number of v-points: ",A)') string(opts%nv)
+    write (uout,'("  Maximum B-X-sigma_hole angle (degrees): ",A)') string(opts%maxang,'f',decimal=2)
+
+    ! calculate
+    call sigmahole_calc(s,opts,res,errmsg)
+    if (len(errmsg) > 0) then
+       call ferror('sigmahole_driver',errmsg,faterr,syntax=.true.)
+       return
+    end if
+    if (abort_requested) then
+       write (uout,'("+ The calculation was cancelled: no file was written."/)')
+       return
+    end if
+
+    ! the solid angle is that of a grid cell: there are (nu-1)*(nv-1)
+    ! of them, because the last u-point is the same ray as the first
+    write (uout,'("  Solid angle per grid cell (sphere = 4*pi): ",A)') &
+       string(4 * pi * (1-res%minv) / real((res%nu-1)*(res%nv-1),8),'e',decimal=4)
+
+    ! write the data file and the gnuplot template file
+    call sigmahole_write_dat(res,filename,errmsg)
+    if (len(errmsg) == 0) call sigmahole_write_gnu(gnuname,filename,errmsg)
+    if (len(errmsg) > 0) then
+       call ferror('sigmahole_driver',errmsg,faterr,syntax=.true.)
+       return
+    end if
+
+    ! write results
+    if (res%ndrop > 0) &
+       write (uout,'("+ Maxima of the grid discarded, the MEP increases away from them: ",A)') string(res%ndrop)
+    write (uout,'("+ List of sigma-holes found (",A,"): ")') string(res%nhole)
+    write (uout,'("# See Figure 7 of ",A)') cite_line(cite_sigmahole_2016)
+    write (uout,'("# dist = distance between X and the sigma-hole (",A,")")') iunitname0(iunit)
+    write (uout,'("# ls (linearity) = base-X-sigma_hole angle (degree)")')
+    write (uout,'("# ms (magnitude) = value of the MEP at the sigma-hole (a.u.)")')
+    write (uout,'("# rs (range) = distance between X and the point at which the MEP changes sign (",A,")")') iunitname0(iunit)
+    write (uout,'("# ss (size) = area of the isosurface region with positive MEP around the sigma-hole (",A,"^2)")') &
+       iunitname0(iunit)
+    write (uout,'("# ")')
+    write (uout,'("#id dist     ls       ms         rs       ss")')
+    do i = 1, res%nhole
+       if (res%hole(i)%rs > 0) then
+          strrs = string(res%hole(i)%rs*dunit0(iunit),'f',length=9,decimal=4,justify=ioj_center)
+       else
+          strrs = "   n/a   "
+       end if
+       if (res%hole(i)%ss > 0) then
+          strss = string(res%hole(i)%ss*dunit0(iunit)**2,'f',length=9,decimal=4,justify=ioj_center)
+       else
+          strss = "   n/a   "
+       end if
+
+       write (uout,'(99(A," "))') string(i,2), string(res%hole(i)%dist*dunit0(iunit),'f',length=8,decimal=4),&
+          string(res%hole(i)%ls,'f',length=7,decimal=2), string(res%hole(i)%ms,'e',decimal=4),&
+          strrs, strss
+       if (.not.res%hole(i)%refined) &
+          write (uout,'("# ",A,": the position of the maximum could not be refined, values at the grid point")') &
+          string(i)
+       if (res%hole(i)%nmaxreg > 1) then
+          write (uout,'("# ",A,": the region of positive MEP has ",A," maxima, no size")') &
+             string(i), string(res%hole(i)%nmaxreg)
+       elseif (res%hole(i)%atlimit) then
+          write (uout,'("# ",A,": the region of positive MEP reaches the maximum angle, size of the part inside")') &
+             string(i)
+       end if
+    end do
+    write (uout,*)
+
+  end subroutine sigmahole_driver
+
+  !> Check that the sigma-holes can be calculated in system s with
+  !> the options opts. errmsg has zero length if they can and says
+  !> why not otherwise.
+  module subroutine sigmahole_check(s,opts,errmsg)
+    use systemmod, only: system
+    use fieldmod, only: type_wfn
+    use tools_io, only: string
+    type(system), intent(in) :: s
+    type(sigmahole_options), intent(in) :: opts
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: id
+
+    errmsg = ""
+    if (.not.s%isinit .or. .not.allocated(s%c)) then
+       errmsg = "The system is not available"
+       return
+    end if
+    id = opts%ifield
+    if (id < 0) id = s%iref
+    if (.not.s%c%ismolecule) then
+       errmsg = "Sigma-holes can be calculated only in molecules"
+    elseif (.not.s%goodfield(id)) then
+       errmsg = "The field is not available"
+    elseif (s%f(id)%type /= type_wfn) then
+       errmsg = "The field is not a molecular wavefunction"
+    elseif (.not.allocated(s%f(id)%wfn%cint)) then
+       errmsg = "The electrostatic potential cannot be calculated with this wavefunction: it has to be&
+          & closed-shell and to have its basis set (a Gaussian formatted checkpoint file)"
+    elseif (opts%ib < 1 .or. opts%ib > s%c%ncel) then
+       errmsg = "The base atom is not an atom of the molecule"
+    elseif (opts%ix < 1 .or. opts%ix > s%c%ncel) then
+       errmsg = "The atom with the sigma-hole is not an atom of the molecule"
+    elseif (opts%ib == opts%ix) then
+       errmsg = "The base atom and the atom with the sigma-hole must be different"
+    elseif (opts%nu < 4 .or. opts%nv < 3) then
+       errmsg = "At least 4 points in the azimuth and 3 in the polar angle are required"
+    elseif (opts%nu > sigmahole_maxpts .or. opts%nv > sigmahole_maxpts) then
+       errmsg = "At most " // string(sigmahole_maxpts) // " points in the azimuth and in the polar angle"
+    elseif (opts%isoval <= 0d0) then
+       errmsg = "The electron density of the isosurface must be positive"
+    elseif (opts%maxang <= 0d0 .or. opts%maxang >= 180d0) then
+       errmsg = "The maximum angle must be between 0 and 180 degrees"
+    end if
+
+  end subroutine sigmahole_check
+
+  !> Calculate the sigma-holes of atom X in system s (a molecule) with
+  !> the options opts. Rays from X are traced over the cap of the
+  !> sphere around the continuation of the B-X line; on each, the
+  !> point of the electron density isosurface is found and the
+  !> electrostatic potential (MEP) calculated there. The sigma-holes
+  !> are the maxima of the MEP on the isosurface. If the calculation
+  !> could not be done, errmsg says why; otherwise it has zero length.
+  !> If the calculation is cancelled (abort_requested), res has no
+  !> results and errmsg has zero length.
+  module subroutine sigmahole_calc(s,opts,res,errmsg)
+    use systemmod, only: system
+    use global, only: abort_poll, progress_start, progress_step
+    use tools_math, only: cross
+    use tools_io, only: string
+    use types, only: scalar_value, realloc, field_evaluation_avail
+    use param, only: pi
+
+    type(system), intent(inout) :: s
+    type(sigmahole_options), intent(in) :: opts
+    type(sigmahole_results), intent(out) :: res
+    character(len=:), allocatable, intent(out) :: errmsg
 
     real*8, parameter :: brak_init = 1.0d0
     real*8, parameter :: brak_rat = 1.25d0
@@ -53,118 +249,35 @@ contains
     integer, parameter :: refine_maxeval = 1000
     ! corners of the two triangles of a grid cell
     integer, parameter :: cell_triangle(3,2) = reshape((/1,2,3,1,3,4/),(/3,2/))
+    character(len=*), parameter :: errmsg_mep = "The electrostatic potential could not be calculated"
 
     real*8 :: minv, xp(3), uvec(3), isoval
-    real*8 :: xc(3), xx(3), u, v, th, ph, xl(3)
-    real*8 :: umat(3,3), rat, rini, rfin, rmid, mep, maxang, h0(2), hv(2), hlim
+    real*8 :: xc(3), xx(3)
+    real*8 :: umat(3,3), rat, rini, rfin, rmid, mep, h0(2), hv(2), hlim
     real*8 :: pc(3,4), mc(4)
-    integer :: iu, iv, i, j, lu, lug, nmax, nhole, iunext, iuprev
-    integer :: lp, ic, ix, nu, nv, nup, istat, idc(4), tv(3), k
+    integer :: iu, iv, i, j, nmax, iunext, iuprev
+    integer :: id, nu, nv, nup, istat, ierr, idc(4), tv(3), k
     integer :: nreg, nstack, nb(2,4), iri, irj, ndrop
     real*8, allocatable :: mval(:,:), rval(:,:), ms(:), ls(:), rs(:), ss(:), ds(:), dmax(:,:)
     real*8, allocatable :: sreg(:)
     integer, allocatable :: iassign(:,:), uvmax(:,:), stack(:,:), ireg(:), nmaxreg(:)
-    character*(:), allocatable :: strrs, strss, word, filename, gnuname, uname
-    logical :: ok
+    logical :: ok, failed, skip
     logical, allocatable :: keep(:), refined(:)
     type(field_evaluation_avail) :: request
 
     ! checks
-    if (.not.s%c%ismolecule) &
-       call ferror("sigmahole_driver","sigmahole only for molecules",faterr)
-    if (s%f(s%iref)%type /= type_wfn) &
-       call ferror("sigmahole_driver","sigmahole only for wfn fields",faterr)
-    if (.not.allocated(s%f(s%iref)%wfn%cint)) &
-       call ferror('sigmahole_driver','basis set data required for sigmahole calculation',faterr)
-
-    ! parse input
-    filename = trim(fileroot) // "_sigmahole.dat"
-    gnuname = trim(fileroot) // "_sigmahole.gnu"
-
+    call sigmahole_check(s,opts,errmsg)
+    if (len(errmsg) > 0) return
+    id = opts%ifield
+    if (id < 0) id = s%iref
+    nu = opts%nu
+    nv = opts%nv
+    isoval = opts%isoval
     call request%field_only()
-    nu = 101
-    nv = 101
-    isoval = 1d-3
-    maxang = 90d0
-    write (uout,'("* SIGMAHOLE: characterization of molecular sigma-hole regions")')
-    lp = 1
-    ok = isinteger(ic,line,lp)
-    ok = ok .and. isinteger(ix,line,lp)
-    if (.not.ok) then
-       call ferror('sigmahole_driver','Must indicate identifiers for basal and electronegative atoms',faterr,line,syntax=.true.)
-       return
-    end if
-    do while (.true.)
-       word = lgetword(line,lp)
-       if (equal(word,"npts")) then
-          ok = isinteger(nu,line,lp)
-          ok = ok .and. isinteger(nv,line,lp)
-          if (.not.ok) then
-             call ferror('sigmahole_driver','Error reading NPTS in SIGMAHOLE',faterr,line,syntax=.true.)
-             return
-          end if
-          if (nu < 4 .or. nv < 3) then
-             call ferror('sigmahole_driver','NPTS in SIGMAHOLE: at least 4 u-points and 3 v-points',&
-                faterr,line,syntax=.true.)
-             return
-          end if
-       elseif (equal(word,"isoval")) then
-          ok = eval_next(isoval,line,lp)
-          if (.not.ok) then
-             call ferror('sigmahole_driver','Error reading ISOVAL in SIGMAHOLE',faterr,line,syntax=.true.)
-             return
-          end if
-          if (isoval <= 0d0) then
-             call ferror('sigmahole_driver','ISOVAL in SIGMAHOLE must be positive',faterr,line,syntax=.true.)
-             return
-          end if
-       elseif (equal(word,"maxang") .or. equal(word,"maxangle")) then
-          ok = eval_next(maxang,line,lp)
-          if (.not.ok) then
-             call ferror('sigmahole_driver','Error reading MAXANG in SIGMAHOLE',faterr,line,syntax=.true.)
-             return
-          end if
-          if (maxang <= 0d0 .or. maxang >= 180d0) then
-             call ferror('sigmahole_driver','MAXANG in SIGMAHOLE must be between 0 and 180 degrees',&
-                faterr,line,syntax=.true.)
-             return
-          end if
-       elseif (len_trim(word) > 0) then
-          call ferror('sigmahole_driver','Unknown extra keyword',faterr,line,syntax=.true.)
-          return
-       else
-          exit
-       end if
-    end do
-
-    ! some more checks
-    if (ic < 1 .or. ic > s%c%ncel) then
-       call ferror('sigmahole_driver','erroneous atomic ID for basal atom',faterr,line,syntax=.true.)
-       return
-    end if
-    if (ix < 1 .or. ix > s%c%ncel) then
-       call ferror('sigmahole_driver','erroneous atomic ID for hole-bearing atom',faterr,line,syntax=.true.)
-       return
-    end if
-    if (ic == ix) then
-       call ferror('sigmahole_driver','the basal and the hole-bearing atoms must be different',&
-          faterr,line,syntax=.true.)
-       return
-    end if
-
-    ! some info to the output
-    write (uout,'("+ Data file: ",A)') trim(filename)
-    write (uout,'("+ gnuplot file: ",A)') trim(gnuname)
-    write (uout,'("  Base atom (B): ",A," (",A,")")') trim(s%c%at(ic)%name), string(ic)
-    write (uout,'("  Electronegative atom (X): ",A," (",A,")")') trim(s%c%at(ix)%name), string(ix)
-    write (uout,'("  Electron density isosurface (a.u.): ",A)') string(isoval,'e',decimal=4)
-    write (uout,'("  Number of u-points: ",A)') string(nu)
-    write (uout,'("  Number of v-points: ",A)') string(nv)
-    write (uout,'("  Maximum B-X-sigma_hole angle (degrees): ",A)') string(maxang,'f',decimal=2)
 
     ! calculate center point and local coordinate frame
-    xc = s%c%atcel(ic)%r
-    xx = s%c%atcel(ix)%r
+    xc = s%c%atcel(opts%ib)%r
+    xx = s%c%atcel(opts%ix)%r
     umat(:,3) = xx - xc
     umat(:,3) = umat(:,3) / norm2(umat(:,3))
     xp = (/1d0,0d0,0d0/)
@@ -178,104 +291,68 @@ contains
     umat(:,1) = umat(:,1) / norm2(umat(:,1))
 
     ! minimum v value
-    minv = (cos(maxang * pi / 180d0) + 1d0) / 2d0
+    minv = (cos(opts%maxang * pi / 180d0) + 1d0) / 2d0
 
     ! the last u-point (u = 1) is the same ray as the first (u = 0): it
-    ! is kept in the data file to close the surface, but there are
-    ! nup different rays for each v. The solid angle is that of a grid
-    ! cell, and there are nup*(nv-1) of them.
+    ! is kept in the results to close the surface, but there are nup
+    ! different rays for each v
     nup = nu - 1
-    write (uout,'("  Solid angle per grid cell (sphere = 4*pi): ",A)') &
-       string(4 * pi * (1-minv) / real(nup*(nv-1),8),'e',decimal=4)
 
     allocate(mval(nu,nv),rval(nu,nv))
+    mval = 0d0
+    rval = 0d0
 
-    ! calculate and plot
-    !$omp parallel do private (u,v,ph,th,xl,uvec,xp,rmid,mep,ok,istat) schedule(dynamic)
+    ! the isosurface and the MEP on it. ierr is the worst error of
+    ! the rays: 1 and 2 from surface_point, 3 if the MEP could not be
+    ! calculated. After the first error (failed), the rows of the
+    ! grid not started yet are not calculated.
+    ierr = 0
+    failed = .false.
+    call progress_start(nup*nv,"points")
+    !$omp parallel do private (uvec,xp,rmid,mep,ok,istat,skip) reduction(max:ierr) schedule(dynamic)
     do iu = 1, nup
-       u = real(iu-1,8) / real(nu-1,8)
+       !$omp atomic read
+       skip = failed
+       if (skip) cycle
+       if (abort_poll()) cycle
        do iv = 1, nv
-          ! calculate the unitary vector
-          v = (real(iv-1,8) / real(nv-1,8)) * (1-minv) + minv
-          ph = acos(2*v-1)
-          th = 2*pi*u
-          xl(1) = cos(th)*sin(ph)
-          xl(2) = sin(th)*sin(ph)
-          xl(3) = cos(ph)
-          uvec = xl(1) * umat(:,1) + xl(2) * umat(:,2) + xl(3) * umat(:,3)
-
           ! the point on the isosurface
+          uvec = grid_direction(iu,iv)
           call surface_point(uvec,bisect_eps,rmid,istat)
-          if (istat == 1) &
-             call ferror('sigmahole_driver','failed bracketing: lower than isovalue at first point',faterr)
-          if (istat == 2) &
-             call ferror('sigmahole_driver','failed bracketing: isovalue not found at rmax',faterr)
+          if (istat /= 0) then
+             ierr = max(ierr,istat)
+             !$omp atomic write
+             failed = .true.
+             cycle
+          end if
           xp = xx + rmid * uvec
-          call s%f(s%iref)%wfn%mep(xp,mep,ok)
-          if (.not.ok) &
-             call ferror("sigmahole_driver","could not compute the MEP",faterr)
+          call s%f(id)%wfn%mep(xp,mep,ok)
+          if (.not.ok) then
+             ierr = max(ierr,3)
+             !$omp atomic write
+             failed = .true.
+             cycle
+          end if
 
           rval(iu,iv) = rmid
           mval(iu,iv) = mep
        end do
+       call progress_step(nv)
     end do
     !$omp end parallel do
+    if (abort_poll()) return
+    if (ierr == 1) then
+       errmsg = "The electron density is lower than that of the isosurface at " // string(brak_init,'f',decimal=1) //&
+          " bohr from the atom"
+    elseif (ierr == 2) then
+       errmsg = "The isosurface was not found within " // string(brak_max,'f',decimal=1) // " bohr of the atom in&
+          & some directions (they may go through the rest of the molecule: try a smaller maximum angle)"
+    elseif (ierr == 3) then
+       errmsg = errmsg_mep
+    end if
+    if (ierr /= 0) return
     rval(nu,:) = rval(1,:)
     mval(nu,:) = mval(1,:)
-
-    ! write the data file
-    lu = fopen_write(filename)
-    write (lu,'("# u v theta phi x y z r(u,v) mep(u,v)")')
-    do iu = 1, nu
-       u = real(iu-1,8) / real(nu-1,8)
-       do iv = 1, nv
-          v = (real(iv-1,8) / real(nv-1,8)) * (1-minv) + minv
-          ph = acos(2*v-1)
-          th = 2*pi*u
-          xl(1) = cos(th)*sin(ph)
-          xl(2) = sin(th)*sin(ph)
-          xl(3) = cos(ph)
-          xl = xl * rval(iu,iv)
-
-          write (lu,'(99(A," "))') string(u,'e',decimal=8), string(v,'e',decimal=8), &
-             string(th,'e',decimal=8), string(ph,'e',decimal=8), &
-             (string(xl(i)*dunit0(iunit),'e',decimal=8),i=1,3), &
-             string(rval(iu,iv)*dunit0(iunit),'e',decimal=8), string(mval(iu,iv),'e',decimal=8)
-       end do
-       write (lu,*)
-    end do
-    call fclose(lu)
-
-    ! write the gnuplot template file
-    lug = fopen_write(gnuname)
-    write (lug,'("set terminal wxt size 800,800")')
-    write (lug,'("set mapping cartesian")')
-    write (lug,'("")')
-    write (lug,'("set style line 1 lt 1 lw 1 lc rgb ""#000000""")')
-    write (lug,'("set style line 2 lt 1 lw 1 lc rgb ""#000000""")')
-    write (lug,'("unset clabel")')
-    write (lug,'("")')
-    write (lug,'("set palette defined (-0.03 ""red"", 0 ""white"", 0.03 ""blue"")")')
-    write (lug,'("")')
-    write (lug,'("unset title")')
-    write (lug,'("unset key")')
-    write (lug,'("")')
-    write (lug,'("set view equal xyz")')
-    if (iunit == iunit_bohr) then
-       uname = "bohr"
-    else
-       uname = "ang"
-    end if
-    write (lug,'("set xlabel ""x (",A,")""")') uname
-    write (lug,'("set ylabel ""y (",A,")""")') uname
-    write (lug,'("set zlabel ""z (",A,")""")') uname
-    write (lug,'("set view 45")')
-    write (lug,'("set pm3d depthorder # interpolate 0,0")')
-    write (lug,'("set cbrange [-0.03:0.03]")')
-    write (lug,'("")')
-    write (lug,'("splot """,A,""" u 5:6:7:9 with pm3d")') filename
-    write (lug,'("pause -1")')
-    call fclose(lug)
 
     ! regions of positive MEP on the isosurface (only the nup different
     ! rays): iassign is -1 at the grid points where the MEP is not
@@ -362,6 +439,7 @@ contains
     refined = .false.
     ndrop = 0
     do i = 1, nmax
+       if (abort_poll()) return
        iu = uvmax(1,i)
        iv = uvmax(2,i)
        dmax(:,i) = grid_direction(iu,iv)
@@ -402,6 +480,8 @@ contains
        end if
     end do
 
+    if (abort_poll()) return
+
     ! two grid maxima that refine to the same point are one sigma-hole
     do i = 2, nmax
        if (.not.refined(i)) cycle
@@ -430,6 +510,7 @@ contains
     ! range and linearity
     do i = 1, nmax
        if (.not.keep(i)) cycle
+       if (abort_poll()) return
        uvec = dmax(:,i)
 
        ! range, bracket and bisect
@@ -440,9 +521,11 @@ contains
           rfin = -1d0
           do while(rat < range_max)
              xp = xx + rat * uvec
-             call s%f(s%iref)%wfn%mep(xp,mep,ok)
-             if (.not.ok) &
-                call ferror("sigmahole_driver","could not compute the MEP",faterr)
+             call s%f(id)%wfn%mep(xp,mep,ok)
+             if (.not.ok) then
+                errmsg = errmsg_mep
+                return
+             end if
              if (mep < 0d0) then
                 rfin = rat
                 exit
@@ -458,9 +541,11 @@ contains
              do while (abs(rfin-rini) > bisect_eps)
                 rmid = 0.5d0 * (rini + rfin)
                 xp = xx + rmid * uvec
-                call s%f(s%iref)%wfn%mep(xp,mep,ok)
-                if (.not.ok) &
-                   call ferror("sigmahole_driver","could not compute the MEP",faterr)
+                call s%f(id)%wfn%mep(xp,mep,ok)
+                if (.not.ok) then
+                   errmsg = errmsg_mep
+                   return
+                end if
                 if (mep > 0d0) then
                    rini = rmid
                 else
@@ -526,51 +611,33 @@ contains
        if (nmaxreg(ireg(i)) == 1) ss(i) = sreg(ireg(i))
     end do
 
-    ! write results
-    if (ndrop > 0) &
-       write (uout,'("+ Maxima of the grid discarded, the MEP increases away from them: ",A)') string(ndrop)
-    write (uout,'("+ List of sigma-holes found (",A,"): ")') string(count(keep(1:nmax)))
-    write (uout,'("# See Figure 7 of ",A)') cite_line(cite_sigmahole_2016)
-    write (uout,'("# dist = distance between X and the sigma-hole (",A,")")') iunitname0(iunit)
-    write (uout,'("# ls (linearity) = base-X-sigma_hole angle (degree)")')
-    write (uout,'("# ms (magnitude) = value of the MEP at the sigma-hole (a.u.)")')
-    write (uout,'("# rs (range) = distance between X and the point at which the MEP changes sign (",A,")")') iunitname0(iunit)
-    write (uout,'("# ss (size) = area of the isosurface region with positive MEP around the sigma-hole (",A,"^2)")') &
-       iunitname0(iunit)
-    write (uout,'("# ")')
-    write (uout,'("#id dist     ls       ms         rs       ss")')
-    nhole = 0
+    ! the results: the sigma-holes are the maxima that were kept
+    res%nu = nu
+    res%nv = nv
+    res%minv = minv
+    res%x0 = xx
+    res%umat = umat
+    call move_alloc(rval,res%rval)
+    call move_alloc(mval,res%mval)
+    res%ndrop = ndrop
+    res%nhole = count(keep(1:nmax))
+    allocate(res%hole(res%nhole))
+    k = 0
     do i = 1, nmax
        if (.not.keep(i)) cycle
-       nhole = nhole + 1
-       if (rs(i) > 0) then
-          strrs = string(rs(i)*dunit0(iunit),'f',length=9,decimal=4,justify=ioj_center)
-       else
-          strrs = "   n/a   "
-       end if
-       if (ss(i) > 0) then
-          strss = string(ss(i)*dunit0(iunit)**2,'f',length=9,decimal=4,justify=ioj_center)
-       else
-          strss = "   n/a   "
-       end if
-
-       write (uout,'(99(A," "))') string(nhole,2), string(ds(i)*dunit0(iunit),'f',length=8,decimal=4),&
-          string(ls(i),'f',length=7,decimal=2), string(ms(i),'e',decimal=4),&
-          strrs, strss
-       if (.not.refined(i)) &
-          write (uout,'("# ",A,": the position of the maximum could not be refined, values at the grid point")') &
-          string(nhole)
+       k = k + 1
+       res%hole(k)%x = xx + ds(i) * dmax(:,i)
+       res%hole(k)%dist = ds(i)
+       res%hole(k)%ls = ls(i)
+       res%hole(k)%ms = ms(i)
+       res%hole(k)%rs = rs(i)
+       res%hole(k)%ss = ss(i)
+       res%hole(k)%refined = refined(i)
        if (ireg(i) > 0) then
-          if (nmaxreg(ireg(i)) > 1) then
-             write (uout,'("# ",A,": the region of positive MEP has ",A," maxima, no size")') &
-                string(nhole), string(nmaxreg(ireg(i)))
-          elseif (any(iassign(:,1) == ireg(i))) then
-             write (uout,'("# ",A,": the region of positive MEP reaches the maximum angle, size of the part inside")') &
-                string(nhole)
-          end if
+          res%hole(k)%nmaxreg = nmaxreg(ireg(i))
+          res%hole(k)%atlimit = any(iassign(:,1) == ireg(i))
        end if
     end do
-    write (uout,*)
 
   contains
     !> Unit vector from X to the point iu,iv of the grid.
@@ -578,13 +645,10 @@ contains
       integer, intent(in) :: iu, iv
       real*8 :: d(3)
 
-      real*8 :: u, v, th, ph
+      real*8 :: u, v, th, ph, xl(3)
 
-      u = real(iu-1,8) / real(nu-1,8)
-      v = (real(iv-1,8) / real(nv-1,8)) * (1-minv) + minv
-      ph = acos(2*v-1)
-      th = 2*pi*u
-      d = cos(th)*sin(ph) * umat(:,1) + sin(th)*sin(ph) * umat(:,2) + cos(ph) * umat(:,3)
+      call grid_ray(nu,nv,minv,iu,iv,u,v,th,ph,xl)
+      d = xl(1) * umat(:,1) + xl(2) * umat(:,2) + xl(3) * umat(:,3)
 
     end function grid_direction
 
@@ -646,7 +710,7 @@ contains
       integer, intent(out) :: istat
 
       real*8 :: rini, rfin, rat, x(3)
-      type(scalar_value) :: res
+      type(scalar_value) :: sval
 
       ! bracket the value
       r = 0d0
@@ -656,8 +720,8 @@ contains
       rfin = -1d0
       do while(rat < brak_max)
          x = xx + rat * uvec
-         call s%f(s%iref)%grd(x,request,res)
-         if (res%f < isoval) then
+         call s%f(id)%grd(x,request,sval)
+         if (sval%f < isoval) then
             if (rat == brak_init) then
                istat = 1
                return
@@ -678,8 +742,8 @@ contains
       do while (abs(rfin-rini) > eps)
          r = 0.5d0 * (rini + rfin)
          x = xx + r * uvec
-         call s%f(s%iref)%grd(x,request,res)
-         if (res%f > isoval) then
+         call s%f(id)%grd(x,request,sval)
+         if (sval%f > isoval) then
             rini = r
          else
             rfin = r
@@ -703,7 +767,7 @@ contains
       d = d / norm2(d)
       call surface_point(d,refine_eps,r,istat)
       ok = (istat == 0)
-      if (ok) call s%f(s%iref)%wfn%mep(xx + r * d,val,ok)
+      if (ok) call s%f(id)%wfn%mep(xx + r * d,val,ok)
       if (.not.ok) val = -huge(1d0)
 
     end subroutine tangent_point
@@ -755,6 +819,7 @@ contains
       h = h0
       atlimit = .false.
       do while (any(h > refine_tol) .and. neval < refine_maxeval)
+         if (abort_poll()) return
          atlimit = .false.
          ! the eight points around the current one
          fb = -huge(1d0)
@@ -838,6 +903,116 @@ contains
 
     end subroutine refine_maximum
 
-  end subroutine sigmahole_driver
+  end subroutine sigmahole_calc
+
+  !> Write the isosurface and the electrostatic potential on it (res,
+  !> from sigmahole_calc) to a data file, one line per ray, in the
+  !> output units. Returns a non-empty errmsg if the file could not be
+  !> written.
+  module subroutine sigmahole_write_dat(res,file,errmsg)
+    use global, only: iunit, dunit0
+    use tools_io, only: fopen_write, fclose, string
+    type(sigmahole_results), intent(in) :: res
+    character*(*), intent(in) :: file
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: lu, iu, iv, i
+    real*8 :: u, v, th, ph, xl(3)
+
+    errmsg = ""
+    lu = fopen_write(file,errstop=.false.)
+    if (lu < 0) then
+       errmsg = "Error opening the file: " // trim(file)
+       return
+    end if
+    write (lu,'("# u v theta phi x y z r(u,v) mep(u,v)")')
+    do iu = 1, res%nu
+       do iv = 1, res%nv
+          call grid_ray(res%nu,res%nv,res%minv,iu,iv,u,v,th,ph,xl)
+          xl = xl * res%rval(iu,iv)
+
+          write (lu,'(99(A," "))') string(u,'e',decimal=8), string(v,'e',decimal=8), &
+             string(th,'e',decimal=8), string(ph,'e',decimal=8), &
+             (string(xl(i)*dunit0(iunit),'e',decimal=8),i=1,3), &
+             string(res%rval(iu,iv)*dunit0(iunit),'e',decimal=8), string(res%mval(iu,iv),'e',decimal=8)
+       end do
+       write (lu,*)
+    end do
+    call fclose(lu)
+
+  end subroutine sigmahole_write_dat
+
+  !> Write a gnuplot script that plots the data file datname (from
+  !> sigmahole_write_dat). Returns a non-empty errmsg if the file could
+  !> not be written.
+  module subroutine sigmahole_write_gnu(file,datname,errmsg)
+    use global, only: iunit, iunit_bohr
+    use tools_io, only: fopen_write, fclose
+    character*(*), intent(in) :: file, datname
+    character(len=:), allocatable, intent(out) :: errmsg
+
+    integer :: lu
+    character*(:), allocatable :: uname
+
+    errmsg = ""
+    lu = fopen_write(file,errstop=.false.)
+    if (lu < 0) then
+       errmsg = "Error opening the file: " // trim(file)
+       return
+    end if
+    write (lu,'("set terminal wxt size 800,800")')
+    write (lu,'("set mapping cartesian")')
+    write (lu,'("")')
+    write (lu,'("set style line 1 lt 1 lw 1 lc rgb ""#000000""")')
+    write (lu,'("set style line 2 lt 1 lw 1 lc rgb ""#000000""")')
+    write (lu,'("unset clabel")')
+    write (lu,'("")')
+    write (lu,'("set palette defined (-0.03 ""red"", 0 ""white"", 0.03 ""blue"")")')
+    write (lu,'("")')
+    write (lu,'("unset title")')
+    write (lu,'("unset key")')
+    write (lu,'("")')
+    write (lu,'("set view equal xyz")')
+    if (iunit == iunit_bohr) then
+       uname = "bohr"
+    else
+       uname = "ang"
+    end if
+    write (lu,'("set xlabel ""x (",A,")""")') uname
+    write (lu,'("set ylabel ""y (",A,")""")') uname
+    write (lu,'("set zlabel ""z (",A,")""")') uname
+    write (lu,'("set view 45")')
+    write (lu,'("set pm3d depthorder # interpolate 0,0")')
+    write (lu,'("set cbrange [-0.03:0.03]")')
+    write (lu,'("")')
+    write (lu,'("splot """,A,""" u 5:6:7:9 with pm3d")') datname
+    write (lu,'("pause -1")')
+    call fclose(lu)
+
+  end subroutine sigmahole_write_gnu
+
+  !xx! private procedures
+
+  !> Ray iu,iv of a grid with nu points in the azimuth and nv in the
+  !> polar angle, where minv is the value of v at the maximum angle
+  !> (see sigmahole_results). Returns the grid coordinates (u,v), the
+  !> azimuth (th) and polar angle (ph) in radians, and the unit vector
+  !> in the local frame (xl).
+  subroutine grid_ray(nu,nv,minv,iu,iv,u,v,th,ph,xl)
+    use param, only: pi
+    integer, intent(in) :: nu, nv
+    real*8, intent(in) :: minv
+    integer, intent(in) :: iu, iv
+    real*8, intent(out) :: u, v, th, ph, xl(3)
+
+    u = real(iu-1,8) / real(nu-1,8)
+    v = (real(iv-1,8) / real(nv-1,8)) * (1-minv) + minv
+    ph = acos(2*v-1)
+    th = 2*pi*u
+    xl(1) = cos(th)*sin(ph)
+    xl(2) = sin(th)*sin(ph)
+    xl(3) = cos(ph)
+
+  end subroutine grid_ray
 
 end submodule proc

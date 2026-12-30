@@ -54,6 +54,7 @@ module wfn_private
      integer :: natm !< number of atoms
      integer :: nbas !< number of shells (basis, in the manual)
      integer :: nbast !< number of basis functions
+     real*8, allocatable :: zeff(:) !< charge of each nucleus (minus the core electrons of an ECP)
      integer, allocatable :: atm(:,:) !< atom information
      integer, allocatable :: bas(:,:) !< shell information
      real*8, allocatable :: env(:) !< double data (coordinates, exponents, coefficients)
