@@ -4172,7 +4172,7 @@ contains
     integer*8 :: i8
     logical :: usesci
     real*8 :: step, v, span, lo, hi, reps
-    real(c_float) :: barw, barh, pad, xa, xb, wl
+    real(c_float) :: barw, barh, pad, xa, xb, wl, xprev
     real(c_float) :: lut(3,nband)
     type(ImVec2) :: p0, pa, pb, szdum
     type(ImVec4) :: col
@@ -4214,9 +4214,18 @@ contains
           call ImDrawList_AddRectFilled(dl,pa,pb,igGetColorU32_Vec4(col),0._c_float,0_c_int)
        end do
 
+       ! the round step for the labels that fit; a finer one if only
+       ! one of its multiples is inside the range (a range that ends just
+       ! short of a round value), because one label gives no scale. Five
+       ! more intervals always bring the step to half the span or less,
+       ! which has two multiples inside
        nlab = max(int(barw / iw_calcwidth(12,0)),1)
-       step = nice_step(span,nlab)
+       do i = nlab, nlab + 5
+          step = nice_step(span,i)
+          if (floor(hi/step + 1d-10,8) > ceiling(lo/step - 1d-10,8)) exit
+       end do
        ndec = max(-floor(log10(step)),0)
+       xprev = p0%x - pad
        usesci = (ndec > 8 .or. max(abs(lo),abs(hi)) >= 1d5)
        ! 64-bit bounds: v/step is unbounded for a small user-typed range
        ! at a large offset, even though the tick count itself is bounded
@@ -4233,6 +4242,8 @@ contains
           wl = iw_textwidth(strl)
           xa = p0%x + barw * real((v - lo) / span,c_float) - 0.5_c_float * wl
           xa = min(max(xa,p0%x),p0%x + barw - wl)
+          if (xa < xprev + pad) cycle ! it would touch the label before it
+          xprev = xa + wl
           pa = ImVec2(xa,p0%y + barh + pad)
           call ImDrawList_AddText_Vec2(dl,pa,igGetColorU32_Col(ImGuiCol_Text,1._c_float),&
              c_loc(strl),c_null_ptr)
