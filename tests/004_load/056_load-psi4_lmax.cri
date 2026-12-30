@@ -3,8 +3,9 @@
 ## psi4 molden files with Cartesian and spherical shells up to g. The
 ## Cartesian MO coefficients from psi4 are for functions with the
 ## normalization of x^l; the fchk files are the reference (except
-## h2o_gcar.fchk, not loaded: psi4's Cartesian g fchk does not agree
-## with psi4's own density).
+## h2o_gcar.fchk, not loaded: psi4 up to version 1.11 writes the
+## Cartesian g functions of the fchk file in the order of the molden
+## format, not in the order of Gaussian, with which the file is read).
 
 ### psi4 1.9.1 ###
 molecule ../zz_source/psi4-1.9.1/h2o_lmax/h2o_spsph.molden
