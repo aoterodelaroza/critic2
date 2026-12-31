@@ -786,8 +786,9 @@ contains
 
     integer :: idq, ntiq, nb
     real*8 :: t
-    logical :: outdomain, ok
+    logical :: outdomain, ok, same
     real*8, allocatable :: ff(:,:,:)
+    integer*8, allocatable :: key(:)
     character(len=:), allocatable :: qexpr
     type(field_evaluation_avail) :: req
 
@@ -803,21 +804,33 @@ contains
        end if
        secs = field_cost(isys,idq,measure,req)
     else
-       ! an incomplete or wrong expression has no cost to measure
-       if (measure .and. quant_ready(iso%isexpr,iso%expr,iso%exprerr)) then
-          iso%costest = -1d0
-          nb = 4
-          do while (.true.)
-             t = glfwGetTime()
-             call iso%sample(isys,(/nb,nb,nb/),iso%iregion,iso%rgn_x,0,0,ff,outdomain,ok)
-             t = glfwGetTime() - t
-             if (.not.ok) exit
-             if (t >= timetarget .or. nb >= nbmax) then
-                iso%costest = t / real(nb,8)**3
-                exit
-             end if
-             nb = min(2 * nb,nbmax)
-          end do
+       ! an incomplete or wrong expression has no cost to measure. The
+       ! cost is for the expression and the data of the fields at the
+       ! time (costkey; the routines that edit the expression drop
+       ! it): with other data it is not known, and it is measured
+       ! once, so one that cannot be measured is not tried again
+       ! until they change (this may be asked in every frame)
+       if (quant_ready(iso%isexpr,iso%expr,iso%exprerr)) then
+          call quant_key(isys,iso%isexpr,iso%fref,iso%nti,key)
+          same = allocated(iso%costkey)
+          if (same) same = (size(key,1) == size(iso%costkey,1))
+          if (same) same = all(key == iso%costkey)
+          if (.not.same) iso%costest = -1d0
+          if (measure .and. .not.same) then
+             call move_alloc(key,iso%costkey)
+             nb = 4
+             do while (.true.)
+                t = glfwGetTime()
+                call iso%sample(isys,(/nb,nb,nb/),iso%iregion,iso%rgn_x,0,0,ff,outdomain,ok)
+                t = glfwGetTime() - t
+                if (.not.ok) exit
+                if (t >= timetarget .or. nb >= nbmax) then
+                   iso%costest = t / real(nb,8)**3
+                   exit
+                end if
+                nb = min(2 * nb,nbmax)
+             end do
+          end if
        end if
        secs = iso%costest
     end if
@@ -1044,6 +1057,7 @@ contains
        iso%ilevel = iso_defaultlevel
     end if
     iso%costest = -1d0
+    if (allocated(iso%costkey)) deallocate(iso%costkey)
     iso%outdomain = .false.
     ! the histogram and the range describe the previous quantity's data
     iso%nhist = 0
@@ -1070,6 +1084,7 @@ contains
 
     iso%isoval_pending = .true.
     iso%costest = -1d0
+    if (allocated(iso%costkey)) deallocate(iso%costkey)
     iso%outdomain = .false.
     call iso%apply_grid((/0,0,0/),iso%iregion,iso%rgn_x)
 

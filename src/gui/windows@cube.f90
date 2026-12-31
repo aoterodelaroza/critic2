@@ -22,11 +22,14 @@
 submodule (windows) cube
   use interfaces_cimgui
   use param, only: bohrtoa
-  use representations, only: quant_eval, quant_label
+  use representations, only: quant_eval, quant_label, quant_key
   implicit none
 
   ! more points than this are warned about (a large file, a long wait)
   integer*8, parameter :: npts_warn = 50000000_8
+  ! the cost of an expression is measured on its whole grid, without
+  ! being asked, only up to this many points
+  integer*8, parameter :: npts_probe = 10000000_8
 
 contains
 
@@ -44,15 +47,14 @@ contains
     use rhoplot, only: cubepsi_none, cubepsi_psink, cubepsi_unk, cubepsi_wannier, cubepsi_mlwf
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
        iw_separatortext, iw_combo_simple, iw_inputint, iw_inputint3, iw_dragfloat_real8, iw_checkbox,&
-       duration_string
+       iw_cost_text
     use global, only: precisecube
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
     logical :: doquit, goodsys, syschanged, ismol, isgrid, isqe, okbox, okfield, ch, okcalc, okload, reqwrite
     integer :: isys, iview, istat, irow, ifield, i, nn(3)
-    real*8 :: xc(3), box(3,0:3), costest
-    logical :: measure
+    real*8 :: xc(3), box(3,0:3)
     type(field_ref) :: req
 
     logical, save :: ttshown = .false. ! tooltip flag
@@ -143,7 +145,7 @@ contains
           ch = quantity_form(isys,w%cu%isexpr,w%cu%fref,w%cu%nti,w%cu%expr,w%cu%exprerr,&
              "cube","the grid","the grid",ttshown)
           ! another quantity costs differently
-          if (ch) w%cu%costest = -1d0
+          if (ch) call forget_cost()
        end if
        ifield = -1
        if (.not.w%cu%isexpr) ifield = w%cu%fref%id
@@ -167,7 +169,7 @@ contains
        if (region_form(isys,w%cu%iregion,w%cu%rgn_x,w%cu%sec(cube_sec_region),"cube","the grid",ttshown,&
           irow,pickoff=w%cu%picking,nativeok=(isgrid .and. w%cu%nti == 0))) then
           w%errmsg = ""
-          w%cu%costest = -1d0
+          call forget_cost()
        end if
        if (w%cu%ipsi /= cubepsi_none .and. w%cu%sec(cube_sec_region)%open) &
           call iw_text("A wavefunction is written on the nodes of the grid of its field",disabled=.true.,&
@@ -372,6 +374,7 @@ contains
     !> file. More: only the header.
     subroutine draw_grid()
       integer*8 :: ntot
+      character(len=:), allocatable :: strsz
       real*8 :: mb
 
       call iw_separatortext("Grid",w%cu%sec(cube_sec_grid),hasmore=.true.)
@@ -419,24 +422,22 @@ contains
       if (all(nn > 0)) then
          ntot = product(int(nn,8))
          mb = real(ntot,8) * merge(23.2d0,13.2d0,precisecube) / 1d6
+         if (mb >= 1d3) then
+            strsz = string(mb/1d3,'f',decimal=1) // " GB"
+         else
+            strsz = string(mb,'f',decimal=1) // " MB"
+         end if
+         ! (short enough for the time to fit after it with any grid)
          call iw_text(string(nn(1)) // " x " // string(nn(2)) // " x " // string(nn(3)) // " = " //&
-            string(ntot) // " points, about " // string(mb,'f',decimal=1) // " MB as a cube file",&
-            disabled=.true.,wrap=.true.)
+            string(ntot) // " points (" // strsz // " cube file)",disabled=.true.)
+         call iw_tooltip("The points of the grid and the approximate size of the cube file with it",ttshown)
+         ! the time the grid is estimated to take (not for the nodes of
+         ! a field or for the header only, which are not calculated)
+         if (w%cu%iregion /= region_native .and. .not.w%cu%header .and. okbox .and. okfield) &
+            call iw_cost_text(quantity_cost() * real(ntot,8),ttshown)
          if (ntot > npts_warn) &
             call iw_text("This is a very large grid: it may take long to calculate and write",danger=.true.,&
                wrap=.true.)
-      end if
-
-      ! the time the grid takes (not for the nodes of a field or for the
-      ! header only, which are not calculated)
-      if (w%cu%iregion /= region_native .and..not.w%cu%header) then
-         measure = iw_button("Estimate Cost##cubeestimate",disabled=.not.(okbox .and. okfield))
-         call iw_tooltip("Measure the cost of the quantity, to estimate the time the grid takes (the cost&
-            & of a field is kept with the field and shared by all windows)",ttshown,whendisabled=.true.)
-         costest = quantity_cost(measure)
-         if (costest >= 0d0 .and. all(nn > 0)) &
-            call iw_text("~" // duration_string(costest * real(product(int(nn,8)),8)),sameline=.true.,&
-               disabled=.true.)
       end if
 
       if (w%cu%sec(cube_sec_grid)%more) then
@@ -447,32 +448,57 @@ contains
 
     end subroutine draw_grid
 
-    !> The cost (seconds per point) of the quantity, if known. A
-    !> property of a field is the field's own measured cost (shared
-    !> with the other windows; measured now if measure, over a
-    !> representative domain rather than this region). An expression
-    !> is timed on this region by estimate_cost (if measure) and kept
-    !> in w%cu%costest.
-    function quantity_cost(measure) result(secs)
-      use systems, only: field_cost
+    !> The cost (seconds per point) of the quantity, negative if not
+    !> known. A property of a field is the field's own measured cost
+    !> (shared with the other windows; measured now if it has none,
+    !> over a representative domain rather than this region). An
+    !> expression is timed on this region by estimate_cost and kept in
+    !> w%cu%costest with what it was timed for (w%cu%costkey: the
+    !> data of the fields and, on the unit cell, the points, which
+    !> decide whether it is calculated on the grids of its fields;
+    !> forget_cost drops it when the expression or the region are
+    !> edited). With anything else it is not known, and it is timed
+    !> once: one that cannot be timed is not tried again until they
+    !> change.
+    function quantity_cost() result(secs)
       use rhoplot, only: rhoplot_nti_request
-      logical, intent(in) :: measure
       real*8 :: secs
 
-      integer :: idq, ntiq
+      integer :: idq, ntiq, nk
+      logical :: same
+      integer*8, allocatable :: kq(:), key(:)
       character(len=:), allocatable :: qexpr
 
-      if (measure) w%errmsg = ""
       call quant_eval(w%cu%isexpr,w%cu%expr,ifield,w%cu%nti,idq,qexpr,ntiq)
       if (idq >= 0) then
-         secs = field_cost(isys,idq,measure,rhoplot_nti_request(ntiq))
-         if (measure .and. secs < 0d0) w%errmsg = "Could not measure the cost of the field"
+         secs = field_cost_auto(isys,idq,rhoplot_nti_request(ntiq))
       else
-         if (measure) call estimate_cost(idq,qexpr,ntiq)
+         call quant_key(isys,w%cu%isexpr,w%cu%fref,w%cu%nti,kq)
+         nk = size(kq,1)
+         allocate(key(nk+3))
+         key(1:nk) = kq
+         key(nk+1:nk+3) = 0_8
+         if (w%cu%iregion == iso_region_cell) key(nk+1:nk+3) = int(nn,8)
+         same = allocated(w%cu%costkey)
+         if (same) same = (size(key,1) == size(w%cu%costkey,1))
+         if (same) same = all(key == w%cu%costkey)
+         if (.not.same) w%cu%costest = -1d0
+         if (.not.same .and. cost_measure_ok(isys)) then
+            call move_alloc(key,w%cu%costkey)
+            call estimate_cost(idq,qexpr,ntiq)
+         end if
          secs = w%cu%costest
       end if
 
     end function quantity_cost
+
+    !> Forget the cost of the expression, which is measured again.
+    subroutine forget_cost()
+
+      w%cu%costest = -1d0
+      if (allocated(w%cu%costkey)) deallocate(w%cu%costkey)
+
+    end subroutine forget_cost
 
     !> Measure the cost (seconds per point) of calculating the
     !> expression (idq, qexpr, ntiq from quant_eval) on the region,
@@ -480,7 +506,10 @@ contains
     !> same box, as the job does, in batches of increasing size until
     !> the timing is meaningful. An expression on the unit cell is
     !> first tried on the grids of its fields, as the job does; that is
-    !> timed on the whole grid.
+    !> timed on the whole grid, so it is tried only up to npts_probe
+    !> points. A larger grid with the points of a grid field, which
+    !> the job may calculate that way, is left without a cost: point by
+    !> point it would be timed far too long.
     subroutine estimate_cost(idq,qexpr,ntiq)
       use interfaces_glfw, only: glfwGetTime
       use rhoplot, only: rhoplot_cube_values
@@ -491,6 +520,7 @@ contains
       character(len=*), intent(in) :: qexpr
 
       integer :: j, nb, np(3), nthr
+      integer*8 :: ntot
       real*8 :: t, xdp(3,3)
       real*8, allocatable :: lf(:,:,:)
       character(len=:), allocatable :: errmsg
@@ -501,12 +531,21 @@ contains
 
       w%cu%costest = -1d0
       if (w%cu%isexpr .and. w%cu%iregion == iso_region_cell) then
-         t = glfwGetTime()
-         call faux%new_eval(c_loc(sys(isys)),c_loc(sys(isys)%c),nn,trim(w%cu%expr),sys(isys)%c%m_x2c)
-         t = glfwGetTime() - t
-         if (faux%isinit) then
-            w%cu%costest = t / real(product(int(nn,8)),8)
-            return
+         ntot = product(int(nn,8))
+         if (ntot <= npts_probe) then
+            t = glfwGetTime()
+            call faux%new_eval(c_loc(sys(isys)),c_loc(sys(isys)%c),nn,trim(w%cu%expr),sys(isys)%c%m_x2c)
+            t = glfwGetTime() - t
+            if (faux%isinit) then
+               w%cu%costest = t / real(ntot,8)
+               return
+            end if
+         else
+            do j = 1, sys(isys)%nf
+               if (nativefield(j)) then
+                  if (all(sys(isys)%f(j)%grid%n == nn)) return
+               end if
+            end do
          end if
       end if
 
@@ -524,10 +563,8 @@ contains
          t = glfwGetTime()
          call rhoplot_cube_values(sys(isys),box(:,0),xdp,np,idq,qexpr,ntiq,.false.,lf,errmsg)
          t = glfwGetTime() - t
-         if (len_trim(errmsg) > 0) then
-            w%errmsg = errmsg
-            return
-         end if
+         ! (not timed: the calculation of the grid will say why)
+         if (len_trim(errmsg) > 0) return
          if (t >= timetarget .or. nb >= nbmax .or. all(np == nn)) exit
          nb = min(2 * nb,nbmax)
       end do

@@ -17,7 +17,8 @@ single color or a color map of another field.
   its points and a "Pick" button for each. Only the whole cell gives a periodic grid.
 - "Grid": the "Level" of the grid, from coarse to very fine, the native grid of a grid field,
   or "Custom" (points along each axis or points per Å). "Calculate Grid" samples the quantity:
-  the options above have no effect until it is pressed. "Estimate Cost" predicts the time.
+  the options above have no effect until it is pressed. The line with the dimensions of the
+  grid ends with the time it is estimated to take ("~", in red if it is long).
 - "Isosurfaces": a histogram of the values on the grid, whose lines can be dragged to set
   the isovalues, and a table with one row per isosurface: whether it is drawn, its "Mode" (a
   single color, or a field or expression mapped on it), its "Color/map", its "Isovalue" and

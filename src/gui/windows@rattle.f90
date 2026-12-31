@@ -52,7 +52,7 @@ contains
     use systems, only: sysc, sys, ok_system, sys_init, add_systems_from_seeds,&
        add_group_master, launch_initialization_thread
     use crystalmod, only: bulk_rattle_seeds
-    use dynamics, only: md_dynamics, md_benchmark
+    use dynamics, only: md_dynamics
     use energy, only: ff_eam
     use utils, only: iw_text, iw_button, iw_tooltip, iw_radiobutton, iw_checkbox, iw_separatortext,&
        iw_close_event, iw_setpos_bottomright, iw_intstepper, iw_dragfloat_realc,&
@@ -189,11 +189,13 @@ contains
        if (w%rattle_tinit >= 0d0) then
           if (w%rattle_esteamfile /= sysc(isys)%md_eamfile) w%rattle_tinit = -1d0
        end if
-       if (iw_button("Estimate Cost##rattleestimate",sameline=.true.)) call estimate_cost()
-       call iw_tooltip("Run a few steps of this dynamics and discard the results to&
-          & measure the cost and estimate how long the whole run will take",ttshown)
+       ! (a blocking job, run_rattle: setting up the dynamics and a
+       ! step of it can take long)
+       if (iw_button("Estimate Cost##rattleestimate",sameline=.true.)) ldum = w%request_block()
+       call iw_tooltip("Estimate how long the whole run takes, by running a few steps of this dynamics,&
+          & which are discarded",ttshown,whendisabled=.true.)
        if (w%rattle_tinit >= 0d0) then
-          call iw_text("Estimated cost: " //&
+          call iw_text("Estimated time: ~" //&
              duration_string(w%rattle_tinit + nsteptot * w%rattle_tstep) // " (" //&
              duration_string(w%rattle_tstep) // " per step)")
        end if
@@ -267,28 +269,6 @@ contains
       w%okmsg = ""
 
     end subroutine clear_msgs
-
-    ! Measure the cost of one step of the dynamics
-    subroutine estimate_cost()
-      character(len=:), allocatable :: errmsg
-      integer :: nstep
-      real*8 :: tinit, tstep
-
-      call clear_msgs()
-      w%rattle_tinit = -1d0
-      call md_benchmark(sys(isys)%c,sysc(isys)%md_backend,md_dynamics,&
-         sysc(isys)%md%temperature,sysc(isys)%md%dt,5,0.5d0,nstep,tinit,tstep,errmsg,&
-         eamfile=sysc(isys)%md_eamfile)
-      if (len_trim(errmsg) > 0) then
-         w%errmsg = errmsg
-         return
-      end if
-      w%rattle_tinit = tinit
-      w%rattle_tstep = tstep
-      w%rattle_estbackend = sysc(isys)%md_backend
-      w%rattle_esteamfile = sysc(isys)%md_eamfile
-
-    end subroutine estimate_cost
 
     ! Remember the settings of a run that completed, and close the window if
     ! that is what the user asked for.
@@ -467,5 +447,56 @@ contains
     end subroutine finish_run
 
   end subroutine draw_rattle
+
+  !> Draw the overlay of the blocking job of the rattle window: the
+  !> measurement of the cost of its dynamics (run_rattle).
+  module subroutine block_rattle(w)
+    use systems, only: sysc, sys_init, ok_system
+    use utils, only: iw_wait_overlay
+    use tools_io, only: string
+    class(window), intent(inout), target :: w
+
+    character(len=:), allocatable :: info
+    integer :: isys
+
+    info = ""
+    isys = w%isys
+    if (ok_system(isys,sys_init)) info = "System: " // string(isys) // ": " // trim(sysc(isys)%seed%name)
+    call iw_wait_overlay("Timing a few steps of the dynamics...",info,.false.)
+
+  end subroutine block_rattle
+
+  !> Run the blocking job of the rattle window: measure what the setup
+  !> and a step of the dynamics of the system of the window (w%isys)
+  !> cost, with a few steps that are discarded, for the estimate of the
+  !> time of the whole run (rattle_tinit, rattle_tstep, and the
+  !> backend and potential they are for). An error goes to w%errmsg.
+  module subroutine run_rattle(w)
+    use systems, only: sys, sysc, sys_init, ok_system
+    use dynamics, only: md_dynamics, md_benchmark
+    class(window), intent(inout), target :: w
+
+    character(len=:), allocatable :: errmsg
+    integer :: isys, nstep
+    real*8 :: tinit, tstep
+
+    isys = w%isys
+    if (.not.ok_system(isys,sys_init)) return
+    w%errmsg = ""
+    w%okmsg = ""
+    w%rattle_tinit = -1d0
+    call md_benchmark(sys(isys)%c,sysc(isys)%md_backend,md_dynamics,&
+       sysc(isys)%md%temperature,sysc(isys)%md%dt,5,0.5d0,nstep,tinit,tstep,errmsg,&
+       eamfile=sysc(isys)%md_eamfile)
+    if (len_trim(errmsg) > 0) then
+       w%errmsg = errmsg
+       return
+    end if
+    w%rattle_tinit = tinit
+    w%rattle_tstep = tstep
+    w%rattle_estbackend = sysc(isys)%md_backend
+    w%rattle_esteamfile = sysc(isys)%md_eamfile
+
+  end subroutine run_rattle
 
 end submodule rattle

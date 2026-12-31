@@ -80,6 +80,10 @@ module utils
   character(len=*), parameter, public :: iw_cmap_optstr = &
      "Viridis"//c_null_char//"Plasma"//c_null_char//"Hot"//c_null_char//"Cool"//c_null_char//&
      "Jet"//c_null_char//"RdBu"//c_null_char//"Spectral"//c_null_char//"Greys"//c_null_char
+  ! a calculation estimated to take longer than this (s) has its
+  ! estimate in the danger color (iw_cost_text)
+  real*8, parameter, public :: iw_cost_warn = 3d0
+
   integer, parameter, public :: iw_cmap_viridis = 1 ! perceptual sequential (the usual default)
   integer, parameter, public :: iw_cmap_hot = 3 ! black-red-yellow-white
   integer, parameter, public :: iw_cmap_jet = 5 ! blue-green-red
@@ -142,6 +146,7 @@ module utils
   public :: iw_colorbar
   public :: iw_colormap_widget
   public :: iw_maprange_widgets
+  public :: iw_cost_text
   public :: iw_opacity_widget
   public :: iw_setposx_fromend
   public :: iw_setpos_bottomright
@@ -453,6 +458,11 @@ module utils
        integer, intent(in), optional :: decimal
        logical :: changed
      end function iw_maprange_widgets
+     module subroutine iw_cost_text(secs,ttshown,tooltip)
+       real*8, intent(in) :: secs
+       logical, intent(inout) :: ttshown
+       character(len=*), intent(in), optional :: tooltip
+     end subroutine iw_cost_text
      module function iw_opacity_widget(alpha,idsuffix,what,ttshown) result(changed)
        real*8, intent(inout) :: alpha
        character(len=*), intent(in) :: idsuffix, what

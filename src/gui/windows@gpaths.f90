@@ -208,7 +208,7 @@ contains
        doest = iw_button("Estimate Cost##gpestimate",sameline=.true.,&
           disabled=(len(formerr) > 0 .or. w%gp%picking > 0))
        call iw_tooltip("Estimate how long the trace takes, by tracing the paths of a sample of the&
-          & selected critical points",ttshown)
+          & selected critical points (at most a few seconds)",ttshown,whendisabled=.true.)
        irep = target_object(w,iview,.false.)
        if (iw_button("Edit Gradient Paths##gpeditobj",sameline=.true.,disabled=(irep == 0))) &
           iaux = stack_create_window(wintype_editrep,.true.,isys=isys,irep=irep,idparent=iview,orraise=-1)
@@ -911,7 +911,7 @@ contains
       tel = real(c1-c0,8) / real(crate,8) * real(ncp,8) / real(max(ndone,1),8)
     end associate
 
-    w%gp%estimate = "Estimated cost: ~" // duration_string(tel) // " (timed " //&
+    w%gp%estimate = "Estimated time: ~" // duration_string(tel) // " (timed " //&
        string(ndone) // " of " // string(ncp) // " critical points, " // string(npath) // " paths)"
     w%gp%estkey = estimate_key(w)
 

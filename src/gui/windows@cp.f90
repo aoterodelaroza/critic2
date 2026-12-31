@@ -2634,7 +2634,7 @@ contains
        call request_job(w,iview,cpjob_estimate)
     call iw_tooltip("Estimate how long the search takes, by timing the searches from a sample&
        & of the seeds (at most a few seconds). The tracing of the bond paths after the search&
-       & is not included",ttshown)
+       & is not included",ttshown,whendisabled=.true.)
     if (len(errrun) > 0) then
        call iw_text(errrun,danger=.true.,sameline=.true.)
     elseif (allocated(w%cp%estimate)) then

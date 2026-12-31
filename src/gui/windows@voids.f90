@@ -19,6 +19,7 @@
 submodule (windows) voids
   use interfaces_cimgui
   use param, only: bohrtoa
+  use utils, only: iw_cost_warn
   implicit none
 
   ! the atomic radii used in the packing tab
@@ -32,7 +33,7 @@ submodule (windows) voids
   ! A run expected to last longer than this is flagged in red, and so is a
   ! grid of more than bigwarngridpts points when the cost of a point could
   ! not be measured.
-  real*8, parameter :: bigwarn_secs = 3d0
+  real*8, parameter :: bigwarn_secs = iw_cost_warn
 
   ! the whole-cell region takes no coordinates, but the calls that stage a
   ! region want an argument for them
@@ -199,13 +200,13 @@ contains
   !> Draw the isosurface tab: the voids are the connected regions where the
   !> promolecular density is lower than the isovalue.
   subroutine draw_isosurface_tab(w,isys,iview,ttshown)
-    use systems, only: sys, sysc, field_cost
+    use systems, only: sys, sysc
     use rhoplot, only: rhoplot_nti_request
     use representations, only: iso_region_cell, reptype_isosurface, repflavor_isosurface
     use scenes, only: rep_ref
     use gui_main, only: g
     use utils, only: iw_window_width, iw_table_headers_row, iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_calcheight,&
-       iw_table_column, iw_checkbox, iw_highlight_selectable, duration_string, iw_cell_right,&
+       iw_table_column, iw_checkbox, iw_highlight_selectable, iw_cost_text, iw_cell_right,&
        iw_separatortext
     use tools_io, only: string, ioj_right
     type(window), intent(inout), target :: w
@@ -241,7 +242,7 @@ contains
     ! grid below is built from
     if (w%vd%iso_secs <= 0d0 .or. &
        abs(sys(isys)%c%ncel - w%vd%iso_secs_ncel) > max(1,w%vd%iso_secs_ncel/4)) then
-       rdum = field_cost(isys,0,.true.,rhoplot_nti_request(0))
+       rdum = field_cost_auto(isys,0,rhoplot_nti_request(0))
        ! a failed measurement is not recorded, so it is retried; the
        ! field returns before its benchmark loop when it cannot measure
        if (rdum > 0d0) then
@@ -289,10 +290,16 @@ contains
           & which the promolecular density is calculated. A finer grid resolves the shape of&
           & the voids better but takes longer",ttshown)
 
-       ! the grid that spacing gives, red when it is going to cost a lot
+       ! the grid that spacing gives, red when it is going to cost a
+       ! lot, and the time it is estimated to take
        call iw_text("Grid",alignframe=.true.)
        call iw_text(string(n(1)) // " × " // string(n(2)) // " × " // string(n(3)) //&
           " = " // string(npts) // " points",sameline=.true.,danger=expensive)
+       if (tcost > 0d0) then
+          call iw_cost_text(tcost,ttshown)
+       elseif (expensive) then
+          call iw_text("(takes a while to calculate)",sameline=.true.,danger=.true.)
+       end if
 
        ! run the calculation
        if (iw_button("Calculate##voidsisocalc",danger=.true.)) then
@@ -303,12 +310,6 @@ contains
        end if
        call iw_tooltip("Calculate the promolecular density on the grid and group the points&
           & below the isovalue into voids",ttshown)
-       if (tcost > 0d0) then
-          s = "(~" // duration_string(tcost)
-          call iw_text(s // ")",sameline=.true.,danger=expensive)
-       elseif (expensive) then
-          call iw_text("(a grid this size takes a while to calculate)",sameline=.true.,danger=.true.)
-       end if
 
        ! show the isosurface that bounds the voids in the view: an
        ! object of the view, made when the calculation ends (the box
@@ -1046,9 +1047,9 @@ contains
   !> Draw the packing tab: the atoms are spheres and the void is whatever
   !> falls outside all of them.
   subroutine draw_packing_tab(w,isys,iview,ttshown)
-    use systems, only: sys, sysc
+    use systems, only: sys
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_combo_simple,&
-       iw_checkbox, duration_string, iw_separatortext
+       iw_checkbox, iw_cost_text, iw_separatortext
     use tools_io, only: string
     use param, only: atmvdw, atmcov, maxzat0
     type(window), intent(inout), target :: w
@@ -1056,7 +1057,7 @@ contains
     integer, intent(in) :: iview
     logical, intent(inout) :: ttshown
 
-    logical :: changed, scalechanged, ismc, expensive, hasview, ldum, keep
+    logical :: changed, scalechanged, ismc, hasview, ldum, keep
     integer :: irep
     real*8 :: vvoid, perr, tcost
 
@@ -1101,22 +1102,25 @@ contains
        call igEndDisabled()
 
        ! what the sampling is going to cost: the number of points it takes to
-       ! reach the requested precision times the measured cost of one point
+       ! reach the requested precision times the measured cost of one point;
+       ! written after the precision, which is what sets it
        tcost = -1d0
        if (ismc) then
-          ! not while the scale slider is being dragged: the benchmark blocks
-          ! the frame and a drag crosses several measurement bands
-          if (.not.scalechanged) call measure_cost()
+          ! not while the scale slider is being dragged (the benchmark blocks
+          ! the frame and a drag crosses several measurement bands) or the
+          ! system runs a dynamics (the atoms move in every frame)
+          if (cost_measure_ok(isys)) call measure_cost()
           if (w%vd%pck_secs > 0d0) tcost = mc_npoints() * w%vd%pck_secs
        end if
-       expensive = (tcost > bigwarn_secs)
+       if (tcost > 0d0) &
+          call iw_cost_text(tcost,ttshown,tooltip="Estimated time of the calculation, from the measured&
+          & cost of a sample point and the number of points that this precision needs (in red if it is&
+          & long)")
 
        ! run the calculation
        if (iw_button("Calculate##voidspckcalc",danger=.true.)) call request_packing()
        call iw_tooltip("Calculate the volume covered by the atomic spheres and the empty space&
           & left outside them",ttshown)
-       if (tcost > 0d0) &
-          call iw_text("(~" // duration_string(tcost) // ")",sameline=.true.,danger=expensive)
 
        ldum = iw_checkbox("Show spheres##voidspckshow",w%vd%pck_show,labelleft=.true.)
        call iw_tooltip("Draw the atomic spheres whose volume is measured in the view, for as long&
@@ -1257,10 +1261,6 @@ contains
       real*8, parameter :: timetarget = 0.05d0 ! benchmark until a batch takes this long
       integer, parameter :: nbatch0 = 64 ! initial batch size (a slow system stops after one)
       integer, parameter :: nptsmax = 16384 ! total benchmark points cap (fast systems)
-
-      ! a dynamics run moves the atoms on every frame and the benchmark
-      ! blocks the frame it runs in: wait until the run stops
-      if (sysc(isys)%md_run) return
 
       ! the measurement in hand describes this form well enough if it was
       ! taken for a system of a similar size and radii of a similar length

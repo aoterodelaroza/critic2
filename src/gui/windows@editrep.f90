@@ -6002,7 +6002,7 @@ contains
        iw_close_button, iw_table_column, iw_highlight_selectable,&
        iw_field_combo, iw_colorbar, iw_arith_help,&
        iw_expression_helper, iw_exprctx_iso, iw_helpermark, iw_inputtext,&
-       duration_string, iw_separatortext, iw_colormap_widget, iw_maprange_widgets
+       iw_separatortext, iw_colormap_widget, iw_maprange_widgets
     use param, only: newline
     use tools_io, only: string
     class(window), intent(inout), target :: w
@@ -6016,7 +6016,6 @@ contains
     real(c_float), parameter :: hist_lwidth = 4.5_c_float ! histogram curve width (px)
     real(c_float), parameter :: hist_lwdrag = 5.5_c_float ! isovalue line width (px)
     real*8 :: box(3,0:3), prev0(3), prevv(3,3), flo(3), fhi(3), xpick(3), xlo, xhi, xeps, costest
-    logical :: measure
     real*8 :: xnew, dx, dmin, alpha8
     logical :: ch, ldum, goodf, isgrid, navail, okbox, capped, lapply, haverange, okquant, isexpr0
     logical :: ismapped, hascolors, plotted, addcb, wasauto
@@ -6131,9 +6130,18 @@ contains
     ! grid section: the coarseness level ("Native grid" only for the
     ! value of a grid field over the whole cell)
     navail = w%rep%iso%nativeok(isys) .and. (w%rep%iso%iregion == iso_region_cell)
+    ! the time that a point of the grid takes, for the estimate the
+    ! form shows: the cost of a field property is the field's (over a
+    ! representative domain, not this region), measured once, here or
+    ! in any other window, and kept with it; an expression is timed
+    ! on this region. The native grid of a field is not sampled
+    costest = -1d0
+    if (w%editrep_sec(isosec_grid)%open .and. okquant .and. okbox .and.&
+       .not.(navail .and. w%rep%iso%ilevel == 0)) &
+       costest = w%rep%iso%measure_cost(isys,cost_measure_ok(isys))
     ldum = grid_level_form(isys,w%rep%iso%domain_field(),w%rep%iso%iregion,box,okbox,navail,&
        w%rep%iso%ilevel,w%rep%iso%icustom,w%rep%iso%nptscustom,w%rep%iso%ptsangcustom,&
-       w%editrep_sec(isosec_grid),"iso","the isosurface",ttshown,nstage,capped)
+       w%editrep_sec(isosec_grid),"iso","the isosurface",ttshown,nstage,capped,costest)
     if (w%editrep_sec(isosec_grid)%open) then
        ! whether the staged grid and region are the applied ones
        lapply = .false.
@@ -6153,17 +6161,6 @@ contains
        end if
        call iw_tooltip("Use the selected grid and region for the isosurface. The options&
           & above have no effect on the isosurface until this button is pressed",ttshown)
-       ! the cost of a field property is the field's (over a
-       ! representative domain, not this region): measured by the
-       ! button, shown whenever the field has one (measured here or in
-       ! any other window). An expression is timed on this region
-       measure = iw_button("Estimate Cost",sameline=.true.,disabled=all(nstage == 0) .or. .not.okquant)
-       call iw_tooltip("Measure the cost of evaluating the quantity, to estimate the time the grid takes&
-          & (the measurement of a field is kept with it and shared by all windows)",ttshown)
-       costest = w%rep%iso%measure_cost(isys,measure)
-       if (costest >= 0d0 .and. any(nstage /= 0)) &
-          call iw_text("~" // duration_string(costest * product(real(nstage,8))),sameline=.true.)
-
        ! the state of the options, on the same line as the button that fixes it
        if (okbox .and. .not.w%rep%iso%isgenerated(isys)) then
           call iw_text("not generated",danger=.true.,sameline=.true.)
@@ -6963,17 +6960,19 @@ contains
   !> state of the section (the level is reset from native when it is
   !> not available even if the section is closed); sfx = the prefix
   !> of the widget IDs; what = what is calculated on the grid, for the
-  !> tooltips ("the isosurface"). Returns whether the level or the
-  !> custom grid changed.
+  !> tooltips ("the isosurface"). secs = the time that a point of
+  !> the grid takes (seconds; negative if not known): the
+  !> estimated time of the grid shown is written after its dimensions.
+  !> Returns whether the level or the custom grid changed.
   module function grid_level_form(isys,ifield,iregion,box,okbox,navail,ilevel,icustom,nptscustom,&
-     ptsangcustom,sec,sfx,what,ttshown,nn,capped) result(changed)
+     ptsangcustom,sec,sfx,what,ttshown,nn,capped,secs) result(changed)
     use systems, only: sys
     use representations, only: iso_level_custom, iso_level_optstr_custom, iso_level_tipstr_custom,&
        iso_defaultlevel, iso_custom_ptsang, iso_custom_mode_optstr, iso_custom_mode_tipstr,&
        iso_ptsang_min, iso_ptsang_max, iso_npts_custom_min, iso_npts_custom_max,&
        iso_stage_grid_size, iso_stage_box_lengths, iso_ptsang_from_npts, iso_level_ptsang
     use utils, only: iw_text, iw_tooltip, iw_combo_simple, iw_dragfloat_real8, iw_intstepper,&
-       iw_separatortext
+       iw_separatortext, iw_cost_text
     use tools_io, only: string
     integer, intent(in) :: isys, ifield, iregion
     real*8, intent(in) :: box(3,0:3)
@@ -6985,6 +6984,7 @@ contains
     logical, intent(inout) :: ttshown
     integer, intent(out) :: nn(3)
     logical, intent(out) :: capped
+    real*8, intent(in) :: secs
     logical :: changed
 
     logical :: ch, ch2, ldum
@@ -7076,7 +7076,9 @@ contains
        nn = grid_size(ilevel)
     end if
 
-    ! the dimensions of the grid
+    ! the dimensions of the grid, and the time it is estimated to take
+    ! (the dimensions are written also for a grid given by its points
+    ! if there is a time to write after them)
     if (okbox .or. ilevel == 0) then
        nshow = nn
        str3 = ""
@@ -7086,11 +7088,12 @@ contains
        elseif (capped) then
           str3 = " (capped)"
        end if
-       if (ilevel /= iso_level_custom .or. icustom == iso_custom_ptsang .or. capped) then
+       if (ilevel /= iso_level_custom .or. icustom == iso_custom_ptsang .or. capped .or. secs >= 0d0) then
           call iw_text("Grid",alignframe=.true.)
           call iw_text(string(nshow(1)) // " x " // string(nshow(2)) // " x " //&
              string(nshow(3)) // str3,sameline=.true.)
           call iw_tooltip("Dimensions of the grid that will support " // what,ttshown)
+          if (secs >= 0d0 .and. all(nshow > 0)) call iw_cost_text(secs * product(real(nshow,8)),ttshown)
        end if
     end if
 

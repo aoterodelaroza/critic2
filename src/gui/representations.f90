@@ -1361,6 +1361,7 @@ module representations
      character(len=1024) :: expr = ""
      character(len=1024) :: exprerr = ""
      real*8 :: costest = -1d0 ! measured cost of the expression (s/point; negative = unknown; not saved)
+     integer*8, allocatable :: costkey(:) ! the quantity costest was measured for (quant_key; unallocated = not tried)
      logical :: isoval_pending = .false. ! the level of the isosurface is chosen from the first samples
                                          ! (a quantity other than the value has no cheap statistics; not saved)
      integer :: imosel = 0 ! sample a molecular orbital of the field instead of the field itself:

@@ -239,10 +239,10 @@ contains
   !> ISOSURFACE), and the properties integrated in them.
   module subroutine draw_atprop(w)
     use systems, only: sys, sysc, sys_init, ok_system, atprop_results, atprop_current, atprop_charge_column,&
-       atprop_region_charge, atprop_charges_unset, atprop_names, field_cost
+       atprop_region_charge, atprop_charges_unset, atprop_names
     use fieldmod, only: type_grid
     use systemmod, only: itype_v, itype_f, itype_fval, itype_expr, itype_mpoles
-    use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright, duration_string,&
+    use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright, iw_cost_text,&
        iw_separatortext, iw_combo_simple, iw_checkbox, iw_field_combo, iw_calcwidth, iw_calcheight, iw_begintabitem,&
        iw_inputtext, iw_inputint, iw_intstepper, iw_dragfloat_real8, iw_expression_helper, iw_exprctx_field, iw_table_column,&
        iw_table_headers_row, iw_cell_right, iw_close_button, file_name_dir, file_name_base
@@ -940,7 +940,7 @@ contains
     subroutine draw_bisect()
       use types, only: field_evaluation_avail
       integer :: k, isel, nbas, nrays, iref, meth, ntheta, nphi, np
-      logical :: ldum, measure, okf
+      logical :: ldum, okf
       real*8 :: secs
       integer, allocatable :: cplist(:), rows(:)
       character(kind=c_char,len=:), allocatable :: stropt
@@ -970,28 +970,28 @@ contains
       w%ap%bis_selected = (isel == 1)
       call iw_tooltip("The atoms whose basins are integrated",ttshown)
 
-      ! the cost
+      ! the size of the calculation and the time it is estimated to
+      ! take, from the cost of an evaluation of the reference field
+      ! (measured once and kept with the field)
       iref = sys(isys)%iref
       okf = sys(isys)%goodfield(iref) .and. .not.sys(isys)%goodfield(iref,type=type_grid)
-      measure = iw_button("Estimate Cost##atpropbisest",disabled=.not.okf)
-      call iw_tooltip("Estimate how long the calculation takes, from the time that an evaluation of&
-         & the reference field takes and the evaluations that a ray needs, about " //&
-         string(nint(bisect_evals_ray)),ttshown,whendisabled=.true.)
       if (okf) then
-         call request%field_nder1()
-         secs = field_cost(isys,iref,measure,request)
-         if (secs >= 0d0) then
-            if (w%ap%bis_selected) then
-               call bisect_atoms(isys,.true.,cplist,rows)
-               nbas = size(cplist)
-            else
-               nbas = sys(isys)%c%nneq
-            end if
-            call bisect_quadrature(w,meth,ntheta,nphi,np,nrays,label)
-            if (nbas > 0) &
-               call iw_text("~" // duration_string(secs * real(nbas,8) * real(nrays,8) * bisect_evals_ray) //&
-               " (" // string(nbas) // trim(merge(" basin, "," basins,",nbas == 1)) // " " // string(nrays) //&
-               " rays each)",sameline=.true.,disabled=.true.)
+         if (w%ap%bis_selected) then
+            call bisect_atoms(isys,.true.,cplist,rows)
+            nbas = size(cplist)
+         else
+            nbas = sys(isys)%c%nneq
+         end if
+         call bisect_quadrature(w,meth,ntheta,nphi,np,nrays,label)
+         if (nbas > 0) then
+            call iw_text(string(nbas) // trim(merge(" basin, "," basins,",nbas == 1)) // " " // string(nrays) //&
+               " rays each")
+            call request%field_nder1()
+            secs = field_cost_auto(isys,iref,request)
+            call iw_cost_text(secs * real(nbas,8) * real(nrays,8) * bisect_evals_ray,ttshown,&
+               tooltip="Estimated time of the calculation, from the time that an evaluation of the&
+               & reference field takes and the evaluations that a ray needs, about " //&
+               string(nint(bisect_evals_ray)) // " (in red if it is long)")
          end if
       end if
       if (.not.w%ap%sec(atprop_sec_method)%more) return

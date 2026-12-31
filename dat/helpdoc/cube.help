@@ -20,8 +20,9 @@ field to another program or to turn an expensive field into a grid field.
   the coordinates of its points and a "Pick" button for each.
 - "Grid": "Given as" the number of "Points" along each side or the "Spacing (Å)" between
   neighboring points. For the native grid (More): a "Shift" of the nodes and a "Supercell"
-  repeating the grid along the lattice vectors. "Estimate Cost" predicts the time the grid
-  takes. "Header only" (More) writes only the cell and the atoms.
+  repeating the grid along the lattice vectors. The line with the number of points ends
+  with the time the grid is estimated to take ("~", in red if it is long). "Header only"
+  (More) writes only the cell and the atoms.
 
 # Output
 
@@ -32,4 +33,4 @@ only" or a supercell; in a crystal, only on the unit cell or the native grid).
 # Notes
 
 The region is shown as a box in the view while the window is open. Very large grids take
-long to calculate and write: check the cost estimate first.
+long to calculate and write: check the estimated time first.

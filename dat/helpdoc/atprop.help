@@ -151,10 +151,11 @@ basin, so its value measures the error of the integration.
 - "Bisection": the basins of the attractors of a reference field that is not a grid (a
   wavefunction, the densities of WIEN2k, elk or FHI-aims), by bisection. The surface of
   every basin is located along rays from its atom, and the properties are integrated inside
-  it. It is accurate and slow: "Estimate Cost" gives a rough figure of the time, from the
-  cost of an evaluation of the reference field and the number of rays. "Rays per atom" is
-  the number of rays (a Lebedev quadrature); the cost is proportional to it, and a few
-  hundred give the charges of a molecule to about 0.001 electrons. With More,
+  it. It is accurate and slow: the line with the number of basins and rays ends with a
+  rough figure of the time ("~"), from the cost of an evaluation of the reference field,
+  which is measured once. "Rays per atom" is the number of rays (a Lebedev quadrature);
+  the cost is proportional to it, and a few hundred give the charges of a molecule to
+  about 0.001 electrons. With More,
   "Gauss-Legendre grid" uses a product of quadratures in the two angles instead, with "Polar
   nodes" and "Azimuthal nodes" (up to 200): it converges better in crystals with cubic
   symmetry, where the Lebedev rays fall on the ridges of the surfaces. "Atoms" chooses

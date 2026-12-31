@@ -764,8 +764,11 @@ module windows
      integer :: igrid = igrid_spacing
      integer :: nn(3) = 40
      real*8 :: spacing = 0.1d0
-     ! the measured cost of an expression (s per point; -1 = not measured); a field's cost is kept on the field
+     ! the measured cost of an expression (s per point; negative =
+     ! unknown) and what it was measured for (unallocated = not
+     ! tried); a field's cost is kept on the field
      real*8 :: costest = -1d0
+     integer*8, allocatable :: costkey(:)
      ! the native grid: the shift of its nodes, and the supercell
      integer :: ishift(3) = 0
      logical :: dosuper = .false.
@@ -2584,6 +2587,8 @@ module windows
      ! extract cluster as molecule
      procedure :: draw_extract
      procedure :: draw_rattle
+     procedure :: block_rattle
+     procedure :: run_rattle
      ! vibrations
      procedure :: draw_vibrations
      procedure :: draw_mo
@@ -2976,6 +2981,16 @@ module windows
        integer, intent(in) :: iview
        logical :: ok
      end function view_real
+     module function cost_measure_ok(isys) result(ok)
+       integer, intent(in) :: isys
+       logical :: ok
+     end function cost_measure_ok
+     module function field_cost_auto(isys,ifield,request) result(secs)
+       use types, only: field_evaluation_avail
+       integer, intent(in) :: isys, ifield
+       type(field_evaluation_avail), intent(in) :: request
+       real*8 :: secs
+     end function field_cost_auto
      module function atoms_moving(isys) result(moving)
        integer, intent(in) :: isys
        logical :: moving
@@ -3421,7 +3436,7 @@ module windows
        logical :: changed
      end function region_form
      module function grid_level_form(isys,ifield,iregion,box,okbox,navail,ilevel,icustom,nptscustom,&
-        ptsangcustom,sec,sfx,what,ttshown,nn,capped) result(changed)
+        ptsangcustom,sec,sfx,what,ttshown,nn,capped,secs) result(changed)
        integer, intent(in) :: isys, ifield, iregion
        real*8, intent(in) :: box(3,0:3)
        logical, intent(in) :: okbox, navail
@@ -3432,6 +3447,7 @@ module windows
        logical, intent(inout) :: ttshown
        integer, intent(out) :: nn(3)
        logical, intent(out) :: capped
+       real*8, intent(in) :: secs
        logical :: changed
      end function grid_level_form
      module subroutine region_show_box(iview,uid,isys,x0,v)
@@ -3630,6 +3646,12 @@ module windows
      module subroutine draw_rattle(w)
        class(window), intent(inout), target :: w
      end subroutine draw_rattle
+     module subroutine block_rattle(w)
+       class(window), intent(inout), target :: w
+     end subroutine block_rattle
+     module subroutine run_rattle(w)
+       class(window), intent(inout), target :: w
+     end subroutine run_rattle
      !xx! voids submodule !xx!
      module subroutine draw_voids(w)
        class(window), intent(inout), target :: w

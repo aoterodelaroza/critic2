@@ -760,6 +760,50 @@ contains
 
   end function atoms_moving
 
+  !> Whether this frame is a good moment to measure, unasked, a cost
+  !> of system isys that is not known (the cost of a field, which
+  !> takes about a tenth of a second and is kept with the field; the
+  !> probe of an expression). Not while the system runs a dynamics
+  !> (its fields are made again at every step, and the cost would be
+  !> measured at every frame), while systems are being initialized
+  !> (their threads compete with the measurement), or while the user
+  !> holds a widget or the mouse button (a drag may change the form
+  !> or the system in every frame, and a text is still being typed).
+  module function cost_measure_ok(isys) result(ok)
+    use systems, only: sysc, sys_init, ok_system, are_threads_running
+    integer, intent(in) :: isys
+    logical :: ok
+
+    ok = ok_system(isys,sys_init)
+    if (ok) ok = .not.sysc(isys)%md_run
+    if (ok) ok = .not.are_threads_running()
+    if (ok) ok = .not.igIsAnyItemActive()
+    if (ok) ok = .not.igIsMouseDown(ImGuiMouseButton_Left)
+
+  end function cost_measure_ok
+
+  !> The cost of evaluating request on field ifield of system isys
+  !> (seconds per point; negative if not known), as field_cost, for
+  !> the estimates that the windows show without being asked: a cost
+  !> that the field does not have is measured now if this is a good
+  !> moment (cost_measure_ok) and the field can keep it (a field
+  !> without an identifier of its data would be measured again in
+  !> every frame).
+  module function field_cost_auto(isys,ifield,request) result(secs)
+    use systems, only: sys, field_cost
+    use types, only: field_evaluation_avail
+    integer, intent(in) :: isys, ifield
+    type(field_evaluation_avail), intent(in) :: request
+    real*8 :: secs
+
+    logical :: measure
+
+    measure = cost_measure_ok(isys)
+    if (measure) measure = (sys(isys)%field_cuid(ifield) > 0)
+    secs = field_cost(isys,ifield,measure,request)
+
+  end function field_cost_auto
+
   !> Whether window iview is a view that shows a system in real space,
   !> with its scene made: the objects of real space (atoms,
   !> surfaces, the results of the tool windows) can be drawn in it.
@@ -1220,6 +1264,8 @@ contains
        call w%block_sigmahole()
     elseif (w%type == wintype_atprop) then
        call w%block_atprop()
+    elseif (w%type == wintype_rattle) then
+       call w%block_rattle()
     end if
 
   end subroutine window_block_draw
@@ -1255,6 +1301,8 @@ contains
        call w%run_sigmahole()
     elseif (w%type == wintype_atprop) then
        call w%run_atprop()
+    elseif (w%type == wintype_rattle) then
+       call w%run_rattle()
     end if
 
   end subroutine window_block_run

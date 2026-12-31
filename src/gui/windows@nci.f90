@@ -46,7 +46,7 @@ contains
   !> plot. Calculate runs the NCIPLOT kernel as a blocking job
   !> (run_nci) and loads the grids as two new fields of the system.
   module subroutine draw_nci(w)
-    use systems, only: sys, sysc, sys_init, ok_system, field_cost, atlisttype_ncel_bohr
+    use systems, only: sys, sysc, sys_init, ok_system, atlisttype_ncel_bohr
     use representations, only: iso_region_cell, iso_region_bbox, iso_region_to_box, iso_region_seed, iso_rgb_hl,&
        iso_region_point_from_cart, iso_isgridfield, iso_region_parallel
     use nci, only: nci_options, nci_options_set_field, nci_frag_region
@@ -54,7 +54,7 @@ contains
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
        iw_separatortext, iw_combo_simple, iw_dragfloat_real8, iw_checkbox, iw_field_combo,&
        iw_calcwidth, iw_calcheight, iw_table_column, iw_table_headers_row, iw_highlight_selectable,&
-       iw_cell_right, iw_close_button, duration_string, file_name_root, file_name_base,&
+       iw_cell_right, iw_close_button, file_name_root, file_name_base,&
        iw_colormap_lut
     use gui_main, only: ColorHighlightScene, g
     use tools_io, only: string
@@ -72,8 +72,9 @@ contains
     logical :: doquit, goodsys, syschanged, ismol, isgrid, okbox, okfield, okcalc, ch, navail, capped, ok
     logical :: maskchanged, objchanged, lcommit, adopt
     integer :: isys, iview, istat, irow, ifield, nn(3), ihover, nmolsel
-    real*8 :: xc(3), box(3,0:3), cscale(2)
+    real*8 :: xc(3), box(3,0:3), cscale(2), tpoint
     real(c_float) :: xbutton
+    type(field_evaluation_avail) :: costreq
 
     logical, save :: ttshown = .false. ! tooltip flag
 
@@ -203,10 +204,19 @@ contains
        if (navail) navail = .not.sys(isys)%f(ifield)%grid%partial
        ! (leaving the native grid: the NCI default, not the isosurface one)
        if (.not.navail .and. w%nc%ilevel == 0) w%nc%ilevel = nci_level_def
+       ! (the time that a point of the grid takes, for the estimate
+       ! the form shows: the cost of the density, its gradient and its
+       ! Hessian, measured once and kept with the field; the Fourier
+       ! transform of a grid has no cost per point)
+       tpoint = -1d0
+       if (w%nc%sec(nci_sec_grid)%open .and. okfield .and. .not.w%nc%opts%fourierint) then
+          call costreq%field_nder2()
+          tpoint = field_cost_auto(isys,ifield,costreq)
+       end if
        ch = grid_level_form(isys,ifield,w%nc%iregion,box,okbox,navail,w%nc%ilevel,w%nc%icustom,&
-          w%nc%nptscustom,w%nc%ptsangcustom,w%nc%sec(nci_sec_grid),"nci","the NCI plot",ttshown,nn,capped)
+          w%nc%nptscustom,w%nc%ptsangcustom,w%nc%sec(nci_sec_grid),"nci","the NCI plot",ttshown,nn,capped,&
+          tpoint)
        if (w%nc%ilevel == 0) nn = sys(isys)%f(ifield)%grid%n
-       if (w%nc%sec(nci_sec_grid)%open) call draw_cost()
 
        ! the fragments and the cutoffs; a committed change of a mask
        ! cutoff masks the result again and updates the field and the
@@ -458,30 +468,6 @@ contains
          call warn_grid_interp(isys,w%nc%fref%id,"derivatives (gradient and Hessian)")
 
     end subroutine draw_density
-
-    !> The Estimate Cost row of the Grid section: the cost of the
-    !> density, its gradient and its Hessian (kept with the field,
-    !> shared by all windows); the Fourier transform of a grid has no
-    !> per-point cost.
-    subroutine draw_cost()
-      logical :: measure
-      real*8 :: secs
-      type(field_evaluation_avail) :: request
-
-      measure = iw_button("Estimate Cost##nciestimate",disabled=.not.(okbox .and. okfield) .or.&
-         w%nc%opts%fourierint)
-      call iw_tooltip("Measure the cost of the density and its derivatives, to estimate the time the&
-         & grid takes",ttshown,whendisabled=.true.)
-      if (.not.okfield .or. w%nc%opts%fourierint) return
-      if (measure) w%errmsg = ""
-      call request%field_nder2()
-      secs = field_cost(isys,ifield,measure,request)
-      if (measure .and. secs < 0d0) w%errmsg = "Could not measure the cost of the field"
-      if (secs >= 0d0 .and. all(nn > 0)) &
-         call iw_text("~" // duration_string(secs * real(product(int(nn,8)),8)),sameline=.true.,&
-            disabled=.true.)
-
-    end subroutine draw_cost
 
     !> The Fragments section: a table with the molecules of the system
     !> (if more than one) and the fragments the user made from the

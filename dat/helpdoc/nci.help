@@ -15,7 +15,8 @@ the latter. Low-RDG regions at low density mark non-covalent interactions: negat
   has no fields). For a grid field, "Derivatives" are calculated from the interpolant or by
   Fourier transform.
 - "Region" and "Grid": the region the grid spans and the grid "Level" (coarse to very fine,
-  or custom). "Estimate Cost" predicts the time.
+  or custom). The line with the dimensions of the grid ends with the time it is estimated
+  to take ("~", in red if it is long).
 - "Fragments": the molecules of the system and the fragments added with "Add from
   Selection" (the atoms selected in the view). With two or more fragments selected, only the
   regions between them are plotted: a point is kept if no single fragment contributes more

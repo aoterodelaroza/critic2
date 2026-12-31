@@ -4338,6 +4338,31 @@ contains
 
   end function iw_maprange_widgets
 
+  !> The estimated time of a calculation (secs, seconds), where the
+  !> form says how big the calculation is: "~" and the time, after
+  !> what the line has already, in the color of disabled text, or in
+  !> the danger color if it is longer than iw_cost_warn. tooltip says
+  !> what the estimate is made from (a default if not given). Nothing
+  !> is drawn for a negative time (not known).
+  module subroutine iw_cost_text(secs,ttshown,tooltip)
+    real*8, intent(in) :: secs
+    logical, intent(inout) :: ttshown
+    character(len=*), intent(in), optional :: tooltip
+
+    logical :: long
+
+    if (secs < 0d0) return
+    long = (secs > iw_cost_warn)
+    call iw_text("~" // duration_string(secs),sameline=.true.,danger=long,disabled=.not.long)
+    if (present(tooltip)) then
+       call iw_tooltip(tooltip,ttshown)
+    else
+       call iw_tooltip("Estimated time of the calculation, from the measured cost of evaluating the&
+          & quantity at a point (in red if it is long)",ttshown)
+    end if
+
+  end subroutine iw_cost_text
+
   !> The opacity widget of an object, with its label, continuing a
   !> line that has widgets already. idsuffix makes the ID unique and
   !> what names what is drawn in the tooltip. Returns whether it
