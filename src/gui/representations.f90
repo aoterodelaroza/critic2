@@ -71,6 +71,13 @@ module representations
   !--> surface of a region
   real*8, parameter, public :: surf_alpha_def = 0.6d0 ! opacity (1 = opaque)
   real(c_float), parameter, public :: surf_rgb_def(3) = (/0.55_c_float,0.75_c_float,0.95_c_float/) ! color
+  ! the sigma-holes of a sigma-hole surface: a sphere on the surface
+  ! at each of them (in another color if the potential is not
+  ! positive there), joined to the atom by a line (radii in bohr)
+  real(c_float), parameter, public :: sighole_rgb(3) = (/0.85_c_float,0.15_c_float,0.75_c_float/)
+  real(c_float), parameter, public :: sighole_rgb_neg(3) = (/0.5_c_float,0.5_c_float,0.5_c_float/)
+  real*8, parameter, public :: sighole_rad = 0.3d0
+  real*8, parameter, public :: sighole_linerad = 0.04d0
   !--> lattice vectors
   real*8, parameter, public :: latvec_rad_def = 0.3d0 / bohrtoa ! sphere radius
   real(c_float), parameter, public :: latvec_rgb_def(3) = (/0._c_float,1._c_float,168._c_float/255._c_float/) ! sphere color (#00FFA8)
@@ -517,7 +524,8 @@ module representations
   integer, parameter, public :: repflavor_kpath = 31
   integer, parameter, public :: repflavor_guest = 32
   integer, parameter, public :: repflavor_surface = 33
-  integer, parameter, public :: repflavor_NUM = 33
+  integer, parameter, public :: repflavor_sigsurface = 34 ! the surface with the sigma-holes of an atom
+  integer, parameter, public :: repflavor_NUM = 34
 
   ! predefined drawing styles: the atoms object and the bonds object that
   ! each style is made of, which together give the structure a familiar
@@ -539,7 +547,7 @@ module representations
      reptype_cps, reptype_gpaths, reptype_planar, reptype_legend, reptype_scalebar,&
      reptype_colorbar, reptype_slice, reptype_wscell, reptype_latvec, reptype_bz, reptype_reclat,&
      reptype_reccell, reptype_recaxes, reptype_skpoints, reptype_kpath, reptype_guest,&
-     reptype_surface/)
+     reptype_surface, reptype_surface/)
 
   ! default name of an object, by flavor (each flavor belongs to exactly
   ! one kind, so this is also the name of the kind for its basic flavor)
@@ -577,7 +585,8 @@ module representations
      "Special Points    ",& ! repflavor_skpoints
      "K-Path            ",& ! repflavor_kpath
      "Other System      ",& ! repflavor_guest
-     "Basin Surface     "/) ! repflavor_surface
+     "Basin Surface     ",& ! repflavor_surface
+     "Sigma-Hole Surface"/) ! repflavor_sigsurface
 
   !> Atom display options (all atom-based kinds; drawn by reptype_atoms,
   !> and the colors/radii used by the other kinds; accessed as r%atoms%...)
@@ -702,9 +711,21 @@ module representations
   !> surface or, at each vertex, that of the value of a field or an
   !> expression there (atprop_region_values, which keeps the values),
   !> through a colormap.
+  !> A sigma-hole surface (flavor repflavor_sigsurface) is the same
+  !> for the sigma-holes of an atom of its system (sighole_entry, in
+  !> systems): the surface that was examined for them (their mesh),
+  !> and a marker at each of the sigma-holes. It has no region (set
+  !> is false): it knows its atom by its number, and draws nothing if
+  !> the system has no sigma-holes of the atom for its geometry. Its
+  !> color is one, or that of the electrostatic potential at each
+  !> vertex, which the results have (imap_mode = iso_map_field, with
+  !> no field of its own), in a range symmetric about zero unless one
+  !> is given.
   type rep_surface
      logical :: set = .false. ! the object has a region
      real*8 :: x(3) = 0d0 ! position of the region (cryst. coords., as the results give it)
+     integer :: iat = 0 ! sigma-hole surface: the atom with the sigma-holes (cell atom; 0 = none)
+     logical :: markers = .true. ! sigma-hole surface: draw the markers of the sigma-holes
      real(c_float) :: rgb(3) = surf_rgb_def ! color (imap_mode = iso_map_color)
      real*8 :: alpha = surf_alpha_def ! opacity (1 = opaque)
      ! coloring by the values of a field or an expression (imap_mode = iso_map_field, iso_map_expr)

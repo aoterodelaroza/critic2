@@ -435,6 +435,13 @@ contains
        call surface_clear_drawn(r%surf)
        if (r%type == reptype_surface .and. r%surf%set) &
           r%surf%rgb = atprop_region_rgb(isys,atprop_region_at(isys,r%surf%x))
+       if (r%type == reptype_surface .and. r%flavor == repflavor_sigsurface) then
+          ! a sigma-hole surface: the colors of the potential, and the markers
+          r%surf%imap_mode = iso_map_field
+          r%surf%icmap = iso_cmap_div
+          r%surf%icmap_auto = .false.
+          r%surf%markers = .true.
+       end if
     end if
 
     ! initialize the styles
@@ -4836,7 +4843,9 @@ contains
       elseif (riso%type == reptype_surface) then
          icmap = riso%surf%icmap
          maprange = riso%surf%maprange
-         if (riso%surf%imap_mode == iso_map_expr) then
+         if (riso%flavor == repflavor_sigsurface) then
+            dcb%title = "Electrostatic potential (a.u.)"
+         elseif (riso%surf%imap_mode == iso_map_expr) then
             dcb%title = trim(riso%surf%mapexpr)
          else
             dcb%title = trim(sys(riso%id)%f(riso%surf%mapref%id)%name)
@@ -5158,32 +5167,108 @@ contains
       integer, allocatable :: idx(:,:)
       logical, allocatable :: vok(:)
       character(len=:), allocatable :: errmsg
-      type(dl_mesh) :: m
 
       call surface_clear_drawn(r%surf)
+      if (r%flavor == repflavor_sigsurface) then
+         call append_sigsurface()
+         return
+      end if
       if (.not.r%surf%set) return
       ireg = atprop_region_at(r%id,r%surf%x)
       if (ireg == 0) return
       call atprop_region_mesh(r%id,ireg,xv,xn,idx,errmsg)
       if (len(errmsg) > 0) return
+
+      ! the values of a field or an expression at the vertices, if
+      ! they color the surface
+      call surface_map_values(r,ireg,xv,val,vok)
+      call emit_surface(xv,xn,idx,val,vok,.false.,.not.c%ismolecule,r%surf%x)
+
+    end subroutine append_surface
+
+    !> The sigma-holes of the atom that a sigma-hole surface has: the
+    !> surface that was examined for them, which the sigma-holes of
+    !> the system have as a mesh (nothing is kept in the object), in
+    !> the color of the object or in those of the electrostatic
+    !> potential on it, and a sphere at each sigma-hole, joined to the
+    !> atom by a line. Nothing is drawn if the system has no
+    !> sigma-holes of the atom for the geometry it has now.
+    subroutine append_sigsurface()
+      use systems, only: sysc, sighole_find
+      integer :: ie, k, i
+      real*8, allocatable :: val(:)
+      logical, allocatable :: vok(:)
+      real(c_float) :: rgb(3)
+      type(dl_sphere) :: dsph
+
+      ie = sighole_find(r%id,r%surf%iat)
+      if (ie == 0) return
+      associate(sg => sysc(r%id)%sighole(ie))
+        ! the surface
+        if (allocated(sg%xv)) then
+           if (r%surf%imap_mode /= iso_map_color) then
+              val = sg%val
+              allocate(vok(size(val)))
+              vok = .true.
+           end if
+           call emit_surface(sg%xv,sg%xn,sg%idx,val,vok,.true.,.false.)
+        end if
+
+        ! the sigma-holes
+        if (.not.r%surf%markers) return
+        do k = 1, size(sg%res,1)
+           do i = 1, sg%res(k)%nhole
+              rgb = sighole_rgb
+              if (sg%res(k)%hole(i)%ms <= 0d0) rgb = sighole_rgb_neg
+              dsph = dl_sphere(x=real(sg%res(k)%hole(i)%x,c_float),r=real(sighole_rad,c_float),rgb=rgb,&
+                 idx=0,xdelta=cmplx(0._c_float,0._c_float,c_float_complex),&
+                 border=real(atomborder_def,c_float),rgbborder=ColorAtomBorder_def,alpha=1._c_float,&
+                 rim=.true.)
+              call dl_append(obj%sph,obj%nsph,dsph)
+              call measure_segment(sg%res(k)%x0,sg%res(k)%hole(i)%x,rgb,sighole_linerad,.false.,0d0)
+           end do
+        end do
+      end associate
+
+    end subroutine append_sigsurface
+
+    !> Add to the draw lists the mesh of a surface object (vertices
+    !> xv, unit normals xn, triangles idx): in the color of the
+    !> object or, if val is allocated, in those of the values val at
+    !> the vertices (the ones that vok says are there) through its
+    !> colormap. With symrange, a range that follows the values is
+    !> symmetric about zero. The copies of the mesh are those of
+    !> cell_copies (percell, xanchor).
+    subroutine emit_surface(xv,xn,idx,val,vok,symrange,percell,xanchor)
+      real*8, intent(in) :: xv(:,:), xn(:,:)
+      integer, intent(in) :: idx(:,:)
+      real*8, allocatable, intent(in) :: val(:)
+      logical, allocatable, intent(in) :: vok(:)
+      logical, intent(in) :: symrange, percell
+      real*8, intent(in), optional :: xanchor(3)
+
+      type(dl_mesh) :: m
+      logical :: autorange
+
       call save_mesh(m,size(xv,2),xv,xn,size(idx,2),idx,(/0d0,0d0,0d0/))
       m%rgb = r%surf%rgb
       m%alpha = real(r%surf%alpha,c_float)
-
-      ! the colors of the values of a field or an expression at the
-      ! vertices (a vertex without a value is grey)
-      call surface_map_values(r,ireg,xv,val,vok)
       if (allocated(val)) then
+         autorange = r%surf%maprange_auto
+         if (symrange .and. autorange) then
+            r%surf%maprange(2) = max(maxval(abs(val),mask=vok),tiny(1d0))
+            r%surf%maprange(1) = -r%surf%maprange(2)
+            autorange = .false.
+         end if
          allocate(m%rgbv(3,size(val)))
-         call colormap_colors(val,vok,r%surf%icmap,r%surf%icmap_auto,r%surf%maprange,r%surf%maprange_auto,&
-            m%rgbv)
+         call colormap_colors(val,vok,r%surf%icmap,r%surf%icmap_auto,r%surf%maprange,autorange,m%rgbv)
          r%surf%mapped = .true.
          r%surf%mapoutdomain = .not.all(vok)
       end if
-      call cell_copies(.not.c%ismolecule,m%xrep,r%surf%x)
+      call cell_copies(percell,m%xrep,xanchor)
       call dl_append(obj%msh,obj%nmsh,m)
 
-    end subroutine append_surface
+    end subroutine emit_surface
 
     !> The offsets of the copies of a mesh (xrep of a dl_mesh): one
     !> per cell drawn, with the cell-count policy of the other objects

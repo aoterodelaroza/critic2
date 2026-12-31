@@ -1708,7 +1708,7 @@ contains
        iw_colormap_widget, iw_maprange_widgets, iw_opacity_widget
     use systems, only: sys, atprop_mesh_regions, atprop_region_at, atprop_basin_name
     use representations, only: iso_map_color, iso_map_field, iso_map_expr, iso_map_optstr, iso_explen,&
-       surface_clear_drawn
+       surface_clear_drawn, repflavor_sigsurface
     use param, only: newline
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
@@ -1724,6 +1724,13 @@ contains
     changed = .false.
     addcb = .false.
     applyall = .false.
+
+    ! the surface with the sigma-holes of an atom has its own form
+    if (w%rep%flavor == repflavor_sigsurface) then
+       call draw_sigsurface()
+       if (addcb) call editrep_add_colorbar(w,w%anchor_view())
+       return
+    end if
 
     !! the region
     ! each widget is evaluated into ch first: .or. is allowed to short-circuit,
@@ -1866,6 +1873,75 @@ contains
        changed = changed .or. ch
     end if
     if (addcb) call editrep_add_colorbar(w,w%anchor_view())
+
+  contains
+
+    !> The form of a sigma-hole surface: its atom and the markers of
+    !> the sigma-holes, and how the surface is drawn. The sigma-holes
+    !> themselves are calculated in the Sigma-Holes window.
+    subroutine draw_sigsurface()
+      use systems, only: sighole_find
+      use utils, only: iw_checkbox
+      use tools_io, only: string
+      logical :: noauto
+      character(len=:), allocatable :: atname
+
+      call iw_separatortext("Surface",w%editrep_sec(1))
+      if (w%editrep_sec(1)%open) then
+         associate(sf => w%rep%surf, c => sys(w%isys)%c)
+           atname = "none"
+           if (sf%iat >= 1 .and. sf%iat <= c%ncel) &
+              atname = trim(c%spc(c%atcel(sf%iat)%is)%name) // " " // string(sf%iat)
+           call iw_text("Atom",alignframe=.true.)
+           call iw_text(atname,sameline=.true.)
+           ch = iw_checkbox("Markers",sf%markers,labelleft=.true.,gap=.true.)
+           call iw_tooltip("Draw a sphere on the surface at each sigma-hole (gray if the electrostatic&
+              & potential is not positive there), joined to the atom by a line",ttshown)
+           changed = changed .or. ch
+           if (sighole_find(w%isys,sf%iat) == 0) &
+              call iw_text("The sigma-holes of this atom are not calculated for the geometry of the&
+              & molecule: nothing is drawn until they are (Tools > Field Plots > Sigma-Holes...)",wrap=.true.)
+         end associate
+      end if
+
+      call iw_separatortext("Style",w%editrep_sec(2))
+      if (w%editrep_sec(2)%open) then
+         associate(sf => w%rep%surf)
+           ! where the color comes from (iso_map_color, or iso_map_field for the potential)
+           call iw_text("Coloring",alignframe=.true.)
+           imode = merge(0,1,sf%imap_mode == iso_map_color)
+           call iw_combo_simple("##sigsurfmapmode","Color" // c_null_char // "Potential" // c_null_char,&
+              imode,sameline=.true.,changed=ch)
+           call iw_tooltip("Whether the surface has a single color or that of the electrostatic&
+              & potential at its points",ttshown)
+           if (ch) then
+              sf%imap_mode = merge(iso_map_color,iso_map_field,imode == 0)
+              call surface_clear_drawn(sf)
+              changed = .true.
+           end if
+
+           if (sf%imap_mode == iso_map_color) then
+              ch = color_opacity_widgets(sf%rgb,sf%alpha,"sigsurf","surface",.true.,ttshown)
+              changed = changed .or. ch
+           else
+              ! (the colormap does not follow the values here)
+              noauto = .false.
+              ch = iw_colormap_widget(sf%icmap,noauto,"sigsurfmap","Colors the electrostatic potential&
+                 & is drawn with",.false.,ttshown)
+              changed = changed .or. ch
+              ch = iw_opacity_widget(sf%alpha,"sigsurfmap","surface",ttshown)
+              changed = changed .or. ch
+              ch = iw_maprange_widgets(sf%maprange,sf%maprange_auto,sf%mapped,"sigsurfmap",&
+                 "Span the colormap over the electrostatic potential on this surface, in a range&
+                 & symmetric about zero. Give the surfaces of several atoms the same range (a.u.)&
+                 & to compare their colors",ttshown)
+              changed = changed .or. ch
+              addcb = addcolorbar_button("sigsurf","this surface",.not.sf%mapped,ttshown)
+           end if
+         end associate
+      end if
+
+    end subroutine draw_sigsurface
 
   end function draw_editrep_surface
 
@@ -3628,7 +3704,7 @@ contains
       ! the coloring, with the colormap and the range of this one
       do i = 1, sc%nrep
          if (.not.sc%rep(i)%isinit .or. sc%rep(i)%type /= reptype_surface) cycle
-         if (sc%rep(i)%uid == w%rep%uid) cycle
+         if (sc%rep(i)%uid == w%rep%uid .or. sc%rep(i)%flavor /= w%rep%flavor) cycle
          call surface_copy_style(sc%rep(i)%surf,sf)
          done = .true.
       end do
@@ -3657,7 +3733,7 @@ contains
       sf%icmap_auto = .false.
       do i = 1, sc%nrep
          if (.not.sc%rep(i)%isinit .or. sc%rep(i)%type /= reptype_surface) cycle
-         if (sc%rep(i)%uid == w%rep%uid) cycle
+         if (sc%rep(i)%uid == w%rep%uid .or. sc%rep(i)%flavor /= w%rep%flavor) cycle
          sc%rep(i)%surf%icmap = sf%icmap
          sc%rep(i)%surf%icmap_auto = .false.
          sc%rep(i)%surf%maprange = sf%maprange

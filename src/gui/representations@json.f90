@@ -192,6 +192,8 @@ contains
          if (.not.found) return
          call io%x(q,'set',r%surf%set)
          call io%x(q,'x',r%surf%x)
+         call io%x(q,'iat',r%surf%iat)
+         call io%x(q,'markers',r%surf%markers)
          call io%x(q,'rgb',r%surf%rgb)
          call io%x(q,'alpha',r%surf%alpha,lo=0d0,hi=1d0)
          call io%x(q,'imap_mode',r%surf%imap_mode,iso_map_color,iso_map_expr)

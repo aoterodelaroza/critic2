@@ -577,8 +577,9 @@ contains
        sysc(idx)%ncpanc = 0
        if (allocated(sysc(idx)%cpanc)) deallocate(sysc(idx)%cpanc)
        if (allocated(sysc(idx)%atsig)) deallocate(sysc(idx)%atsig)
-       ! atomic properties of a previous system in this slot
+       ! atomic properties and sigma-holes of a previous system in this slot
        sysc(idx)%atprop = atprop_sysdata()
+       if (allocated(sysc(idx)%sighole)) deallocate(sysc(idx)%sighole)
        ! scene file settings for a previous system in this slot
        if (allocated(sysc(idx)%scenefile)) deallocate(sysc(idx)%scenefile)
        if (allocated(sysc(idx)%scenesrc)) deallocate(sysc(idx)%scenesrc)
@@ -800,6 +801,7 @@ contains
     sysc(idx)%md_run = .false.
     call sysc(idx)%md%free()
     sysc(idx)%atprop = atprop_sysdata()
+    if (allocated(sysc(idx)%sighole)) deallocate(sysc(idx)%sighole)
 #ifdef _THREADS
     if (c_associated(sysc(idx)%thread_lock)) then
        call deallocate_mtx(sysc(idx)%thread_lock)

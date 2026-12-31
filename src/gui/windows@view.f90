@@ -4203,6 +4203,11 @@ contains
     ! the selection, the measurements, and the loaded fields are not discarded
     ! frame by frame; they are reset once by the geometry event at the end.
     subroutine moveobj_frame_event()
+      use systems, only: sighole_clear
+
+      ! the sigma-holes of the system are of the geometry it had, and
+      ! the objects that draw them would stay behind the atoms
+      call sighole_clear(isys)
       w%moveobj_dirty = .true.
       call w%moveobj_sys%set(isys)
       sysc(isys)%sc%nextbuildlists_fixcam = .true.

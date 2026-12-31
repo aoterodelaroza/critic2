@@ -29,7 +29,6 @@ module windows
   use systems, only: sys_ref
   use nci, only: nci_options, nci_result
   use stm, only: stm_frame
-  use sigmahole, only: sigmahole_options, sigmahole_results
   use fragmentmod, only: fragment
   use interfaces_cimgui, only: ImVec2
   use utils, only: iw_section, iw_plotcurve, iw_cmap_hot, iw_cmap_rdbu
@@ -901,9 +900,9 @@ module windows
   !> Sigma-Holes, the SIGMAHOLE keyword): the atom that has the
   !> sigma-holes and the atom it is bonded to, the isosurface of the
   !> electron density on which the electrostatic potential is
-  !> examined, a pending pick in the view, the results of the last
-  !> calculation with what they were calculated for, and the pending
-  !> job.
+  !> examined, a pending pick in the view, the display settings of
+  !> the surface, and the pending job. The results are sigma-holes
+  !> of the system (sighole_entry in systems).
   type sigmahole_state
      type(sys_ref) :: sys ! system the form is set up for
      type(iw_section) :: secatoms ! the atoms section
@@ -917,28 +916,20 @@ module windows
      real*8 :: maxang = 90d0 ! the surface up to this angle from the continuation of the bond (degrees)
      integer(c_int) :: npts(2) = 101 ! points around the bond axis and along the angle from it
      integer :: iunit = 0 ! units of the magnitude in the table (shunit_*)
-     ! the surface of the results in the view, colored by the potential
-     logical :: showsurf = .true. ! whether it is drawn
+     ! the surface of the sigma-holes of the atom in the view, colored
+     ! by the potential: the settings of its object in the view (a
+     ! sigma-hole surface), if it has one, and of the object made for
+     ! the atom if it does not
+     logical :: showsurf = .true. ! whether a calculation shows the surface (the user's choice, for every atom)
      real*8 :: surfalpha = 0.75d0 ! opacity (1 = opaque)
      integer :: icmap = iw_cmap_rdbu ! colormap (index into iw_cmap_name)
      real*8 :: maprange(2) = 0d0 ! potential at the two ends of the colormap (a.u.)
      logical :: maprange_auto = .true. ! the range is that of the results, symmetric about zero
-     logical :: meshdirty = .false. ! the surface in the view is not the one of the results and these settings
+     logical :: newres = .false. ! a calculation ended: the object of the atom is made or shown, if showsurf
      ! pending pick of the atom in the view
      logical :: picking = .false.
      integer :: pickview = 0
      type(pairpick) :: pick
-     ! the results of the last calculation (if hasres), one for each
-     ! of the atoms bonded it was done for, the options (but for the
-     ! atom bonded, which each of the results has) and the field they
-     ! were calculated with, the time of the last change of the
-     ! geometry then, and what they are of, for the titles
-     logical :: hasres = .false.
-     type(sigmahole_results), allocatable :: res(:)
-     type(sigmahole_options) :: ropts
-     type(field_ref) :: rfield
-     real*8 :: rtime = 0d0
-     character(len=:), allocatable :: rtitle
      ! the system of the job requested (run_sigmahole), and the atoms
      ! bonded it is for (cell atoms)
      integer :: jsys = 0

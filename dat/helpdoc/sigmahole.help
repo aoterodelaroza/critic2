@@ -34,7 +34,8 @@ the electrostatic potential needs.
   from it. The time of the calculation is proportional to their product.
 - "Show surface": draws in the view the part of the surface that was examined, colored by
   the electrostatic potential on it, with the "Opacity" given. The bar under it is the
-  scale of the colors, in the "Magnitude units" chosen.
+  scale of the colors, in the "Magnitude units" chosen. The surface is an object of the
+  view, a "Sigma-Hole Surface" (see below), and these are its settings.
 - "Colormap" (More): the colors of the potential. With the default one, the potential is
   red where it is negative, white where it is zero and blue where it is positive.
 - "Auto range" and "Range" (More): the values of the potential at the two ends of the
@@ -75,3 +76,23 @@ done; with "All", the parts examined for the different bonds are joined in one s
 The positions are refined from the points of the grid; "Not refined" in the notes marks a
 sigma-hole whose values are those of a point of the grid. A right click on the headers of
 the table writes it to the output console or to a file.
+
+# The surface in the view
+
+The surface and the sigma-holes of an atom are a "Sigma-Hole Surface" object of the view,
+which the first calculation for the atom makes if "Show surface" is checked. It is in the
+list of objects, where it can be hidden, edited or removed, it stays when this window is
+closed, and the images and 3D models exported from the view have it. Each atom has its own
+object, so the sigma-holes of several atoms can be shown together: calculate them one atom
+after another. The table and the display settings of this window are those of the atom
+chosen in it.
+
+The editor of the object has the same settings as this window, a single color for the
+surface in place of the potential, whether the markers of the sigma-holes are drawn, and
+"Add Color Bar", which shows the scale of the colors in the view (in a.u.).
+
+The object draws the sigma-holes that the molecule has now: when the geometry changes or
+the field is removed it draws nothing, until the sigma-holes of the atom are calculated
+again. The marks on the atoms and the highlight of a row are not part of the object, and
+the exported images do not have them. While the object is hidden or the view has none,
+this window draws the sigma-holes of its atom itself, for as long as it is open.

@@ -22,6 +22,7 @@ module systems
   use display, only: scene_display
   use dynamics, only: mdrun
   use systemmod, only: system, field_ref
+  use sigmahole, only: sigmahole_results, sigmahole_options
   use crystalseedmod, only: crystalseed
   use global, only: bondfactor_def, bonddelta_def
   use types, only: thread_info
@@ -274,6 +275,30 @@ module systems
   end type atprop_sysdata
   public :: atprop_sysdata
 
+  !> The sigma-holes of an atom of a system, as the Sigma-Holes
+  !> window calculated them: the system has one of these for each
+  !> atom they were calculated for (sysconf%sighole), the window lists
+  !> them and the sigma-hole surface objects draw them. They are
+  !> those of the geometry they were calculated with (rev) and of
+  !> their field: sighole_find does not give the ones of another.
+  !> The atom with the sigma-holes is the one of the options (opts%ix,
+  !> cell atom).
+  type sighole_entry
+     type(sigmahole_results), allocatable :: res(:) ! the results, one for each atom bonded they were calculated for
+     type(sigmahole_options) :: opts ! the options (but for the atom bonded, which each of the results has)
+     type(field_ref) :: fref ! the field
+     integer :: rev = -1 ! the revision of the geometry of the system they are for (sysconf%rev_geometry)
+     character(len=:), allocatable :: title ! what they are of
+     ! the surface that was examined, as a mesh of triangles (not
+     ! allocated if it has none): vertices (Cartesian, bohr, as the
+     ! atoms of the cell), unit normals at them, vertices of each
+     ! triangle (from one), and electrostatic potential at the
+     ! vertices (a.u.)
+     real*8, allocatable :: xv(:,:), xn(:,:), val(:)
+     integer, allocatable :: idx(:,:)
+  end type sighole_entry
+  public :: sighole_entry
+
   !> What a scene file sets in the system it creates. The system
   !> settings are set when the system is added (add_systems_from_seeds,
   !> before the initialization thread can see it); the rest needs the
@@ -371,6 +396,8 @@ module systems
      type(skpoints_cache) :: skp
      ! atomic properties: the last results and the charges (see atprop_sysdata)
      type(atprop_sysdata) :: atprop
+     ! sigma-holes of the atoms they were calculated for (see sighole_entry)
+     type(sighole_entry), allocatable :: sighole(:)
      ! hashes of the species of the first 0..ncel cell atoms, for the atom
      ! measurement anchors (anchor_stamp), cached for the geometry of
      ! timelastchange_geometry
@@ -562,6 +589,9 @@ module systems
   public :: scene_file_save
   public :: scene_file_load
   public :: scene_file_apply
+  public :: sighole_find
+  public :: sighole_store
+  public :: sighole_clear
   public :: atprop_touch
   public :: atprop_current
   public :: atprop_charge_column
@@ -1349,6 +1379,20 @@ module systems
        class(sysconf), intent(in) :: sysc
        logical :: can_redo
      end function can_redo
+     !xx! sighole submodule !xx!
+     module function sighole_find(isys,ix) result(ie)
+       integer, intent(in) :: isys, ix
+       integer :: ie
+     end function sighole_find
+     module subroutine sighole_store(isys,res,opts,title)
+       integer, intent(in) :: isys
+       type(sigmahole_results), allocatable, intent(inout) :: res(:)
+       type(sigmahole_options), intent(in) :: opts
+       character(len=*), intent(in) :: title
+     end subroutine sighole_store
+     module subroutine sighole_clear(isys)
+       integer, intent(in) :: isys
+     end subroutine sighole_clear
   end interface
 
 end module systems
