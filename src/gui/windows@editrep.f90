@@ -1942,8 +1942,7 @@ contains
               changed = changed .or. ch
               ch = iw_maprange_widgets(sf%maprange,sf%maprange_auto,sf%mapped,"sigsurfmap",&
                  "Span the colormap over the electrostatic potential on this surface, in a range&
-                 & symmetric about zero. Give the surfaces of several atoms the same range (a.u.)&
-                 & to compare their colors",ttshown)
+                 & symmetric about zero",ttshown)
               changed = changed .or. ch
               ! the legend (a.u.)
               call iw_colorbar(sf%icmap,sf%maprange(1),sf%maprange(2),sf%mapped)

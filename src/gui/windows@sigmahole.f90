@@ -229,11 +229,8 @@ contains
              i = icombo - ioff + 1
              if (i >= 1 .and. i <= ncand) w%sh%ib = cand(i)
           end if
-          call iw_tooltip("The sigma-holes are searched for on the side of the atom opposite to its&
-             & bond with this one (marked in blue in the view): around the continuation of the line&
-             & that goes from this atom to it. The atoms listed are those bonded to the atom (all the&
-             & others if it has no bonds). All: opposite to each of its bonds, with one calculation&
-             & for each",ttshown)
+          call iw_tooltip("The sigma-holes are searched for on the side of the atom opposite to this&
+             & bonded atom. All: opposite to each of its bonds, with one calculation for each",ttshown)
        end if
 
        ! the atoms bonded the calculation is for
@@ -251,7 +248,7 @@ contains
              min=isoval_min,max=isoval_max,sig=4,sameline=.true.)
           w%sh%isoval = max(min(w%sh%isoval,isoval_max),isoval_min)
           call iw_tooltip("Electron density of the isosurface on which the electrostatic potential is&
-             & examined: the surface of the molecule (ctrl+click to type a value, e.g. 2e-3)",ttshown)
+             & examined",ttshown)
           if (w%sh%secsurf%more) then
              call iw_text("Maximum angle (°)",alignframe=.true.,gap=.true.)
              ch = iw_dragfloat_real8("##sigmaholemaxang",x1=w%sh%maxang,speed=0.5d0,min=maxang_min,&
@@ -259,8 +256,7 @@ contains
              w%sh%maxang = max(min(w%sh%maxang,maxang_max),maxang_min)
              call iw_tooltip("The part of the surface examined: up to this angle from the continuation&
                 & of the bond, seen from the atom (90° is the half of the surface on the far side&
-                & of the bond). With a wide angle the surface may reach the rest of the molecule,&
-                & where it is not found",ttshown)
+                & of the bond)",ttshown)
              call iw_text("Points",alignframe=.true.)
              ch = iw_inputint("##sigmaholenu",w%sh%npts(1),width=6,sameline=.true.,notlive=.true.)
              call iw_tooltip("Number of points around the axis of the bond (" // string(npts_min(1)) //&
@@ -284,9 +280,7 @@ contains
           ! no object yet)
           ch = iw_checkbox("Show surface",showcb,labelleft=.true.)
           call iw_tooltip("Draw in the view the part of the surface that was examined, colored by&
-             & the electrostatic potential on it, with the sigma-holes: an object of the view (a&
-             & sigma-hole surface), which stays when this window is closed. Each atom has its own",&
-             ttshown)
+             & the electrostatic potential on it, with the sigma-holes",ttshown)
           if (ch) then
              w%sh%showsurf = showcb
              call show_object(showcb)
@@ -299,8 +293,7 @@ contains
              dispch = dispch .or. ch
              ch = iw_maprange_widgets(w%sh%maprange,w%sh%maprange_auto,rangeok,"sigmahole",&
                 "Span the colormap over the electrostatic potential on this surface, in a range&
-                & symmetric about zero. Give a range (in the magnitude units of the table) to&
-                & compare the colors of the surfaces of several atoms",ttshown,scale=shunit_fac(w%sh%iunit))
+                & symmetric about zero",ttshown,scale=shunit_fac(w%sh%iunit))
              dispch = dispch .or. ch
           end if
           if (dispch .and. irep > 0) then
@@ -568,7 +561,7 @@ contains
       if (ch) call w%table_write_cancel()
       iu = w%sh%iunit
       call iw_tooltip("Units of the electrostatic potential in the table and in the scale of the&
-         & colors: atomic units, or the energy of a unit positive charge at the point",ttshown)
+         & colors",ttshown)
       ! (in this line, which is always there: nothing moves when the
       ! note comes and goes)
       if (hasres .and. stale) call iw_text("Press Calculate to update",danger=.true.,gap=.true.)

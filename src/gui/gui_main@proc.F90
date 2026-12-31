@@ -1138,7 +1138,7 @@ contains
        ! sigma-holes of an atom (SIGMAHOLE)
        if (iw_menuitem("Sigma-Holes...",enabled=okmep)) &
           idum = stack_create_window(wintype_sigmahole,.true.,idparent=idparent,orraise=-1)
-       call iw_tooltip("Find the sigma-holes of an atom of a molecule: the maxima of the&
+       call iw_tooltip("Find the sigma-holes of an atom in a molecule: the maxima of the&
           & electrostatic potential on an isosurface of the electron density, opposite to one of&
           & its bonds, from the wavefunction that is the reference field",ttshown)
        if (iw_menuitem("Molecular Orbitals...",enabled=ok)) &

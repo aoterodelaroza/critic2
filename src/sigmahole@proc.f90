@@ -196,7 +196,7 @@ contains
        errmsg = "The field is not a molecular wavefunction"
     elseif (.not.allocated(s%f(id)%wfn%cint)) then
        errmsg = "The electrostatic potential cannot be calculated with this wavefunction: it has to be&
-          & closed-shell and to have its basis set (a Gaussian formatted checkpoint file)"
+          & closed-shell and have its basis set (e.g. a Gaussian formatted checkpoint file)"
     elseif (opts%ib < 1 .or. opts%ib > s%c%ncel) then
        errmsg = "The base atom is not an atom of the molecule"
     elseif (opts%ix < 1 .or. opts%ix > s%c%ncel) then
