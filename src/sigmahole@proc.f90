@@ -1006,30 +1006,47 @@ contains
   !> (idx, from one) and the MEP at the vertices (val, a.u.). The
   !> vertices are the grid points of the different rays, one polar
   !> angle after another from the maximum angle, and the zenith, which
-  !> is the last. Nothing is allocated if res has no surface.
-  module subroutine sigmahole_mesh(res,xv,xn,idx,val)
+  !> is the last. With maxpts, the mesh has at most about that many
+  !> points around the axis and in the polar angle: the grid points
+  !> in between are skipped evenly (a mesh to draw a very fine grid
+  !> with). Nothing is allocated if res has no surface.
+  module subroutine sigmahole_mesh(res,xv,xn,idx,val,maxpts)
     use tools_math, only: cross
     type(sigmahole_results), intent(in) :: res
     real*8, allocatable, intent(out) :: xv(:,:), xn(:,:), val(:)
     integer, allocatable, intent(out) :: idx(:,:)
+    integer, intent(in), optional :: maxpts
 
-    integer :: nup, nvert, ntri, iu, iv, iunext, i, k, it
+    integer :: nup, nvp, nvert, ntri, iu, iv, iug, ivg, iunext, i, k, it, su, sv
     real*8 :: u, v, th, ph, xl(3), fn(3)
 
     if (.not.allocated(res%rval) .or. .not.allocated(res%mval)) return
     if (res%nu < 4 .or. res%nv < 2) return
 
-    ! the vertices: the last u-point is the first again and all the
-    ! points of the last v are the zenith
-    nup = res%nu - 1
-    nvert = nup * (res%nv - 1) + 1
+    ! the grid points of the mesh: one every su around the axis, nup
+    ! in all (without the last u-point, which is the first again), and
+    ! one every sv in the polar angle plus the last v, which is the
+    ! zenith, nvp in all
+    su = 1
+    sv = 1
+    if (present(maxpts)) then
+       su = (res%nu - 2) / max(maxpts,4) + 1
+       sv = (res%nv - 2) / max(maxpts,4) + 1
+    end if
+    nup = (res%nu - 2) / su + 1
+    nvp = (res%nv - 2) / sv + 2
+
+    ! the vertices: all the points of the last v are the zenith
+    nvert = nup * (nvp - 1) + 1
     allocate(xv(3,nvert),xn(3,nvert),val(nvert))
-    do iv = 1, res%nv
-       do iu = 1, merge(1,nup,iv == res%nv)
+    do iv = 1, nvp
+       ivg = min((iv - 1) * sv + 1,res%nv)
+       do iu = 1, merge(1,nup,iv == nvp)
+          iug = (iu - 1) * su + 1
           k = (iv - 1) * nup + iu
-          call grid_ray(res%nu,res%nv,res%minv,iu,iv,u,v,th,ph,xl)
-          xv(:,k) = res%x0 + res%rval(iu,iv) * matmul(res%umat,xl)
-          val(k) = res%mval(iu,iv)
+          call grid_ray(res%nu,res%nv,res%minv,iug,ivg,u,v,th,ph,xl)
+          xv(:,k) = res%x0 + res%rval(iug,ivg) * matmul(res%umat,xl)
+          val(k) = res%mval(iug,ivg)
        end do
     end do
 
@@ -1037,14 +1054,14 @@ contains
     ! areas of the calculation, cell_triangle), one in the cells that
     ! have the zenith. Seen from outside, their vertices go
     ! counterclockwise.
-    ntri = nup * (2 * (res%nv - 2) + 1)
+    ntri = nup * (2 * (nvp - 2) + 1)
     allocate(idx(3,ntri))
     it = 0
-    do iv = 1, res%nv - 1
+    do iv = 1, nvp - 1
        k = (iv - 1) * nup
        do iu = 1, nup
           iunext = mod(iu,nup) + 1
-          if (iv < res%nv - 1) then
+          if (iv < nvp - 1) then
              idx(:,it+1) = (/k + iu,k + iunext,k + nup + iunext/)
              idx(:,it+2) = (/k + iu,k + nup + iunext,k + nup + iu/)
              it = it + 2

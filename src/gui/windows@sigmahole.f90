@@ -55,6 +55,10 @@ submodule (windows) sigmahole
   ! the least number of points around the axis and along the angle
   integer(c_int), parameter :: npts_min(2) = (/4_c_int,3_c_int/)
 
+  ! the most points of the surface drawn in the view in each of the
+  ! two: a finer grid is drawn with some of its points
+  integer, parameter :: mesh_maxpts = 500
+
   ! minimum height of the table (rows, with the header)
   integer, parameter :: table_minlines = 5
 
@@ -94,7 +98,7 @@ contains
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_setpos_bottomright,&
        iw_separatortext, iw_combo_simple, iw_inputint, iw_dragfloat_real8, iw_calcheight,&
        iw_table_column, iw_table_headers_row, iw_cell_right, iw_highlight_selectable, iw_checkbox,&
-       iw_colorbar
+       iw_colorbar, iw_colormap_widget, iw_maprange_widgets, iw_opacity_widget
     use tools_io, only: string
     class(window), intent(inout), target :: w
 
@@ -142,9 +146,11 @@ contains
           w%okfile_set = .false.
        end if
        ! the results are not those of the molecule if its geometry
-       ! changed or their field is gone
+       ! changed, its atoms are being moved in a view, or their field
+       ! is gone
        if (w%sh%hasres) then
-          if (.not.w%sh%rfield%ok(sys(isys)) .or. sysc(isys)%timelastchange_geometry /= w%sh%rtime) then
+          if (.not.w%sh%rfield%ok(sys(isys)) .or. sysc(isys)%timelastchange_geometry /= w%sh%rtime .or.&
+             atoms_moving(isys)) then
              call drop_results()
              w%okmsg = ""
           end if
@@ -251,14 +257,14 @@ contains
           ch = iw_checkbox("Show surface",w%sh%showsurf,labelleft=.true.)
           call iw_tooltip("Draw in the view the part of the surface that was examined, colored by&
              & the electrostatic potential on it",ttshown)
-          ch = opacity_widget(w%sh%surfalpha,"sigmahole","surface",ttshown)
+          ch = iw_opacity_widget(w%sh%surfalpha,"sigmahole","surface",ttshown)
           if (ch) w%sh%meshdirty = .true.
           if (w%sh%secdisp%more) then
              ldum = .false. ! no automatic colormap here
-             ch = colormap_widget(w%sh%icmap,ldum,"sigmahole","Colors the electrostatic potential is&
+             ch = iw_colormap_widget(w%sh%icmap,ldum,"sigmahole","Colors the electrostatic potential is&
                 & drawn with",.false.,ttshown)
              if (ch) w%sh%meshdirty = .true.
-             ch = maprange_widgets(w%sh%maprange,w%sh%maprange_auto,w%sh%hasres,"sigmahole",&
+             ch = iw_maprange_widgets(w%sh%maprange,w%sh%maprange_auto,w%sh%hasres,"sigmahole",&
                 "Span the colormap over the electrostatic potential on this surface, in a range&
                 & symmetric about zero. Give a range (in the magnitude units of the table) to&
                 & compare the colors of several calculations",ttshown,scale=shunit_fac(w%sh%iunit))
@@ -618,7 +624,7 @@ contains
 
       ! the mesh is in the frame of the atoms of the cell, which is
       ! the one of the scene
-      call sigmahole_mesh(w%sh%res,xv,xn,idx,val)
+      call sigmahole_mesh(w%sh%res,xv,xn,idx,val,maxpts=mesh_maxpts)
       if (.not.allocated(xv)) return
       m%nv = size(xv,2)
       m%nf = size(idx,2)

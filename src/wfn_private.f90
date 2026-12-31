@@ -93,7 +93,6 @@ module wfn_private
   ! Use get_mo_nspin/get_mo_index (and get_mo_info/get_mo_name) to walk
   ! this layout rather than reproducing the arithmetic below.
   type molwfn
-     logical :: useecp !< this wavefunction comes from a calc with ECPs
      integer :: nmoall !< number of molecular orbitals (occupied and virtual)
      integer :: nmoocc !< number of occupied molecular orbitals
      integer :: nalpha !< number of alpha electrons

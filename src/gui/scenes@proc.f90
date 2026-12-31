@@ -923,18 +923,20 @@ contains
     ! decide whether this scene's cached instance buffers must be rebuilt and uploaded
     dobuild = .not.s%gl%inst_valid
 
-    ! In all the passes that blend, the alpha of the render texture is
-    ! accumulated apart from the color (glBlendFuncSeparate), so that
-    ! it stays opaque over an opaque background: the texture is blended
-    ! again over the window, which would darken the translucent
-    ! objects, and an exported image would be see-through at them.
+    ! The blending of all the passes that enable it, here and in the
+    ! draw routines below. The alpha of the render texture is
+    ! accumulated apart from the color, so that it stays opaque over
+    ! an opaque background: the texture is blended again over the
+    ! window, which would darken the translucent objects, and an
+    ! exported image would be see-through at them.
+    call glBlendEquation(GL_FUNC_ADD)
+    call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
 
     ! draw the opaque spheres (the translucent ones, e.g. the transient
     ! shape markers, are drawn below, after the opaque objects)
     if (s%obj%nsph > 0) then
        call setup_shader(shader_sphere)
        call glEnable(GL_BLEND)
-       call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
        if (dobuild) then
           call draw_all_spheres()
        else
@@ -953,7 +955,6 @@ contains
     if (s%obj%ncyl + s%obj%ncylflat > 0) then
        call setup_shader(shader_cylinder)
        call glEnable(GL_BLEND)
-       call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
        if (dobuild) then
           call draw_all_cylinders()
        else
@@ -1002,7 +1003,6 @@ contains
        if (s%obj%nplane + s%obj%ntriangle > 0) then
           call glDisable(GL_CULL_FACE)
           call glEnable(GL_BLEND)
-          call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
           call glDepthMask(int(GL_FALSE,c_signed_char))
           if (s%obj%nplane > 0) then
              if (dobuild) then
@@ -1034,7 +1034,6 @@ contains
        call setup_shader(shader_iso)
        call glDisable(GL_CULL_FACE)
        call glEnable(GL_BLEND)
-       call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
        call glDepthMask(int(GL_FALSE,c_signed_char))
        call s%gl%draw_meshes(.false.)
        call glDepthMask(int(GL_TRUE,c_signed_char))
@@ -1048,7 +1047,6 @@ contains
     if (s%gl%nsphtr_inst > 0) then
        call setup_shader(shader_sphere)
        call glEnable(GL_BLEND)
-       call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
        call glDepthMask(int(GL_FALSE,c_signed_char))
        call s%gl%draw_spheres(s%gl%nsphtr_inst,s%gl%packsphtr,.true.)
        call glDepthMask(int(GL_TRUE,c_signed_char))
@@ -1062,7 +1060,6 @@ contains
     if (s%nmsel > 0) then
        call setup_shader(shader_sphere)
        call glEnable(GL_BLEND)
-       call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
        call draw_all_mselections()
        call glDisable(GL_BLEND)
     end if
@@ -1072,8 +1069,6 @@ contains
     call setup_shader(shader_text_onscene)
     call glDisable(GL_MULTISAMPLE)
     call glEnable(GL_BLEND)
-    call glBlendEquation(GL_FUNC_ADD)
-    call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
     call glActiveTexture(GL_TEXTURE0)
     call glBindTexture(GL_TEXTURE_2D, transfer(fonts%TexID,1_c_int))
     call glDisable(GL_CULL_FACE)
@@ -1093,7 +1088,6 @@ contains
     if (doit) then
        call setup_shader(shader_sphere)
        call glEnable(GL_BLEND)
-       call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
        call draw_highlights()
        call glDisable(GL_BLEND)
     end if
@@ -1294,17 +1288,13 @@ contains
     !> Draw n uploaded planar-shape vertices starting at vertex first. Each
     !> shape has its own depth, written here, so a shape covers the ones
     !> before it and its overlapping triangles (stroke joins, the stroke over
-    !> the fill) blend only once. The alpha channel is accumulated (not
-    !> blended like the color), so a translucent shape does not make the
-    !> render texture itself translucent.
+    !> the fill) blend only once.
     subroutine draw_planar(first,n)
       integer, intent(in) :: first, n
 
       call useshader(shader_flat)
       call glDisable(GL_CULL_FACE)
       call glEnable(GL_BLEND)
-      call glBlendEquation(GL_FUNC_ADD)
-      call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
       call s%gl%draw_flat(first,n)
       call glDisable(GL_BLEND)
       call glEnable(GL_CULL_FACE)
@@ -1432,8 +1422,6 @@ contains
       call glDisable(GL_MULTISAMPLE)
       call glDisable(GL_CULL_FACE) ! y-flipped glyph quads have reversed winding
       call glEnable(GL_BLEND)
-      call glBlendEquation(GL_FUNC_ADD)
-      call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
       call glActiveTexture(GL_TEXTURE0)
       call glBindVertexArray(textVAOos)
       call glBindTexture(GL_TEXTURE_2D, transfer(fonts%TexID,1_c_int))
@@ -1504,8 +1492,6 @@ contains
       call glDisable(GL_DEPTH_TEST)
       call glDisable(GL_CULL_FACE)
       call glEnable(GL_BLEND)
-      call glBlendEquation(GL_FUNC_ADD)
-      call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
       do il = 1, s%obj%nlegend
          associate(lg => s%obj%legend(il))
            if (lg%nrow <= 0) cycle
@@ -1632,8 +1618,6 @@ contains
       call glDisable(GL_DEPTH_TEST)
       call glDisable(GL_CULL_FACE)
       call glEnable(GL_BLEND)
-      call glBlendEquation(GL_FUNC_ADD)
-      call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
       do il = 1, s%obj%nscalebar
          associate(sb => s%obj%scalebar(il))
            ! layout, from the height of the text and the length of the bar
@@ -1746,8 +1730,6 @@ contains
       call glDisable(GL_DEPTH_TEST)
       call glDisable(GL_CULL_FACE)
       call glEnable(GL_BLEND)
-      call glBlendEquation(GL_FUNC_ADD)
-      call glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
       allocate(iv(colorbar_nticks_max+2),wk(colorbar_nticks_max+1))
       allocate(flat(flat_vert_nf,6*(colorbar_ncol-1+4+colorbar_nticks_max)))
       do il = 1, s%obj%ncolorbar

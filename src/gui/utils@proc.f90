@@ -4262,6 +4262,91 @@ contains
 
   end subroutine iw_colorbar
 
+  !> The colormap combo of an object colored by values (icmap, an
+  !> index into iw_cmap_name; choosing one ends icmap_auto, the
+  !> colormap that follows the values). idsuffix makes the ID unique
+  !> and tooltip explains what is colored; with gap, the line
+  !> continues one that has widgets already. Returns whether it
+  !> changed.
+  module function iw_colormap_widget(icmap,icmap_auto,idsuffix,tooltip,gap,ttshown) result(changed)
+    integer, intent(inout) :: icmap
+    logical, intent(inout) :: icmap_auto
+    character(len=*), intent(in) :: idsuffix, tooltip
+    logical, intent(in) :: gap
+    logical, intent(inout) :: ttshown
+    logical :: changed
+
+    integer :: isc
+
+    call iw_text("Colormap",alignframe=.true.,gap=gap)
+    isc = max(min(icmap,iw_ncmap),1)
+    call iw_combo_simple("##" // idsuffix // "cmap",iw_cmap_optstr,isc,sameline=.true.,changed=changed,&
+       startsatone=.true.)
+    if (changed) then
+       icmap = isc
+       icmap_auto = .false. ! the user has chosen: stop suggesting
+    end if
+    call iw_tooltip(tooltip,ttshown)
+
+  end function iw_colormap_widget
+
+  !> The range of the colormap of an object colored by values, in a
+  !> line: whether it follows the values (maprange_auto; tooltip says
+  !> which values) and the range, to type if it does not and
+  !> otherwise as text, if it is known (the object was drawn with it).
+  !> With scale, the range is shown and typed multiplied by it (other
+  !> units). idsuffix makes the IDs unique. Returns whether any
+  !> changed.
+  module function iw_maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown,scale) result(changed)
+    use tools_io, only: string
+    real*8, intent(inout) :: maprange(2)
+    logical, intent(inout) :: maprange_auto
+    logical, intent(in) :: known
+    character(len=*), intent(in) :: idsuffix, tooltip
+    logical, intent(inout) :: ttshown
+    real*8, intent(in), optional :: scale
+    logical :: changed
+
+    logical :: ch
+    real*8 :: speed, sc
+
+    sc = 1d0
+    if (present(scale)) sc = scale
+    changed = iw_checkbox("Auto range##" // idsuffix // "auto",maprange_auto,labelleft=.true.)
+    call iw_tooltip(tooltip,ttshown)
+    call iw_text("Range",alignframe=.true.,gap=.true.)
+    if (.not.maprange_auto) then
+       speed = max(0.01d0 * maxval(abs(maprange)) * sc,1d-6)
+       ch = iw_dragfloat_real8("##" // idsuffix // "range",x2=maprange,speed=speed,scale=sc,sig=4,sameline=.true.)
+       changed = changed .or. ch
+       call iw_tooltip("Values at the two ends of the colormap",ttshown)
+    elseif (known) then
+       call iw_text("[" // string(sc*maprange(1),'e',decimal=4) // ", " // string(sc*maprange(2),'e',decimal=4) //&
+          "]",sameline=.true.)
+    else
+       call iw_text("[--, --]",sameline=.true.)
+    end if
+
+  end function iw_maprange_widgets
+
+  !> The opacity widget of an object, with its label, continuing a
+  !> line that has widgets already. idsuffix makes the ID unique and
+  !> what names what is drawn in the tooltip. Returns whether it
+  !> changed.
+  module function iw_opacity_widget(alpha,idsuffix,what,ttshown) result(changed)
+    use interfaces_cimgui, only: ImGuiSliderFlags_AlwaysClamp
+    real*8, intent(inout) :: alpha
+    character(len=*), intent(in) :: idsuffix, what
+    logical, intent(inout) :: ttshown
+    logical :: changed
+
+    call iw_text("Opacity",alignframe=.true.,gap=.true.)
+    changed = iw_dragfloat_real8("##" // idsuffix // "alpha",x1=alpha,speed=0.005d0,min=0d0,max=1d0,&
+       decimal=3,sameline=.true.,flags=ImGuiSliderFlags_AlwaysClamp)
+    call iw_tooltip("Opacity of the " // what // " (0 = transparent, 1 = opaque)",ttshown)
+
+  end function iw_opacity_widget
+
   !> Draw a plot of the given curves with id strid (## and the name),
   !> axis labels xlabel and ylabel, and size width times height (as in
   !> ImGui: negative to fill the space available). The legend comes

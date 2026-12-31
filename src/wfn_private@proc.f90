@@ -983,24 +983,23 @@ contains
 
   !> Read the wavefunction from a wfn file
   module subroutine read_wfn(f,cptr,file,errmsg,ti)
-    use tools_io, only: fopen_read, zatguess, fclose
+    use tools_io, only: fopen_read, fclose
     class(molwfn), intent(inout) :: f !< Output field
     type(c_ptr), intent(in) :: cptr
     character*(*), intent(in) :: file !< Input file
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
-    integer :: luwfn, nat, iz, istat, i, j, num1, num2
+    integer :: luwfn, nat, istat, i, j, num1, num2
     integer :: nalpha, ioc
-    real*8 :: x(3), zreal, ene0, ene
+    real*8 :: ene0, ene
     character*4 :: orbtyp
-    character*2 :: dums, elem
+    character*2 :: dums
     logical :: isfrac, found
     character*8 :: dum1
 
     errmsg = "Error reading file: " // trim(file)
     f%molden_type = molden_type_unknown
-    f%useecp = .false.
     f%issto = .false.
     f%hasvirtual = .false.
     f%virtinfile = .false.
@@ -1014,11 +1013,9 @@ contains
     f%nmoall = f%nmoocc
     f%nalpha_virt = 0
 
-    ! atomic positions and numbers
+    ! skip the atoms
     do i = 1, nat
-       read(luwfn,106,err=999,end=999) elem, x, zreal
-       iz = zatguess(elem)
-       if (iz /= nint(zreal)) f%useecp = .true.
+       read(luwfn,*,err=999,end=999)
     end do
 
     ! center assignments, types of primitives
@@ -1118,7 +1115,6 @@ contains
 103  format(10X,5E14.7)
 104  format(35X,F12.7,15X,F12.6)
 105  format(5(E16.8))
-106  format(2X,A2,20X,3F12.8,10X,F5.1)
 
     errmsg = ""
     return
@@ -1137,7 +1133,7 @@ contains
     character(len=:), allocatable, intent(out) :: errmsg
     type(thread_info), intent(in), optional :: ti
 
-    integer :: luwfn, ncore, i, num1, num2, ioc, nalpha
+    integer :: luwfn, i, num1, num2, ioc, nalpha
     character(len=:), allocatable :: line, errmsg2
     character(len=mlen) :: mline
     logical :: isfrac
@@ -1145,7 +1141,6 @@ contains
     errmsg = "Error reading file: " // trim(file)
     errmsg2 = ""
     f%molden_type = molden_type_unknown
-    f%useecp = .false.
     f%issto = .false.
     f%hasvirtual = .false.
     f%virtinfile = .false.
@@ -1155,7 +1150,6 @@ contains
     luwfn = fopen_read(file,errstop=.false.,ti=ti)
     if (luwfn < 0) goto 999
     f%nmoocc = 0
-    ncore = 0
     f%npri = 0
     f%nedf = 0
     nalpha = 0
@@ -1167,8 +1161,6 @@ contains
              f%nmoall = f%nmoocc
           elseif (trim(line) == "<Number of Alpha Electrons>") then
              read (luwfn,*,err=999,end=999) nalpha
-          elseif (trim(line) == "<Number of Core Electrons>") then
-             read (luwfn,*,err=999,end=999) ncore
           elseif (trim(line) == "<Number of Primitives>") then
              read(luwfn,*,err=999,end=999) f%npri
           elseif (trim(line) == "<Number of EDF Primitives>") then
@@ -1185,7 +1177,6 @@ contains
        errmsg = "Number of Primitives tag not found"
        goto 999
     end if
-    if (ncore > 0) f%useecp = .true.
 
     ! allocate memory
     allocate(f%icenter(f%npri))
@@ -1376,9 +1367,7 @@ contains
     ! initialize
     errmsg = "Error reading file: " // trim(file)
 
-    ! no ecps for now
     f%molden_type = molden_type_unknown
-    f%useecp = .false.
     f%issto = .false.
     f%nedf = 0
     f%hasene = .false.
@@ -1994,7 +1983,6 @@ contains
     errmsg = "Error reading file: " // trim(file)
     ! initialize
     f%molden_type = molden_type_unknown
-    f%useecp = .false.
     f%issto = .false.
     is5d = .false.
     is7f = .false.

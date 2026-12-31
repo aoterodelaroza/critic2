@@ -2808,6 +2808,7 @@ module windows
   public :: regenerate_window_pointers
   public :: objedit_cancel_views
   public :: objedit_busy
+  public :: atoms_moving
   public :: read_output_uout
   public :: fill_input_ci
 
@@ -2972,6 +2973,10 @@ module windows
        integer, intent(in) :: isys
        logical :: busy
      end function objedit_busy
+     module function atoms_moving(isys) result(moving)
+       integer, intent(in) :: isys
+       logical :: moving
+     end function atoms_moving
      module function demo_owns_system(w,level) result(ok)
        class(window), intent(in) :: w
        integer, intent(in), optional :: level
@@ -3501,29 +3506,6 @@ module windows
        logical, intent(inout) :: ttshown
        logical :: changed
      end function draw_editrep_latvec
-     module function colormap_widget(icmap,icmap_auto,idsuffix,tooltip,gap,ttshown) result(changed)
-       integer, intent(inout) :: icmap
-       logical, intent(inout) :: icmap_auto
-       character(len=*), intent(in) :: idsuffix, tooltip
-       logical, intent(in) :: gap
-       logical, intent(inout) :: ttshown
-       logical :: changed
-     end function colormap_widget
-     module function maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown,scale) result(changed)
-       real*8, intent(inout) :: maprange(2)
-       logical, intent(inout) :: maprange_auto
-       logical, intent(in) :: known
-       character(len=*), intent(in) :: idsuffix, tooltip
-       logical, intent(inout) :: ttshown
-       real*8, intent(in), optional :: scale
-       logical :: changed
-     end function maprange_widgets
-     module function opacity_widget(alpha,idsuffix,what,ttshown) result(changed)
-       real*8, intent(inout) :: alpha
-       character(len=*), intent(in) :: idsuffix, what
-       logical, intent(inout) :: ttshown
-       logical :: changed
-     end function opacity_widget
      module function draw_editrep_surface(w,ttshown) result(changed)
        class(window), intent(inout), target :: w
        logical, intent(inout) :: ttshown

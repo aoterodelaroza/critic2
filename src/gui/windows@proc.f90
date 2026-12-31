@@ -725,18 +725,40 @@ contains
 
     integer :: i
 
-    busy = .false.
-    if (.not.allocated(win)) return
+    busy = atoms_moving(isys)
+    if (busy .or. .not.allocated(win)) return
     do i = 1, nwin
        if (.not.win(i)%isinit .or. win(i)%type /= wintype_view) cycle
        if (win(i)%isys /= isys) cycle
-       if (win(i)%oe%op /= objop_none .or. win(i)%moveobj_dirty) then
+       if (win(i)%oe%op /= objop_none) then
           busy = .true.
           return
        end if
     end do
 
   end function objedit_busy
+
+  !> Whether the atoms or molecules of system isys are being moved in
+  !> a view (a drag in progress). The geometry of the system changes
+  !> only when the drag ends, so the results a window has for it are
+  !> out of date in the meantime without the system saying so.
+  module function atoms_moving(isys) result(moving)
+    integer, intent(in) :: isys
+    logical :: moving
+
+    integer :: i
+
+    moving = .false.
+    if (.not.allocated(win)) return
+    do i = 1, nwin
+       if (.not.win(i)%isinit .or. win(i)%type /= wintype_view) cycle
+       if (win(i)%isys == isys .and. win(i)%moveobj_dirty) then
+          moving = .true.
+          return
+       end if
+    end do
+
+  end function atoms_moving
 
   !> Regenerate the pointers the windows hold into arrays that may have
   !> been moved by a move_alloc: the system list (sysc), a scene's

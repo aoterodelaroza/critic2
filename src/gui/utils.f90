@@ -140,6 +140,9 @@ module utils
   public :: iw_periodicity_widget
   public :: iw_colormap_id
   public :: iw_colorbar
+  public :: iw_colormap_widget
+  public :: iw_maprange_widgets
+  public :: iw_opacity_widget
   public :: iw_setposx_fromend
   public :: iw_setpos_bottomright
   public :: iw_bottomrow_begin
@@ -431,6 +434,29 @@ module utils
        real*8, intent(in) :: vlo, vhi
        logical, intent(in) :: filled
      end subroutine iw_colorbar
+     module function iw_colormap_widget(icmap,icmap_auto,idsuffix,tooltip,gap,ttshown) result(changed)
+       integer, intent(inout) :: icmap
+       logical, intent(inout) :: icmap_auto
+       character(len=*), intent(in) :: idsuffix, tooltip
+       logical, intent(in) :: gap
+       logical, intent(inout) :: ttshown
+       logical :: changed
+     end function iw_colormap_widget
+     module function iw_maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown,scale) result(changed)
+       real*8, intent(inout) :: maprange(2)
+       logical, intent(inout) :: maprange_auto
+       logical, intent(in) :: known
+       character(len=*), intent(in) :: idsuffix, tooltip
+       logical, intent(inout) :: ttshown
+       real*8, intent(in), optional :: scale
+       logical :: changed
+     end function iw_maprange_widgets
+     module function iw_opacity_widget(alpha,idsuffix,what,ttshown) result(changed)
+       real*8, intent(inout) :: alpha
+       character(len=*), intent(in) :: idsuffix, what
+       logical, intent(inout) :: ttshown
+       logical :: changed
+     end function iw_opacity_widget
      module function iw_calcheight(npadline,nline,endpad)
        integer, intent(in) :: npadline
        integer, intent(in) :: nline
