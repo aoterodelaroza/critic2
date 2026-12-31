@@ -912,6 +912,7 @@ module windows
      type(iw_section) :: secres ! the section of the results
      integer :: ix = 0 ! the atom with the sigma-holes (cell atom; 0 = none yet)
      integer :: ib = 0 ! the atom bonded to it, opposite to the sigma-holes (cell atom; 0 = none yet)
+     logical :: allbonds = .true. ! instead of it, all the atoms bonded to the atom, if they are several
      real*8 :: isoval = 1d-3 ! electron density of the isosurface (a.u.)
      real*8 :: maxang = 90d0 ! the surface up to this angle from the continuation of the bond (degrees)
      integer(c_int) :: npts(2) = 101 ! points around the bond axis and along the angle from it
@@ -927,17 +928,21 @@ module windows
      logical :: picking = .false.
      integer :: pickview = 0
      type(pairpick) :: pick
-     ! the results of the last calculation (if hasres), the options and
-     ! the field they were calculated with, the time of the last change
-     ! of the geometry then, and what they are of, for the titles
+     ! the results of the last calculation (if hasres), one for each
+     ! of the atoms bonded it was done for, the options (but for the
+     ! atom bonded, which each of the results has) and the field they
+     ! were calculated with, the time of the last change of the
+     ! geometry then, and what they are of, for the titles
      logical :: hasres = .false.
-     type(sigmahole_results) :: res
+     type(sigmahole_results), allocatable :: res(:)
      type(sigmahole_options) :: ropts
      type(field_ref) :: rfield
      real*8 :: rtime = 0d0
      character(len=:), allocatable :: rtitle
-     ! the system of the job requested (run_sigmahole)
+     ! the system of the job requested (run_sigmahole), and the atoms
+     ! bonded it is for (cell atoms)
      integer :: jsys = 0
+     integer, allocatable :: jib(:)
   end type sigmahole_state
   public :: sigmahole_state
 

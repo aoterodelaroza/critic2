@@ -19,7 +19,10 @@ the electrostatic potential needs.
   window starts with the heaviest atom that has a bond.
 - "Bonded to": the atom at the other end of the bond. The sigma-holes are searched for
   around the continuation of the line that goes from this atom to the first one. The list
-  has the atoms bonded to the first one (all the others, if it has no bonds).
+  has the atoms bonded to the first one (all the others, if it has no bonds). If the atom
+  has several bonds, the first option is "All": the sigma-holes opposite to each of its
+  bonds, with one calculation for each, so the time is that of one times the number of
+  bonds.
 - "Density (a.u.)": the electron density of the isosurface. The usual value is 0.001 a.u.
 - "Maximum angle (°)" (More): the part of the surface that is examined, up to this angle
   from the continuation of the bond as seen from the atom. With 90°, it is the half of the
@@ -45,6 +48,9 @@ the electrostatic potential needs.
 depending on the size of the molecule and the number of points (Esc cancels it). The table
 has one row for each sigma-hole:
 
+- "Opposite to": the atom at the other end of the bond the sigma-hole is opposite to. With
+  "All", a maximum in a part of the surface that two of the calculations examined is listed
+  once, with the bond whose continuation it is nearest.
 - "Distance (Å)": the distance from the atom to the sigma-hole.
 - "Angle (°)": the linearity, the angle between the bond and the line from the atom to the
   sigma-hole (180° if it is on the continuation of the bond).
@@ -60,14 +66,16 @@ has one row for each sigma-hole:
   the region reaches the maximum angle ("At maximum angle" in the notes), it is the area of
   the part inside.
 
-In the view, the atom is marked in orange and the atom it is bonded to in blue. Each
-sigma-hole is a small sphere at its place on the surface (gray if the potential there is not
-positive), joined to the atom by a line; putting the mouse over a row of the table
-highlights its sigma-hole. The surface is drawn once the calculation is done.
+In the view, the atom is marked in orange and the atom it is bonded to in blue (all of
+them, with "All"). Each sigma-hole is a small sphere at its place on the surface (gray if
+the potential there is not positive), joined to the atom by a line; putting the mouse over a
+row of the table highlights its sigma-hole. The surface is drawn once the calculation is
+done; with "All", the parts examined for the different bonds are joined in one surface.
 
 The positions are refined from the points of the grid; "Not refined" in the notes marks a
 sigma-hole whose values are those of a point of the grid. A right click on the headers of
 the table writes it to the output console or to a file.
 
 "Write Files..." writes the surface of the last calculation with the potential on it to a
-data file (lengths in Å, potential in a.u.), and a gnuplot script that plots it.
+data file (lengths in Å, potential in a.u.), and a gnuplot script that plots it. With "All"
+there is a pair of files for each bond, with the number of the atom bonded after the name.

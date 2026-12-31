@@ -19,6 +19,9 @@
 submodule (sigmahole) proc
   implicit none
 
+  ! angle below which two refined maxima are the same one (rad)
+  real*8, parameter :: refine_merge = 1d-3
+
 contains
 
   !> Driver for the SIGMAHOLE keyword: characterization of the
@@ -240,12 +243,10 @@ contains
     real*8, parameter :: range_max = 50d0
     real*8, parameter :: bisect_eps = 1d-5
     ! refinement of the maxima: precision of the isosurface position
-    ! (bohr), last step of the search (rad), angle below which two
-    ! refined maxima are the same one (rad), and maximum number of
+    ! (bohr), last step of the search (rad), and maximum number of
     ! MEP evaluations per maximum
     real*8, parameter :: refine_eps = 1d-10
     real*8, parameter :: refine_tol = 1d-4
-    real*8, parameter :: refine_merge = 1d-3
     integer, parameter :: refine_maxeval = 1000
     ! corners of the two triangles of a grid cell
     integer, parameter :: cell_triangle(3,2) = reshape((/1,2,3,1,3,4/),(/3,2/))
@@ -612,6 +613,7 @@ contains
     end do
 
     ! the results: the sigma-holes are the maxima that were kept
+    res%ib = opts%ib
     res%nu = nu
     res%nv = nv
     res%minv = minv
@@ -651,15 +653,6 @@ contains
       d = xl(1) * umat(:,1) + xl(2) * umat(:,2) + xl(3) * umat(:,3)
 
     end function grid_direction
-
-    !> Angle between the unit vectors a and b (rad).
-    function vecangle(a,b)
-      real*8, intent(in) :: a(3), b(3)
-      real*8 :: vecangle
-
-      vecangle = acos(min(max(dot_product(a,b),-1d0),1d0))
-
-    end function vecangle
 
     !> Area of the part of a triangle where a function is positive.
     !> p(:,i) are the vertices and m(i) the values of the function at
@@ -999,6 +992,176 @@ contains
 
   end subroutine sigmahole_write_gnu
 
+  !> The parts of the isosurface examined in the sigma-hole
+  !> calculations res, all of them for the same atom X, as one
+  !> triangle mesh: the positions of the vertices (xv, Cartesian,
+  !> bohr, as the atoms of the cell), the unit normals at them,
+  !> pointing away from X (xn), the vertices of each triangle (idx,
+  !> from one) and the MEP at the vertices (val, a.u.). With several
+  !> results, the part of each ends where the surface is as near the
+  !> axis of another (the continuation of its B-X line) as its own,
+  !> so they do not overlap. With maxpts, the part of each has at
+  !> most about that many points around its axis and in the polar
+  !> angle (a mesh to draw a very fine grid with). Nothing is
+  !> allocated if none of the results has a surface.
+  module subroutine sigmahole_mesh(res,xv,xn,idx,val,maxpts)
+    type(sigmahole_results), intent(in) :: res(:)
+    real*8, allocatable, intent(out) :: xv(:,:), xn(:,:), val(:)
+    integer, allocatable, intent(out) :: idx(:,:)
+    integer, intent(in), optional :: maxpts
+
+    type capmesh
+       real*8, allocatable :: xv(:,:), xn(:,:), val(:)
+       integer, allocatable :: idx(:,:)
+    end type capmesh
+    type(capmesh), allocatable :: cm(:)
+    real*8, allocatable :: xcut(:,:)
+    integer :: k, j, n, nres, nvert, ntri
+
+    ! the part of each of the results, cut by the axes of the others
+    nres = size(res,1)
+    allocate(cm(nres),xcut(3,max(nres-1,0)))
+    nvert = 0
+    ntri = 0
+    do k = 1, nres
+       call cap_mesh(res(k),cm(k)%xv,cm(k)%xn,cm(k)%idx,cm(k)%val,maxpts)
+       if (.not.allocated(cm(k)%xv)) cycle
+       if (nres > 1) then
+          n = 0
+          do j = 1, nres
+             if (j == k) cycle
+             n = n + 1
+             xcut(:,n) = res(j)%umat(:,3)
+          end do
+          call mesh_clip(res(k)%x0,res(k)%umat(:,3),xcut,cm(k)%xv,cm(k)%xn,cm(k)%idx,cm(k)%val)
+       end if
+       nvert = nvert + size(cm(k)%xv,2)
+       ntri = ntri + size(cm(k)%idx,2)
+    end do
+    if (nvert == 0 .or. ntri == 0) return
+
+    ! all of them, one after another
+    allocate(xv(3,nvert),xn(3,nvert),val(nvert),idx(3,ntri))
+    nvert = 0
+    ntri = 0
+    do k = 1, nres
+       if (.not.allocated(cm(k)%xv)) cycle
+       n = size(cm(k)%xv,2)
+       j = size(cm(k)%idx,2)
+       xv(:,nvert+1:nvert+n) = cm(k)%xv
+       xn(:,nvert+1:nvert+n) = cm(k)%xn
+       val(nvert+1:nvert+n) = cm(k)%val
+       idx(:,ntri+1:ntri+j) = cm(k)%idx + nvert
+       nvert = nvert + n
+       ntri = ntri + j
+    end do
+
+  end subroutine sigmahole_mesh
+
+  !> Given the results of several calculations for the same atom X,
+  !> with different atoms bonded to it, leave each sigma-hole in only
+  !> one of them: a maximum of the MEP in the part of the surface
+  !> that two of the calculations examined is in both. Two
+  !> sigma-holes of different results are the same one if the angle
+  !> between them, seen from X, is below that of the refinement of
+  !> the maxima or, if one of them could not be refined, the size of
+  !> a cell of the grid. The sigma-holes are taken from best to worst
+  !> (the refined ones first, and then the nearest the axis of their
+  !> own results, the continuation of the B-X line), and one goes
+  !> only if it is the same as one that stays.
+  module subroutine sigmahole_unique(res)
+    use param, only: pi
+    type(sigmahole_results), intent(inout) :: res(:)
+
+    integer, parameter :: ipending = 0, ikeep = 1, idrop = 2
+
+    integer :: k, j, i, m, n, nres, mh, kbest, ibest
+    real*8, allocatable :: d(:,:,:), sc(:,:), cell(:)
+    integer, allocatable :: st(:,:)
+    real*8 :: tol
+    logical :: better
+
+    nres = size(res,1)
+    if (nres < 2) return
+    mh = maxval(res%nhole)
+    if (mh == 0) return
+
+    ! the directions of the sigma-holes from X, how near the axis of
+    ! their results they are (cosine of the angle), and the largest
+    ! angle between neighbors in each grid (in the azimuth, and in
+    ! the polar angle next to the zenith)
+    allocate(d(3,mh,nres),sc(mh,nres),st(mh,nres),cell(nres))
+    do k = 1, nres
+       cell(k) = max(2d0 * pi / real(max(res(k)%nu-1,1),8),&
+          2d0 * sqrt((1d0 - res(k)%minv) / real(max(res(k)%nv-1,1),8)))
+       do i = 1, res(k)%nhole
+          d(:,i,k) = res(k)%hole(i)%x - res(k)%x0
+          d(:,i,k) = d(:,i,k) / max(norm2(d(:,i,k)),1d-40)
+          sc(i,k) = dot_product(d(:,i,k),res(k)%umat(:,3))
+       end do
+    end do
+
+    st = ipending
+    do
+       ! the best of those pending
+       kbest = 0
+       ibest = 0
+       do k = 1, nres
+          do i = 1, res(k)%nhole
+             if (st(i,k) /= ipending) cycle
+             better = (kbest == 0)
+             if (.not.better) then
+                if (res(k)%hole(i)%refined .neqv. res(kbest)%hole(ibest)%refined) then
+                   better = res(k)%hole(i)%refined
+                else
+                   better = (sc(i,k) > sc(ibest,kbest))
+                end if
+             end if
+             if (better) then
+                kbest = k
+                ibest = i
+             end if
+          end do
+       end do
+       if (kbest == 0) exit
+       st(ibest,kbest) = ikeep
+
+       ! it stays, and those of the other results that are the same go
+       do j = 1, nres
+          if (j == kbest) cycle
+          do m = 1, res(j)%nhole
+             if (st(m,j) /= ipending) cycle
+             tol = refine_merge
+             if (.not.res(kbest)%hole(ibest)%refined .or. .not.res(j)%hole(m)%refined) &
+                tol = max(cell(kbest),cell(j))
+             if (vecangle(d(:,ibest,kbest),d(:,m,j)) < tol) st(m,j) = idrop
+          end do
+       end do
+    end do
+
+    do k = 1, nres
+       n = 0
+       do i = 1, res(k)%nhole
+          if (st(i,k) /= ikeep) cycle
+          n = n + 1
+          res(k)%hole(n) = res(k)%hole(i)
+       end do
+       res(k)%nhole = n
+    end do
+
+  end subroutine sigmahole_unique
+
+  !xx! private procedures
+
+  !> Angle between the unit vectors a and b (rad).
+  function vecangle(a,b)
+    real*8, intent(in) :: a(3), b(3)
+    real*8 :: vecangle
+
+    vecangle = acos(min(max(dot_product(a,b),-1d0),1d0))
+
+  end function vecangle
+
   !> The part of the isosurface examined in a sigma-hole calculation
   !> (res) as a triangle mesh: the positions of the vertices (xv,
   !> Cartesian, bohr, as the atoms of the cell), the unit normals at
@@ -1008,9 +1171,9 @@ contains
   !> angle after another from the maximum angle, and the zenith, which
   !> is the last. With maxpts, the mesh has at most about that many
   !> points around the axis and in the polar angle: the grid points
-  !> in between are skipped evenly (a mesh to draw a very fine grid
-  !> with). Nothing is allocated if res has no surface.
-  module subroutine sigmahole_mesh(res,xv,xn,idx,val,maxpts)
+  !> in between are skipped evenly. Nothing is allocated if res has
+  !> no surface.
+  subroutine cap_mesh(res,xv,xn,idx,val,maxpts)
     use tools_math, only: cross
     type(sigmahole_results), intent(in) :: res
     real*8, allocatable, intent(out) :: xv(:,:), xn(:,:), val(:)
@@ -1086,9 +1249,140 @@ contains
        xn(:,k) = xn(:,k) / max(norm2(xn(:,k)),1d-40)
     end do
 
-  end subroutine sigmahole_mesh
+  end subroutine cap_mesh
 
-  !xx! private procedures
+  !> Cut the triangle mesh of a surface around the point x0 (vertices
+  !> xv, normals xn, values val, triangles idx): leave the part whose
+  !> direction from x0 is at least as near the unit vector ax as each
+  !> of the unit vectors xcut(:,j). The triangles on the far side of
+  !> the plane through x0 that is equally near ax and xcut(:,j) are
+  !> dropped, and those across it are cut at the plane, with new
+  !> vertices on it (position, normal and value interpolated along
+  !> the edges). The vertices no triangle uses are removed.
+  subroutine mesh_clip(x0,ax,xcut,xv,xn,idx,val)
+    real*8, intent(in) :: x0(3), ax(3), xcut(:,:)
+    real*8, allocatable, intent(inout) :: xv(:,:), xn(:,:), val(:)
+    integer, allocatable, intent(inout) :: idx(:,:)
+
+    integer, parameter :: ikeep = 0, idrop = 1, icut = 2
+
+    integer :: ncut, nv, nt, nv2, nt2, ncuttri, it, i, i2, j, k, np, nq
+    real*8, allocatable :: pl(:,:), sd(:,:), xv2(:,:), xn2(:,:), val2(:), p(:,:), q(:,:)
+    integer, allocatable :: idx2(:,:), tstat(:), imap(:)
+    real*8 :: da, db
+
+    ncut = size(xcut,2)
+    nv = size(xv,2)
+    nt = size(idx,2)
+
+    ! the planes (the side kept is that of the normal) and the signed
+    ! distance of the vertices to them
+    allocate(pl(3,ncut),sd(ncut,nv))
+    do j = 1, ncut
+       pl(:,j) = ax - xcut(:,j)
+    end do
+    do k = 1, nv
+       do j = 1, ncut
+          sd(j,k) = dot_product(xv(:,k) - x0,pl(:,j))
+       end do
+    end do
+
+    ! the triangles: kept whole, dropped, or cut
+    allocate(tstat(nt))
+    tstat = icut
+    ncuttri = 0
+    do it = 1, nt
+       if (all(sd(:,idx(:,it)) >= 0d0)) then
+          tstat(it) = ikeep
+       else
+          do j = 1, ncut
+             if (all(sd(j,idx(:,it)) < 0d0)) tstat(it) = idrop
+          end do
+       end if
+       if (tstat(it) == icut) ncuttri = ncuttri + 1
+    end do
+    if (all(tstat == ikeep)) return
+
+    ! the new mesh: the old vertices, then those of the triangles that
+    ! are cut (a polygon with at most one more vertex per plane, as
+    ! triangles around its first vertex)
+    nv2 = nv + ncuttri * (3 + ncut)
+    allocate(xv2(3,nv2),xn2(3,nv2),val2(nv2))
+    allocate(idx2(3,count(tstat == ikeep) + ncuttri * (1 + ncut)))
+    allocate(p(7,3 + ncut),q(7,3 + ncut))
+    xv2(:,1:nv) = xv
+    xn2(:,1:nv) = xn
+    val2(1:nv) = val
+    nv2 = nv
+    nt2 = 0
+    do it = 1, nt
+       if (tstat(it) == ikeep) then
+          nt2 = nt2 + 1
+          idx2(:,nt2) = idx(:,it)
+       elseif (tstat(it) == icut) then
+          np = 3
+          do i = 1, 3
+             p(1:3,i) = xv(:,idx(i,it))
+             p(4:6,i) = xn(:,idx(i,it))
+             p(7,i) = val(idx(i,it))
+          end do
+          do j = 1, ncut
+             nq = 0
+             do i = 1, np
+                i2 = mod(i,np) + 1
+                da = dot_product(p(1:3,i) - x0,pl(:,j))
+                db = dot_product(p(1:3,i2) - x0,pl(:,j))
+                if (da >= 0d0) then
+                   nq = nq + 1
+                   q(:,nq) = p(:,i)
+                end if
+                if ((da >= 0d0) .neqv. (db >= 0d0)) then
+                   nq = nq + 1
+                   q(:,nq) = p(:,i) + (da / (da - db)) * (p(:,i2) - p(:,i))
+                end if
+             end do
+             np = nq
+             p(:,1:np) = q(:,1:np)
+             if (np < 3) exit
+          end do
+          if (np < 3) cycle
+          do i = 1, np
+             xv2(:,nv2+i) = p(1:3,i)
+             xn2(:,nv2+i) = p(4:6,i) / max(norm2(p(4:6,i)),1d-40)
+             val2(nv2+i) = p(7,i)
+          end do
+          do i = 2, np - 1
+             nt2 = nt2 + 1
+             idx2(:,nt2) = (/nv2 + 1,nv2 + i,nv2 + i + 1/)
+          end do
+          nv2 = nv2 + np
+       end if
+    end do
+
+    ! leave out the vertices that are not used
+    allocate(imap(nv2))
+    imap = 0
+    do it = 1, nt2
+       imap(idx2(:,it)) = 1
+    end do
+    k = 0
+    do i = 1, nv2
+       if (imap(i) == 0) cycle
+       k = k + 1
+       imap(i) = k
+       xv2(:,k) = xv2(:,i)
+       xn2(:,k) = xn2(:,i)
+       val2(k) = val2(i)
+    end do
+    do it = 1, nt2
+       idx2(:,it) = imap(idx2(:,it))
+    end do
+    xv = xv2(:,1:k)
+    xn = xn2(:,1:k)
+    val = val2(1:k)
+    idx = idx2(:,1:nt2)
+
+  end subroutine mesh_clip
 
   !> Ray iu,iv of a grid with nu points in the azimuth and nv in the
   !> polar angle, where minv is the value of v at the maximum angle

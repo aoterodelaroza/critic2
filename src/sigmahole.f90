@@ -54,6 +54,7 @@ module sigmahole
   !> 2*pi*u and polar angle acos(2*v-1) from the third axis of the
   !> local frame, which goes from B to X.
   type sigmahole_results
+     integer :: ib = 0 !< the atom bonded to X they are for (cell atom identifier)
      integer :: nu = 0 !< number of points in the azimuth (the last is the first again)
      integer :: nv = 0 !< number of points in the polar angle (the last is the zenith)
      real*8 :: minv = 0d0 !< value of v at the maximum angle
@@ -76,6 +77,7 @@ module sigmahole
   public :: sigmahole_write_dat
   public :: sigmahole_write_gnu
   public :: sigmahole_mesh
+  public :: sigmahole_unique
 
   interface
      module subroutine sigmahole_driver(s,line)
@@ -108,11 +110,14 @@ module sigmahole
        integer, intent(in), optional :: units
      end subroutine sigmahole_write_gnu
      module subroutine sigmahole_mesh(res,xv,xn,idx,val,maxpts)
-       type(sigmahole_results), intent(in) :: res
+       type(sigmahole_results), intent(in) :: res(:)
        real*8, allocatable, intent(out) :: xv(:,:), xn(:,:), val(:)
        integer, allocatable, intent(out) :: idx(:,:)
        integer, intent(in), optional :: maxpts
      end subroutine sigmahole_mesh
+     module subroutine sigmahole_unique(res)
+       type(sigmahole_results), intent(inout) :: res(:)
+     end subroutine sigmahole_unique
   end interface
 
 end module sigmahole
