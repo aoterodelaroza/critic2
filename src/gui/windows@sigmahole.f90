@@ -106,7 +106,7 @@ contains
     integer, parameter :: itable_holes = 1 ! the table, for table_write_*
 
     logical :: doquit, goodsys, syschanged, ismol, okset, stale, ch, ldum, hasall
-    integer :: isys, iview, idum, istat, iref, ncand, icand, icombo, ioff, i, k, ihover, nholes, ndrops
+    integer :: isys, iview, istat, iref, ncand, icand, icombo, ioff, i, k, ihover, nholes, ndrops
     integer :: atpick(4)
     integer, allocatable :: cand(:), bases(:)
     real*8 :: xc(3)
@@ -127,7 +127,6 @@ contains
     if (w%firstpass) then
        w%sh = sigmahole_state()
        w%errmsg = ""
-       w%okmsg = ""
     end if
 
     ! a new system: no atoms chosen and no results; the rest of the
@@ -137,24 +136,16 @@ contains
           call w%sh%sys%set(isys)
           call cancel_pick()
           w%errmsg = ""
-          w%okmsg = ""
           call drop_results()
           w%sh%ix = 0
           w%sh%ib = 0
-          w%okfile = okfile_default(isys,"molecule","dat")
-          w%okfile = w%okfile(1:len(w%okfile)-4) // "_sigmahole.dat"
-          ! (a file chosen for the system before is not for this one)
-          w%okfile_set = .false.
        end if
        ! the results are not those of the molecule if its geometry
        ! changed, its atoms are being moved in a view, or their field
        ! is gone
        if (w%sh%hasres) then
           if (.not.w%sh%rfield%ok(sys(isys)) .or. sysc(isys)%timelastchange_geometry /= w%sh%rtime .or.&
-             atoms_moving(isys)) then
-             call drop_results()
-             w%okmsg = ""
-          end if
+             atoms_moving(isys)) call drop_results()
        end if
     end if
 
@@ -351,28 +342,15 @@ contains
           danger=.true.,wrap=.true.)
     end if
     if (goodsys) then
-       if (len_trim(w%errmsg) > 0) then
-          call iw_text(w%errmsg,danger=.true.,wrap=.true.)
-       elseif (len_trim(w%okmsg) > 0) then
-          call iw_text(w%okmsg,wrap=.true.)
-       end if
-
-       ! the files, with the name chosen in the dialog
-       if (w%okfile_set) call write_files()
+       if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
     end if
-    w%okfile_set = .false.
 
-    ! bottom row: calculate, write the files, close
-    call iw_setpos_bottomright(len("Calculate") + len("Write Files...") + len("Close"),3)
+    ! bottom row: calculate, close
+    call iw_setpos_bottomright(len("Calculate") + len("Close"),2)
     if (iw_button("Calculate##sigmaholecalc",danger=.true.,&
        disabled=.not.(okset .and. (stale .or. .not.w%sh%hasres)))) call request_job()
     call iw_tooltip("Calculate the sigma-holes of the atom (Esc cancels the calculation)",ttshown,&
        whendisabled=.true.)
-    if (iw_button("Write Files...##sigmaholewrite",sameline=.true.,disabled=.not.w%sh%hasres)) &
-       idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savesigmaholefiles,idparent=w%id,orraise=-1)
-    call iw_tooltip("Write the surface examined in the last calculation, with the electrostatic&
-       & potential on it, to a data file, with a gnuplot script that plots it (a pair of files for&
-       & each bond, if it was for several)",ttshown,whendisabled=.true.)
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding
@@ -501,11 +479,7 @@ contains
       ! stretch beyond them is elastic)
       hbelow = message_height(dropmsg)
       if (.not.okset) hbelow = hbelow + message_height(errset)
-      if (len_trim(w%errmsg) > 0) then
-         hbelow = hbelow + message_height(w%errmsg)
-      else
-         hbelow = hbelow + message_height(w%okmsg)
-      end if
+      hbelow = hbelow + message_height(w%errmsg)
       tflags = ImGuiTableFlags_None
       tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)
       tflags = ior(tflags,ImGuiTableFlags_RowBg)
@@ -749,69 +723,12 @@ contains
     subroutine request_job()
 
       w%errmsg = ""
-      w%okmsg = ""
       call cancel_pick()
       if (.not.w%request_block()) return
       w%sh%jsys = isys
       w%sh%jib = bases
 
     end subroutine request_job
-
-    !> Write the surface of the results, with the electrostatic
-    !> potential on it, to the data file chosen in the dialog
-    !> (w%okfile), and the gnuplot script that plots it, with the same
-    !> name and the gnu extension. The lengths are in angstrom. With
-    !> the results of several atoms bonded, there is a pair of files
-    !> for each, with the number of the atom after the name.
-    subroutine write_files()
-      use sigmahole, only: sigmahole_write_dat, sigmahole_write_gnu
-      use global, only: iunit_ang
-      use utils, only: file_name_root, file_name_base
-      use tools_io, only: uout, lower
-      character(len=:), allocatable :: file, root, ext, errmsg, fdat, fgnu, list
-
-      w%errmsg = ""
-      w%okmsg = ""
-      if (.not.w%sh%hasres) then
-         w%errmsg = "There are no results to write"
-         return
-      end if
-      file = trim(w%okfile)
-      root = file_name_root(file)
-      ! (whatever its case: some file systems do not tell them apart)
-      if (lower(root // ".gnu") == lower(file)) then
-         w%errmsg = "The data file cannot have the gnu extension: no file was written"
-         return
-      end if
-
-      ext = file(len(root)+1:)
-      list = ""
-      write (uout,'("* Sigma-holes of ",A)') w%sh%rtitle
-      do k = 1, size(w%sh%res,1)
-         fdat = file
-         fgnu = root // ".gnu"
-         if (size(w%sh%res,1) > 1) then
-            fdat = root // "_" // string(w%sh%res(k)%ib) // ext
-            fgnu = root // "_" // string(w%sh%res(k)%ib) // ".gnu"
-         end if
-         call sigmahole_write_dat(w%sh%res(k),fdat,errmsg,units=iunit_ang)
-         if (len_trim(errmsg) == 0) &
-            call sigmahole_write_gnu(fgnu,file_name_base(fdat),errmsg,units=iunit_ang)
-         if (len_trim(errmsg) > 0) then
-            w%errmsg = errmsg
-            write (uout,*)
-            return
-         end if
-         if (len(list) > 0) list = list // ", "
-         list = list // file_name_base(fdat) // ", " // file_name_base(fgnu)
-         write (uout,'("  Surface and electrostatic potential opposite to ",A," written to files: ",A,", ",A)') &
-            sh_atom_label(isys,w%sh%res(k)%ib), fdat, fgnu
-      end do
-      w%okmsg = "Files written: " // list
-      write (uout,*)
-      call okfile_save_dir(w%okfile)
-
-    end subroutine write_files
 
     !> Forget a pending pick and release the view it was armed on.
     subroutine cancel_pick()

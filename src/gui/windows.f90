@@ -2755,7 +2755,6 @@ module windows
   integer, parameter, public :: wpurp_dialog_savencifiles = 19
   integer, parameter, public :: wpurp_dialog_savestmfiles = 20
   integer, parameter, public :: wpurp_dialog_openfieldfiles = 21
-  integer, parameter, public :: wpurp_dialog_savesigmaholefiles = 22
   ! largest size of the font atlas glyphs of an image for print (pixels; ipPrintContextCreate)
   real(c_float), parameter :: print_bakemax = 128._c_float
 

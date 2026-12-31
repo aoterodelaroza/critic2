@@ -352,7 +352,7 @@ contains
              if (ok.and.type == wintype_dialog.and.present(purpose).and.present(idparent)) then
                 if (purpose == wpurp_dialog_savegridfile .or. purpose == wpurp_dialog_savencifiles .or.&
                    purpose == wpurp_dialog_savemapfile .or. purpose == wpurp_dialog_savetextfile .or.&
-                   purpose == wpurp_dialog_savestmfiles .or. purpose == wpurp_dialog_savesigmaholefiles) &
+                   purpose == wpurp_dialog_savestmfiles) &
                    ok = (win(i)%parent() == idparent)
              end if
              if (ok.and.type == wintype_editrep.and.present(isys).and.present(irep).and.present(idparent)) then
@@ -1997,15 +1997,6 @@ contains
              str1 = "STM image data (*.dat) {.dat}" // c_null_char
              idp = w%parent()
              call dialog_initial_file(idp,"stm.dat",str2,str3)
-             call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
-                1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
-          elseif (w%purpose == wpurp_dialog_savesigmaholefiles) then
-             ! the files of the sigma-holes window: the data file, and
-             ! the gnuplot script with the same name and its extension
-             w%name = "Write Sigma-Hole Files##" // string(w%id) // "_" // string(w%type) // "_" // string(w%purpose) // c_null_char
-             str1 = "Sigma-hole surface data (*.dat) {.dat}" // c_null_char
-             idp = w%parent()
-             call dialog_initial_file(idp,"sigmahole.dat",str2,str3)
              call IGFD_OpenDialog(w%dptr,c_loc(w%name),c_loc(w%name),c_loc(str1),c_loc(str3),c_loc(str2),&
                 1_c_int,c_null_ptr,ior(dflags,ImGuiFileDialogFlags_ConfirmOverwrite))
           elseif (w%purpose == wpurp_dialog_savencifiles) then

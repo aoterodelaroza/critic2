@@ -75,7 +75,3 @@ done; with "All", the parts examined for the different bonds are joined in one s
 The positions are refined from the points of the grid; "Not refined" in the notes marks a
 sigma-hole whose values are those of a point of the grid. A right click on the headers of
 the table writes it to the output console or to a file.
-
-"Write Files..." writes the surface of the last calculation with the potential on it to a
-data file (lengths in Å, potential in a.u.), and a gnuplot script that plots it. With "All"
-there is a pair of files for each bond, with the number of the atom bonded after the name.
