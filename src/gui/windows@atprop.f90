@@ -221,7 +221,6 @@ submodule (windows) atprop
   ! subroutine overlap_pairs(isys,x,res,o)
   ! function value_str(x) result(str)
   ! subroutine store_results(r,isys,bas,res)
-  ! function view_real(iview) result(ok)
   ! function basin_object(sc,isys,i,nosurf) result(irep)
   ! subroutine basin_show(isys,iview,i,errmsg)
   ! subroutine basin_hide(isys,i,iview)
@@ -3742,20 +3741,6 @@ contains
     end if
 
   end subroutine store_results
-
-  !> Whether window iview is a view that shows a system in real space,
-  !> with its scene made: the atoms and the regions of the results are
-  !> drawn in it.
-  function view_real(iview) result(ok)
-    use scenes, only: space_real
-    integer, intent(in) :: iview
-    logical :: ok
-
-    ok = (iview >= 1 .and. iview <= nwin)
-    if (ok) ok = win(iview)%isopen .and. win(iview)%type == wintype_view .and. associated(win(iview)%sc)
-    if (ok) ok = (win(iview)%sc%isinit /= 0 .and. win(iview)%sc%space == space_real)
-
-  end function view_real
 
   !> The object of scene sc that draws region i of the results of
   !> system isys: the surface object at the position of the region

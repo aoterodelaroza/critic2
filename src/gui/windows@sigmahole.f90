@@ -193,8 +193,7 @@ contains
        ! object that draws them in the view
        ie = sighole_find(isys,w%sh%ix)
        hasres = (ie > 0)
-       viewok = associated(win(iview)%sc)
-       if (viewok) viewok = (win(iview)%sc%isinit /= 0)
+       viewok = view_real(iview)
        call surface_object()
 
        call iw_separatortext("Atoms",w%sh%secatoms)
@@ -463,14 +462,8 @@ contains
            sc%rep(irep)%shown = .true.
            call style_object()
            call sc%undo_note("Add " // trim(sc%rep(irep)%name))
-        elseif (sc%rep(irep)%shown .neqv. show) then
-           sc%rep(irep)%shown = show
-           sc%forcebuildlists = .true.
-           if (show) then
-              call sc%undo_note("Show " // trim(sc%rep(irep)%name))
-           else
-              call sc%undo_note("Hide " // trim(sc%rep(irep)%name))
-           end if
+        else
+           call sc%set_shown(irep,show)
         end if
       end associate
 

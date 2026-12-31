@@ -953,7 +953,10 @@ module windows
      real*8 :: iso_isoval = 0.01d0 ! promolecular density isovalue (a.u.)
      real*8 :: iso_spacing = voids_spacing_def ! target spacing of the sampling grid (Å)
      logical :: iso_spacing_auto = .true. ! whether the spacing is default or set by the user
-     logical :: iso_show = .true. ! show the isosurface in the anchor view while this window is open
+     logical :: iso_show = .true. ! whether a calculation shows the isosurface in the anchor view (the user's choice)
+     type(rep_ref) :: isoref ! the object of the anchor view that draws the isosurface (made by this window)
+     logical :: iso_new = .false. ! a calculation ended: the object is made or shown, if iso_show
+     logical :: iso_f_dirty = .false. ! the density on the grid is newer than the object's copy
      real*8, allocatable :: iso_f(:,:,:) ! the promolecular density on that grid
      integer, allocatable :: iso_lbl(:,:,:) ! the void each point of that grid belongs to (0 = none)
      integer :: iso_hover = 0 ! void whose row the mouse is on (0 = none), rearmed every frame
@@ -976,7 +979,7 @@ module windows
      logical, allocatable :: pol_isv(:) ! species at the vertices of the polyhedra (nspc)
      real*8 :: pol_rmin = 0d0 ! shortest center-vertex distance (Å)
      real*8 :: pol_rmax = 0d0 ! longest center-vertex distance (Å)
-     logical :: pol_show = .true. ! show the polyhedra in the anchor view while this tab is open
+     logical :: pol_show = .true. ! show the polyhedra in the anchor view while this tab is open (a preview)
      character(len=:), allocatable :: pol_errmsg ! error from the last polyhedra run (empty = none)
      ! polyhedra tab: the results
      logical :: pol_done = .false. ! whether there are results to show
@@ -998,7 +1001,7 @@ module windows
      integer :: pck_secs_ncel = -1 ! number of atoms pck_secs was measured for
      integer :: pck_secs_radii = -1 ! radii pck_secs was measured for
      real*8 :: pck_secs_scale = 0d0 ! radius scale pck_secs was measured for
-     logical :: pck_show = .true. ! show the atomic spheres in the anchor view while this tab is open
+     logical :: pck_show = .true. ! show the atomic spheres in the anchor view while this tab is open (a preview)
      real*8, allocatable :: pck_rnn2(:) ! half the nearest-neighbor distance of each non-equivalent atom (bohr)
      ! packing tab: the results
      logical :: pck_done = .false. ! whether there are results to show
@@ -2637,6 +2640,7 @@ module windows
      procedure :: block_nci
      procedure :: run_nci
      procedure :: end_nci
+     procedure :: end_voids
      procedure :: draw_editrep_slice
      procedure :: plane_free_texture
      ! blocking jobs (gui_main%pending_block_window)
@@ -2968,6 +2972,10 @@ module windows
        integer, intent(in) :: isys
        logical :: busy
      end function objedit_busy
+     module function view_real(iview) result(ok)
+       integer, intent(in) :: iview
+       logical :: ok
+     end function view_real
      module function atoms_moving(isys) result(moving)
        integer, intent(in) :: isys
        logical :: moving
@@ -3878,6 +3886,9 @@ module windows
      module subroutine end_nci(w)
        class(window), intent(inout), target :: w
      end subroutine end_nci
+     module subroutine end_voids(w)
+       class(window), intent(inout), target :: w
+     end subroutine end_voids
      !xx! display submodule !xx!
      module subroutine draw_display(w)
        class(window), intent(inout), target :: w

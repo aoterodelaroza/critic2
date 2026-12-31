@@ -19,8 +19,11 @@ value.
   longer (the grid size is shown next to it).
 - "Calculate": calculates the density on the grid and groups the points below the isovalue
   into voids.
-- "Visualize isosurface": draws the isosurface that bounds the voids in the view. "Create
-  Object" copies it into a permanent object, editable from the Objects menu of the view.
+- "Show isosurface": whether the isosurface that bounds the voids is drawn in the view. It
+  is an object of the view ("Crystal voids"), made when the calculation ends: it follows
+  the isovalue of this window while it is open, and stays, editable from the Objects menu
+  of the view, when it is closed. If the atoms move while this window is open, the object
+  draws nothing until the voids are calculated again.
 
 # Polyhedra tab
 
@@ -31,7 +34,8 @@ coordination polyhedra are drawn.
   coordination polyhedra (several species can be ticked).
 - "Distance range (Å)": shortest and longest center-vertex distance that makes an atom a
   vertex. "Reset" restores the defaults for this system.
-- "Visualize polyhedra": draws the polyhedra in the view.
+- "Show polyhedra": draws the polyhedra in the view while this tab is open. "Create Object"
+  makes them an object of the view, which stays when this window is closed.
 
 # Packing tab
 
@@ -42,7 +46,8 @@ corresponds to those points outside an atomic sphere.
 - "Scale": factor multiplying the radius of every atom.
 - "Precision": the sphere volume is found by Monte Carlo sampling, which stops when its
   standard deviation divided by the volume reaches this value.
-- "Calculate" and "Visualize spheres", as in the other tabs.
+- "Calculate", as in the isosurface tab; "Show spheres" and "Create Object", as in the
+  polyhedra tab.
 
 # Results
 

@@ -60,6 +60,7 @@ contains
   !> one per tab.
   module subroutine draw_voids(w)
     use systems, only: sysc, sys, sys_init, ok_system
+    use scenes, only: rep_ref
     use utils, only: iw_text, iw_button, iw_tooltip, iw_close_event, iw_begintabitem,&
        iw_setpos_bottomright
     use tools_io, only: string
@@ -96,12 +97,20 @@ contains
           w%vd%iso_spacing_auto = .true.
           w%vd%iso_secs = -1d0
           w%vd%iso_secs_ncel = -1
+          ! (the object of the other system stays in its scene, on its own)
+          call w%end_voids()
+          w%vd%isoref = rep_ref()
+          w%vd%iso_new = .false.
           call w%vd%sys%set(isys)
           call drop_results()
        elseif (w%vd%timelast /= sysc(isys)%timelastchange_geometry .or. atoms_moving(isys)) then
           ! the same system changed, or its atoms are being moved in a
-          ! view (the geometry changes when the drag ends): recalculate
+          ! view (the geometry changes when the drag ends): recalculate.
+          ! The object of the isosurface draws nothing until then, like
+          ! the rest of the results, instead of sampling the grid again
+          ! by itself (without the progress window or a way to cancel)
           call drop_results()
+          call iso_object_release(w,.true.)
        end if
     end if
 
@@ -190,9 +199,10 @@ contains
   !> Draw the isosurface tab: the voids are the connected regions where the
   !> promolecular density is lower than the isovalue.
   subroutine draw_isosurface_tab(w,isys,iview,ttshown)
-    use systems, only: sys, field_cost
+    use systems, only: sys, sysc, field_cost
     use rhoplot, only: rhoplot_nti_request
     use representations, only: iso_region_cell, reptype_isosurface, repflavor_isosurface
+    use scenes, only: rep_ref
     use gui_main, only: g
     use utils, only: iw_window_width, iw_table_headers_row, iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_calcheight,&
        iw_table_column, iw_checkbox, iw_highlight_selectable, duration_string, iw_cell_right,&
@@ -203,10 +213,10 @@ contains
     integer, intent(in) :: iview
     logical, intent(inout) :: ttshown
 
-    logical :: expensive, hasview, ldum, isovalchanged
+    logical :: expensive, hasview, isovalchanged, showcb
     integer :: ihoverlast, iwrite
     integer, parameter :: itable_voids = 1 ! the table, for table_write_*
-    integer :: i, n(3), itrep, irep
+    integer :: i, n(3), irep
     integer*8 :: npts
     real*8 :: tcost, rdum
     integer(c_int) :: flags
@@ -244,15 +254,17 @@ contains
     ! the hovered row is picked up again every frame the table is drawn
     ihoverlast = w%vd%iso_hover
     w%vd%iso_hover = 0
-    hasview = (iview > 0)
-    if (hasview) hasview = associated(win(iview)%sc)
+    hasview = view_real(iview)
+
+    ! the isosurface in the view: an object of the view that follows
+    ! the form while this window is open (whichever section is open)
+    call iso_object()
 
     ! The settings: the isovalue that separates a void from the rest of the
     ! cell, and the grid the density is sampled on. Changing either of them
     ! makes the results on screen stale, so they go away until the user asks
     ! for the calculation again
     isovalchanged = .false.
-    itrep = 0
     ! the grid the spacing gives (again after the spacing drag below)
     call grid_cost()
     call iw_separatortext("Isosurface",w%vd%iso_secform)
@@ -298,42 +310,27 @@ contains
           call iw_text("(a grid this size takes a while to calculate)",sameline=.true.,danger=.true.)
        end if
 
-       ! show the isosurface that bounds the voids in the view, and copy it
-       ! into a permanent object
+       ! show the isosurface that bounds the voids in the view: an
+       ! object of the view, made when the calculation ends (the box
+       ! says whether it is shown; the user's choice is also the one
+       ! for the next calculation that has no object)
        if (allocated(w%vd%iso_f)) then
-          ldum = iw_checkbox("Visualize isosurface##voidsisoshow",w%vd%iso_show,labelleft=.true.)
-          call iw_tooltip("Draw the isosurface that determines the voids in the view",ttshown)
-          call show_iso()
-
-          if (iw_button("Create Object##voidsisocreate",sameline=.true.,disabled=(itrep == 0))) then
-             call win(iview)%sc%add_representation(reptype_isosurface,repflavor_isosurface,id=irep)
-             if (irep > 0) then
-                win(iview)%sc%rep(irep)%iso = win(iview)%sc%reptrans(itrep)%iso
-                ! The object outlives this window, so it must not carry the window's void labels
-                call win(iview)%sc%rep(irep)%iso%clear_groups()
-                win(iview)%sc%rep(irep)%name = "Voids (rho = " //&
-                   string(w%vd%iso_isoval,'e',decimal=3) // ")"
-                win(iview)%sc%forcebuildlists = .true.
-                call win(iview)%sc%undo_note("Create voids isosurface")
-             else
-                w%errmsg = "Could not create the isosurface object"
-             end if
+          if (iw_checkbox("Show isosurface##voidsisoshow",showcb,labelleft=.true.)) then
+             w%vd%iso_show = showcb
+             call show_object(showcb)
           end if
-          call iw_tooltip("Copy the isosurface being shown into a permanent object, editable&
-             & from the Objects menu of the view and kept after this window is closed",ttshown,&
-             whendisabled=.true.)
+          call iw_tooltip("Draw the isosurface that determines the voids in the view: an object of&
+             & the view, which follows this form while this window is open and stays, editable&
+             & from the Objects menu of the view, when it is closed",ttshown)
 
           ! The grid is the expensive half and only Calculate samples it, so a
           ! grid the form has moved away from is stale until Calculate is
           ! pressed again; worded as the isosurface editor words it. The
           ! isovalue is not in this: it costs nothing to change and is applied
           ! as it moves
-          if (w%vd%iso_show .and. .not.have_grid(w,n)) &
+          if (showcb .and. .not.have_grid(w,n)) &
              call iw_text("settings changed",danger=.true.,sameline=.true.)
        end if
-    else
-       ! the isosurface stays in the view while the section is closed
-       call show_iso()
     end if
 
     ! The isovalue does not change the grid
@@ -470,57 +467,129 @@ contains
 
     end subroutine grid_cost
 
-    ! Show the transient isosurface that bounds the voids in the view and
-    ! keep it up to date with the form; itrep is the slot it lives in (0 =
-    ! not shown).
-    subroutine show_iso()
-      logical :: found, changed
-      integer, allocatable :: lblcopy(:,:,:)
+    ! The object of the anchor view that draws the isosurface that
+    ! bounds the voids (irep, zero if it has none), and whether it is
+    ! shown (showcb). After a calculation, the object is made (or
+    ! shown), if the user wants the isosurface shown. While this
+    ! window has the density on its grid, the object follows it: the
+    ! promolecular density on that grid, the isovalue of the form, the
+    ! voids of the points, and the void under the mouse. An object
+    ! that was given another field in its editor is left alone: it is
+    ! not of this window any more.
+    subroutine iso_object()
 
-      if (.not.allocated(w%vd%iso_f) .or. .not.w%vd%iso_show .or. .not.hasview) return
-      call win(iview)%sc%show_transient_iso(w%uid,1,itrep,found)
-      if (itrep == 0) return
-      changed = .false.
-      associate (r => win(iview)%sc%reptrans(itrep))
-        ! a fresh slot, or one bound to another field or quantity: the
-        ! value of field 0 is the promolecular density, which is what
-        ! the voids are defined on. set_field leaves exactly one
-        ! isosurface behind, which is the one wanted here
-        if (.not.found .or. r%iso%fref%id /= 0 .or. .not.r%iso%isvalue()) then
-           call r%iso%set_field(isys,0,value=.true.)
-           r%name = "Crystal voids"
-           changed = .true.
-        end if
-        ! the isovalue and grid of the last calculation, not the ones
-        ! in the form above
-        if (r%iso%slot(1)%isoval /= w%vd%iso_isoval) then
-           r%iso%slot(1)%isoval = w%vd%iso_isoval
-           changed = .true.
-        end if
-        if (.not.r%iso%grid_isapplied(shape(w%vd%iso_f),iso_region_cell,xnull)) then
-           call r%iso%apply_grid(shape(w%vd%iso_f),iso_region_cell,xnull)
-           ! hand over the samples instead of letting the representation calculate again
-           call r%iso%set_samples(isys,w%vd%iso_f,.false.)
-           changed = .true.
-        end if
-        ! which void each grid point belongs to, so that the surface can pick one out.
-        if (allocated(w%vd%iso_lbl)) then
-           if (.not.found .or. w%vd%iso_lbl_dirty) then
-              lblcopy = w%vd%iso_lbl
-              call r%iso%set_groups(lblcopy)
-              w%vd%iso_lbl_dirty = .false.
-              changed = .true.
+      irep = 0
+      showcb = w%vd%iso_show
+      if (.not.hasview) return
+      associate(sc => win(iview)%sc)
+        irep = w%vd%isoref%get(sc)
+        if (irep > 0) then
+           if (sc%rep(irep)%iso%fref%id /= 0 .or. .not.sc%rep(irep)%iso%isvalue()) then
+              call sc%rep(irep)%iso%clear_groups()
+              sc%forcebuildlists = .true.
+              w%vd%isoref = rep_ref()
+              irep = 0
            end if
         end if
-        ! the void under the cursor, as of the last frame the table was drawn
-        if (r%iso%ihighlight /= ihoverlast) then
-           r%iso%ihighlight = ihoverlast
-           changed = .true.
+        if (w%vd%iso_new) then
+           w%vd%iso_new = .false.
+           if (w%vd%iso_show .and. allocated(w%vd%iso_f)) call show_object(.true.)
         end if
-        if (changed) win(iview)%sc%forcebuildlists = .true.
+        if (irep == 0) then
+           ! there is an isosurface and no object: it is not shown
+           if (allocated(w%vd%iso_f)) showcb = .false.
+           return
+        end if
+        showcb = sc%rep(irep)%shown
+      end associate
+      call sync_object()
+
+    end subroutine iso_object
+
+    ! Give the object of the isosurface (irep, in the anchor view) what
+    ! the window has: the isovalue of the form, the grid of the last
+    ! calculation with its samples, the voids of the points and the
+    ! void under the mouse.
+    subroutine sync_object()
+      logical :: changed, handover
+      integer, allocatable :: lblcopy(:,:,:)
+
+      if (.not.allocated(w%vd%iso_f)) return
+      associate(sc => win(iview)%sc)
+        associate(r => sc%rep(irep))
+          changed = .false.
+          if (r%iso%niso < 1) call r%iso%add_iso(isoval=w%vd%iso_isoval)
+          if (r%iso%slot(1)%isoval /= w%vd%iso_isoval) then
+             r%iso%slot(1)%isoval = w%vd%iso_isoval
+             changed = .true.
+          end if
+          ! hand over the samples instead of letting the object calculate
+          ! them again: after a calculation, and whenever the object does
+          ! not have them for this grid and this geometry (a new object,
+          ! one brought back by the history of the view)
+          handover = w%vd%iso_f_dirty
+          handover = handover .or. .not.r%iso%grid_isapplied(shape(w%vd%iso_f),iso_region_cell,xnull)
+          handover = handover .or. .not.allocated(r%iso%ff)
+          handover = handover .or. (sysc(isys)%timelastchange_geometry > r%iso%time_built)
+          if (handover) then
+             call r%iso%apply_grid(shape(w%vd%iso_f),iso_region_cell,xnull)
+             call r%iso%set_samples(isys,w%vd%iso_f,.false.)
+             w%vd%iso_f_dirty = .false.
+             w%vd%iso_lbl_dirty = .true.
+             changed = .true.
+          end if
+          ! which void each grid point belongs to, so that the surface can pick one out.
+          if (allocated(w%vd%iso_lbl)) then
+             if (w%vd%iso_lbl_dirty .or. .not.allocated(r%iso%lbl)) then
+                lblcopy = w%vd%iso_lbl
+                call r%iso%set_groups(lblcopy)
+                w%vd%iso_lbl_dirty = .false.
+                changed = .true.
+             end if
+          end if
+          ! the void under the cursor, as of the last frame the table was drawn
+          if (r%iso%ihighlight /= ihoverlast) then
+             r%iso%ihighlight = ihoverlast
+             changed = .true.
+          end if
+          if (changed) sc%forcebuildlists = .true.
+        end associate
       end associate
 
-    end subroutine show_iso
+    end subroutine sync_object
+
+    ! Show or hide the object of the isosurface in the anchor view, as
+    ! a step of the history of the view. To show it, the object is
+    ! made if the view has none and there is an isosurface: one of the
+    ! value of field 0, the promolecular density, which is what the
+    ! voids are defined on (iso_object gives it the rest).
+    subroutine show_object(show)
+      logical, intent(in) :: show
+
+      if (.not.hasview) return
+      associate(sc => win(iview)%sc)
+        if (irep == 0) then
+           if (.not.(show .and. allocated(w%vd%iso_f))) return
+           call sc%add_representation(reptype_isosurface,repflavor_isosurface,id=irep)
+           if (irep <= 0) then
+              irep = 0
+              w%errmsg = "Could not create the isosurface object"
+              return
+           end if
+           call sc%rep(irep)%iso%set_field(isys,0,value=.true.)
+           sc%rep(irep)%name = "Crystal voids"
+           sc%rep(irep)%shown = .true.
+           call w%vd%isoref%set(sc,irep)
+           ! (complete before the step is noted, so that the history
+           ! keeps an object that draws)
+           call sync_object()
+           call sc%undo_note("Add " // trim(sc%rep(irep)%name))
+        else
+           call sc%set_shown(irep,show)
+        end if
+      end associate
+
+    end subroutine show_object
 
     ! Choose the grid spacing this system can afford
     subroutine autoset_spacing()
@@ -566,7 +635,7 @@ contains
     integer, intent(in) :: iview
     logical, intent(inout) :: ttshown
 
-    logical :: changed, hasview, ldum, havesel
+    logical :: changed, hasview, ldum, havesel, keep
     integer :: i, j, jj, imax, nat, nf, ier, nspc, ihoverlast, ihighlight, iwrite
     integer, parameter :: itable_polyhedra = 2 ! the table, for table_write_*
     type(c_ptr), target :: clipper
@@ -585,6 +654,7 @@ contains
     integer, parameter :: ic_pol_vol = 5
 
     nspc = sys(isys)%c%nspc
+    keep = .false.
 
     call tab_explanation("Calculate the size of the voids in the crystal from &
        &the volume of the coordination polyhedra.")
@@ -663,18 +733,26 @@ contains
        call iw_tooltip("Restore the defaults for this system: the species at the center and&
           & corners, and the distance range",ttshown)
 
-       ldum = iw_checkbox("Visualize polyhedra##voidspolshow",w%vd%pol_show,labelleft=.true.)
-       call iw_tooltip("Draw the coordination polyhedra in the view",ttshown)
+       ldum = iw_checkbox("Show polyhedra##voidspolshow",w%vd%pol_show,labelleft=.true.)
+       call iw_tooltip("Draw the coordination polyhedra in the view, for as long as this tab is&
+          & open",ttshown)
+       keep = iw_button("Create Object##voidspolcreate",sameline=.true.,disabled=.not.w%vd%pol_show)
+       call iw_tooltip("Make the polyhedra shown an object of the view, editable from the Objects&
+          & menu of the view and kept after this window is closed",ttshown,whendisabled=.true.)
     end if
 
     ! Show the polyhedra in the view. The transient representation lives
     ! for as long as this tab keeps re-arming it, so it goes away when the
     ! window is closed or another tab is selected
-    hasview = (iview > 0)
-    if (hasview) hasview = associated(win(iview)%sc)
-    if (w%vd%pol_show .and. hasview) &
+    hasview = view_real(iview)
+    if (w%vd%pol_show .and. hasview) then
        call win(iview)%sc%show_transient_polyhedra(w%uid,2,w%vd%pol_isc,w%vd%pol_isv,&
           w%vd%pol_rmin/bohrtoa,w%vd%pol_rmax/bohrtoa,ihighlight=ihighlight)
+       ! (the object takes the place of the polyhedra shown)
+       if (keep) then
+          if (keep_preview(w,iview,2,"Coordination polyhedra") > 0) w%vd%pol_show = .false.
+       end if
+    end if
 
     ! There is no calculate button: the volumes are recalculated as soon as
     ! any of the settings above changes (pol_done is the flag that says the
@@ -978,7 +1056,8 @@ contains
     integer, intent(in) :: iview
     logical, intent(inout) :: ttshown
 
-    logical :: changed, scalechanged, ismc, expensive, hasview, ldum
+    logical :: changed, scalechanged, ismc, expensive, hasview, ldum, keep
+    integer :: irep
     real*8 :: vvoid, perr, tcost
 
     call tab_explanation("Calculate the size of the voids in the crystal from &
@@ -989,6 +1068,7 @@ contains
     ! volume is sampled like it is for the other two radii
     ismc = pck_is_mc(w)
     scalechanged = .false.
+    keep = .false.
 
     ! which spheres the atoms are
     call iw_separatortext("Spheres",w%vd%pck_secform)
@@ -1038,17 +1118,34 @@ contains
        if (tcost > 0d0) &
           call iw_text("(~" // duration_string(tcost) // ")",sameline=.true.,danger=expensive)
 
-       ldum = iw_checkbox("Visualize spheres##voidspckshow",w%vd%pck_show,labelleft=.true.)
-       call iw_tooltip("Draw the atomic spheres whose volume is measured in the view",ttshown)
+       ldum = iw_checkbox("Show spheres##voidspckshow",w%vd%pck_show,labelleft=.true.)
+       call iw_tooltip("Draw the atomic spheres whose volume is measured in the view, for as long&
+          & as this tab is open",ttshown)
+       keep = iw_button("Create Object##voidspckcreate",sameline=.true.,disabled=.not.w%vd%pck_show)
+       call iw_tooltip("Make the spheres shown an object of the view, editable from the Objects&
+          & menu of the view and kept after this window is closed",ttshown,whendisabled=.true.)
     end if
 
     ! Show the spheres in the view. The transient representation lives for
     ! as long as this tab keeps re-arming it, so it goes away when the
     ! window is closed or another tab is selected
-    hasview = (iview > 0)
-    if (hasview) hasview = associated(win(iview)%sc)
-    if (w%vd%pck_show .and. hasview) &
+    hasview = view_real(iview)
+    if (w%vd%pck_show .and. hasview) then
        call win(iview)%sc%show_transient_spacefill(w%uid,3,nneq_radii())
+       ! (the object takes the place of the spheres shown; it is told
+       ! which radii these are, where it has the choice, to keep them
+       ! when the geometry changes)
+       if (keep) then
+          irep = keep_preview(w,iview,3,"Atomic spheres")
+          if (irep > 0) then
+             w%vd%pck_show = .false.
+             if (w%vd%pck_radii == vdrad_cov .or. w%vd%pck_radii == vdrad_vdw) then
+                win(iview)%sc%rep(irep)%atoms%radii_type = merge(0,1,w%vd%pck_radii == vdrad_cov)
+                win(iview)%sc%rep(irep)%atoms%radii_scale = w%vd%pck_scale
+             end if
+          end if
+       end if
+    end if
 
     ! the results of the last run
     if (w%vd%pck_done) call iw_separatortext("Results",w%vd%pck_secres)
@@ -1273,6 +1370,68 @@ contains
 
   end subroutine ask_width
 
+  !> Make the preview with tag tag that the voids window w shows in
+  !> view iview an object of the view, with name name, as a step of
+  !> its history. Returns the slot of the object (0 = not made: the
+  !> window has the error message).
+  function keep_preview(w,iview,tag,name) result(irep)
+    type(window), intent(inout), target :: w
+    integer, intent(in) :: iview, tag
+    character(len=*), intent(in) :: name
+    integer :: irep
+
+    call win(iview)%sc%keep_transient(w%uid,tag,name,irep)
+    if (irep > 0) then
+       call win(iview)%sc%undo_note("Add " // name)
+    else
+       irep = 0
+       w%errmsg = "Could not create the object"
+    end if
+
+  end function keep_preview
+
+  !> The object that voids window w made for the isosurface loses what
+  !> only the window knows, the voids of its points and the one that
+  !> was picked out, and with ungrid also its grid: it draws nothing
+  !> until the window calculates again. It is looked for in the scene
+  !> of the anchor view and in the main scene of the system the window
+  !> measured, which the view may not be showing any more.
+  subroutine iso_object_release(w,ungrid)
+    use systems, only: sysc, sys_init
+    use scenes, only: scene
+    use representations, only: iso_region_cell
+    type(window), intent(inout), target :: w
+    logical, intent(in) :: ungrid
+
+    integer :: iview, iold
+
+    iview = w%anchor_view()
+    if (iview >= 1 .and. iview <= nwin) then
+       if (win(iview)%isopen .and. associated(win(iview)%sc)) call release(win(iview)%sc)
+    end if
+    iold = w%vd%sys%get(sys_init)
+    if (iold > 0) call release(sysc(iold)%sc)
+
+  contains
+    subroutine release(sc)
+      type(scene), intent(inout) :: sc
+
+      integer :: irep
+
+      irep = w%vd%isoref%get(sc)
+      if (irep <= 0) return
+      if (allocated(sc%rep(irep)%iso%lbl)) then
+         call sc%rep(irep)%iso%clear_groups()
+         sc%forcebuildlists = .true.
+      end if
+      if (ungrid .and. any(sc%rep(irep)%iso%nptsxyz /= 0)) then
+         call sc%rep(irep)%iso%apply_grid((/0,0,0/),iso_region_cell,xnull)
+         sc%forcebuildlists = .true.
+      end if
+
+    end subroutine release
+  end subroutine iso_object_release
+
   !> Whether the window is holding the promolecular density sampled on the
   !> grid n.
   function have_grid(w,n) result(ok)
@@ -1390,13 +1549,18 @@ contains
           call sys(isys)%c%promolecular_array3(f,w%vd%pending_n)
           if (.not.abort_requested) then
              call move_alloc(f,w%vd%iso_f)
+             w%vd%iso_f_dirty = .true.
              ! the results on the screen were for the previous grid
              w%vd%iso_done = .false.
           end if
        end if
 
        ! which of its points are void, and how they group into domains
-       if (.not.abort_requested) call find_voids(w,isys)
+       if (.not.abort_requested) then
+          call find_voids(w,isys)
+          ! (the isosurface is shown in the view, if the user wants it)
+          w%vd%iso_new = .true.
+       end if
     elseif (job == voidsjob_packing .and. allocated(w%vd%pending_r)) then
        if (w%vd%pck_radii == vdrad_nnm) then
           if (pck_is_mc(w)) then
@@ -1417,6 +1581,16 @@ contains
     if (cancelled) w%errmsg = "The calculation was cancelled"
 
   end subroutine run_voids
+
+  !> The voids window w is closed, or moves to another system: the
+  !> object it made for the isosurface stays in its view as it is,
+  !> without the voids of its points or the one that was picked out.
+  module subroutine end_voids(w)
+    class(window), intent(inout), target :: w
+
+    call iso_object_release(w,.false.)
+
+  end subroutine end_voids
 
   !> Find the voids in the promolecular density on the grid of the
   !> voids window (w%vd%iso_f) for system isys, and keep them in the

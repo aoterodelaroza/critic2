@@ -902,7 +902,7 @@ contains
                         call view_system(w%cs%sref(w%cs%pair(1)))
                      end if
                      call iw_tooltip("Exchange the two molecules",ttshown)
-                     if (iw_button("Keep as Object##comparekeepmol",sameline=.true.,&
+                     if (iw_button("Create Object##comparekeepmol",sameline=.true.,&
                         disabled=.not.w%cs%overlay .or. overlay_state(w%cs) /= ioverlay_ok)) &
                         w%cs%keepguest = .true.
                      call iw_tooltip("Add the overlay to the objects of the view of the first molecule,&
@@ -963,7 +963,7 @@ contains
                             tooltips="The curves that were compared" // c_null_char //&
                             "The atoms of the cell of the first crystal, each with the atom of the&
                             & second that matches it" // c_null_char,ttshown=ttshown)
-                         if (iw_button("Keep as Object##comparekeepxtal",sameline=.true.)) &
+                         if (iw_button("Create Object##comparekeepxtal",sameline=.true.)) &
                             w%cs%keepguest = .true.
                          call iw_tooltip("Add the overlay to the objects of the view of the first&
                             & crystal, where it stays after this window is closed and can be edited",ttshown)
@@ -1067,7 +1067,7 @@ contains
        end if
     end if
 
-    ! (a Keep as Object click with no overlay drawn in this frame is
+    ! (a Create Object click with no overlay drawn in this frame is
     ! dropped)
     w%cs%keepguest = .false.
 

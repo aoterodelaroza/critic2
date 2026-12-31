@@ -652,6 +652,8 @@ contains
     !> object. The dat-file cutoffs (CUTOFFS) stay at their defaults:
     !> the plot zooms instead.
     subroutine draw_plot()
+      integer :: irepiso
+      logical :: showiso
 
       call iw_separatortext("Plot",w%nc%sec(nci_sec_plot),hasmore=.true.)
       if (.not.w%nc%sec(nci_sec_plot)%open) return
@@ -685,6 +687,19 @@ contains
               end if
               call iw_tooltip("Values of sign(λ2)ρ at the two ends of the color scale of the&
                  & isosurface (blue to red) and its color bar",ttshown)
+           end if
+
+           ! the isosurface in the view (the box says whether its
+           ! object is shown)
+           irepiso = 0
+           if (view_real(iview)) irepiso = w%nc%isoref%get(win(iview)%sc)
+           if (irepiso > 0) then
+              showiso = win(iview)%sc%rep(irepiso)%shown
+              if (iw_checkbox("Show isosurface##ncishowiso",showiso,labelleft=.true.)) &
+                 call win(iview)%sc%set_shown(irepiso,showiso)
+              call iw_tooltip("Draw the isosurface of the plot in the view: an object of the view,&
+                 & which stays, editable from the Objects menu of the view, when this window is&
+                 & closed",ttshown)
            end if
         end if
 
@@ -1629,7 +1644,6 @@ contains
            ok = nci_cscale(w,cs)
            call r%iso%slot(1)%set_map_field(isys,w%nc%frref%id,icmap=iw_cmap_jet,maprange=cs)
         end if
-        r%shown = .true.
         ! the domains of the grid points, for the highlight
         if (associated(w%nc%drv)) then
            if (allocated(w%nc%drv%lbl)) call r%iso%set_groups(w%nc%drv%lbl)

@@ -221,6 +221,8 @@ module scenes
      procedure :: show_transient_guest => scene_show_transient_guest
      procedure :: guests_stale => scene_guests_stale
      procedure :: keep_transient_guest => scene_keep_transient_guest ! a transient guest becomes an object of the scene
+     procedure :: set_shown => scene_set_shown ! show or hide an object, as a step of the history
+     procedure :: keep_transient => scene_keep_transient ! a transient object (atoms, polyhedra, isosurface) becomes an object of the scene
      procedure :: overlay_zoom_factor => scene_overlay_zoom_factor
      procedure :: text_box => scene_text_box
      procedure :: overlay_map => scene_overlay_map
@@ -510,6 +512,18 @@ module scenes
        character(len=*), intent(in) :: name, placed
        integer, intent(out) :: id
      end subroutine scene_keep_transient_guest
+     module subroutine scene_set_shown(s,id,show)
+       class(scene), intent(inout), target :: s
+       integer, intent(in) :: id
+       logical, intent(in) :: show
+     end subroutine scene_set_shown
+     module subroutine scene_keep_transient(s,owner,tag,name,id)
+       class(scene), intent(inout), target :: s
+       integer*8, intent(in) :: owner
+       integer, intent(in) :: tag
+       character(len=*), intent(in) :: name
+       integer, intent(out) :: id
+     end subroutine scene_keep_transient
      module function scene_guests_stale(s) result(stale)
        class(scene), intent(in) :: s
        logical :: stale

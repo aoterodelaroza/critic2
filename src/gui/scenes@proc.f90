@@ -4197,6 +4197,85 @@ contains
 
   end subroutine scene_keep_transient_guest
 
+  !> Show or hide object id of scene s, as a step of the history of
+  !> the scene. Nothing is done if there is no such object or it is
+  !> shown or hidden already.
+  module subroutine scene_set_shown(s,id,show)
+    class(scene), intent(inout), target :: s
+    integer, intent(in) :: id
+    logical, intent(in) :: show
+
+    if (.not.allocated(s%rep) .or. id < 1 .or. id > s%nrep) return
+    if (.not.s%rep(id)%isinit) return
+    if (s%rep(id)%shown .eqv. show) return
+    s%rep(id)%shown = show
+    s%forcebuildlists = .true.
+    if (show) then
+       call s%undo_note("Show " // trim(s%rep(id)%name))
+    else
+       call s%undo_note("Hide " // trim(s%rep(id)%name))
+    end if
+
+  end subroutine scene_set_shown
+
+  !> Make the transient object (owner,tag) of scene s an object of the
+  !> scene (in the object list), with name name and the same contents
+  !> and look, without the highlight its owner gave it; it is drawn
+  !> where the Display of the scene says, like the other objects,
+  !> whatever its owner asked of the transient one. For the transient
+  !> objects that are atoms, polyhedra or an isosurface. Returns the
+  !> slot of the new object in id (0 = none: no such transient
+  !> object, or not of those kinds). The transient stays: its owner
+  !> stops drawing it.
+  module subroutine scene_keep_transient(s,owner,tag,name,id)
+    use representations, only: reptype_atoms, reptype_polyhedra, reptype_isosurface
+    use systems, only: sysc
+    class(scene), intent(inout), target :: s
+    integer*8, intent(in) :: owner
+    integer, intent(in) :: tag
+    character(len=*), intent(in) :: name
+    integer, intent(out) :: id
+
+    integer :: i, it, itype
+
+    id = 0
+    it = 0
+    do i = 1, s%nreptrans
+       if (.not.s%reptrans(i)%isinit) cycle
+       if (s%reptrans(i)%owner /= owner .or. s%reptrans(i)%itag /= tag) cycle
+       it = i
+       exit
+    end do
+    if (it == 0) return
+    itype = s%reptrans(it)%type
+    if (itype /= reptype_atoms .and. itype /= reptype_polyhedra .and. itype /= reptype_isosurface) return
+
+    ! (adding the object may move the list of objects, not that of
+    ! the transient ones)
+    call s%add_representation(itype,s%reptrans(it)%flavor,id)
+    if (id <= 0) then
+       id = 0
+       return
+    end if
+    ! (the styles of the atoms are those of the geometry the system
+    ! has now: stamped, as those of a transient object are not, or the
+    ! object would reset them to the defaults)
+    if (itype == reptype_atoms) then
+       s%rep(id)%atoms = s%reptrans(it)%atoms
+       s%rep(id)%atoms%style%rev = sysc(s%id)%rev_geometry
+    elseif (itype == reptype_polyhedra) then
+       s%rep(id)%poly = s%reptrans(it)%poly
+       s%rep(id)%poly%style%rev = sysc(s%id)%rev_geometry
+       s%rep(id)%poly%ihighlight = 0
+    else
+       s%rep(id)%iso = s%reptrans(it)%iso
+       call s%rep(id)%iso%clear_groups()
+    end if
+    s%rep(id)%name = name
+    call s%rep(id)%update()
+
+  end subroutine scene_keep_transient
+
   !> True if a guest system drawn in this scene changed after the draw
   !> lists were built, in a way that needs them built again (the scene
   !> only follows the changes of its own system otherwise).

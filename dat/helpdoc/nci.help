@@ -22,7 +22,8 @@ the latter. Low-RDG regions at low density mark non-covalent interactions: negat
   than "Dominance" of the promolecular density of the fragments, and the fragments together
   at least "Share" of that of the whole system. "Show region" draws that region in the view.
 - "Plot": the "Isovalue (s)" of the RDG isosurface, the "sign(λ2)ρ range (a.u.)" outside
-  which points are left out, and the "Color scale (a.u.)" of the isosurface. More: "Voids
+  which points are left out, and the "Color scale (a.u.)" of the isosurface. "Show
+  isosurface" says whether the isosurface object is drawn in the view. More: "Voids
   only" plots only where the promolecular density is below "Void density (a.u.)".
 - "Output": "Complete molecules" completes the molecules that cross the cell boundary in
   the xyz file written with the cubes.

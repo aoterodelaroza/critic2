@@ -760,6 +760,20 @@ contains
 
   end function atoms_moving
 
+  !> Whether window iview is a view that shows a system in real space,
+  !> with its scene made: the objects of real space (atoms,
+  !> surfaces, the results of the tool windows) can be drawn in it.
+  module function view_real(iview) result(ok)
+    use scenes, only: space_real
+    integer, intent(in) :: iview
+    logical :: ok
+
+    ok = (iview >= 1 .and. iview <= nwin)
+    if (ok) ok = win(iview)%isopen .and. win(iview)%type == wintype_view .and. associated(win(iview)%sc)
+    if (ok) ok = (win(iview)%sc%isinit /= 0 .and. win(iview)%sc%space == space_real)
+
+  end function view_real
+
   !> Regenerate the pointers the windows hold into arrays that may have
   !> been moved by a move_alloc: the system list (sysc), a scene's
   !> representation list (sc%rep), or the window stack itself. Called
@@ -1399,6 +1413,9 @@ contains
           ! remove all highlights
           if (ok_system(w%isys,sys_init,uid=w%isys_uid)) &
              call sysc(w%isys)%highlight_clear(.false.)
+       elseif (w%type == wintype_voids) then
+          ! its isosurface object stays in the view, without the voids
+          call w%end_voids()
        end if
     end if
 

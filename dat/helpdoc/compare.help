@@ -292,7 +292,7 @@ Two crystals can also be seen one on the other (Show overlay), whatever the meth
   whole number of times them), if their lattices or their atoms are too different to be
   matched, or if one of the two was closed or changed after the comparison.
   The line says which.
-- "Keep as Object" adds the overlay to the objects of the view of the first crystal, where
+- "Create Object" adds the overlay to the objects of the view of the first crystal, where
   it stays when this window is closed. Its editor (Objects in the view) changes its look,
   moves it, or chooses another system.
 
@@ -307,7 +307,7 @@ molecules match:
   molecule that matches it and the distance between the two after the second molecule is
   moved. The atoms are numbered without the hydrogens if they were ignored.
 - Swap exchanges the two molecules: the second becomes the first.
-- "Keep as Object" adds the overlay to the objects of the view of the first molecule, where
+- "Create Object" adds the overlay to the objects of the view of the first molecule, where
   it stays when this window is closed, with its own editor.
 - Create System adds a new system with the second molecule and its atoms in the order of
   the first, in the same place or, with Move new system, moved onto the first molecule. It

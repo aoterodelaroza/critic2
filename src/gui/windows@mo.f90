@@ -91,8 +91,7 @@ contains
     use gui_main, only: g, fontsize, errmsg_linger
     use interfaces_glfw, only: glfwGetTime
     use systems, only: sysc, sys, sys_init, ok_system, reload_field_with_virtuals, field_cost
-    use representations, only: representation, reptype_isosurface, repflavor_isosurface,&
-       iso_isoval_mo, iso_alpha_def, iso_rgb_palette,&
+    use representations, only: representation, iso_isoval_mo, iso_alpha_def, iso_rgb_palette,&
        iso_nlevel, iso_level_label, iso_autogrid_secs
     use wfn_private, only: wfn_rhf, wfn_uhf, wfn_rohf, wfn_spin_all, wfn_spin_alpha, wfn_spin_beta
     use types, only: id_mo_id, field_evaluation_avail, fieldeval_category_mo
@@ -472,17 +471,14 @@ contains
          end if
 
          ! create a permanent isosurface object from the transient one
-         if (iw_button("Create Isosurface Object",disabled=(w%mo_selected == 0 .or. itrep == 0))) then
-            call win(iview)%sc%add_representation(reptype_isosurface,repflavor_isosurface,id=irep)
-            if (irep > 0 .and. itrep > 0) then
-               call wfn%get_mo_info(w%mo_selected,label)
-               win(iview)%sc%rep(irep)%iso = win(iview)%sc%reptrans(itrep)%iso
-               ! named the way the orbital is written in the tables and in
-               ! the field modifiers (a<n>/b<n>, or the packed index)
-               s = "MO " // wfn%get_mo_name(w%mo_selected)
-               if (len_trim(label) > 0) s = s // " (" // trim(label) // ")"
-               win(iview)%sc%rep(irep)%name = s
-               win(iview)%sc%forcebuildlists = .true.
+         if (iw_button("Create Object##mocreateobj",disabled=(w%mo_selected == 0 .or. itrep == 0))) then
+            ! named the way the orbital is written in the tables and in
+            ! the field modifiers (a<n>/b<n>, or the packed index)
+            call wfn%get_mo_info(w%mo_selected,label)
+            s = "MO " // wfn%get_mo_name(w%mo_selected)
+            if (len_trim(label) > 0) s = s // " (" // trim(label) // ")"
+            call win(iview)%sc%keep_transient(w%uid,1,s,irep)
+            if (irep > 0) then
                call win(iview)%sc%undo_note("Create MO isosurface")
                call mo_message(w,"Created object " // s,.false.)
                idum = stack_create_window(wintype_editrep,.true.,isys=isys,irep=irep,idparent=iview,&

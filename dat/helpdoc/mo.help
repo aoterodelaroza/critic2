@@ -21,7 +21,7 @@ it. The orbital grids are cached, so an orbital already shown comes back at once
   default, coarsened if sampling one orbital would take too long, and a slow choice is
   flagged. "Isovalue (a.u.)" of the positive/negative pair, "Opacity" and the colors of the
   "Positive lobe" and "Negative lobe".
-- "Create Isosurface Object": copies the displayed orbital into a permanent isosurface
+- "Create Object": copies the displayed orbital into a permanent isosurface
   object, editable from the Objects menu of the view.
 
 # Notes
