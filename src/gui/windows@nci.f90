@@ -126,6 +126,11 @@ contains
        elseif (w%nc%timelast /= sysc(isys)%timelastchange_geometry) then
           call clear_fragments()
           call drop_results()
+       elseif (associated(w%nc%res) .and. atoms_moving(isys)) then
+          ! its atoms are being moved in a view: the results are not
+          ! those of the geometry shown (it changes when the drag ends,
+          ! and the fragments go then)
+          call drop_results()
        end if
 
        ! the reference field, if the field is gone

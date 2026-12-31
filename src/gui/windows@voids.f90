@@ -98,8 +98,9 @@ contains
           w%vd%iso_secs_ncel = -1
           call w%vd%sys%set(isys)
           call drop_results()
-       elseif (w%vd%timelast /= sysc(isys)%timelastchange_geometry) then
-          ! the same system changed, recalculate
+       elseif (w%vd%timelast /= sysc(isys)%timelastchange_geometry .or. atoms_moving(isys)) then
+          ! the same system changed, or its atoms are being moved in a
+          ! view (the geometry changes when the drag ends): recalculate
           call drop_results()
        end if
     end if
