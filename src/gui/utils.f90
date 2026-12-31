@@ -442,13 +442,15 @@ module utils
        logical, intent(inout) :: ttshown
        logical :: changed
      end function iw_colormap_widget
-     module function iw_maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown,scale) result(changed)
+     module function iw_maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown,scale,gap,decimal) result(changed)
        real*8, intent(inout) :: maprange(2)
        logical, intent(inout) :: maprange_auto
        logical, intent(in) :: known
        character(len=*), intent(in) :: idsuffix, tooltip
        logical, intent(inout) :: ttshown
        real*8, intent(in), optional :: scale
+       logical, intent(in), optional :: gap
+       integer, intent(in), optional :: decimal
        logical :: changed
      end function iw_maprange_widgets
      module function iw_opacity_widget(alpha,idsuffix,what,ttshown) result(changed)

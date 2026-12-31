@@ -312,14 +312,14 @@ contains
     use representations, only: atomcolor_atprop, atoms_hascolors
     use utils, only: iw_text, iw_tooltip, iw_combo_simple, iw_button,&
        iw_checkbox, iw_coloredit, iw_dragfloat_real8, iw_separatortext,&
-       iw_colormap_widget, iw_maprange_widgets
+       iw_colormap_widget, iw_maprange_widgets, iw_colorbar
     use param, only: atmcov, atmvdw, bohrtoa
     class(window), intent(inout), target :: w
     logical, intent(inout) :: ttshown
     logical :: changed
 
     integer :: ispc, isys, iz
-    logical :: ch, typechanged, hasprop, chmap, addcb
+    logical :: ch, typechanged, hasprop, chmap, addcb, hascol
     character(len=10), allocatable :: names(:)
     integer :: i, ihighlight, highlight_type
 
@@ -422,9 +422,13 @@ contains
                 changed = .true.
              end if
 
+             ! the legend
+             hascol = atoms_hascolors(w%rep)
+             call iw_colorbar(w%rep%atoms%icmap,w%rep%atoms%maprange(1),w%rep%atoms%maprange(2),hascol)
+
              ! a color bar object in the view for these colors (made at
              ! the end: adding an object to the scene can move the objects)
-             addcb = addcolorbar_button("atom","the atoms",.not.atoms_hascolors(w%rep),ttshown)
+             addcb = addcolorbar_button("atom","the atoms",.not.hascol,ttshown)
           end if
        end if
 
@@ -1705,7 +1709,7 @@ contains
   module function draw_editrep_surface(w,ttshown) result(changed)
     use utils, only: iw_text, iw_tooltip, iw_separatortext, iw_combo_simple, iw_field_combo,&
        iw_inputtext, iw_expression_helper, iw_exprctx_iso, iw_arith_help, iw_button,&
-       iw_colormap_widget, iw_maprange_widgets, iw_opacity_widget
+       iw_colormap_widget, iw_maprange_widgets, iw_opacity_widget, iw_colorbar
     use systems, only: sys, atprop_mesh_regions, atprop_region_at, atprop_basin_name
     use representations, only: iso_map_color, iso_map_field, iso_map_expr, iso_map_optstr, iso_explen,&
        surface_clear_drawn, repflavor_sigsurface
@@ -1714,7 +1718,7 @@ contains
     logical, intent(inout) :: ttshown
     logical :: changed
 
-    logical :: ch, newmode, newmap, addcb, applyall
+    logical :: ch, newmode, newmap, addcb, applyall, hascol
     integer :: i, icur, isel, imode, ifield
     integer, allocatable :: ilist(:)
     character(kind=c_char,len=:), allocatable :: stropt
@@ -1818,16 +1822,21 @@ contains
             ch = iw_opacity_widget(sf%alpha,"surfmap","surface",ttshown)
             changed = changed .or. ch
 
-            ! the range the colormap spans, and whether it follows the values
-            ch = iw_maprange_widgets(sf%maprange,sf%maprange_auto,sf%mapped .and. .not.(newmode .or. newmap),"surfmap",&
+            ! the range the colormap spans, and whether it follows the
+            ! values (known once the surface is drawn with these colors)
+            hascol = sf%mapped .and. .not.(newmode .or. newmap)
+            ch = iw_maprange_widgets(sf%maprange,sf%maprange_auto,hascol,"surfmap",&
                "Span the colormap over the values on this surface (a range symmetric about zero if&
                & they change sign). Give the surfaces of several basins the same range to compare&
                & their colors",ttshown)
             changed = changed .or. ch
 
+            ! the legend
+            call iw_colorbar(sf%icmap,sf%maprange(1),sf%maprange(2),hascol)
+
             ! a color bar object in the view for these colors (made at
             ! the end: adding an object to the scene can move the objects)
-            addcb = addcolorbar_button("surf","this surface",.not.sf%mapped .or. newmode .or. newmap,ttshown)
+            addcb = addcolorbar_button("surf","this surface",.not.hascol,ttshown)
          end if
 
          ! the same for every basin surface of the view
@@ -1936,6 +1945,8 @@ contains
                  & symmetric about zero. Give the surfaces of several atoms the same range (a.u.)&
                  & to compare their colors",ttshown)
               changed = changed .or. ch
+              ! the legend (a.u.)
+              call iw_colorbar(sf%icmap,sf%maprange(1),sf%maprange(2),sf%mapped)
               addcb = addcolorbar_button("sigsurf","this surface",.not.sf%mapped,ttshown)
            end if
          end associate

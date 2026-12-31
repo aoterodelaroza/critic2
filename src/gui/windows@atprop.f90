@@ -1798,10 +1798,10 @@ contains
     !> objects colored by the same property).
     subroutine draw_onatoms()
       use representations, only: reptype_atoms, reptype_labels, repflavor_labels_basic, labeltype_atprop,&
-         atomcolor_atprop
-      use utils, only: iw_cmap_optstr, iw_ncmap
+         atomcolor_atprop, atoms_hascolors
+      use utils, only: iw_colormap_widget, iw_maprange_widgets, iw_colorbar
       integer :: i, icol, icmap
-      logical :: okview, lab, lab0, col, col0, ch, chprop, chmap, cauto, rauto
+      logical :: okview, lab, lab0, col, col0, ch, chprop, chmap, cauto, rauto, hascol
       real*8 :: rng(2)
       character(len=10), allocatable :: names(:)
       character(len=10) :: colprop
@@ -1876,31 +1876,22 @@ contains
       ! the combo if the labels show another)
       if (.not.col .or. icol == 0) return
       colprop = win(iview)%sc%rep(icol)%atoms%apname
-      icmap = max(min(win(iview)%sc%rep(icol)%atoms%icmap,iw_ncmap),1)
+      icmap = win(iview)%sc%rep(icol)%atoms%icmap
       cauto = win(iview)%sc%rep(icol)%atoms%icmap_auto
       rng = win(iview)%sc%rep(icol)%atoms%maprange
       rauto = win(iview)%sc%rep(icol)%atoms%maprange_auto
-      call iw_text("Colormap",alignframe=.true.)
-      call iw_combo_simple("##atpropviewcmap",iw_cmap_optstr,icmap,sameline=.true.,changed=chmap,&
-         startsatone=.true.)
-      call iw_tooltip("The colors the values of the property are drawn with",ttshown)
-      if (chmap) cauto = .false. ! the user has chosen: stop suggesting
-      ch = iw_checkbox("Auto range##atpropviewauto",rauto,labelleft=.true.,gap=.true.)
+      ! (the atoms may have the colors of the elements all the same: no
+      ! atom has a value of the property, and the range is not of it)
+      hascol = atoms_hascolors(win(iview)%sc%rep(icol))
+      chmap = iw_colormap_widget(icmap,cauto,"atpropview","The colors the values of the property are drawn with",&
+         .false.,ttshown)
+      ! (few digits, to fit the line: the numbers are those of the table)
+      ch = iw_maprange_widgets(rng,rauto,hascol,"atpropview","Span the colormap over the values of the&
+         & property on the atoms (a range symmetric about zero if they change sign). Uncheck it to set&
+         & the range",ttshown,gap=.true.,decimal=2)
       chmap = chmap .or. ch
-      call iw_tooltip("Span the colormap over the values of the property on the atoms (a range symmetric&
-         & about zero if they change sign). Uncheck it to set the range",ttshown)
-      call iw_text("Range",alignframe=.true.,gap=.true.)
-      if (rauto) then
-         ! (few digits, to fit the line: the numbers are those of the table)
-         call iw_text("[" // string(rng(1),'e',decimal=2) // ", " // string(rng(2),'e',decimal=2) // "]",&
-            sameline=.true.)
-      else
-         ch = iw_dragfloat_real8("##atpropviewrange",x2=rng,speed=max(0.01d0 * maxval(abs(rng)),1d-6),sig=4,&
-            sameline=.true.)
-         chmap = chmap .or. ch
-         call iw_tooltip("The values at the two ends of the colormap. Drag, or double click to type a&
-            & value",ttshown)
-      end if
+      ! the legend
+      call iw_colorbar(icmap,rng(1),rng(2),hascol)
       if (chmap) then
          call win(iview)%sc%set_atprop_colors(.true.,colprop,ch,icmap=icmap,icmap_auto=cauto,maprange=rng,&
             maprange_auto=rauto)

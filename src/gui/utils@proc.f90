@@ -4295,9 +4295,11 @@ contains
   !> which values) and the range, to type if it does not and
   !> otherwise as text, if it is known (the object was drawn with it).
   !> With scale, the range is shown and typed multiplied by it (other
-  !> units). idsuffix makes the IDs unique. Returns whether any
-  !> changed.
-  module function iw_maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown,scale) result(changed)
+  !> units). idsuffix makes the IDs unique. With gap, the line
+  !> continues one that has widgets already; decimal is the number of
+  !> decimals of the range written as text (default 4; fewer where
+  !> the line is short of room). Returns whether any changed.
+  module function iw_maprange_widgets(maprange,maprange_auto,known,idsuffix,tooltip,ttshown,scale,gap,decimal) result(changed)
     use tools_io, only: string
     real*8, intent(inout) :: maprange(2)
     logical, intent(inout) :: maprange_auto
@@ -4305,14 +4307,21 @@ contains
     character(len=*), intent(in) :: idsuffix, tooltip
     logical, intent(inout) :: ttshown
     real*8, intent(in), optional :: scale
+    logical, intent(in), optional :: gap
+    integer, intent(in), optional :: decimal
     logical :: changed
 
-    logical :: ch
+    logical :: ch, gap_
+    integer :: ndec
     real*8 :: speed, sc
 
     sc = 1d0
     if (present(scale)) sc = scale
-    changed = iw_checkbox("Auto range##" // idsuffix // "auto",maprange_auto,labelleft=.true.)
+    gap_ = .false.
+    if (present(gap)) gap_ = gap
+    ndec = 4
+    if (present(decimal)) ndec = decimal
+    changed = iw_checkbox("Auto range##" // idsuffix // "auto",maprange_auto,labelleft=.true.,gap=gap_)
     call iw_tooltip(tooltip,ttshown)
     call iw_text("Range",alignframe=.true.,gap=.true.)
     if (.not.maprange_auto) then
@@ -4321,7 +4330,7 @@ contains
        changed = changed .or. ch
        call iw_tooltip("Values at the two ends of the colormap",ttshown)
     elseif (known) then
-       call iw_text("[" // string(sc*maprange(1),'e',decimal=4) // ", " // string(sc*maprange(2),'e',decimal=4) //&
+       call iw_text("[" // string(sc*maprange(1),'e',decimal=ndec) // ", " // string(sc*maprange(2),'e',decimal=ndec) //&
           "]",sameline=.true.)
     else
        call iw_text("[--, --]",sameline=.true.)
