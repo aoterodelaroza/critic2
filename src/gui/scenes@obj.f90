@@ -96,9 +96,8 @@ contains
        return
     end if
 
-    ! build the draw lists if they are not current
-    if (s%isinit == 1 .or. .not.allocated(s%obj%sph) .or. s%forcebuildlists) &
-       call s%build_lists()
+    ! build the draw lists, without the transient previews of the tool windows
+    call s%build_lists(nopreviews=.true.)
 
     ! the view direction in the world frame, for the lateral offset of the
     ! double and triple bonds (as on the screen; the world matrix is a

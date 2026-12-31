@@ -5165,7 +5165,7 @@ contains
        call glClearColor(w%sc%bgcolor(1),w%sc%bgcolor(2),w%sc%bgcolor(3),1._c_float)
     end if
     call glClear(ior(GL_COLOR_BUFFER_BIT,GL_DEPTH_BUFFER_BIT))
-    call w%sc%render()
+    call w%sc%render(nopreviews=.true.)
     call glBindFramebuffer(GL_FRAMEBUFFER, 0)
 
     ! blit the multisampled buffer to the normal colorbuffer

@@ -51,4 +51,6 @@ The combo at the bottom sets the view mode; its tooltip lists the bindings.
 
 Windows > New View Window, or the "View" button, opens an alternate view. Tool
 windows anchor to the view they were opened from and follow the system it shows.
-File > Export to Image... (Ctrl+Shift+E) writes the view to a PNG file.
+File > Export to Image... (Ctrl+Shift+E) writes the view to a PNG file. The
+markers and regions that the tool windows show in the view as an aid are not
+written to the image.

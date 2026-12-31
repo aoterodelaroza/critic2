@@ -1372,6 +1372,7 @@ contains
     r%owner = 0
     r%itag = 0
     r%armed = .false.
+    r%preview = .false.
     r%name = ""
     r%disp = rep_display()
     r%text%ntext = 0

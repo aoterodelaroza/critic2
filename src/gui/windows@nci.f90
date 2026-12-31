@@ -1192,6 +1192,7 @@ contains
          xr(:,i) = (x0 + src%xmat(:,i) * real(src%n(i)-1,8) + xsh) * bohrtoa
       end do
       associate(r => win(iview)%sc%reptrans(itrep))
+        r%preview = .true. ! an aid: left out of the exported images
         if (.not.found .or. r%iso%fref%id /= 0 .or. .not.r%iso%isvalue()) then
            call r%iso%set_field(isys,0,value=.true.)
            r%name = "NCI fragment region"

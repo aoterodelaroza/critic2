@@ -393,8 +393,11 @@ contains
 
   end subroutine scene_reset_atom_colors
 
-  !> Build the draw lists for the current scene.
-  module subroutine scene_build_lists(s)
+  !> Build the draw lists for the current scene. If nopreviews, leave
+  !> out the transient previews (the markers and regions the tool
+  !> windows show as an aid), for an export: the lists are then left
+  !> flagged for a rebuild, so the next render has the previews again.
+  module subroutine scene_build_lists(s,nopreviews)
     use representations, only: reptype_atoms, reptype_polyhedra, reptype_axes, reptype_symelem,&
        reptype_shapes, reptype_legend, reptype_colorbar, axes_winfrac_def, axplace_window, colorbar_rep,&
        reptype_recaxes, reptype_kpath, reptype_unitcell, reptype_guest
@@ -404,7 +407,9 @@ contains
     use systems, only: sys, sys_ready, ok_system, sysc, cp_anchor_resolve
     use tools_math, only: eigsym, cross
     class(scene), intent(inout), target :: s
+    logical, intent(in), optional :: nopreviews
 
+    logical :: hide, skipped
     integer :: i, j, isph, nsel, nsph, k, ier, ifld, icel, loff(3)
     integer :: atomcells(3), iatrep
     real(c_float), allocatable :: rfit0(:) ! unshrunk radii of the spheres (apply_radcaps)
@@ -738,8 +743,15 @@ contains
     end if
 
     ! Transient representations: built last so they do not perturb the camera or scene size.
+    hide = .false.
+    if (present(nopreviews)) hide = nopreviews
+    skipped = .false.
     do i = 1, s%nreptrans
        if (.not.s%reptrans(i)%isinit) cycle
+       if (hide .and. s%reptrans(i)%preview) then
+          skipped = .true.
+          cycle
+       end if
        call s%reptrans(i)%update()
        if (s%reptrans(i)%type == reptype_symelem) then
           s%reptrans(i)%symelem%size = real(s%scenerad,8)
@@ -763,9 +775,10 @@ contains
     s%hasanchoredobj = (s%obj%ncylover > 0 .or. s%obj%nconeover > 0 .or. s%obj%nstringover > 0 .or.&
        s%obj%nlegend > 0 .or. s%obj%nscalebar > 0 .or. s%obj%ncolorbar > 0)
 
-    ! rebuilding lists is done; the cached instance buffers are now stale and
+    ! rebuilding lists is done (lists without the previews are rebuilt
+    ! for the next render); the cached instance buffers are now stale and
     ! must be repacked/uploaded on the next render
-    s%forcebuildlists = .false.
+    s%forcebuildlists = skipped
     s%gl%inst_valid = .false.
     s%isinit = 2
     s%timelastbuild = glfwGetTime()
@@ -835,8 +848,10 @@ contains
 
   end subroutine scene_build_lists
 
-  !> Draw the scene.
-  module subroutine scene_render(s)
+  !> Draw the scene. If nopreviews, leave out the transient previews
+  !> (the markers and regions of the tool windows), for an exported
+  !> image; the next render has them again.
+  module subroutine scene_render(s,nopreviews)
     use interfaces_glfw, only: glfwGetTime
     use interfaces_cimgui
     use interfaces_opengl3
@@ -853,6 +868,7 @@ contains
        u_isanchored, u_anchored_ndc, u_anchored_scale, u_textcolor
     use param, only: img, pi
     class(scene), intent(inout), target :: s
+    logical, intent(in), optional :: nopreviews
 
     real(c_float) :: xsel(3,4), radsel(4), vw(4,4), vw3(3)
     complex(c_float_complex) :: displ
@@ -879,7 +895,7 @@ contains
     end if
 
     ! buffers, draw lists, camera lock, camera reset
-    call scene_render_prepare(s)
+    call scene_render_prepare(s,nopreviews)
 
     ! view*world for this frame (fixed for the rest of the render)
     vw = matmul(s%view,s%world)
@@ -3749,20 +3765,26 @@ contains
   !> kept alive for this frame with the shapes it has, and found says
   !> whether it existed (if not, the caller passes the shapes): a large
   !> list that rarely changes need not be built and compared every frame.
-  module subroutine scene_show_transient_shapes(s,owner,tag,shp,found)
+  !> The shapes are a preview, left out of the exported images, unless
+  !> preview is false (the same in every call for one tag).
+  module subroutine scene_show_transient_shapes(s,owner,tag,shp,found,preview)
     use representations, only: reptype_shapes, repflavor_shapes, shape_differs
     class(scene), intent(inout), target :: s
     integer*8, intent(in) :: owner
     integer, intent(in) :: tag
     type(rep_shape), intent(in), optional :: shp(:)
     logical, intent(out), optional :: found
+    logical, intent(in), optional :: preview
 
     integer :: id, i, n
     logical :: found_, changed
 
     id = transient_slot(s,owner,tag,reptype_shapes,repflavor_shapes,found_)
     if (present(found)) found = (id > 0 .and. found_)
-    if (id <= 0 .or. .not.present(shp)) return
+    if (id <= 0) return
+    s%reptrans(id)%preview = .true.
+    if (present(preview)) s%reptrans(id)%preview = preview
+    if (.not.present(shp)) return
     n = size(shp,1)
 
     associate (sh => s%reptrans(id)%shapes)
@@ -3939,6 +3961,7 @@ contains
 
     id = transient_slot(s,owner,tag,reptype_symelem,repflavor_symelem,found)
     if (id <= 0) return
+    s%reptrans(id)%preview = .true.
 
     associate (se => s%reptrans(id)%symelem)
       ! (re)build the operation list if the item is new or the count changed
@@ -4069,6 +4092,7 @@ contains
 
     id = transient_slot(s,owner,tag,reptype_latvec,repflavor_latvec,found)
     if (id <= 0) return
+    s%reptrans(id)%preview = .true.
 
     associate (r => s%reptrans(id)%lv)
       if (r%lattice /= lattice .or. r%margin /= margin) then
@@ -4587,6 +4611,9 @@ contains
        id = transient_claim(s,owner,itag,itype,flavor)
     end if
 
+    ! a new or retagged item is in the exported images unless its producer says otherwise
+    if (id > 0) s%reptrans(id)%preview = .false.
+
   end function transient_slot
 
   !xx! private procedures: low-level draws
@@ -4594,23 +4621,30 @@ contains
   !> Preparation for scene_render and scene_render_pick: create the GL
   !> buffers on first use, (re)build the draw lists if needed, copy
   !> the camera from the most recently moved member of the locking
-  !> group, and reset the camera if required.
-  subroutine scene_render_prepare(s)
+  !> group, and reset the camera if required. If nopreviews, the draw
+  !> lists are built without the transient previews, if there are any.
+  subroutine scene_render_prepare(s,nopreviews)
     use systems, only: sysc, nsys
     use utils, only: translate
     use interfaces_glfw, only: glfwGetTime
     class(scene), intent(inout), target :: s
+    logical, intent(in), optional :: nopreviews
 
     integer :: i, ifound
     real*8 :: time
     real(c_float) :: rotw(4,4)
+    logical :: hide
 
     ! create this scene's GL instance buffers on first render
     if (.not.s%gl%isinit) call s%gl%init()
 
-    ! build the draw lists if not done already or if a rebuild is forced
-    if (s%isinit == 1 .or. .not.allocated(s%obj%sph) .or. s%forcebuildlists) &
-       call s%build_lists()
+    ! build the draw lists if not done already, if a rebuild is forced or
+    ! if they have previews to leave out
+    hide = .false.
+    if (present(nopreviews)) hide = nopreviews .and. s%nreptrans > 0
+    if (hide) hide = any(s%reptrans(1:s%nreptrans)%isinit .and. s%reptrans(1:s%nreptrans)%preview)
+    if (s%isinit == 1 .or. .not.allocated(s%obj%sph) .or. s%forcebuildlists .or. hide) &
+       call s%build_lists(nopreviews=hide)
 
     ! if the camera is locked, copy the camera parameters from the member
     ! of the locking group who was moved last

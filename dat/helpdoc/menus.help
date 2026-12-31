@@ -12,7 +12,8 @@ are given in parentheses (changeable in Edit > Preferences).
   and "Close" (Ctrl+W) act on the current system.
 - "Export to PNG" (Ctrl+E) writes an image of the view next to the source file; "Export
   to Image..." (Ctrl+Shift+E) asks for the file and settings; "Export to 3D Model..."
-  writes a 3D model file.
+  writes a 3D model file. The markers and regions that the tool windows show in
+  the view as an aid are left out of the images and the model.
 - "Save" (Ctrl+S) writes the current system back to its input file, "Save As..."
   (Ctrl+Shift+S) in a chosen format, "Save Multiple..." several systems at once and
   "Save Scene..." the system as shown.

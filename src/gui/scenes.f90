@@ -285,11 +285,13 @@ module scenes
      module subroutine scene_reset_atom_colors(s)
        class(scene), intent(inout), target :: s
      end subroutine scene_reset_atom_colors
-     module subroutine scene_build_lists(s)
+     module subroutine scene_build_lists(s,nopreviews)
        class(scene), intent(inout), target :: s
+       logical, intent(in), optional :: nopreviews
      end subroutine scene_build_lists
-     module subroutine scene_render(s)
+     module subroutine scene_render(s,nopreviews)
        class(scene), intent(inout), target :: s
+       logical, intent(in), optional :: nopreviews
      end subroutine scene_render
      module subroutine scene_render_pick(s,bondpick,atoms,latonly)
        class(scene), intent(inout), target :: s
@@ -442,12 +444,13 @@ module scenes
      module subroutine scene_show_full_cell(s)
        class(scene), intent(inout) :: s
      end subroutine scene_show_full_cell
-     module subroutine scene_show_transient_shapes(s,owner,tag,shp,found)
+     module subroutine scene_show_transient_shapes(s,owner,tag,shp,found,preview)
        class(scene), intent(inout), target :: s
        integer*8, intent(in) :: owner
        integer, intent(in) :: tag
        type(rep_shape), intent(in), optional :: shp(:)
        logical, intent(out), optional :: found
+       logical, intent(in), optional :: preview
      end subroutine scene_show_transient_shapes
      module subroutine scene_show_transient_mesh(s,owner,tag,mesh,found)
        class(scene), intent(inout), target :: s

@@ -592,7 +592,7 @@ contains
          shp(2*i+2) = rep_shape(kind=shapekind_cylinder,x1=x0,&
             v=reshape((/xh-x0,0d0,0d0,0d0,0d0,0d0,0d0/),(/3,3/)),rad=radl,rgb=rgb)
       end do
-      call win(iview)%sc%show_transient_shapes(w%uid,itag_markers,shp)
+      call win(iview)%sc%show_transient_shapes(w%uid,itag_markers,shp,preview=.false.)
 
     end subroutine draw_markers
 

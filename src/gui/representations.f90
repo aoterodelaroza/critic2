@@ -1657,6 +1657,7 @@ module representations
      integer*8 :: owner = 0 ! unique identifier (uid) of the producer (owner) window; 0 = not transient
      integer :: itag = 0 ! producer-local content tag, for dedup/update-in-place
      logical :: armed = .false. ! re-armed this frame by the producer (otherwise reaped)
+     logical :: preview = .false. ! an aid of the producer (markers, regions): left out of the exported images
      ! per-object option groups
      type(rep_display) :: disp ! periodicity override of the scene Display
      type(rep_atoms) :: atoms ! atom display options
