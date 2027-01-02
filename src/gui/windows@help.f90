@@ -43,12 +43,12 @@ submodule (windows) help
      "atprop    "/)
 
   ! the group of each topic: a header in the list, as in the Tools menu
-  integer, parameter :: nhelpgroup = 9
+  integer, parameter :: nhelpgroup = 10
   character(len=21), parameter :: help_group(nhelpgroup) = (/&
      "Overview             ","Critic2 interface    ","Structure            ","Dynamics             ",&
-     "Structure analysis   ","Simulated experiments","Field plots          ","QTAIM                ",&
-     "Integration          "/)
-  integer, parameter :: help_igroup(nhelp) = (/1, 2,2,2,2, 3,3,3, 4,4,4, 5,5,5,5,5, 6,6, 7,7,7,7,7,7,7,7, 8,8, 9/)
+     "Structure analysis   ","Simulated experiments","Field plots          ","Bonding analysis     ",&
+     "QTAIM                ","Integration          "/)
+  integer, parameter :: help_igroup(nhelp) = (/1, 2,2,2,2, 3,3,3, 4,4,4, 5,5,5,5,5, 6,6, 7,7,7,7,7, 8,8,8, 9,9, 10/)
 
   ! width of the topic list (characters)
   integer, parameter :: help_list_width = 27

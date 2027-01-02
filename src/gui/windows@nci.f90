@@ -70,6 +70,7 @@ contains
     real*8, parameter :: srhorange_max = 10d0
 
     logical :: doquit, goodsys, syschanged, ismol, isgrid, okbox, okfield, okcalc, ch, navail, capped, ok
+    character(len=:), allocatable :: why
     logical :: maskchanged, objchanged, lcommit, adopt
     integer :: isys, iview, istat, irow, ifield, nn(3), ihover, nmolsel
     real*8 :: xc(3), box(3,0:3), cscale(2), tpoint
@@ -297,11 +298,23 @@ contains
           ok = nci_cscale(w,cscale,reset=.true.)
        end if
     end if
-    call iw_tooltip("Reset all the settings of the window to their defaults",ttshown,whendisabled=.true.)
+    call iw_tooltip("Reset all the settings of the window to their defaults",ttshown,&
+       why=why_nosys)
+    if (.not.goodsys) then
+       why = why_nosys
+    elseif (.not.okfield) then
+       why = "the field of the density is not available"
+    elseif (.not.okbox) then
+       why = why_novolume
+    elseif (w%nc%picking) then
+       why = why_picking
+    else
+       why = "the grid has no points"
+    end if
     if (iw_button("Calculate##ncicalc",danger=.true.,disabled=.not.okcalc,sameline=.true.)) &
        call request_job()
     call iw_tooltip("Calculate the reduced density gradient and the signed density on the grid,&
-       & and load them as fields of the system",ttshown,whendisabled=.true.)
+       & and load them as fields of the system",ttshown,whendisabled=.true.,why=why)
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding
@@ -594,7 +607,7 @@ contains
       if (iw_button("Add from Selection##ncifragadd",sameline=(nrow > 0),disabled=.not.havesel)) &
          call add_selfrag()
       call iw_tooltip("Add the atoms selected in the view, together, as a new fragment",ttshown,&
-         whendisabled=.true.)
+         why=why_nosel)
 
       ! the fragment criterion, with two or more fragments selected
       ! (after the table, so a checkbox changed this frame counts)
@@ -950,6 +963,7 @@ contains
     subroutine draw_output()
       integer :: idum
       logical :: okwrite
+      character(len=:), allocatable :: whyp
 
       call iw_separatortext("Output",w%nc%sec(nci_sec_output))
       if (.not.w%nc%sec(nci_sec_output)%open) return
@@ -964,12 +978,15 @@ contains
       if (iw_button("Write Files...##nciwrite",sameline=.true.,disabled=.not.okwrite)) &
          idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savencifiles,idparent=w%id,orraise=-1)
       call iw_tooltip("Write the cube files of the signed density and the masked RDG",ttshown,&
-         whendisabled=.true.)
+         why="the plot has not been calculated")
 
       ! the image of the plot, as last drawn in the Plot section
+      whyp = "the plot has not been calculated"
+      if (okwrite) whyp = why_noplot
       if (iw_button("Save Plot...##ncisaveplot",sameline=.true.,disabled=.not.(okwrite .and. all(w%smap%szmap > 0._c_float)))) &
          idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
-      call iw_tooltip("Save the s vs. sign(λ2)ρ plot to a PNG image file",ttshown,whendisabled=.true.)
+      call iw_tooltip("Save the s vs. sign(λ2)ρ plot to a PNG image file",ttshown,whendisabled=.true.,&
+         why=whyp)
 
     end subroutine draw_output
 

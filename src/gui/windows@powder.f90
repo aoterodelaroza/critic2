@@ -174,6 +174,14 @@ contains
     logical :: doquit, ldum, ch, ok, clicked, still, dlgopen, hasplot, recurve, stale, hov
     logical :: newmsg, hasbg, hasref, noscale, canproc, nosticks, nowidth
     logical :: hastable, plotdrawn, fromplot, nopat, nofit, cancmp
+    character(len=:), allocatable :: why
+
+    ! reasons a button is disabled (why in iw_tooltip)
+    character(len=*), parameter :: why_nlopt = "critic2 was built without the NLOPT library"
+    character(len=*), parameter :: why_nopat = "there are no patterns"
+    character(len=*), parameter :: why_nobg = "the profile has no background"
+    character(len=*), parameter :: why_nofit = "the profile has no fit"
+    character(len=*), parameter :: why_noshown = "no pattern is shown in the plot"
     logical :: chlam, chpol, chth2, chdraw, chsig, chsca, chprof, chstick, failed
     integer(c_int) :: colfix, colhide
     real(c_float) :: xl1, xl2, xl3, xw1, xw2
@@ -381,16 +389,19 @@ contains
                 if (sysc(idx(i))%tselected .and. .not.pattern_listed(w%pw,idx(i))) call pattern_add(w%pw,idx(i))
              end do
           end if
+          call iw_tooltip("",ttshown,why=why_if(nloading > 0,why_loadingall,"no crystals are selected in the tree"))
           if (iw_menuitem("All Crystals (" // string(ncrys) // ")",enabled=(ncrys > 0))) then
              do i = 1, ncrys
                 if (.not.pattern_listed(w%pw,idx(i))) call pattern_add(w%pw,idx(i))
              end do
           end if
+          call iw_tooltip("",ttshown,why=why_if(nloading > 0,why_loadingall,"there are no crystals in the tree"))
           if (ncrys > 0) call igSeparator()
           do i = 1, ncrys
              ok = pattern_listed(w%pw,idx(i))
              if (iw_menuitem(string(idx(i)) // ": " // trim(sysc(idx(i))%seed%name) // "##powderaddsys" //&
                 string(idx(i)),selected=ok,enabled=.not.ok)) call pattern_add(w%pw,idx(i))
+             call iw_tooltip("",ttshown,why="the pattern of this system is already in the list")
           end do
           call igEndPopup()
        end if
@@ -399,7 +410,7 @@ contains
           call pattern_dialog(itoken_pattern)
        call iw_tooltip("Add the patterns read from one or more files containing a profile (two&
           & columns, the angle 2θ in degrees and the intensity) or, if the file has the peaks&
-          & extension, a list of peaks",ttshown,whendisabled=.true.)
+          & extension, a list of peaks",ttshown,why=why_dialog)
        if (iw_checkbox("Stack##powderstack",w%pw%stack,labelleft=.true.,gap=.true.)) then
           recurve = .true.
           w%pw%refit = .true.
@@ -582,17 +593,18 @@ contains
             ch = .not.all(show)
             show = .true.
          end if
-         call iw_tooltip("Show all the patterns in the plot",ttshown,whendisabled=.true.)
+         call iw_tooltip("Show all the patterns in the plot",ttshown,why=why_nopat)
          if (iw_button("None##powdershownone",sameline=.true.,disabled=nopat)) then
             ch = any(show)
             show = .false.
          end if
-         call iw_tooltip("Hide all the patterns in the plot",ttshown,whendisabled=.true.)
+         call iw_tooltip("Hide all the patterns in the plot",ttshown,why=why_nopat)
          if (iw_button("Toggle##powdershowtoggle",sameline=.true.,disabled=nopat)) then
             show = .not.show
             ch = .true.
          end if
-         call iw_tooltip("Show the hidden patterns and hide the shown ones",ttshown,whendisabled=.true.)
+         call iw_tooltip("Show the hidden patterns and hide the shown ones",ttshown,&
+            why=why_nopat)
        end associate
        if (ch) then
           recurve = .true.
@@ -695,11 +707,7 @@ contains
             w%pw%job = pwjob_bg
             w%pw%jobid = p%id
          end if
-         if (canproc) then
-            call iw_tooltip("Calculate the background of this profile with these settings",ttshown)
-         else
-            call iw_tooltip("The background needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
-         end if
+         call iw_tooltip("Calculate the background of this profile with these settings",ttshown,why=why_nlopt)
          if (iw_button("Clear##powderbgclear",sameline=.true.,disabled=.not.hasbg)) then
             deallocate(p%bg%y)
             call fit_clear(p)
@@ -707,13 +715,15 @@ contains
             recurve = .true.
          end if
          call iw_tooltip("Remove the background of this profile, and its fit, which was made&
-            & with it",ttshown,whendisabled=.true.)
+            & with it",ttshown,why=why_nobg)
+         why = why_dialog
+         if (.not.hasbg) why = why_nobg
          if (iw_button("Save...##powderbgsave",sameline=.true.,disabled=(dlgopen .or. .not.hasbg))) &
             call save_dialog(pwsave_bg,p%id,file_name_root(p%name) // "_background","xy",&
             "Save Background",xy_save_filter)
          call iw_tooltip("Write this profile, in its 2θ range, to a text file with four columns:&
             & the angle, the intensity as it was read (the original), the background and the&
-            & intensity minus the background",ttshown,whendisabled=.true.)
+            & intensity minus the background",ttshown,whendisabled=.true.,why=why)
 
          ! what is drawn of the pattern: the profile as it was read
          ! (the same setting as the Profile column of the table), its
@@ -765,7 +775,7 @@ contains
             end if
             call iw_tooltip("A measured reference profile (for instance, an amorphous phase). The&
                & background is calculated as a spline plus the reference times&
-               & a scale factor",ttshown,whendisabled=.true.)
+               & a scale factor",ttshown,why=why_dialog)
             if (hasref) then
                ! (the name last: a long one runs off the window, not the button)
                if (iw_button("Clear##powderbgrefclear",sameline=.true.)) then
@@ -810,39 +820,36 @@ contains
             w%pw%jobid = p%id
             w%pw%jobfile = ""
          end if
-         if (canproc) then
-            call iw_tooltip("Fit the peaks of this profile, less its background if it has one",ttshown)
-         else
-            call iw_tooltip("The fit needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
-         end if
+         call iw_tooltip("Fit the peaks of this profile, less its background if it has one",ttshown,&
+            why=why_nlopt)
          if (iw_button("Refit from File...##powderfitrefit",sameline=.true.,disabled=(dlgopen .or. .not.canproc))) then
             w%pw%dlgid = p%id
             idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openonefilemodal,idparent=w%id,&
                itoken=itoken_refit,dialog_filter=peaks_filter)
          end if
-         if (canproc) then
-            call iw_tooltip("Fit this profile, less its background if it has one, starting from the&
-               & peaks of a list read from a file: for instance, a list written by an earlier&
-               & fit and edited by hand",ttshown,whendisabled=.true.)
-         else
-            call iw_tooltip("The fit needs critic2 built with NLOPT",ttshown,whendisabled=.true.)
-         end if
+         why = why_dialog
+         if (.not.canproc) why = why_nlopt
+         call iw_tooltip("Fit this profile, less its background if it has one, starting from the&
+            & peaks of a list read from a file: for instance, a list written by an earlier&
+            & fit and edited by hand",ttshown,why=why)
          if (iw_button("Clear##powderfitclear",sameline=.true.,disabled=.not.allocated(p%fit%y))) then
             call fit_clear(p)
             recurve = .true.
          end if
-         call iw_tooltip("Remove the fit of this profile",ttshown,whendisabled=.true.)
+         call iw_tooltip("Remove the fit of this profile",ttshown,why=why_nofit)
          nofit = dlgopen .or. .not.allocated(p%fit%y)
+         why = why_dialog
+         if (.not.allocated(p%fit%y)) why = why_nofit
          if (iw_button("Save Profile...##powderfitsave",sameline=.true.,disabled=nofit)) &
             call save_dialog(pwsave_fit,p%id,file_name_root(p%name) // "_fit","xy",&
             "Save Fitted Profile",xy_save_filter)
          call iw_tooltip("Write the fitted profile, in the 2θ range of the pattern, to a text file&
-            & with two columns: the angle and the intensity",ttshown,whendisabled=.true.)
+            & with two columns: the angle and the intensity",ttshown,whendisabled=.true.,why=why)
          if (iw_button("Save Peaks...##powderfitpeaks",sameline=.true.,disabled=nofit)) &
             call save_dialog(pwsave_peaks,p%id,file_name_root(p%name),"peaks",&
             "Save Fitted Peaks",peaks_save_filter)
          call iw_tooltip("Write the fitted peaks in the 2θ range of the pattern to a file with one&
-            & line per peak (angle, area, width and Gaussian fraction)",ttshown,whendisabled=.true.)
+            & line per peak (angle, area, width and Gaussian fraction)",ttshown,whendisabled=.true.,why=why)
 
          ! what is drawn, and the result
          call igBeginDisabled(logical(.not.allocated(p%fit%y),c_bool))
@@ -1092,25 +1099,32 @@ contains
     if (cancmp) cancmp = powder_pattern_haspeaks(w%pw%pat(w%pw%isel))
     if (iw_button("Compare with Structures...##powdercompare",disabled=.not.cancmp)) &
        call compare_take_patterns(w%uid,(/w%pw%pat(w%pw%isel)%id/),.false.)
-    if (cancmp) then
-       call iw_tooltip("Compare the pattern selected in the table with crystals of the tree",ttshown)
-    else
-       call iw_tooltip("Compare a pattern read from a file with crystals of the tree, in the Compare&
-          & Structures window. Select in the table a list of peaks, or a profile that has been&
-          & fitted (Fit section)",ttshown,whendisabled=.true.)
-    end if
+    why = "the pattern selected has no list of peaks (select a list of peaks read from a file, or&
+       & a profile that has been fitted in the Fit section)"
+    if (w%pw%isel == 0) why = "no pattern is selected in the table"
+    call iw_tooltip("Compare the pattern selected in the table with crystals of the tree, in the Compare&
+       & Structures window",ttshown,why=why)
+    why = why_dialog
+    if (.not.hasplot) why = why_noshown
     if (iw_button("Save Data...##powderdata",sameline=.true.,disabled=(dlgopen .or. .not.hasplot))) &
        call save_dialog(pwsave_plot,0,"powder_patterns","dat","Save Pattern Data",data_save_filter)
     call iw_tooltip("Write the patterns shown in the plot to a text&
-       & file, as they are drawn",ttshown,whendisabled=.true.)
+       & file, as they are drawn",ttshown,whendisabled=.true.,why=why)
     ! (the image is the plot as it is in the window: its size and its axes)
+    why = why_dialog
+    if (.not.hasplot) then
+       why = why_noshown
+    elseif (.not.plotdrawn) then
+       why = why_noplot
+    end if
     if (iw_button("Save Plot...##powderpng",sameline=.true.,disabled=(dlgopen .or. .not.plotdrawn))) then
        w%errmsg = ""
        w%okmsg = ""
        w%okfile = okfile_default(0,"powder_pattern","png")
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
     end if
-    call iw_tooltip("Save the plot, as it is in the window, to a PNG image file",ttshown,whendisabled=.true.)
+    call iw_tooltip("Save the plot, as it is in the window, to a PNG image file",ttshown,whendisabled=.true.,&
+       why=why)
 
     ! close button
     if (iw_button("Close",sameline=.true.)) doquit = .true.

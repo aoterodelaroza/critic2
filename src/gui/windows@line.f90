@@ -254,7 +254,7 @@ contains
             & a critical point, or a point in space",w%id,acceptempty=.true.)
       end if
       call iw_tooltip("Pick endpoint " // lbl // " in the view: an atom, a critical point,&
-         & or a point in empty space",ttshown)
+         & or a point in empty space",ttshown,why=why_picking)
       if (ismol) then
          ldum = iw_dragfloat_real8("(Å)##linex" // lbl,x3=x,speed=0.01d0,decimal=5,sameline=.true.)
       else

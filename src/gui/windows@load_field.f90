@@ -44,7 +44,7 @@ contains
     use tools_io, only: string, nameguess, quoteword
     class(window), intent(inout), target :: w
 
-    logical :: oksys, ok, doquit, disabled, resetsys
+    logical :: oksys, ok, doquit, disabled, resetsys, okb
     integer :: isys, i, j, ll, idx, iaux, sourceopt
     character(len=:,kind=c_char), allocatable :: reason
     integer(c_int) :: tabflags
@@ -220,7 +220,9 @@ contains
     ! right-align and bottom-align for the rest of the contents
     call iw_setpos_bottomright(8,2)
     ok = (w%focused() .and. is_bind_event(BIND_OK_FOCUSED_DIALOG))
-    ok = ok .or. iw_button("OK",disabled=disabled)
+    okb = iw_button("OK",disabled=disabled)
+    ok = ok .or. okb
+    call iw_tooltip("Load the field",ttshown,why=reason)
     if (ok .and..not.disabled) then
        w%errmsg = ""
        loadstr = build_load_string()

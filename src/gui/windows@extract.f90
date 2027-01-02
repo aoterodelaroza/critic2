@@ -232,7 +232,7 @@ contains
           end if
           hovered = logical(igIsItemHovered(ImGuiHoveredFlags_None))
           call iw_tooltip("Pick the center in the view: click an atom to use its position,&
-             & or empty space to use the clicked point",ttshown)
+             & or empty space to use the clicked point",ttshown,why=why_picking)
           ldum = iw_dragfloat_realc("##extractcenter",x3=w%extract_center,speed=0.01_c_float,&
              decimal=4,sameline=.true.)
           hovered = hovered .or. logical(igIsItemHovered(ImGuiHoveredFlags_None)) .or. logical(igIsItemActive())

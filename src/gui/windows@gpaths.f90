@@ -58,7 +58,7 @@ contains
     integer :: isys, iview, ifield, ihover(2), irep, iaux, itype
     integer, allocatable :: irow(:)
     type(field_ref) :: fref
-    character(len=:), allocatable :: formerr
+    character(len=:), allocatable :: formerr, why
 
     logical, save :: ttshown = .false. ! tooltip flag
 
@@ -129,7 +129,8 @@ contains
        call iw_tooltip("Trace the gradient paths up and down from one point",ttshown)
        if (iw_button("Pick##gppickpoint",sameline=.true.,disabled=(w%gp%picking > 0))) &
           call start_pick(w,iview,gppick_point)
-       call iw_tooltip("Trace the gradient paths up and down from a point picked in the view",ttshown)
+       call iw_tooltip("Trace the gradient paths up and down from a point picked in the view",ttshown,&
+          why=why_picking)
        if (.not.sys(isys)%c%ismolecule) then
           if (iw_checkbox("Symmetry-equivalent paths##gpsym",w%gp%sym,labelleft=.true.)) call sym_changed(w,isys)
           call iw_tooltip("Trace the paths of the selected symmetry-unique critical points once and&
@@ -153,7 +154,8 @@ contains
        call iw_tooltip("Select the critical points that are not selected, and vice versa",ttshown)
        if (iw_button("Pick##gppickcp",sameline=.true.,disabled=(w%gp%picking > 0))) &
           call start_pick(w,iview,gppick_cp)
-       call iw_tooltip("Pick a critical point in the view and add it to the selection",ttshown)
+       call iw_tooltip("Pick a critical point in the view and add it to the selection",ttshown,&
+          why=why_picking)
        call iw_text("(" // string(count(w%gp%sel)) // " selected)",sameline=.true.)
     end if
 
@@ -201,18 +203,21 @@ contains
     if (goodsys .and. ok) then
        ! trace
        formerr = form_error(w,isys)
+       why = formerr
+       if (w%gp%picking > 0) why = why_picking
        dotrace = iw_button("Trace##gptrace",danger=.true.,disabled=(len(formerr) > 0 .or. w%gp%picking > 0))
        call iw_tooltip("Trace the gradient paths of the selected critical points and add them to the&
           & gradient paths object of this field in the view (created if there is none), one group&
-          & per critical point (per symmetry-unique one if all the copies are drawn)",ttshown)
+          & per critical point (per symmetry-unique one if all the copies are drawn)",ttshown,why=why)
        doest = iw_button("Estimate Cost##gpestimate",sameline=.true.,&
           disabled=(len(formerr) > 0 .or. w%gp%picking > 0))
        call iw_tooltip("Estimate how long the trace takes, by tracing the paths of a sample of the&
-          & selected critical points (at most a few seconds)",ttshown,whendisabled=.true.)
+          & selected critical points (at most a few seconds)",ttshown,whendisabled=.true.,why=why)
        irep = target_object(w,iview,.false.)
        if (iw_button("Edit Gradient Paths##gpeditobj",sameline=.true.,disabled=(irep == 0))) &
           iaux = stack_create_window(wintype_editrep,.true.,isys=isys,irep=irep,idparent=iview,orraise=-1)
-       call iw_tooltip("Open the gradient paths object of this field in the view",ttshown)
+       call iw_tooltip("Open the gradient paths object of this field in the view",ttshown,&
+          why="the view has no gradient paths object of this field")
        if (dotrace) call request_job(w,iview,gpjob_trace)
        if (doest) call request_job(w,iview,gpjob_estimate)
        if (allocated(w%gp%estimate)) then
@@ -262,7 +267,8 @@ contains
        call win(iview)%sc%undo_note("Clear gradient paths")
     end if
     call iw_tooltip("Remove all the traced gradient paths from the gradient paths object of&
-       & this field in the view (the bond paths stay)",ttshown,whendisabled=.true.)
+       & this field in the view (the bond paths stay)",ttshown,&
+       why="there are no traced gradient paths")
     if (iw_button("Close",sameline=.true.)) doquit = .true.
     if (iw_close_event(w%focused())) doquit = .true.
 

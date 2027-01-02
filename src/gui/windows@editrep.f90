@@ -246,7 +246,8 @@ contains
                 idparent=w%id,orraise=-1,dialog_title="Export Gradient Paths",&
                 dialog_filter="Text (*.txt) {.txt}")
           end if
-          call iw_tooltip("Write the points of the gradient paths to a text file",ttshown)
+          call iw_tooltip("Write the points of the gradient paths to a text file",ttshown,&
+             why="the object has no gradient paths")
        end if
 
        ! export the plot of a plane map to a PNG image (written by
@@ -258,7 +259,8 @@ contains
           if (iw_button(exportlbl,sameline=.true.,disabled=.not.ok)) &
              idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,&
              idparent=w%id,orraise=-1)
-          call iw_tooltip("Save the plot of the map, as shown in this window, to a PNG image file",ttshown)
+          call iw_tooltip("Save the plot of the map, as shown in this window, to a PNG image file",ttshown,&
+             why="the map is not drawn in this window (calculate it and open the Map section)")
        end if
 
        ! close button
@@ -1909,7 +1911,7 @@ contains
            changed = changed .or. ch
            if (sighole_find(w%isys,sf%iat) == 0) &
               call iw_text("The sigma-holes of this atom are not calculated for the geometry of the&
-              & molecule: nothing is drawn until they are (Tools > Field Plots > Sigma-Holes...)",wrap=.true.)
+              & molecule: nothing is drawn until they are (Tools > Bonding Analysis > Sigma-Holes...)",wrap=.true.)
          end associate
       end if
 
@@ -2069,6 +2071,7 @@ contains
     logical :: changed
 
     logical :: ch, ldum, okwrite
+    character(len=*), parameter :: why_nopath = "the path has nothing to write in this format"
     integer :: i, iview, idel, ihover, istat, ipos, lu, idum
     integer(c_int) :: flags
     integer :: lat(4), kpidx(2)
@@ -2195,19 +2198,22 @@ contains
                w%id,latonly=.true.,kspace=.true.)
          end if
          call iw_tooltip("Add a point to the path, after the selected point (at the end if none is &
-            &selected): click a special k-point or a reciprocal lattice point in the view",ttshown)
+            &selected): click a special k-point or a reciprocal lattice point in the view",ttshown,&
+            why=why_if(iview == 0,why_noview,why_picking))
 
          ! move the selected point
          if (iw_button("Move Up",sameline=.true.,disabled=(kp%isel <= 1 .or. kp%isel > kp%npt))) then
             call kpath_move(kp,kp%isel,kp%isel-1)
             changed = .true.
          end if
-         call iw_tooltip("Move the selected point one place up the path",ttshown)
+         call iw_tooltip("Move the selected point one place up the path",ttshown,&
+            why="select a point of the path that is not the first")
          if (iw_button("Move Down",sameline=.true.,disabled=(kp%isel < 1 .or. kp%isel >= kp%npt))) then
             call kpath_move(kp,kp%isel,kp%isel+1)
             changed = .true.
          end if
-         call iw_tooltip("Move the selected point one place down the path",ttshown)
+         call iw_tooltip("Move the selected point one place down the path",ttshown,&
+            why="select a point of the path that is not the last")
 
          ! the suggested path again
          if (iw_button("Reset to Suggested Path",sameline=.true.)) then
@@ -2297,13 +2303,13 @@ contains
             call kpath_write(kp,w%isys,uout)
             ldum = read_output_uout(.true.,"[K-path export]")
          end if
-         call iw_tooltip("Write the path in the chosen format to the Output console",ttshown)
+         call iw_tooltip("Write the path in the chosen format to the Output console",ttshown,why=why_nopath)
          if (iw_button("Write to File...",sameline=.true.,disabled=.not.okwrite)) then
             if (.not.allocated(w%oktext)) w%oktext = "kpath.txt"
             idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savetextfile,idparent=w%id,orraise=-1,&
                dialog_title="Export K-Path",dialog_filter="Text (*.txt) {.txt}")
          end if
-         call iw_tooltip("Write the path in the chosen format to a file",ttshown)
+         call iw_tooltip("Write the path in the chosen format to a file",ttshown,why=why_nopath)
        end associate
     end if
 
@@ -2534,7 +2540,8 @@ contains
              paired = .false.
           end if
           call iw_tooltip("Draw the guest in its own coordinates, without the rotation, the&
-             & translation and the matched atoms of the fit",ttshown)
+             & translation and the matched atoms of the fit",ttshown,&
+             why="the guest is in its own coordinates")
 
           ! the cells of a crystal drawn in its own cells
           if (.not.sys(w%rep%id)%c%ismolecule .and. .not.paired) then
@@ -2695,7 +2702,8 @@ contains
              call win(iview)%viewmode_set_forced(vm_pick_atom,"Pick the position of the scale bar",w%id,&
                 acceptempty=.true.)
           end if
-          call iw_tooltip("Click, then pick the position of the center of the bar in the view window",ttshown)
+          call iw_tooltip("Click, then pick the position of the center of the bar in the view window",ttshown,&
+             why=why_picking)
        end if
        if (w%rep%scalebar%corner == scalepos_custom) then
           call iw_text("Center",alignframe=.true.)
@@ -2881,7 +2889,8 @@ contains
              call win(iview)%viewmode_set_forced(vm_pick_atom,"Pick the position of the color bar",w%id,&
                 acceptempty=.true.)
           end if
-          call iw_tooltip("Click, then pick the position of the center of the strip in the view window",ttshown)
+          call iw_tooltip("Click, then pick the position of the center of the strip in the view window",ttshown,&
+             why=why_picking)
        end if
        if (w%rep%colorbar%corner == scalepos_custom) then
           call iw_text("Center",alignframe=.true.)
@@ -3986,7 +3995,7 @@ contains
     clicked = iw_button("Add Color Bar##" // idsuffix // "addcolorbar",disabled=disabled)
     call iw_tooltip("Show the colormap of " // what // " in the view with a color bar object: one&
        & already showing this object, or one that follows no object in particular, is reused;&
-       & otherwise a new one is made",ttshown,whendisabled=.true.)
+       & otherwise a new one is made",ttshown,why="the object is not colored with a colormap")
 
   end function addcolorbar_button
 
@@ -4666,7 +4675,7 @@ contains
          call w%editrep_pick%arm()
          call win(iview)%viewmode_set_forced(mode,msg,w%id,acceptempty=aempty)
       end if
-      call iw_tooltip(tt,ttshown)
+      call iw_tooltip(tt,ttshown,why=why_picking)
 
     end subroutine text_pick_button
 
@@ -5022,7 +5031,7 @@ contains
                   "Pick the bond to measure",w%id)
             end if
             call iw_tooltip("Click, then pick a bond in the view window: its two atoms become&
-               & the ends of this distance",ttshown)
+               & the ends of this distance",ttshown,why=why_picking)
          end if
          ! apply these style options to the measurements in this tab, or to all
          imode = apply_style_buttons("measure",trim(catname(ncat)),"measurements",ttshown)
@@ -5408,7 +5417,7 @@ contains
          call win(iview)%viewmode_set_forced(vm_pick_atom,tt,w%id,acceptempty=.true.)
       end if
       call iw_tooltip(tt // " (click an atom, or empty space for a point on the plane through &
-         &the scene center)",ttshown)
+         &the scene center)",ttshown,why=why_picking)
 
     end subroutine shape_pick_button
 
@@ -5579,10 +5588,12 @@ contains
          call iw_text("Order",alignframe=.true.)
          if (iw_button("Raise##planarraise",sameline=.true.,disabled=(isel == w%rep%planar%nshape))) &
             iswap = isel + 1
-         call iw_tooltip("Draw this shape after (on top of) the next one",ttshown)
+         call iw_tooltip("Draw this shape after (on top of) the next one",ttshown,&
+            why="the shape is the last one")
          if (iw_button("Lower##planarlower",sameline=.true.,disabled=(isel == 1))) &
             iswap = isel - 1
-         call iw_tooltip("Draw this shape before (under) the previous one",ttshown)
+         call iw_tooltip("Draw this shape before (under) the previous one",ttshown,&
+            why="the shape is the first one")
 
          ! in front of or behind the scene
          ch = iw_checkbox("In front of the scene##planarinfront",sh%infront,labelleft=.true.,gap=.true.)
@@ -6159,7 +6170,9 @@ contains
           end if
        end if
        call iw_tooltip("Use the selected grid and region for the isosurface. The options&
-          & above have no effect on the isosurface until this button is pressed",ttshown)
+          & above have no effect on the isosurface until this button is pressed",ttshown,&
+          why=why_if(okquant,why_if(okbox,"the isosurface has this grid and region",why_novolume),&
+          "the quantity of the isosurface is not valid"))
        ! the state of the options, on the same line as the button that fixes it
        if (okbox .and. .not.w%rep%iso%isgenerated(isys)) then
           call iw_text("not generated",danger=.true.,sameline=.true.)
@@ -6903,7 +6916,7 @@ contains
       if (iw_button("Pick##" // sfx // "rgnpick" // string(irow),sameline=.true.,disabled=pickoff_)) &
          ipick = irow
       call iw_tooltip("Pick this point in the view: click an atom to use its position,&
-         & or empty space to use the clicked point",ttshown)
+         & or empty space to use the clicked point",ttshown,why=why_picking)
 
     end subroutine pick_button
 

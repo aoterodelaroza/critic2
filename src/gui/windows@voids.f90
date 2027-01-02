@@ -739,7 +739,8 @@ contains
           & open",ttshown)
        keep = iw_button("Create Object##voidspolcreate",sameline=.true.,disabled=.not.w%vd%pol_show)
        call iw_tooltip("Make the polyhedra shown an object of the view, editable from the Objects&
-          & menu of the view and kept after this window is closed",ttshown,whendisabled=.true.)
+          & menu of the view and kept after this window is closed",ttshown,&
+          why="the polyhedra are not shown")
     end if
 
     ! Show the polyhedra in the view. The transient representation lives
@@ -1127,7 +1128,8 @@ contains
           & as this tab is open",ttshown)
        keep = iw_button("Create Object##voidspckcreate",sameline=.true.,disabled=.not.w%vd%pck_show)
        call iw_tooltip("Make the spheres shown an object of the view, editable from the Objects&
-          & menu of the view and kept after this window is closed",ttshown,whendisabled=.true.)
+          & menu of the view and kept after this window is closed",ttshown,&
+          why="the spheres are not shown")
     end if
 
     ! Show the spheres in the view. The transient representation lives for

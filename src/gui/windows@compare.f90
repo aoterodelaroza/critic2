@@ -252,6 +252,7 @@ contains
     type(ImVec2) :: sz0, szero
     type(c_ptr) :: clipper
     type(ImGuiListClipper), pointer :: clipper_f
+    character(len=:), allocatable :: whynew
     character(len=:), allocatable :: reason, tips, xlabel, ylabel, hint, costmsg, costtip, skind, raderr
     character(len=:,kind=c_char), allocatable, target :: str1
 
@@ -414,8 +415,9 @@ contains
           call powder_ask_patterns()
        call iw_tooltip("Read measured diffraction patterns from files, to compare the crystals with&
           & them. They are added to the Powder Diffraction window, and the lists of peaks are chosen&
-          & in the Against table; a profile has to be fitted in that window before it is compared.&
-          & Not while that window has a file dialog open",ttshown,whendisabled=.true.)
+          & in the Against table; a profile has to be fitted in that window before it is compared",&
+          ttshown,&
+          why="a file dialog of the Powder Diffraction window is open")
 
        ! the two tables, side by side: every system chosen in the first
        ! is compared with every system chosen in the second
@@ -713,7 +715,8 @@ contains
              if (isheat) then
                 if (iw_button("Save Plot...##compareheatpng",sameline=.true.,disabled=dlgopen)) &
                    call ask_png(iplot_heat)
-                call iw_tooltip("Save the heat map to a PNG image file",ttshown,whendisabled=.true.)
+                call iw_tooltip("Save the heat map to a PNG image file",ttshown,&
+                   why=why_dialog)
              end if
              ! (the threshold, and how many structures are unique)
              if (isgroups) call groups_header(w,ttshown)
@@ -861,7 +864,8 @@ contains
                if (hasplot) then
                   if (iw_button("Save Plot...##comparepairpng",sameline=hasvalue,disabled=dlgopen)) &
                      call ask_png(iplot_pair)
-                  call iw_tooltip("Save the plot, as shown, to a PNG image file",ttshown,whendisabled=.true.)
+                  call iw_tooltip("Save the plot, as shown, to a PNG image file",ttshown,&
+                     why=why_dialog)
                end if
                ! (variable cell as a method, also for two crystals)
                if (w%cs%cmp%vcmode /= xrpd_vcmode_sp .and. i1 /= i2) &
@@ -906,7 +910,8 @@ contains
                         disabled=.not.w%cs%overlay .or. overlay_state(w%cs) /= ioverlay_ok)) &
                         w%cs%keepguest = .true.
                      call iw_tooltip("Add the overlay to the objects of the view of the first molecule,&
-                        & where it stays after this window is closed and can be edited",ttshown)
+                        & where it stays after this window is closed and can be edited",ttshown,&
+                        why="the overlay is not drawn in the view")
                      ! (why there is no overlay in the view)
                      if (w%cs%overlay) then
                         iov = overlay_state(w%cs)
@@ -1121,13 +1126,15 @@ contains
        else
           oknew = all(w%cs%pair > 0) .and. w%cs%molok .and. .not.w%cs%cmp%noh
           if (iw_button("Create System##comparenew",disabled=.not.oknew)) call pair_new_system(w)
+          whynew = "no pair of molecules is chosen"
           if (w%cs%cmp%noh) then
-             call iw_tooltip("Not available without the hydrogens: compare the molecules again with&
-                & Ignore hydrogens off (under More, in the Method section)",ttshown,whendisabled=.true.)
-          else
-             call iw_tooltip("Add a system with the second molecule of the pair and its atoms in the&
-                & order of the first molecule",ttshown,whendisabled=.true.)
+             whynew = "the comparison ignored the hydrogens (compare the molecules again with&
+                & Ignore hydrogens off, under More in the Method section)"
+          elseif (all(w%cs%pair > 0)) then
+             whynew = "the atoms of the two molecules are not matched"
           end if
+          call iw_tooltip("Add a system with the second molecule of the pair and its atoms in the&
+             & order of the first molecule",ttshown,why=whynew)
        end if
     end if
     if (len(costmsg) > 0) then
@@ -1157,7 +1164,7 @@ contains
           call pat_take(w%cs,ipw,ipat,npat > 0)
        end if
     end if
-    call iw_tooltip("Compare the systems chosen in the two tables",ttshown)
+    call iw_tooltip("Compare the systems chosen in the two tables",ttshown,why=reason)
 
     ! close button
     if (iw_button("Close",sameline=.true.)) doquit = .true.
@@ -3464,6 +3471,9 @@ contains
     character(len=:), allocatable :: sid, tip
     character(len=:,kind=c_char), allocatable, target :: str1
 
+    ! the reason the table is disabled (the Against table)
+    character(len=*), parameter :: why_unique = "with Unique structures, only the Compare table is used"
+
     n = size(idx,1)
     np = size(ipat,1)
     sid = string(itab)
@@ -3490,20 +3500,20 @@ contains
        if (np > 0) call pat_choose(w%cs,ipw,ipat,1)
        changed = .true.
     end if
-    call iw_tooltip("Choose all the rows of this table",ttshown)
+    call iw_tooltip("Choose all the rows of this table",ttshown,why=why_unique)
     if (iw_button("None##comparesel" // sid,sameline=.true.)) then
        w%cs%sel(itab,idx) = .false.
        if (np > 0) call pat_choose(w%cs,ipw,ipat,0)
        changed = .true.
     end if
-    call iw_tooltip("Leave out all the rows of this table",ttshown)
+    call iw_tooltip("Leave out all the rows of this table",ttshown,why=why_unique)
     if (iw_button("Toggle##comparesel" // sid,sameline=.true.)) then
        w%cs%sel(itab,idx) = .not.w%cs%sel(itab,idx)
        if (np > 0) call pat_choose(w%cs,ipw,ipat,-1)
        changed = .true.
     end if
     call iw_tooltip("Choose the rows that are left out in this table, and leave out those that&
-       & are chosen",ttshown)
+       & are chosen",ttshown,why=why_unique)
 
     tflags = ImGuiTableFlags_None
     tflags = ior(tflags,ImGuiTableFlags_NoSavedSettings)

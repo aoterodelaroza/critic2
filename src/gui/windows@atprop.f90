@@ -387,23 +387,15 @@ contains
     ! bottom row: calculate, write the JSON file, close
     call iw_setpos_bottomright(len("Calculate") + len("Write JSON...") + len("Close"),3)
     if (iw_button("Calculate##atpropcalc",danger=.true.,disabled=(len(reason) > 0))) call request_job()
-    if (len(reason) > 0) then
-       call iw_tooltip(reason,ttshown,whendisabled=.true.)
-    else
-       call iw_tooltip("Find the regions using the method chosen and integrate the properties of&
-          & the list in them (Esc cancels the calculation)",ttshown)
-    end if
+    call iw_tooltip("Find the regions using the method chosen and integrate the properties of&
+       & the list in them (Esc cancels the calculation)",ttshown,why=reason)
     if (iw_button("Write JSON...##atpropjson",sameline=.true.,disabled=(len(jreason) > 0))) then
        if (.not.allocated(w%oktext)) w%oktext = okfile_default(isys,"atprop","json")
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savetextfile,idparent=w%id,orraise=-1,&
           dialog_title="Write Atomic Properties",dialog_filter="JSON (*.json) {.json}")
     end if
-    if (len(jreason) > 0) then
-       call iw_tooltip(jreason,ttshown,whendisabled=.true.)
-    else
-       call iw_tooltip("Write the structure, the reference field, the attractors and the integrated&
-          & properties of the last calculation to a JSON file",ttshown)
-    end if
+    call iw_tooltip("Write the structure, the reference field, the attractors and the integrated&
+       & properties of the last calculation to a JSON file",ttshown,why=jreason)
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding
@@ -1217,7 +1209,7 @@ contains
       call iw_tooltip("Reset the values of the window: the pseudopotential charges of the field&
          & that is integrated or, if it has none, of the reference field; the atomic numbers if&
          & neither has them or the property includes the core density",ttshown,&
-         whendisabled=.true.)
+         why="the values are the defaults")
 
     end subroutine draw_charges
 
@@ -1313,9 +1305,9 @@ contains
          if (iw_button("Show All##atpropbasall",sameline=.true.,disabled=.not.okview)) ibasall = 1
          call iw_tooltip("Draw every region of the table in the view: the surface that bounds it, around&
             & each copy of its atom that the view shows, as an object (the Objects menu of the view) in&
-            & the color of the atom. The check box of a row draws its region alone",ttshown)
+            & the color of the atom. The check box of a row draws its region alone",ttshown,why=why_noreal)
          if (iw_button("Hide All##atpropbasnone",sameline=.true.,disabled=.not.okview)) ibasall = -1
-         call iw_tooltip("Remove the regions drawn from the view",ttshown)
+         call iw_tooltip("Remove the regions drawn from the view",ttshown,why=why_noreal)
       end if
 
       ! the tables: that of the properties and, in tabs, those of the

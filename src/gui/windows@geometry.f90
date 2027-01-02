@@ -124,6 +124,8 @@ contains
     logical :: lvshown ! what the cell tab pick needs was shown this frame (lattice points; the tab, for the origin)
     real*8 :: pm(3,3), pt(3) ! cell tab: matrix and origin of the supercell being prepared
     logical :: pok ! cell tab: whether that transformation is valid
+    ! a reason a button of the cell tab is disabled (why in iw_tooltip)
+    character(len=*), parameter :: why_inverse = "the matrix of the form is the inverse of the transformation"
     character(len=:), allocatable :: pmsg ! cell tab: why it is not
     integer :: ib, nsl, ncan ! cell tab: supercell candidate, selected size, and its number of sublattices
     integer :: istat ! status of the pick of the cell tab
@@ -1100,15 +1102,15 @@ contains
                          disabled=(w%geometry_lvpick_row == im .or. w%geometry_cell%inverse))) &
                          call cellform_lvpick_start(w,iview,im,im)
                       call iw_tooltip("Pick this lattice vector in the view: click the lattice point &
-                         &it ends at (a click anywhere else cancels). Not available with the inverse&
-                         & matrix",ttshown,whendisabled=.true.)
+                         &it ends at (a click anywhere else cancels)",ttshown,&
+                         why=why_if(w%geometry_cell%inverse,why_inverse,why_picking))
                    end do
                    if (iw_button("Pick All##cellpickall",disabled=((w%geometry_lvpick_row > 0 .and.&
                       w%geometry_lvpick_row < lvpick_origin) .or.&
                       w%geometry_cell%inverse))) call cellform_lvpick_start(w,iview,1,3)
                    call iw_tooltip("Pick the three lattice vectors in the view, one after the other &
-                      &(a click anywhere else than a lattice point cancels). Not available with the&
-                      & inverse matrix",ttshown,whendisabled=.true.)
+                      &(a click anywhere else than a lattice point cancels)",ttshown,&
+                      why=why_if(w%geometry_cell%inverse,why_inverse,why_picking))
                    call iw_text("Origin",alignframe=.true.)
                    do jm = 1, 3
                       lch = iw_dragfloat_real8("##cellorigin" // string(jm),&
@@ -1193,7 +1195,7 @@ contains
                 call cellform_newcell_summary(isys,pm,pok,pmsg)
 
                 ok = iw_button("Apply##celltransfapply",danger=.true.,disabled=.not.pok)
-                call iw_tooltip("Transform the crystal to the new cell",ttshown)
+                call iw_tooltip("Transform the crystal to the new cell",ttshown,why=pmsg)
                 if (ok) then
                    iaction = iaction_transform_matrix
                    iaction_m = pm
@@ -1278,7 +1280,8 @@ contains
                    w%geometry_lvpick_row == lvpick_origin))) &
                    call cellform_lvpick_start(w,iview,lvpick_origin,lvpick_origin)
                 call iw_tooltip("Move the origin of the cell to an atom: click it in the view (a click&
-                   & anywhere else cancels)",ttshown,whendisabled=.true.)
+                   & anywhere else cancels)",ttshown,whendisabled=.true.,&
+                   why=why_if(iview == 0,why_noview,why_picking))
                 if (iw_button("Center of Mass##cellorigincm",sameline=.true.)) then
                    iaction = iaction_shift_origin
                    iaction_i1 = origin_cm
@@ -1710,7 +1713,8 @@ contains
                             call win(iview)%viewmode_set_forced(vm_pick_atom,&
                                "Pick an atom to bond to atom " // string(i),w%id)
                          end if
-                         call iw_tooltip("Add a bond to this atom: click, then pick an atom in the view window",ttshown)
+                         call iw_tooltip("Add a bond to this atom: click, then pick an atom in the view window",ttshown,&
+                            why=why_noview)
 
                          ncon = 0
                          if (allocated(sys(isys)%c%nstar)) ncon = sys(isys)%c%nstar(i)%ncon
@@ -2043,8 +2047,8 @@ contains
                    &symmetry positions.",ttshown)
                 if (iw_button("Whole Molecules##symwholemols",sameline=.true.,&
                    disabled=.not.sys(isys)%c%ismol3d)) iaction = iaction_sym_wholemols
-                call iw_tooltip("Choose a symmetry subgroup such that the asymmetric unit contains whole molecules &
-                   &(molecular crystals only)",ttshown)
+                call iw_tooltip("Choose a symmetry subgroup such that the asymmetric unit contains whole&
+                   & molecules",ttshown,why="the crystal is not a molecular crystal")
              end if
 
              ! symmetry operations table
@@ -2540,7 +2544,7 @@ contains
          w%geometry_lvpick_row = 0
          call bondmode_toggle(w,iview,isys,mode)
       end if
-      call iw_tooltip(ttip,ttshown,whendisabled=.true.)
+      call iw_tooltip(ttip,ttshown,why=why_noview)
 
     end subroutine bondmode_button
 
@@ -2889,7 +2893,7 @@ contains
             w%geometry_sym_selgen = w%geometry_sym_selgen + 1
          end if
       end if
-      call iw_tooltip("Create a symmetry-elements object from the current selection",ttshown)
+      call iw_tooltip("Create a symmetry-elements object from the current selection",ttshown,why=why_noview)
 
       ! Delete: reduce the crystal symmetry to the largest subgroup that excludes
       ! the selected operations (crystals only; the identity cannot be deleted)
@@ -2903,7 +2907,7 @@ contains
          if (iw_button("Delete##symseldelete",sameline=.true.,disabled=(nsel==0))) &
             iaction = iaction_sym_deleteops
          call iw_tooltip("Delete the selected operations and rebuild with a maximal "//&
-            "subgroup that excludes them.",ttshown)
+            "subgroup that excludes them.",ttshown,why="no operations are selected")
       end if
 
     end subroutine symop_buttons
@@ -3517,21 +3521,22 @@ contains
          iaction = iaction_edit_highlighted
          iaction_i1 = edit_duplicate
       end if
-      call iw_tooltip("Duplicate selected atoms",ttshown)
+      call iw_tooltip("Duplicate selected atoms",ttshown,why=why_nosel)
 
       ! Remove button
       if (iw_button("Remove##removeselection",sameline=.true.,disabled=.not.havesel)) then
          iaction = iaction_edit_highlighted
          iaction_i1 = edit_remove
       end if
-      call iw_tooltip("Remove selected atoms (" // trim(get_bind_keyname(BIND_EDITSELECT_REMOVE)) // ")",ttshown)
+      call iw_tooltip("Remove selected atoms (" // trim(get_bind_keyname(BIND_EDITSELECT_REMOVE)) // ")",ttshown,&
+         why=why_nosel)
 
       ! Merge button
       if (iw_button("Merge##mergeselection",sameline=.true.,disabled=.not.havesel)) then
          iaction = iaction_edit_highlighted
          iaction_i1 = edit_merge
       end if
-      call iw_tooltip("Merge selected atoms",ttshown)
+      call iw_tooltip("Merge selected atoms",ttshown,why=why_nosel)
 
       ! Merge button
       if (iw_button("Reorder##reorderselection",sameline=.true.)) then
@@ -3555,7 +3560,7 @@ contains
       if (iw_button("Remove##removemol",sameline=.true.,disabled=.not.havesel)) then
          iaction = iaction_remove_molecules
       end if
-      call iw_tooltip("Remove the selected molecules",ttshown)
+      call iw_tooltip("Remove the selected molecules",ttshown,why="no molecules are selected")
 
       ! Reorder button: relabel so the molecule IDs follow the table order
       if (iw_button("Reorder##reordermol",sameline=.true.)) then
@@ -4014,8 +4019,8 @@ contains
                call cellform_lvpick_start(w,iview,lvpick_vaccut,lvpick_vaccut)
             call iw_tooltip("Pick the cut in the view: the plane follows the mouse, and a click cuts&
                & the cell there or at the clicked atom (the center of its molecule if molecules are&
-               & kept whole), which is left at the bottom of the slab. Apply makes the cut (not&
-               & during a run)",ttshown,whendisabled=.true.)
+               & kept whole), which is left at the bottom of the slab. Apply makes the cut",ttshown,&
+               why=why_if(sysc(isys)%md_run,why_mdrun,why_picking))
          else
             call iw_text("Slab position",alignframe=.true.,gap=.true.)
             call iw_combo_simple("##cellvacpos","Center" // c_null_char // "Bottom" // c_null_char,&
@@ -4057,8 +4062,8 @@ contains
                   disabled=(w%geometry_lvpick_row == lvpick_vaccut .or. sysc(isys)%md_run))) &
                   call cellform_lvpick_start(w,iview,lvpick_vaccut,lvpick_vaccut)
                call iw_tooltip("Cut the cell at an atom: click it in the view (a click anywhere else&
-                  & cancels; not during a run). With the molecules kept whole, the cut is at the&
-                  & center of its molecule",ttshown,whendisabled=.true.)
+                  & cancels). With the molecules kept whole, the cut is at the&
+                  & center of its molecule",ttshown,why=why_if(sysc(isys)%md_run,why_mdrun,why_picking))
             end if
          end if
 
@@ -4186,7 +4191,7 @@ contains
             call iw_tooltip("Go back to the starting vacuum (" // string(vacini*bohrtoa,'f',decimal=4) //&
                " Å): the cell gets the height it had along this axis when the system or the axis was&
                & chosen here, or when the lattice was last changed by another tool or by undo",ttshown,&
-               whendisabled=.true.)
+               why="the vacuum and the cut are the initial ones")
          end if
 
          ! a new value is applied; one that the field shows as the
@@ -4206,7 +4211,7 @@ contains
             ! (not while the cut is picked again: the new cell is not shown)
             if (iw_button("Apply##cellvacapply",danger=.true.,disabled=lpicking)) apply = .true.
             call iw_tooltip("Cut the cell at this cut and set the vacuum, keeping the positions&
-               & of the atoms relative to each other",ttshown,whendisabled=.true.)
+               & of the atoms relative to each other",ttshown,why=why_picking)
          elseif (lvacapply) then
             apply = .true.
          end if

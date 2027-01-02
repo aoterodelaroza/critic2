@@ -65,7 +65,7 @@ contains
     class(window), intent(inout), target :: w
 
     character(kind=c_char,len=:), allocatable, target :: str1
-    character(len=:), allocatable :: file, firsterr, warnmsg, savemsg
+    character(len=:), allocatable :: file, firsterr, warnmsg, savemsg, whysave
     integer :: i, isys, ifmt, iaux, nfail, nwritten, nskip, nleft, nbot
     integer(c_int) :: flags
     type(ImVec2) :: uv0, uv1
@@ -74,7 +74,7 @@ contains
     type(c_ptr), target :: clipper
     type(ImGuiListClipper), pointer :: clipper_f
     logical :: dooverwrite
-    logical :: doquit, ok, okvalid, userk, usecell, changed, dirok
+    logical :: doquit, ok, okvalid, userk, usecell, changed, dirok, okb
     logical :: anycrystal, thisrk, showopt
     logical(c_bool) :: ldum
     type(ImVec2) :: sz
@@ -267,18 +267,20 @@ contains
        .not.are_threads_running()
     if (okvalid) okvalid = (w%sm%nexist == 0) .or. (w%savemult_exist /= 0)
     savemsg = ""
+    whysave = ""
     if (.not.okvalid .and. .not.doquit) then
        if (are_threads_running()) then
-          savemsg = "Cannot write: the systems are still being loaded"
+          whysave = why_loadingall
        elseif (.not.dirok) then
-          savemsg = "Cannot write: choose a directory first"
+          whysave = "choose a directory first"
        elseif (w%sm%nnames == 0) then
-          savemsg = "Cannot write: there are no systems to write"
+          whysave = "there are no systems to write"
        elseif (w%sm%ndup > 0) then
-          savemsg = "Cannot write: the file w%sm%names are not unique"
+          whysave = "the file names are not unique"
        else
-          savemsg = "Cannot write: say what to do with the files that exist"
+          whysave = "say what to do with the files that exist"
        end if
+       savemsg = "Cannot write: " // whysave
     end if
 
     nbot = 0 ! the rows below the table (the buttons are below the content: see iw_bottomrow_begin)
@@ -372,7 +374,9 @@ contains
 
     ! final buttons: save
     ok = (w%focused() .and. is_bind_event(BIND_OK_FOCUSED_DIALOG)) .and. okvalid
-    ok = ok .or. iw_button("Save",disabled=.not.okvalid)
+    okb = iw_button("Save",disabled=.not.okvalid)
+    ok = ok .or. okb
+    call iw_tooltip("Write the structures to the files",ttshown,why=whysave)
     if (ok) then
        w%errmsg = ""
        w%okmsg = ""

@@ -202,7 +202,8 @@ contains
        ! the initialization threads, like the entry in the row context menu
        if (iw_menuitem("Save Multiple...",enabled=(nsys > 0 .and..not.are_threads_running()))) &
           iaux = stack_create_window(wintype_save_multiple,.true.,idparent=w%id,orraise=-1)
-       call iw_tooltip("Write the structures of several systems in the tree to files",ttshown)
+       call iw_tooltip("Write the structures of several systems in the tree to files",ttshown,&
+          why=why_if(nsys > 0,why_loadingall,why_nosystems))
        call igSeparator()
 
        ! close the selection. A selected group header goes in as well: it
@@ -219,7 +220,7 @@ contains
           end do
           call realloc(forceremove,k)
        end if
-       call iw_tooltip("Close the systems selected in the tree",ttshown)
+       call iw_tooltip("Close the systems selected in the tree",ttshown,why="no systems are selected in the tree")
 
        ! close visible
        if (iw_menuitem("Close Visible")) then
@@ -966,6 +967,7 @@ contains
       integer :: npop
       logical(c_bool) :: selected
       logical :: enabled, enabled_no_threads
+      character(len=:), allocatable :: whyrow, whyrownt
       logical :: ok, okmouse
       character(kind=c_char,len=:), allocatable, target :: strl
 
@@ -1051,11 +1053,15 @@ contains
 
       ! right click to open the context menu
       if (igBeginPopupContextItem(c_loc(strl),ImGuiPopupFlags_MouseButtonRight)) then
+         ! the reasons an entry is disabled, for its tooltip
+         whyrow = why_sys(isys,"")
+         whyrownt = why_if(enabled,why_loadingall,whyrow)
+
          ! set as current system, with a mark on the current one
          if (iw_menuitem("Set as Current System",enabled=enabled_no_threads,&
             selected=(w%isys == isys))) &
             call w%select_system_tree(isys)
-         call iw_tooltip("Set this system as the current system",ttshown)
+         call iw_tooltip("Set this system as the current system",ttshown,why=whyrownt)
 
          ! rename option (system)
          if (iw_beginmenu("Rename",sysc(isys)%status /= sys_group)) then
@@ -1066,14 +1072,14 @@ contains
             end if
             call igEndMenu()
          end if
-         call iw_tooltip("Rename this system",ttshown)
+         call iw_tooltip("Rename this system",ttshown,why=why_group)
 
          call igSeparator()
 
          ! duplicate system
          if (iw_menuitem("Duplicate",enabled=enabled_no_threads)) &
             call duplicate_system(isys)
-         call iw_tooltip("Create a copy of this system",ttshown)
+         call iw_tooltip("Create a copy of this system",ttshown,why=whyrownt)
 
          ! display in a new view window
          if (iw_menuitem("Display in New View",enabled=enabled_no_threads)) then
@@ -1084,7 +1090,7 @@ contains
             call win(idum)%sc%gl%detach()
             win(idum)%isys = isys
          end if
-         call iw_tooltip("Display this system in a new view window",ttshown)
+         call iw_tooltip("Display this system in a new view window",ttshown,why=whyrownt)
 
          ! scf energy plot: only for a group of systems that are the steps
          ! of one calculation, which is headed by the last of those steps.
@@ -1096,7 +1102,8 @@ contains
                if (sysc(isyscollapse)%status == sys_init) &
                   iaux = stack_create_window(wintype_scfplot,.true.,isys=isyscollapse,orraise=-1)
             end if
-            call iw_tooltip("Plot the energy and other properties as a function of SCF cycle iterations",ttshown)
+            call iw_tooltip("Plot the energy and other properties as a function of SCF cycle iterations",ttshown,&
+               why=whyrownt)
          end if
 
          call igSeparator()
@@ -1108,7 +1115,7 @@ contains
             call win(iwin_view)%select_view(isys)
             idum = stack_create_window(wintype_geometry,.true.,idparent=iwin_view,orraise=-1)
          end if
-         call iw_tooltip("View and edit the atomic positions, bonds, etc.",ttshown)
+         call iw_tooltip("View and edit the atomic positions, bonds, etc.",ttshown,why=whyrow)
 
          ! describe this system in the console output
          if (iw_menuitem("Describe in Output Window",enabled=enabled)) then
@@ -1124,20 +1131,20 @@ contains
             iunit = iunit_bohr
             ldum = read_output_uout(.true.,"[Describe system " // string(isys) // "]")
          end if
-         call iw_tooltip("Print a detailed description of this system in the output console",ttshown)
+         call iw_tooltip("Print a detailed description of this system in the output console",ttshown,why=whyrow)
 
          ! fields submenu (system)
          if (iw_beginmenu("Fields")) then
             ! load field
             if (iw_menuitem("Load Field...",enabled=enabled)) &
                iaux = stack_create_window(wintype_load_field,.true.,isys=isys,orraise=-1)
-            call iw_tooltip("Load a scalar field for this system",ttshown)
+            call iw_tooltip("Load a scalar field for this system",ttshown,why=whyrow)
 
             ! load fields from files
             if (iw_menuitem("Load Fields from Files...",enabled=enabled)) &
                iaux = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openfieldfiles,isys=isys)
             call iw_tooltip("Choose one or more files and load a scalar field for this system&
-               & from each, with the default options (Load Field... has all the options)",ttshown)
+               & from each, with the default options (Load Field... has all the options)",ttshown,why=whyrow)
 
             ! remove all fields, destructive
             ok = enabled
@@ -1150,7 +1157,8 @@ contains
                end do
                call sysc(isys)%post_event(lastchange_cplist)
             end if
-            call iw_tooltip("Remove all fields in this system",ttshown)
+            call iw_tooltip("Remove all fields in this system",ttshown,&
+               why=why_if(enabled,"the system has no fields",whyrow))
 
             call igEndMenu()
          end if
@@ -1162,12 +1170,12 @@ contains
                iaux = stack_create_window(wintype_dialog,.true.,purpose=wpurp_dialog_openvibfile,&
                   isys=isys,orraise=-1)
             end if
-            call iw_tooltip("Load vibration data from an external file for this system",ttshown)
+            call iw_tooltip("Load vibration data from an external file for this system",ttshown,why=whyrow)
 
             ! clear vibration data, destructive
             if (iw_menuitem("Clear Vibration Data",enabled=enabled,danger=.true.)) &
                call sys(isys)%c%vib%end()
-            call iw_tooltip("Clear the vibration data for this system",ttshown)
+            call iw_tooltip("Clear the vibration data for this system",ttshown,why=whyrow)
 
             call igEndMenu()
          end if
@@ -1180,7 +1188,7 @@ contains
                call w%select_system_tree(isys)
                iaux = stack_create_window(wintype_cp,.true.,idparent=iwin_view,orraise=-1)
             end if
-            call iw_tooltip("Find the critical points of a field of this system and inspect them",ttshown)
+            call iw_tooltip("Find the critical points of a field of this system and inspect them",ttshown,why=whyrow)
 
             ! clear the critical points of all the fields, destructive
             ok = .false.
@@ -1197,7 +1205,8 @@ contains
             end if
             call iw_tooltip("Remove all the critical points of all the fields of this system except&
                & the nuclei, with their bond paths and their checkpoint files (<field file>.chk_cps)",&
-               ttshown)
+               ttshown,why=why_if(enabled_no_threads,"the system has no critical points other than the nuclei",&
+               whyrownt))
 
             call igEndMenu()
          end if
@@ -1210,7 +1219,7 @@ contains
             call w%select_system_tree(isys)
             call win(iwin_view)%add_rep_and_edit(reptype_isosurface,repflavor_isosurface)
          end if
-         call iw_tooltip("Display an isosurface of the reference field in the view",ttshown)
+         call iw_tooltip("Display an isosurface of the reference field in the view",ttshown,why=whyrow)
 
          ! save this system to the file it was read from, or through the
          ! Save As window if that file cannot be written back (or there is
@@ -1225,25 +1234,25 @@ contains
             end if
          end if
          call iw_tooltip("Save this system to the file it was read from, if that is an input&
-            & file; otherwise (output files, systems with no file), open the Save As window",ttshown)
+            & file; otherwise (output files, systems with no file), open the Save As window",ttshown,why=whyrow)
 
          ! save as: the window writes the system of its view
          if (iw_menuitem("Save As...",BIND_SAVE_AS,enabled=enabled)) &
             call open_saveas(isys)
-         call iw_tooltip("Write the structure of this system to a file in a chosen format",ttshown)
+         call iw_tooltip("Write the structure of this system to a file in a chosen format",ttshown,why=whyrow)
 
          ! save several systems to files. It acts on the tree and not on
          ! this system
          if (iw_menuitem("Save Multiple...",enabled=(nsys > 0 .and..not.are_threads_running()))) &
             idum = stack_create_window(wintype_save_multiple,.true.,idparent=w%id,orraise=-1)
-         call iw_tooltip("Write the structures of several systems in the tree to files",ttshown)
+         call iw_tooltip("Write the structures of several systems in the tree to files",ttshown,why=why_loadingall)
 
          ! save this system as shown in its main view
          if (iw_menuitem("Save Scene...",enabled=enabled)) &
             idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savescenefile,isys=isys,&
             orraise=-1)
          call iw_tooltip("Save this system as it is shown in the main view (structure, fields,&
-            & objects, Display, and camera) to a scene file; opening the scene file recreates it",ttshown)
+            & objects, Display, and camera) to a scene file; opening the scene file recreates it",ttshown,why=whyrow)
 
          ! destructive actions, in red at the bottom
          call igSeparator()
@@ -1254,7 +1263,7 @@ contains
          end if
          call iw_tooltip("Read the file for this system and reopen it, discarding&
             & the current structure (only the last structure is read; a scene file&
-            & is read again with its fields and objects)",ttshown)
+            & is read again with its fields and objects)",ttshown,why=whyrownt)
 
          ! close option (system). A group header can be closed even though
          ! it is not a system: that closes the systems it heads
@@ -1264,7 +1273,7 @@ contains
          if (sysc(isys)%status == sys_group) then
             call iw_tooltip("Close all the systems in this group",ttshown)
          else
-            call iw_tooltip("Close this system",ttshown)
+            call iw_tooltip("Close this system",ttshown,why=whyrow)
          end if
 
          call igEndPopup()
@@ -1382,7 +1391,7 @@ contains
       character(kind=c_char,len=:), allocatable, target :: str
       character(len=:), allocatable :: errmsg
       logical(c_bool) :: isel, ldum
-      logical :: isend, okz
+      logical :: isend, okz, okc
       integer(c_int) :: flags, color
       type(ImVec4) :: col4
       integer :: id, is, nd, iwc
@@ -1515,7 +1524,8 @@ contains
             end if
          end if
          call iw_tooltip("Re-read the wavefunction file for this field, this time&
-            & including the virtual (unoccupied) orbitals",ttshown)
+            & including the virtual (unoccupied) orbitals",ttshown,&
+            why="the file of this field has no virtual orbitals left to read")
 
          !! field settings !!
          call igSeparator()
@@ -1576,7 +1586,9 @@ contains
             end if
             okz = .not.fielddocore
             if (.not.okz) okz = any(fieldzpsp >= 0)
-            if (iw_menuitem("OK##fieldmenucoreok",enabled=okz)) then
+            okc = iw_menuitem("OK##fieldmenucoreok",enabled=okz)
+            call iw_tooltip("",ttshown,why="give the valence electrons of at least one species")
+            if (okc) then
                if (fielddocore) then
                   ! the SETFIELD parser accepts species names or element symbols;
                   ! emit one pair per element (first species wins)
@@ -1742,8 +1754,7 @@ contains
                if (iw_menuitem("OK##resamplefieldmenuok",enabled=all(iresample > 0))) then
                   call request_fftgrid(i,k,ifformat_as_resample,iresample)
                end if
-               if (any(iresample <= 0)) &
-                  call iw_tooltip("The grid size must be positive",ttshown,whendisabled=.true.)
+               call iw_tooltip("",ttshown,why="the grid size must be positive")
                call igEndMenu()
             else
                iresample = sys(i)%f(k)%grid%n
@@ -1760,7 +1771,7 @@ contains
             iaux = stack_create_window(wintype_cp,.true.,idparent=iwin_view,orraise=-1)
             call win(iaux)%cp%req%set(sys(i),k)
          end if
-         call iw_tooltip("Find the critical points of this field and inspect them",ttshown)
+         call iw_tooltip("Find the critical points of this field and inspect them",ttshown,why=why_loading)
 
          ! new isosurface object bound to this field
          if (iw_menuitem("New Isosurface",enabled=ok_system(i,sys_init))) then
@@ -1771,7 +1782,7 @@ contains
             call win(iwin_view)%add_rep_and_edit(reptype_isosurface,repflavor_isosurface,&
                ifield=k)
          end if
-         call iw_tooltip("Display an isosurface of this field in the view",ttshown)
+         call iw_tooltip("Display an isosurface of this field in the view",ttshown,why=why_loading)
 
          ! remove option (fields), at the bottom and in red: it destroys
          ! the field with no confirmation

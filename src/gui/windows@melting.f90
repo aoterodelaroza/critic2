@@ -223,7 +223,8 @@ contains
              win(iview)%forcerender = .true.
              w%mt%dirty = .true.
           end if
-          call iw_tooltip("Restore the initial crystal and go back to room temperature",ttshown)
+          call iw_tooltip("Restore the initial crystal and go back to room temperature",ttshown,&
+             why="the dynamics has not been started")
 
           if (sysc(isys)%md%ready) then
              im = w%mt%imet

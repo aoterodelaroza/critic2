@@ -53,6 +53,7 @@ contains
     class(window), intent(inout), target :: w
 
     logical :: doquit, goodsys, syschanged, ismol, isgrid, isqe, okbox, okfield, ch, okcalc, okload, reqwrite
+    character(len=:), allocatable :: why, whyl
     integer :: isys, iview, istat, irow, ifield, i, nn(3)
     real*8 :: xc(3), box(3,0:3)
     type(field_ref) :: req
@@ -223,15 +224,31 @@ contains
        okload = sys(isys)%c%ismolecule .or. w%cu%iregion == iso_region_cell
     end if
     call iw_setpos_bottomright(len("Write to File") + len("Load as Field") + len("Close"),3)
+    why = ""
+    whyl = ""
+    if (.not.goodsys) then
+       why = why_nosys
+    elseif (.not.okfield) then
+       why = "the quantity to calculate is not valid"
+    elseif (.not.okbox) then
+       why = why_novolume
+    elseif (w%cu%header) then
+       whyl = "only the header is written, so there are no values to load"
+    elseif (w%cu%iregion == region_native) then
+       whyl = "a field cannot be on a supercell of the system"
+    else
+       whyl = "the field of a crystal has to span the unit cell"
+    end if
+    if (len(why) > 0) whyl = why
     if (iw_button("Write to File##cubewrite",danger=.true.,disabled=.not.okcalc)) &
        i = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savegridfile,idparent=w%id,orraise=-1)
     call iw_tooltip("Calculate the grid and write it to a file: a cube file for any region,&
-       & or an XSF or VASP file for the whole cell",ttshown,whendisabled=.true.)
+       & or an XSF or VASP file for the whole cell",ttshown,whendisabled=.true.,why=why)
     if (iw_button("Load as Field##cubeload",danger=.true.,sameline=.true.,disabled=.not.okload)) &
        call request_job(.true.)
     call iw_tooltip("Calculate the grid and load it as a new field of the system (not with Header&
        & only or a supercell; in a crystal, only on the unit cell or the native grid)",ttshown,&
-       whendisabled=.true.)
+       whendisabled=.true.,why=whyl)
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding

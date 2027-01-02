@@ -240,7 +240,7 @@ contains
              call w%env%pick%arm()
              call win(iview)%viewmode_set_forced(vm_pick_atom,"Pick the central atom",w%id)
           end if
-          call iw_tooltip("Pick the atom in the view",ttshown)
+          call iw_tooltip("Pick the atom in the view",ttshown,why=why_picking)
        else
           ! the point, within reach of the atoms: a far point makes
           ! the searches very long
@@ -322,13 +322,13 @@ contains
     end if
     call iw_tooltip("Write the curves shown in the radial distribution plot to a text file: the&
        & distance and, for each curve, the neighbors per Å and the coordination number",ttshown,&
-       whendisabled=.true.)
+       why="the radial distribution is not plotted")
     if (iw_button("Save Plot...##environrdfplotpng",sameline=.true.,disabled=.not.okrdf)) then
        if (.not.allocated(w%okfile)) w%okfile = rdf_default_file("png")
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
     end if
     call iw_tooltip("Save the radial distribution plot, with its axes as shown, to a PNG image&
-       & file",ttshown,whendisabled=.true.)
+       & file",ttshown,why="the radial distribution is not plotted")
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding

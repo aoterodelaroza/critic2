@@ -140,7 +140,8 @@ contains
           end if
           win(iview)%forcerender = .true.
        end if
-       call iw_tooltip("Restore the initial geometry and stop all motion",ttshown)
+       call iw_tooltip("Restore the initial geometry and stop all motion",ttshown,&
+          why="the dynamics has not been started")
 
        ! status: table of live run quantities
        if (sysc(isys)%md%ready) call iw_separatortext("Status",w%dyn_secstatus)

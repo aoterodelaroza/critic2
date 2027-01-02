@@ -110,7 +110,7 @@ contains
     integer, allocatable :: cand(:), bases(:)
     real*8 :: xc(3)
     type(sigmahole_options) :: opts
-    character(len=:), allocatable :: errset, dropmsg
+    character(len=:), allocatable :: errset, dropmsg, why
     character(len=:,kind=c_char), allocatable :: strcand
 
     logical, save :: ttshown = .false. ! tooltip flag
@@ -161,6 +161,7 @@ contains
     end if
 
     okset = .false.
+    errset = "Sigma-holes can be calculated only in molecules with two or more atoms"
     stale = .false.
     hasres = .false.
     viewok = .false.
@@ -209,7 +210,7 @@ contains
              call w%sh%pick%arm()
              call win(iview)%viewmode_set_forced(vm_pick_atom,"Pick the atom with the sigma-holes",w%id)
           end if
-          call iw_tooltip("Pick the atom in the view",ttshown)
+          call iw_tooltip("Pick the atom in the view",ttshown,why=why_picking)
           ! (with several atoms bonded, all of them is the first option)
           strcand = ""
           ioff = 0
@@ -353,8 +354,7 @@ contains
        if (len(dropmsg) > 0) call iw_text(dropmsg,wrap=.true.)
        if (.not.okset) call iw_text(errset,danger=.true.,wrap=.true.)
     elseif (goodsys) then
-       call iw_text("Sigma-holes can be calculated only in molecules with two or more atoms",&
-          danger=.true.,wrap=.true.)
+       call iw_text(errset,danger=.true.,wrap=.true.)
     end if
     if (goodsys) then
        if (len_trim(w%errmsg) > 0) call iw_text(w%errmsg,danger=.true.,wrap=.true.)
@@ -362,10 +362,16 @@ contains
 
     ! bottom row: calculate, close
     call iw_setpos_bottomright(len("Calculate") + len("Close"),2)
+    why = "the sigma-holes shown are those of these settings"
+    if (.not.goodsys) then
+       why = why_nosys
+    elseif (.not.okset) then
+       why = errset
+    end if
     if (iw_button("Calculate##sigmaholecalc",danger=.true.,&
        disabled=.not.(okset .and. (stale .or. .not.hasres)))) call request_job()
     call iw_tooltip("Calculate the sigma-holes of the atom (Esc cancels the calculation)",ttshown,&
-       whendisabled=.true.)
+       whendisabled=.true.,why=why)
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding

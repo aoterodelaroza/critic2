@@ -43,7 +43,7 @@ contains
     use tools_io, only: string, uout
     class(window), intent(inout), target :: w
 
-    logical :: doquit, ok, okvalid, syschanged, changed, ismol, userk, usecell, showopt
+    logical :: doquit, ok, okvalid, syschanged, changed, ismol, userk, usecell, showopt, okb
     integer :: isys, iview, iaux, ifmt, idetect
     logical(c_bool) :: ldum
 
@@ -208,7 +208,9 @@ contains
     ! final buttons: OK
     okvalid = (len_trim(w%okfile) > 0) .and. .not.doquit
     ok = (w%focused() .and. is_bind_event(BIND_OK_FOCUSED_DIALOG)) .and. okvalid
-    ok = ok .or. iw_button("OK",disabled=.not.okvalid)
+    okb = iw_button("OK",disabled=.not.okvalid)
+    ok = ok .or. okb
+    call iw_tooltip("Write the structure to the file",ttshown,why=why_nofile)
     if (ok) then
        ! write the structure; pass the rklength only if it applies
        if (ifmt == isformat_w_obj .and. index(file_name_base(w%okfile),'.') == 0) then

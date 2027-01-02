@@ -193,7 +193,7 @@ contains
        ! step of it can take long)
        if (iw_button("Estimate Cost##rattleestimate",sameline=.true.)) ldum = w%request_block()
        call iw_tooltip("Estimate how long the whole run takes, by running a few steps of this dynamics,&
-          & which are discarded",ttshown,whendisabled=.true.)
+          & which are discarded",ttshown,why=why_mdrun)
        if (w%rattle_tinit >= 0d0) then
           call iw_text("Estimated time: ~" //&
              duration_string(w%rattle_tinit + nsteptot * w%rattle_tstep) // " (" //&

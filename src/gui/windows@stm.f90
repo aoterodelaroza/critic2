@@ -114,7 +114,7 @@ contains
     integer :: isys, iview, idum, ifield, nfail, nline, npad
     type(stm_options) :: opts
     type(stm_frame) :: fr
-    character(len=:), allocatable :: errset
+    character(len=:), allocatable :: errset, why, whyw, whyi
     integer*8 :: key(15), lkey(20)
     real*8, allocatable :: ff(:,:), fl(:)
     real*8 :: am(2,2)
@@ -326,19 +326,31 @@ contains
     ! bottom row: calculate, write the files, save the picture, close
     okwrite = hasimg .and..not.stale .and..not.lstale
     call iw_setpos_bottomright(len("Calculate") + len("Write Files...") + len("Save Image...") + len("Close"),4)
+    why = "the image and the profile are those of these settings"
+    if (.not.goodsys) then
+       why = why_nosys
+    elseif (.not.okset) then
+       why = errset
+    elseif (.not.stale .and. lstale) then
+       why = "the line is being moved"
+    end if
     if (iw_button("Calculate##stmcalc",danger=.true.,disabled=.not.(okset .and. (stale .or. (lstale .and. .not.w%stm%ldrag))))) &
        call request_job()
     call iw_tooltip("Calculate the image and the profile along the line. They follow the form as it&
        & changes when that is quick; when it is not, they are calculated here (Esc cancels the&
-       & calculation)",ttshown,whendisabled=.true.)
+       & calculation)",ttshown,whendisabled=.true.,why=why)
+    whyw = "the image or the profile is not that of these settings (press Calculate)"
+    if (.not.hasimg) whyw = "there is no image yet (press Calculate)"
     if (iw_button("Write Files...##stmwrite",sameline=.true.,disabled=.not.okwrite)) &
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savestmfiles,idparent=w%id,orraise=-1)
     call iw_tooltip("Write the image to a data file, with a gnuplot script that plots it, and the&
-       & profile along the line to another data file",ttshown,whendisabled=.true.)
+       & profile along the line to another data file",ttshown,whendisabled=.true.,why=whyw)
+    whyi = "the image of these settings is not drawn in the window"
+    if (.not.hasimg) whyi = "there is no image yet (press Calculate)"
     if (iw_button("Save Image...##stmsave",sameline=.true.,disabled=.not.okimg)) &
        idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savemapfile,idparent=w%id,orraise=-1)
     call iw_tooltip("Save the image as it is drawn in the window, with the atoms and the line of the&
-       & scan if they are shown, to a PNG image file",ttshown,whendisabled=.true.)
+       & scan if they are shown, to a PNG image file",ttshown,whendisabled=.true.,why=whyi)
     if (iw_button("Close",sameline=.true.)) doquit = .true.
 
     ! exit if focused and received the close keybinding

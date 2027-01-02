@@ -643,13 +643,14 @@ module utils
        character(len=*,kind=c_char), intent(in) :: strid
        logical :: pressed
      end function iw_close_button
-     module subroutine iw_tooltip(str,ttshown,rgba,nowrap,whendisabled,hltitle)
+     module subroutine iw_tooltip(str,ttshown,rgba,nowrap,whendisabled,hltitle,why)
        character(len=*,kind=c_char), intent(in) :: str
        logical, intent(inout), optional :: ttshown
        real(c_float), intent(in), optional :: rgba(4)
        logical, intent(in), optional :: nowrap
        logical, intent(in), optional :: whendisabled
        logical, intent(in), optional :: hltitle
+       character(len=*), intent(in), optional :: why
      end subroutine iw_tooltip
      module function iw_tooltip_wrapwidth() result(w)
        real(c_float) :: w

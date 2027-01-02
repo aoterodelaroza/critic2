@@ -804,6 +804,43 @@ contains
 
   end function field_cost_auto
 
+  !> One of two reasons a widget is disabled (why in iw_tooltip): a if
+  !> cond, b otherwise.
+  module function why_if(cond,a,b) result(why)
+    logical, intent(in) :: cond
+    character(len=*), intent(in) :: a, b
+    character(len=:), allocatable :: why
+
+    if (cond) then
+       why = a
+    else
+       why = b
+    end if
+
+  end function why_if
+
+  !> The reason system isys cannot be used (why in iw_tooltip), or a
+  !> blank string if it can: none if there is no such system, otherwise
+  !> that it is a group header or that it is still being loaded.
+  module function why_sys(isys,none) result(why)
+    use systems, only: sysc, nsys, sys_empty, sys_group, sys_init
+    integer, intent(in) :: isys
+    character(len=*), intent(in) :: none
+    character(len=:), allocatable :: why
+
+    why = none
+    if (isys < 1 .or. isys > nsys) return
+    if (sysc(isys)%status == sys_empty) return
+    if (sysc(isys)%status == sys_group) then
+       why = why_group
+    elseif (sysc(isys)%status /= sys_init) then
+       why = why_loading
+    else
+       why = ""
+    end if
+
+  end function why_sys
+
   !> Whether window iview is a view that shows a system in real space,
   !> with its scene made: the objects of real space (atoms,
   !> surfaces, the results of the tool windows) can be drawn in it.

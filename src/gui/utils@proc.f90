@@ -2699,22 +2699,33 @@ contains
   !> whendisabled shows the tooltip also for a disabled widget, which is
   !> where the user most needs to be told why it cannot be used. With
   !> hltitle, the first line of str is a title, drawn in the highlight
-  !> color above the rest.
-  module subroutine iw_tooltip(str,ttshown,rgba,nowrap,whendisabled,hltitle)
+  !> color above the rest. why is the reason the widget cannot be used
+  !> now: if it is not blank and the widget is disabled, the tooltip
+  !> is shown (as with whendisabled) and ends with the reason, in a
+  !> paragraph of its own and in the danger color; it is ignored if
+  !> the widget is enabled. The reason can be written in lowercase or
+  !> as a sentence: its first letter is put in uppercase and a final
+  !> period is dropped. A blank str gives no tooltip, or only the
+  !> reason.
+  module subroutine iw_tooltip(str,ttshown,rgba,nowrap,whendisabled,hltitle,why)
     use interfaces_cimgui
-    use gui_main, only: tooltip_delay, tooltip_enabled, pending_block_window, force_run_commands
+    use gui_main, only: g, tooltip_delay, tooltip_enabled, pending_block_window, force_run_commands,&
+       ColorDangerText
     use param, only: newline
+    use tools_io, only: upper
     character(len=*,kind=c_char), intent(in) :: str
     logical, intent(inout), optional :: ttshown
     real(c_float), intent(in), optional :: rgba(4)
     logical, intent(in), optional :: nowrap
     logical, intent(in), optional :: whendisabled
     logical, intent(in), optional :: hltitle
+    character(len=*), intent(in), optional :: why
 
     character(len=:,kind=c_char), allocatable, target :: strloc
+    character(len=:), allocatable :: reason
     integer :: flags, idx
     type(ImVec4) :: col
-    logical :: nowrap_, hltitle_
+    logical :: nowrap_, hltitle_, isdis
 
     ! no tooltips once a blocking job was requested: its overlay is
     ! drawn later in this frame, which stays on the screen during the
@@ -2724,6 +2735,14 @@ contains
     if (present(nowrap)) nowrap_ = nowrap
     hltitle_ = .false.
     if (present(hltitle)) hltitle_ = hltitle
+
+    ! the reason is given only for a disabled widget
+    isdis = .false.
+    if (present(why)) then
+       if (len_trim(why) > 0) isdis = (iand(g%LastItemData%InFlags,ImGuiItemFlags_Disabled) /= 0)
+    end if
+    if (len_trim(str) == 0 .and..not.isdis) return
+
     if (present(rgba)) then
        col%x = rgba(1)
        col%y = rgba(2)
@@ -2736,6 +2755,7 @@ contains
     if (present(whendisabled)) then
        if (whendisabled) flags = ior(flags,ImGuiHoveredFlags_AllowWhenDisabled)
     end if
+    if (isdis) flags = ior(flags,ImGuiHoveredFlags_AllowWhenDisabled)
     if (present(ttshown)) then
        if (igIsItemHovered_delayed(flags,tooltip_delay,ttshown)) call show_tooltip()
     else
@@ -2759,6 +2779,20 @@ contains
       end if
       ! unformatted: the text is data, not a printf format string
       if (len(strloc) > 1) call igTextUnformatted(c_loc(strloc),c_null_ptr)
+      if (isdis) then
+         ! the reason, in a paragraph of its own and in the danger color
+         if (len(strloc) > 1) call igSpacing()
+         reason = trim(adjustl(why))
+         if (len(reason) > 1) then
+            if (reason(len(reason):len(reason)) == "." .and. reason(len(reason)-1:len(reason)-1) /= ".") &
+               reason = reason(1:len(reason)-1)
+         end if
+         if (len(reason) > 0) reason(1:1) = upper(reason(1:1))
+         strloc = reason // c_null_char
+         call igPushStyleColor_Vec4(ImGuiCol_Text,ColorDangerText)
+         call igTextUnformatted(c_loc(strloc),c_null_ptr)
+         call igPopStyleColor(1_c_int)
+      end if
       if (.not.nowrap_) call igPopTextWrapPos()
       call igEndTooltip()
     end subroutine show_tooltip

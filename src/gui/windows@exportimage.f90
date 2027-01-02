@@ -39,7 +39,7 @@ contains
     use param, only: dirsep
     class(window), intent(inout), target :: w
 
-    logical :: doquit, ok, okvalid, syschanged
+    logical :: doquit, ok, okvalid, syschanged, okb
     integer :: isys, iview, iaux, iwidth, iheight
     character(kind=c_char,len=:), allocatable, target :: str1, str2
     logical(c_bool) :: ldum
@@ -161,7 +161,9 @@ contains
     ! final buttons: OK
     okvalid = (len_trim(w%okfile) > 0) .and. .not.doquit
     ok = (w%focused() .and. is_bind_event(BIND_OK_FOCUSED_DIALOG)) .and. okvalid
-    ok = ok .or. iw_button("OK",disabled=.not.okvalid)
+    okb = iw_button("OK",disabled=.not.okvalid)
+    ok = ok .or. okb
+    call iw_tooltip("Write the image to the file",ttshown,why=why_nofile)
     if (ok) then
        ! export the image
        call win(iview)%export_to_image(w%okfile,w%okfilter,w%nsample,w%npixel,&

@@ -946,12 +946,13 @@ contains
   !> set to .true. and the caller is responsible for creating it.
   module subroutine show_tools_menu(isys,idparent,ttshown,launchgeometry)
     use interfaces_cimgui, only: igSeparator, igEndMenu
-    use systems, only: sys, sysc, sys_init, ok_system
+    use systems, only: sys, sysc, nsys, sys_init, sys_empty, sys_group, ok_system
     use windows, only: stack_create_window, wintype_geometry,&
        wintype_vibrations, wintype_dynamics, wintype_builder, wintype_extract,&
        wintype_rattle, wintype_mo, wintype_voids, wintype_kpoints, wintype_environ, wintype_cp,&
        wintype_gpaths, wintype_point, wintype_line, wintype_cube, wintype_nci, wintype_compare, win,&
-       wintype_powder, wintype_stm, wintype_atprop, wintype_sigmahole
+       wintype_powder, wintype_stm, wintype_atprop, wintype_sigmahole, why_sys, why_noscene,&
+       why_nocrys, why_nomol
     use utils, only: iw_tooltip, iw_menuitem, iw_beginmenu
     use representations, only: reptype_slice, repflavor_slice, reptype_isosurface,&
        repflavor_isosurface, reptype_kpath, repflavor_kpath
@@ -964,15 +965,20 @@ contains
     logical, intent(inout), optional :: launchgeometry
 
     integer(c_int) :: idum
+    integer :: i
     logical :: enabled, ok, okmep
+    character(len=:), allocatable :: whysys, why, whymep
+
     type(field_evaluation_avail) :: av
 
+    ! most of the tools need the system of the view
     enabled = ok_system(isys,sys_init)
+    whysys = why_sys(isys,why_noscene)
 
     ! recalculate the bonds
     if (iw_menuitem("Recalculate Bonds",BIND_RECALC_BONDS,enabled=enabled)) &
        call sysc(isys)%rebond()
-    call iw_tooltip("Recompute the bonds/connectivity for this system",ttshown)
+    call iw_tooltip("Recompute the bonds/connectivity for this system",ttshown,why=whysys)
 
     ! view/edit the geometry
     ok = iw_menuitem("View/Edit Geometry...",BIND_GEOMETRY,enabled=enabled)
@@ -981,18 +987,18 @@ contains
     elseif (ok) then
        idum = stack_create_window(wintype_geometry,.true.,idparent=idparent,orraise=-1)
     end if
-    call iw_tooltip("View and edit the atomic positions, bonds, symmetry...",ttshown)
+    call iw_tooltip("View and edit the atomic positions, bonds, symmetry...",ttshown,why=whysys)
 
     ! builder
     if (iw_menuitem("Builder...",BIND_BUILDER,enabled=enabled)) &
        idum = stack_create_window(wintype_builder,.true.,idparent=idparent,orraise=-1)
-    call iw_tooltip("Tools to modify the structure in the view",ttshown)
+    call iw_tooltip("Tools to modify the structure in the view",ttshown,why=whysys)
 
     ! extract a cluster as a new molecular system
     if (iw_menuitem("Extract Molecule(s)...",enabled=enabled)) &
        idum = stack_create_window(wintype_extract,.true.,idparent=idparent,orraise=-1)
     call iw_tooltip("Cut a finite piece of this system and load it as one&
-       & or more new molecular systems",ttshown)
+       & or more new molecular systems",ttshown,why=whysys)
 
     call igSeparator()
 
@@ -1016,6 +1022,7 @@ contains
           & randomly or by sampling a molecular-dynamics run",ttshown)
        call igEndMenu()
     end if
+    call iw_tooltip("",ttshown,why=whysys)
 
     ! Tools -> Structure Analysis
     if (iw_beginmenu("Structure Analysis",enabled=enabled)) then
@@ -1036,13 +1043,13 @@ contains
        ok = .not.sys(isys)%c%ismolecule
        if (iw_menuitem("Crystal Voids...",enabled=ok)) &
           idum = stack_create_window(wintype_voids,.true.,idparent=idparent,orraise=-1)
-       call iw_tooltip("Measure the volume of the empty space (voids) in this crystal",ttshown)
+       call iw_tooltip("Measure the volume of the empty space (voids) in this crystal",ttshown,why=why_nocrys)
 
        ! dimensions of a uniform k-point grid (KPOINTS)
        if (iw_menuitem("K-Point Grid...",enabled=ok)) &
           idum = stack_create_window(wintype_kpoints,.true.,idparent=idparent,orraise=-1)
        call iw_tooltip("Calculate the dimensions of a uniform k-point grid from a length&
-          & parameter",ttshown)
+          & parameter",ttshown,why=why_nocrys)
 
        ! the path through k-points of a band structure: the k-path
        ! object of the reciprocal-space scene of the view (made if
@@ -1051,26 +1058,42 @@ contains
           call win(idparent)%add_rep_and_edit(reptype_kpath,repflavor_kpath,reuse=.true.)
        call iw_tooltip("Choose the path through k-points for a band structure calculation,&
           & starting from the path suggested for this crystal, and write it in the format of&
-          & an electronic structure code. The view switches to reciprocal space",ttshown)
+          & an electronic structure code. The view switches to reciprocal space",ttshown,why=why_nocrys)
        call igEndMenu()
     end if
+    call iw_tooltip("",ttshown,why=whysys)
 
     ! Tools -> Simulated Experiments: what an instrument would record,
     ! to compare with measurements
     if (iw_beginmenu("Simulated Experiments")) then
        ! the powder diffraction patterns of the crystals in the tree
        ! (POWDER) and those read from files: one window, which does
-       ! not belong to a view (and opens with no system loaded, for
-       ! the patterns from files)
-       if (iw_menuitem("Powder Diffraction...")) &
+       ! not belong to a view. It opens with no system loaded, for
+       ! the patterns from files, but not if there are systems and
+       ! all of them are molecules (a system that is not loaded yet
+       ! may be a crystal)
+       ok = .true.
+       do i = 1, nsys
+          if (sysc(i)%status == sys_empty .or. sysc(i)%status == sys_group) cycle
+          ok = .not.ok_system(i,sys_init)
+          if (.not.ok) ok = .not.sys(i)%c%ismolecule
+          if (ok) exit
+       end do
+       if (iw_menuitem("Powder Diffraction...",enabled=ok)) &
           idum = stack_create_window(wintype_powder,.true.,orraise=-1)
        call iw_tooltip("Plot the powder diffraction patterns of the crystals in the tree&
-          & and of patterns read from files",ttshown)
+          & and of patterns read from files",ttshown,why="none of the systems loaded is a crystal")
        ! the scanning tunneling microscopy image of a slab (STM)
-       if (iw_menuitem("STM Image...",enabled=enabled)) &
+       ok = enabled
+       why = whysys
+       if (enabled) then
+          ok = .not.sys(isys)%c%ismolecule
+          why = why_nocrys
+       end if
+       if (iw_menuitem("STM Image...",enabled=ok)) &
           idum = stack_create_window(wintype_stm,.true.,idparent=idparent,orraise=-1)
        call iw_tooltip("Simulate the scanning tunneling microscopy image of a slab from its local&
-          & density of states, at constant current or constant height",ttshown)
+          & density of states, at constant current or constant height",ttshown,why=why)
        call igEndMenu()
     end if
 
@@ -1111,10 +1134,12 @@ contains
        call iw_tooltip("Calculate the values of a field of this system, one of its derivatives,&
           & an arithmetic expression, or a wavefunction on a grid, and write them to a cube,&
           & XSF, or VASP file",ttshown)
+       call igEndMenu()
+    end if
+    call iw_tooltip("",ttshown,why=whysys)
 
-       ! the specialized plots
-       call igSeparator()
-
+    ! Tools -> Bonding Analysis
+    if (iw_beginmenu("Bonding Analysis",enabled=enabled)) then
        ! non-covalent interaction plots (NCIPLOT)
        if (iw_menuitem("NCI Plot...")) &
           idum = stack_create_window(wintype_nci,.true.,idparent=idparent,orraise=-1)
@@ -1128,11 +1153,23 @@ contains
        ! with the data for the molecular integrals)
        ok = sys(isys)%goodfield(sys(isys)%iref)
        okmep = .false.
+       why = "the reference field of the system is not available"
+       whymep = why
        if (ok) then
           call sys(isys)%f(sys(isys)%iref)%eval_avail(av)
           ok = av%avail(fieldeval_category_mo)
-          okmep = sys(isys)%c%ismolecule .and. sys(isys)%f(sys(isys)%iref)%type == type_wfn
-          if (okmep) okmep = allocated(sys(isys)%f(sys(isys)%iref)%wfn%cint)
+          why = "the reference field of the system has no molecular orbitals"
+          if (.not.sys(isys)%c%ismolecule) then
+             whymep = why_nomol
+          elseif (sys(isys)%c%ncel < 2) then
+             whymep = "the molecule has a single atom"
+          elseif (sys(isys)%f(sys(isys)%iref)%type /= type_wfn) then
+             whymep = "the reference field of the system is not a molecular wavefunction"
+          elseif (.not.allocated(sys(isys)%f(sys(isys)%iref)%wfn%cint)) then
+             whymep = "the wavefunction that is the reference field was read without its basis set"
+          else
+             okmep = .true.
+          end if
        end if
 
        ! sigma-holes of an atom (SIGMAHOLE)
@@ -1140,12 +1177,13 @@ contains
           idum = stack_create_window(wintype_sigmahole,.true.,idparent=idparent,orraise=-1)
        call iw_tooltip("Find the sigma-holes of an atom in a molecule: the maxima of the&
           & electrostatic potential on an isosurface of the electron density, opposite to one of&
-          & its bonds, from the wavefunction that is the reference field",ttshown)
+          & its bonds, from the wavefunction that is the reference field",ttshown,why=whymep)
        if (iw_menuitem("Molecular Orbitals...",enabled=ok)) &
           idum = stack_create_window(wintype_mo,.true.,idparent=idparent,orraise=-1)
-       call iw_tooltip("Display the molecular orbitals of the reference field for this system",ttshown)
+       call iw_tooltip("Display the molecular orbitals of the reference field for this system",ttshown,why=why)
        call igEndMenu()
     end if
+    call iw_tooltip("",ttshown,why=whysys)
 
     ! Tools -> QTAIM
     if (iw_beginmenu("QTAIM",enabled=enabled)) then
@@ -1161,6 +1199,7 @@ contains
           & and show them in the view",ttshown)
        call igEndMenu()
     end if
+    call iw_tooltip("",ttshown,why=whysys)
 
     ! Tools -> Integration
     if (iw_beginmenu("Integration",enabled=enabled)) then
@@ -1171,6 +1210,7 @@ contains
           & of the reference field of this system",ttshown)
        call igEndMenu()
     end if
+    call iw_tooltip("",ttshown,why=whysys)
 
   end subroutine show_tools_menu
 
@@ -1340,7 +1380,7 @@ contains
        wintype_preferences, wintype_view, wpurp_view_alternate, wintype_load_field,&
        wintype_about, wintype_geometry, wintype_water_cluster, wintype_melting, wintype_exportimage,&
        wintype_saveas, wintype_save_multiple, wintype_builder, paste_clipboard_fragment,&
-       view_target_window
+       view_target_window, why_sys, why_if, why_noscene, why_loadingall, why_nosystems
     use utils, only: iw_beginmenu, igIsItemHovered_delayed, iw_tooltip, iw_text, iw_calcwidth, iw_menuitem, iw_button
     use keybindings, only: BIND_QUIT, BIND_OPEN, BIND_CLOSE, BIND_REOPEN, BIND_NEW,&
        BIND_NEW_MOLECULE, BIND_GEOMETRY, BIND_SAVE, BIND_EXPORT_NOW, BIND_EDITSELECT_SELECT_ALL,&
@@ -1369,7 +1409,11 @@ contains
     integer(c_int) :: idum
     logical :: launchquit, launchnewmol, launch(D_TOTAL), isysok, isysvok, ok
     logical :: nothreads
-    character(len=:), allocatable :: lundo, lredo
+    character(len=:), allocatable :: lundo, lredo, whytree, whytreent, whyview
+
+    ! the reasons an entry is disabled, for its tooltip
+    character(len=*), parameter :: why_notree = "no system is selected in the tree"
+    character(len=*), parameter :: why_noclip = "the clipboard is empty"
     integer :: isys, isysv, iv
 
     logical, save :: ttshown = .false. ! tooltip flag
@@ -1382,6 +1426,9 @@ contains
     nothreads = .not.are_threads_running()
     isysv = win(iwin_view)%isys
     isysvok = ok_system(isysv,sys_init)
+    whytree = why_sys(isys,why_notree)
+    whytreent = why_if(isysok,why_loadingall,whytree)
+    whyview = why_sys(isysv,why_noscene)
 
     ! keybindings
     !! menu key bindings
@@ -1454,7 +1501,8 @@ contains
        ! File
        if (iw_beginmenu("File")) then
           ! File -> New
-          launch(d_new) = launch(d_new) .or. iw_menuitem("New...",BIND_NEW)
+          ok = iw_menuitem("New...",BIND_NEW)
+          launch(d_new) = launch(d_new) .or. ok
           call iw_tooltip("Create a new structure from scratch",ttshown)
 
           ! File -> New from library
@@ -1462,42 +1510,45 @@ contains
           call iw_tooltip("Create a new structure from the critic2 library",ttshown)
 
           ! File -> New Molecule
-          launchnewmol = launchnewmol .or. iw_menuitem("New Molecule",BIND_NEW_MOLECULE)
+          ok = iw_menuitem("New Molecule",BIND_NEW_MOLECULE)
+          launchnewmol = launchnewmol .or. ok
           call iw_tooltip("Create a new molecule with no atoms",ttshown)
 
           ! File -> Open
-          launch(d_open) = launch(d_open) .or. iw_menuitem("Open...",BIND_OPEN)
+          ok = iw_menuitem("Open...",BIND_OPEN)
+          launch(d_open) = launch(d_open) .or. ok
           call iw_tooltip("Read molecular or crystal structures from external file(s)",ttshown)
 
          ! File -> Duplicate
           if (iw_menuitem("Duplicate",enabled=(isysok .and. nothreads))) &
              call duplicate_system(isys)
-          call iw_tooltip("Create a copy of this system",ttshown)
+          call iw_tooltip("Create a copy of this system",ttshown,why=whytreent)
 
           ! File -> Reopen from file
-          launch(d_reopen) = launch(d_reopen) .or. &
-             iw_menuitem("Restore",BIND_REOPEN,enabled=(isysok .and. nothreads))
-          call iw_tooltip("Restore the system to the original geometry it had when it was first opened",ttshown)
+          ok = iw_menuitem("Restore",BIND_REOPEN,enabled=(isysok .and. nothreads))
+          launch(d_reopen) = launch(d_reopen) .or. ok
+          call iw_tooltip("Restore the system to the original geometry it had when it was first opened",ttshown,&
+             why=whytreent)
 
           ! File -> Close
-          launch(d_close) = launch(d_close) .or. iw_menuitem("Close",BIND_CLOSE,enabled=isysok)
-          call iw_tooltip("Close the current system",ttshown)
+          ok = iw_menuitem("Close",BIND_CLOSE,enabled=isysok)
+          launch(d_close) = launch(d_close) .or. ok
+          call iw_tooltip("Close the current system",ttshown,why=whytree)
 
           ! File -> Separator
           call igSeparator()
 
           ! File -> Export to PNG
-          ok = isysvok
-          launch(d_export_now) = launch(d_export_now) .or. iw_menuitem("Export to PNG",BIND_EXPORT_NOW,enabled=ok)
-          if (.not.ok) launch(d_export_now) = .false.
+          ok = iw_menuitem("Export to PNG",BIND_EXPORT_NOW,enabled=isysvok)
+          launch(d_export_now) = (launch(d_export_now) .or. ok) .and. isysvok
           call iw_tooltip("Export an image for the current system.&
-             & Creates a PNG file with the same base name as the source file.",ttshown)
+             & Creates a PNG file with the same base name as the source file.",ttshown,why=whyview)
 
           ! File -> Export to Image
           if (iw_menuitem("Export to Image...",BIND_EXPORT_IMAGE,enabled=isysvok)) &
              idum = stack_create_window(wintype_exportimage,.true.,idparent=view_target_window(),&
              orraise=-1)
-          call iw_tooltip("Export the current view to an image file (png)",ttshown)
+          call iw_tooltip("Export the current view to an image file (png)",ttshown,why=whyview)
 
           ! File -> Export to 3D model
           if (iw_menuitem("Export to 3D Model...",enabled=isysvok)) then
@@ -1507,32 +1558,32 @@ contains
           end if
           call iw_tooltip("Export the objects of the current view to a 3D model file&
              & (Wavefront obj, with the colors in an mtl file). Text, 2D drawings,&
-             & legends and bars are not exported",ttshown)
+             & legends and bars are not exported",ttshown,why=whyview)
 
           ! File -> Save
-          launch(d_save) = launch(d_save) .or. iw_menuitem("Save",BIND_SAVE,enabled=isysok)
-          if (.not.isysok) launch(d_save) = .false.
+          ok = iw_menuitem("Save",BIND_SAVE,enabled=isysok)
+          launch(d_save) = (launch(d_save) .or. ok) .and. isysok
           call iw_tooltip("Save the current system to the file it was read from, if that is an input&
-             & file; otherwise (output files, systems with no file), open the Save As window",ttshown)
+             & file; otherwise (output files, systems with no file), open the Save As window",ttshown,why=whytree)
 
           ! File -> Save as
           if (iw_menuitem("Save As...",BIND_SAVE_AS,enabled=isysvok)) &
              idum = stack_create_window(wintype_saveas,.true.,idparent=view_target_window(),&
              orraise=-1)
-          call iw_tooltip("Write the structure of the current system to a file in a chosen format",ttshown)
+          call iw_tooltip("Write the structure of the current system to a file in a chosen format",ttshown,why=whyview)
 
           ! File -> Save multiple
           if (iw_menuitem("Save Multiple...",enabled=(nsys > 0 .and. nothreads))) &
              idum = stack_create_window(wintype_save_multiple,.true.,idparent=iwin_tree,orraise=-1)
           call iw_tooltip("Write the structures of several systems in the tree to files&
-             & in a chosen format",ttshown)
+             & in a chosen format",ttshown,why=why_if(nsys > 0,why_loadingall,why_nosystems))
 
           ! File -> Save scene
           if (iw_menuitem("Save Scene...",enabled=isysvok)) &
              idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_savescenefile,isys=isysv,&
              orraise=-1)
           call iw_tooltip("Save the current system as it is shown (structure, fields, objects,&
-             & Display, and camera) to a scene file; opening the scene file recreates it",ttshown)
+             & Display, and camera) to a scene file; opening the scene file recreates it",ttshown,why=whyview)
 
           ! File -> Separator
           call igSeparator()
@@ -1540,13 +1591,13 @@ contains
           ! File -> Load Field
           if (iw_menuitem("Load Field...",enabled=isysok)) &
              idum = stack_create_window(wintype_load_field,.true.,isys=isys,orraise=-1)
-          call iw_tooltip("Load a scalar field for the current system",ttshown)
+          call iw_tooltip("Load a scalar field for the current system",ttshown,why=whytree)
 
           ! File -> Load Fields from Files
           if (iw_menuitem("Load Fields from Files...",enabled=isysok)) &
              idum = stack_create_window(wintype_dialog,.true.,wpurp_dialog_openfieldfiles,isys=isys)
           call iw_tooltip("Choose one or more files and load a scalar field for the current system&
-             & from each, with the default options (Load Field... has all the options)",ttshown)
+             & from each, with the default options (Load Field... has all the options)",ttshown,why=whytree)
 
           ! File -> Separator
           call igSeparator()
@@ -1567,7 +1618,8 @@ contains
           call igSeparator()
 
           ! File -> Quit
-          launchquit = launchquit .or. iw_menuitem("Quit",BIND_QUIT)
+          ok = iw_menuitem("Quit",BIND_QUIT)
+          launchquit = launchquit .or. ok
           call iw_tooltip("Quit critic2",ttshown)
 
           call igEndMenu()
@@ -1590,7 +1642,7 @@ contains
              call report_errmsg("undo")
           end if
           call iw_tooltip("Undo the last change to the geometry or the objects of this system",&
-             ttshown)
+             ttshown,why=why_if(isysvok,"there is nothing to undo",whyview))
 
           ! Edit -> Redo
           if (iw_menuitem(trim("Redo " // lredo) // "###menuredo",enabled=(len(lredo) > 0),&
@@ -1600,7 +1652,7 @@ contains
              call report_errmsg("redo")
           end if
           call iw_tooltip("Redo the last undone change to the geometry or the objects of this &
-             &system",ttshown)
+             &system",ttshown,why=why_if(isysvok,"there is nothing to redo",whyview))
 
           ! Edit -> Separator
           call igSeparator()
@@ -1611,12 +1663,13 @@ contains
              call report_errmsg("cut selection")
              sysc(isysv)%sc%nextbuildlists_fixcam = .true.
           end if
-          call iw_tooltip("Copy the selected atoms to the clipboard and remove them from the system",ttshown)
+          call iw_tooltip("Copy the selected atoms to the clipboard and remove them from the system",ttshown,&
+             why=whyview)
 
           ! Edit -> Copy selection
           if (iw_menuitem("Copy",BIND_COPY_SELECTION,enabled=isysvok)) &
              call sysc(isysv)%copy_highlighted()
-          call iw_tooltip("Copy the selected atoms to the clipboard",ttshown)
+          call iw_tooltip("Copy the selected atoms to the clipboard",ttshown,why=whyview)
 
           ! Edit -> Paste, only while the cursor is over a view
           if (iw_menuitem("Paste",BIND_PASTE,enabled=(sysclip%isfilled .and. isysvok))) then
@@ -1624,7 +1677,8 @@ contains
                 atcenter=.true.)
              sysc(isysv)%sc%nextbuildlists_fixcam = .true.
           end if
-          call iw_tooltip("Paste the clipboard fragment at the mouse position",ttshown)
+          call iw_tooltip("Paste the clipboard fragment at the mouse position",ttshown,&
+             why=why_if(isysvok,why_noclip,whyview))
 
           ! Edit -> Paste as...
           if (iw_beginmenu("Paste as...",enabled=sysclip%isfilled)) then
@@ -1634,10 +1688,12 @@ contains
 
              if (iw_menuitem("New Crystal",enabled=sysclip%haslattice)) &
                 call paste_clipboard(.false.)
-             call iw_tooltip("Paste the clipboard as a new system, a crystal",ttshown)
+             call iw_tooltip("Paste the clipboard as a new system, a crystal",ttshown,&
+                why="the atoms in the clipboard do not come from a crystal")
 
              call igEndMenu()
           end if
+          call iw_tooltip("",ttshown,why=why_noclip)
 
           ! Edit -> Remove selection
           if (iw_menuitem("Remove Selection",BIND_EDITSELECT_REMOVE,enabled=isysvok)) then
@@ -1645,7 +1701,7 @@ contains
              call report_errmsg("remove selection")
              sysc(isysv)%sc%nextbuildlists_fixcam = .true.
           end if
-          call iw_tooltip("Remove the selected atoms from the system",ttshown)
+          call iw_tooltip("Remove the selected atoms from the system",ttshown,why=whyview)
 
           ! Edit -> Separator
           call igSeparator()
@@ -1653,17 +1709,17 @@ contains
           ! Edit -> Select All
           if (iw_menuitem("Select All",BIND_EDITSELECT_SELECT_ALL,enabled=isysvok)) &
              call sysc(isysv)%highlight_all()
-          call iw_tooltip("Select all atoms in the view",ttshown)
+          call iw_tooltip("Select all atoms in the view",ttshown,why=whyview)
 
           ! Edit -> Select None
           if (iw_menuitem("Select None",BIND_CANCEL,enabled=isysvok)) &
              call sysc(isysv)%highlight_clear(.false.)
-          call iw_tooltip("Clear the atom selection in the view",ttshown)
+          call iw_tooltip("Clear the atom selection in the view",ttshown,why=whyview)
 
           ! Edit -> Invert Selection
           if (iw_menuitem("Invert Selection",enabled=isysvok)) &
              call sysc(isysv)%highlight_invert()
-          call iw_tooltip("Toggle the selection of every atom in the view",ttshown)
+          call iw_tooltip("Toggle the selection of every atom in the view",ttshown,why=whyview)
 
           ! Edit -> Separator
           call igSeparator()
@@ -1671,12 +1727,12 @@ contains
           ! Edit -> New from Selection
           if (iw_menuitem("System from Selection",enabled=isysvok)) &
              call sysc(isysv)%new_system_from_highlighted()
-          call iw_tooltip("Create a new system from the selected atoms",ttshown)
+          call iw_tooltip("Create a new system from the selected atoms",ttshown,why=whyview)
 
           ! Edit -> Molecule from Selection
           if (iw_menuitem("Molecule from Selection",enabled=isysvok)) &
              call sysc(isysv)%new_system_from_highlighted(forcemolecule=.true.)
-          call iw_tooltip("Create a new molecule from the selected atoms",ttshown)
+          call iw_tooltip("Create a new molecule from the selected atoms",ttshown,why=whyview)
 
           ! Edit -> Separator
           call igSeparator()
@@ -1686,8 +1742,8 @@ contains
           call iw_tooltip("Reset all preferences, including the key bindings, to their default values",ttshown)
 
           ! Edit -> Preferences...
-          launch(d_preferences) = launch(d_preferences) .or.&
-             iw_menuitem("Preferences...",BIND_PREFERENCES)
+          ok = iw_menuitem("Preferences...",BIND_PREFERENCES)
+          launch(d_preferences) = launch(d_preferences) .or. ok
           call iw_tooltip("Change the user interface settings and key bindings",ttshown)
 
           call igEndMenu()
@@ -1723,7 +1779,8 @@ contains
           ! Windows -> Display selection of the main view
           if (iw_menuitem("Display Settings",enabled=logical(win(iwin_view)%isopen))) &
              idum = stack_create_window(wintype_display,.true.,idparent=iwin_view,orraise=-1)
-          call iw_tooltip("Select the part of the system displayed in the main view",ttshown)
+          call iw_tooltip("Select the part of the system displayed in the main view",ttshown,&
+             why="the main view is closed")
 
           ! Windows -> Alternate view
           if (iw_menuitem("New View Window")) &
@@ -1735,12 +1792,9 @@ contains
 
           ! Windows -> Save layout
           if (iw_menuitem("Save Layout",enabled=persist_settings)) call layout_save()
-          if (persist_settings) then
-             call iw_tooltip("Save the position of the windows and which of them are open, &
-                &to be used every time the program starts",ttshown)
-          else
-             call iw_tooltip("Saving the layout was disabled with -d",ttshown)
-          end if
+          call iw_tooltip("Save the position of the windows and which of them are open, &
+             &to be used every time the program starts",ttshown,&
+             why="saving the layout was disabled with -d")
 
           ! Windows -> Reset layout
           if (iw_menuitem("Reset Layout")) then

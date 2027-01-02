@@ -72,7 +72,7 @@ contains
     use utils, only: iw_text, iw_button, iw_tooltip, iw_dragfloat_real8, iw_dragfloat_realc, iw_calcwidth,&
        iw_inputint, iw_combo_simple, iw_checkbox, iw_coloredit, iw_inputtext, iw_cmap_optstr,&
        iw_separatortext
-    use tools_io, only: string, lower
+    use tools_io, only: string
     type(plane_def), intent(inout) :: d
     integer, intent(in) :: isys
     logical, intent(inout) :: ttshown
@@ -86,7 +86,7 @@ contains
     integer :: i
     logical :: ismol, ch, ch2, okaxes
     real*8 :: axes(3,0:2), a0(3), x1(3), x2(3), e2(3)
-    character(len=:), allocatable :: errmsg, noaxes
+    character(len=:), allocatable :: errmsg
     ! the axes of the plane for the Move and Extend buttons: 0 = its
     ! normal, 1 = u (the first side), 2 = v (the second side)
     character(len=1), parameter :: axlbl(0:2) = (/"n","u","v"/)
@@ -116,12 +116,7 @@ contains
        ! do not define a plane
        call d%corners(isys,a0,x1,x2,axes(:,1),e2,axes(:,0),errmsg)
        okaxes = (len(errmsg) == 0)
-       if (okaxes) then
-          axes(:,2) = (x2 - a0) / norm2(x2 - a0)
-          noaxes = ""
-       else
-          noaxes = " (disabled: " // lower(errmsg(1:1)) // errmsg(2:) // ")"
-       end if
+       if (okaxes) axes(:,2) = (x2 - a0) / norm2(x2 - a0)
        call draw_move()
        if (sec(plane_sec_plane)%more) call draw_region()
     end if
@@ -206,7 +201,7 @@ contains
       end if
       if (iw_button("Pick" // sfx // "pick",sameline=.true.,disabled=pickoff)) ipick = ip
       call iw_tooltip("Pick this point in the view: an atom, a critical point, or a point&
-         & in empty space",ttshown)
+         & in empty space",ttshown,why=why_picking)
       if (ismol) then
          call drag("(Å)" // sfx,x3=d%xp(:,ip),speed=0.01d0,decimal=5,sameline=.true.)
       else
@@ -266,8 +261,7 @@ contains
                call shift(st / bohrtoa * axes(:,j))
                changed = .true.
             end if
-            call iw_tooltip("Displace the plane along " // sg // trim(axdesc(j)) // noaxes,ttshown,&
-               whendisabled=.true.)
+            call iw_tooltip("Displace the plane along " // sg // trim(axdesc(j)),ttshown,why=errmsg)
          end do
       end do
       call iw_text("Step (Å)",alignframe=.true.,gap=.true.)
@@ -329,8 +323,8 @@ contains
                changed = .true.
             end if
             call iw_tooltip("Extend the region by the step at the " // trim(merge("end   ","origin",k == 1)) //&
-               " of its " // trim(merge("first ","second",j == 1)) // " side (" // sg // axlbl(j) // ")" //&
-               noaxes,ttshown,whendisabled=.true.)
+               " of its " // trim(merge("first ","second",j == 1)) // " side (" // sg // axlbl(j) // ")",&
+               ttshown,why=errmsg)
          end do
       end do
 

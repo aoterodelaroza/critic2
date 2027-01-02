@@ -108,6 +108,7 @@ contains
 
     logical :: doquit, goodsys, syschanged, tabopen, ok
     integer :: isys, iview, ihover(2), iu
+    character(len=:), allocatable :: why
     integer(c_int) :: flags
     type(field_ref) :: fref, req
     character(kind=c_char,len=:), allocatable, target :: str1
@@ -234,13 +235,15 @@ contains
     ok = goodsys
     if (ok) ok = field_has_cps(isys,w%cp%fref%id)
     call iw_setpos_bottomright(len("Clear") + len("Close"),2)
+    why = "the field has no critical points to delete"
+    if (.not.goodsys) why = why_nosys
     if (iw_button("Clear",danger=.true.,disabled=.not.ok)) then
        w%cp%pending_del = (/(iu > sys(isys)%c%nneq, iu = 1, sys(isys)%f(w%cp%fref%id)%ncp)/)
        call request_job(w,iview,cpjob_delete)
     end if
     call iw_tooltip("Delete all the critical points of the field except the nuclei. This also&
        & removes the checkpoint file of the field (<field file>.chk_cps), unless writing it is&
-       & disabled in the Run section of the Search tab",ttshown,whendisabled=.true.)
+       & disabled in the Run section of the Search tab",ttshown,whendisabled=.true.,why=why)
     if (iw_button("Close",sameline=.true.)) doquit = .true.
     if (iw_close_event(w%focused())) doquit = .true.
 
@@ -1906,7 +1909,8 @@ contains
           end if
        end if
     end if
-    call iw_tooltip("Write the critical points to the file (the output goes to the output console)",ttshown)
+    call iw_tooltip("Write the critical points to the file (the output goes to the output console)",ttshown,&
+       why=errexp)
     if (len(errexp) > 0) call iw_text(errexp,danger=.true.,sameline=.true.)
 
   end subroutine draw_export_tab
@@ -2130,15 +2134,19 @@ contains
     integer, intent(in) :: iview
     logical, intent(inout) :: ttshown
 
+    character(len=:), allocatable :: why
+
     call iw_text("Single shot",alignframe=.true.)
     call iw_tooltip("Search for a critical point from one point. The new critical point is added&
        & to the list",ttshown)
+    why = form_error(w)
+    if (w%cp%picking > 0) why = why_picking
     if (iw_button("Pick##cpaddpick",sameline=.true.,&
-       disabled=(len(form_error(w)) > 0 .or. w%cp%picking > 0))) &
+       disabled=(len(why) > 0))) &
        call start_pick(w,iview,cppick_add)
     call iw_tooltip("Search for a critical point starting at a point picked in the view: the middle&
        & of a bond if one is clicked, otherwise the clicked point (on the plane through the center of&
-       & the scene)",ttshown)
+       & the scene)",ttshown,why=why)
 
   end subroutine draw_single_shot
 
@@ -2212,7 +2220,7 @@ contains
     end if
     call iw_tooltip("Delete the selected critical points (the nuclei cannot be deleted) with all&
        & their copies in the cell, and trace the bond paths again. If only the nuclei are left,&
-       & the checkpoint file of the field is removed",ttshown)
+       & the checkpoint file of the field is removed",ttshown,why="no critical points are selected")
     if (nsel > 0) call iw_text(string(nsel) // " selected",sameline=.true.)
 
   end subroutine draw_edit_section
@@ -2334,7 +2342,8 @@ contains
     if (iw_button("Pick##" // id,sameline=.true.,disabled=(w%cp%picking > 0))) &
        call start_pick(w,iview,kind,iseed)
     call iw_tooltip("Pick the position in the view: click an atom to use its position, or empty&
-       & space to use the clicked point (on the plane through the center of the scene)",ttshown)
+       & space to use the clicked point (on the plane through the center of the scene)",ttshown,&
+       why=why_picking)
 
   end subroutine pick_button
 
@@ -2536,7 +2545,7 @@ contains
     integer :: i, idel
     logical :: ldum, ok
     real(c_float) :: xcol
-    character(len=:), allocatable :: xunit, errrun, str2
+    character(len=:), allocatable :: xunit, errrun, str2, whye
     character(kind=c_char,len=:), allocatable, target :: str1
     type(ImVec2) :: sz
 
@@ -2627,14 +2636,16 @@ contains
     if (iw_button("Run##cprun",danger=.true.,disabled=(len(errrun) > 0))) &
        call request_job(w,iview,cpjob_search,auto_options(w,isys,iunit))
     call iw_tooltip("Search for the critical points (the calculation blocks the interface&
-       & until it finishes; the output goes to the output console)",ttshown)
+       & until it finishes; the output goes to the output console)",ttshown,why=errrun)
     ok = (len(errrun) == 0) .and. allocated(w%cp%seedx) .and. (w%cp%seedsys == isys)
     if (ok) ok = (size(w%cp%seedx,2) > 0)
+    whye = errrun
+    if (len(whye) == 0) whye = "the seeds give no points to start the search from"
     if (iw_button("Estimate Cost##cpestimate",sameline=.true.,disabled=.not.ok)) &
        call request_job(w,iview,cpjob_estimate)
     call iw_tooltip("Estimate how long the search takes, by timing the searches from a sample&
        & of the seeds (at most a few seconds). The tracing of the bond paths after the search&
-       & is not included",ttshown,whendisabled=.true.)
+       & is not included",ttshown,whendisabled=.true.,why=whye)
     if (len(errrun) > 0) then
        call iw_text(errrun,danger=.true.,sameline=.true.)
     elseif (allocated(w%cp%estimate)) then

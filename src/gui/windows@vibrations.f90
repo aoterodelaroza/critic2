@@ -320,8 +320,8 @@ contains
              win(iview)%sc%forcebuildlists = .true.
              call win(iview)%sc%undo_note("Set cells from q-point")
           end if
-          call iw_tooltip("Change the number of unit cells represented to the suggested value &
-             &(disabled above " // string(maxncell_suggest) // " cells along any direction)",ttshown)
+          call iw_tooltip("Change the number of unit cells represented to the suggested value",ttshown,&
+             why="the suggested value has more than " // string(maxncell_suggest) // " cells along a direction")
        end if
 
        ! set initial value of animation to automatic

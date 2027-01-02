@@ -107,7 +107,7 @@ contains
     integer :: isys, iview, iref, itrep, irep, digits, iselold, nq(3), ilev, nbelow, idum
     real*8 :: tsel, tdum, secs
     character(kind=c_char,len=:), allocatable, target :: s
-    character(len=:), allocatable :: label, whynot
+    character(len=:), allocatable :: label, whynot, why
     type(ImVec2) :: szavail
     real(c_float) :: width, wdiag, szrow, szrowmin, szrowtab, szbut, wtab, wid(6)
     type(ImVec2) :: szdummy
@@ -471,6 +471,8 @@ contains
          end if
 
          ! create a permanent isosurface object from the transient one
+         why = "the orbital is not drawn in the view"
+         if (w%mo_selected == 0) why = "no orbital is selected"
          if (iw_button("Create Object##mocreateobj",disabled=(w%mo_selected == 0 .or. itrep == 0))) then
             ! named the way the orbital is written in the tables and in
             ! the field modifiers (a<n>/b<n>, or the packed index)
@@ -489,7 +491,7 @@ contains
          end if
          call iw_tooltip("Copy the displayed orbital into a permanent isosurface object,&
             & editable from the Objects menu of the view",ttshown,&
-            whendisabled=.true.)
+            whendisabled=.true.,why=why)
        end associate
     end if ! mo_ok
 

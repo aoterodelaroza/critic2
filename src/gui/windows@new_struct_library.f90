@@ -120,6 +120,7 @@ contains
        ldum = iw_inputtext("##libraryfilter",bufsize=255,texta=filter,width=20,sameline=.true.)
        call iw_tooltip("Show only the structures whose name or aliases contain this text",ttshown)
        if (iw_button("Clear",sameline=.true.,disabled=(len_trim(filter) == 0))) filter = ""
+       call iw_tooltip("Show all the structures again",ttshown,why="the filter is empty")
 
        ! some of the selected structures may be hidden by the filter, so keep the count visible
        nsel = 0

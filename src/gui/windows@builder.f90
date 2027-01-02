@@ -610,19 +610,19 @@ contains
     offpick = ""
     if (havesys) then
        if (sys(isys)%c%ismolecule) then
-          offcrys = "crystals only"
+          offcrys = why_nocrys
           offvac = offcrys
           offsel = offcrys
           offpick = offcrys
           if (sys(isys)%c%ncel == 0) offmol = "the molecule has no atoms"
        else
-          offmol = "molecules only"
+          offmol = why_nomol
           if (.not.any(sys(isys)%c%vaclength > iperiod_vacthr)) offvac = "the cell has no vacuum"
           ok = allocated(sysc(isys)%highlight_rgba)
           if (ok) ok = any(sysc(isys)%highlight_rgba >= 0._c_float)
-          if (.not.ok) offsel = "no atoms are selected"
+          if (.not.ok) offsel = why_nosel
           ! a pick in the view does not last while the atoms move
-          if (sysc(isys)%md_run) offpick = "not during a run"
+          if (sysc(isys)%md_run) offpick = why_mdrun
        end if
     end if
 
@@ -709,7 +709,7 @@ contains
        if (associated(win(iview)%sc)) win(iview)%sc%nextbuildlists_fixcam = .true.
     end if
     call iw_tooltip("Refine symmetry: move the atoms onto their symmetry positions exactly",&
-       ttshown,whendisabled=.true.)
+       ttshown,why=why_nosys)
 
     ! the current group, after the tool: space group in a crystal, point
     ! group in a molecule
@@ -767,7 +767,7 @@ contains
        call iw_tooltip("Relax the geometry to the nearest energy minimum, stopping when"//&
           " the maximum force falls below the threshold. Only the atoms selected in the"//&
           " view are moved, the rest are held fixed; with no selection, all of them move",&
-          ttshown,whendisabled=.true.)
+          ttshown,why=why_if(havesys,why_mdrun,why_nosys))
     end if
     if (havesys) then
        ! method combo and force convergence threshold
@@ -817,7 +817,7 @@ contains
     end if
     call iw_tooltip("Recompute the bond connectivity for this system, discarding the bonds"//&
        " created or removed by hand ("//trim(get_bind_keyname(BIND_RECALC_BONDS))//")",&
-       ttshown,whendisabled=.true.)
+       ttshown,why=why_nosys)
     if (iw_button("Restore",danger=.true.,disabled=.not.havesys,sameline=.true.)) then
        w%errmsg = ""
        ! drop any edit session without rebuilding (the geometry is
@@ -830,7 +830,7 @@ contains
     end if
     call iw_tooltip("Restore the system to the original geometry it had when it was"//&
        " first opened, discarding every edit ("//&
-       trim(get_bind_keyname(BIND_REOPEN))//")",ttshown,whendisabled=.true.)
+       trim(get_bind_keyname(BIND_REOPEN))//")",ttshown,why=why_nosys)
 
     ! shortcuts to the windows where the structure can be inspected in
     ! detail: the tabs of View/Edit Geometry, and Dynamics
@@ -1010,6 +1010,7 @@ contains
 
       integer :: idum
       logical :: ok
+      character(len=:), allocatable :: whyb
 
       ok = havesys
       if (ok .and. itab == geomtab_cell) ok = .not.sys(isys)%c%ismolecule
@@ -1021,12 +1022,13 @@ contains
             if (idum > 0) win(idum)%geometry_seltab = itab
          end if
       end if
+      whyb = why_if(havesys,why_nocrys,why_nosys)
       if (itab == geomtab_none) then
          call iw_tooltip("Open the Dynamics window: molecular dynamics and interactive"//&
-            " manipulation of this system",ttshown,whendisabled=.true.)
+            " manipulation of this system",ttshown,why=whyb)
       else
          call iw_tooltip("Open the "//str//" tab of the View/Edit Geometry window for this"//&
-            " system",ttshown,whendisabled=.true.)
+            " system",ttshown,why=whyb)
       end if
 
     end subroutine window_button
@@ -1133,8 +1135,10 @@ contains
       ! palette of these would rebuild ten of them every frame
       if (tooltip_enabled) then
          if (igIsItemHovered(ior(ImGuiHoveredFlags_AllowWhenBlockedByPopup,&
-            ImGuiHoveredFlags_AllowWhenDisabled))) &
-            call iw_tooltip(tool_tooltip(itool),ttshown,whendisabled=.true.)
+            ImGuiHoveredFlags_AllowWhenDisabled))) then
+            call iw_tooltip(tool_tooltip(itool),ttshown,&
+               why=why_if(havesys,"select two to four atoms in the view",why_nosys))
+         end if
       end if
 
     end subroutine tool_button
@@ -1157,11 +1161,7 @@ contains
       call row_cursor(first,iw_framed_gap)
       pressed = iw_icon_togglebutton(strid,icon_tex(icon),fallback,state=state,&
          disabled=(.not.havesys .or. len(off) > 0),framed=.true.)
-      if (len(off) > 0) then
-         call iw_tooltip(ttip // " (" // off // ")",ttshown,whendisabled=.true.)
-      else
-         call iw_tooltip(ttip,ttshown,whendisabled=.true.)
-      end if
+      call iw_tooltip(ttip,ttshown,why=why_if(havesys,off,why_nosys))
       if (pressed) then
          w%errmsg = ""
          if (w%edit_kind /= 0) call w%edit_stop()
@@ -1366,18 +1366,25 @@ contains
       logical, intent(in) :: okapply
 
       logical :: okb
+      character(len=:), allocatable :: whyb
 
       call cellform_newcell_summary(isys,pm,pok,pmsg,split=.true.)
 
       okb = pok .and. okapply
       if (okb) okb = any(abs(pm - eye) > 1d-8)
+      whyb = "the new cell is the same as the current one"
+      if (.not.pok) then
+         whyb = pmsg
+      elseif (.not.okapply) then
+         whyb = why_picking
+      end if
       if (iw_button("Apply##bldnewcellapply",danger=.true.,disabled=.not.okb)) then
          call cellpick_stop()
          call sysc(isys)%transform_cell_matrix(pm,pt,.false.,errmsg=w%errmsg)
          call cell_hold()
          if (len_trim(w%errmsg) == 0) w%builder_tool = it_none
       end if
-      call iw_tooltip("Transform the crystal to the new cell",ttshown,whendisabled=.true.)
+      call iw_tooltip("Transform the crystal to the new cell",ttshown,whendisabled=.true.,why=whyb)
 
     end subroutine panel_newcell
 

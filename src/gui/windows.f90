@@ -51,6 +51,27 @@ module windows
 
   private
 
+  ! reasons a button is disabled that are the same in several windows
+  ! (why in iw_tooltip)
+  character(len=*), parameter :: why_nosys = "the system of this window is not available"
+  character(len=*), parameter :: why_picking = "a pick is in progress (click in the view)"
+  character(len=*), parameter :: why_nosel = "no atoms are selected in the view"
+  character(len=*), parameter :: why_noreal = "the view is not showing the system in real space"
+  character(len=*), parameter :: why_dialog = "a file dialog of this window is open"
+  character(len=*), parameter :: why_noscene = "there is no system in the view"
+  character(len=*), parameter :: why_nocrys = "the system is not a crystal"
+  character(len=*), parameter :: why_nomol = "the system is not a molecule"
+  character(len=*), parameter :: why_mdrun = "the dynamics is running"
+  character(len=*), parameter :: why_noview = "this window has no view to work on"
+  character(len=*), parameter :: why_loading = "the system is still being loaded"
+  character(len=*), parameter :: why_loadingall = "the systems are still being loaded"
+  character(len=*), parameter :: why_group = "this entry is a group, not a system"
+  character(len=*), parameter :: why_nosystems = "no systems are loaded"
+  character(len=*), parameter :: why_novolume = "the region has no volume"
+  character(len=*), parameter :: why_noplot = "the plot is not drawn (open the Plot section)"
+  character(len=*), parameter :: why_nofile = "no file is chosen"
+  public :: why_noscene, why_nocrys, why_nomol, why_loadingall, why_nosystems
+
   ! shared style of the transient region-box preview (extract window and
   ! isosurface editor): color, opacity of the faces, and edge thickness
   real(c_float), parameter :: region_rgb(3) = (/0.35_c_float,0.75_c_float,1.0_c_float/)
@@ -899,8 +920,8 @@ module windows
   end type stm_state
   public :: stm_state
 
-  !> Per-window state of the sigma-holes window (Tools > Field Plots >
-  !> Sigma-Holes, the SIGMAHOLE keyword): the atom that has the
+  !> Per-window state of the sigma-holes window (Tools > Bonding Analysis
+  !> > Sigma-Holes, the SIGMAHOLE keyword): the atom that has the
   !> sigma-holes and the atom it is bonded to, the isosurface of the
   !> electron density on which the electrostatic potential is
   !> examined, a pending pick in the view, the display settings of
@@ -1019,8 +1040,8 @@ module windows
   integer, parameter :: voidsjob_packing = 2 ! volume covered by the atomic spheres
   public :: voids_state
 
-  !> Per-window state of the NCI plot window (Tools > Field Plots > NCI
-  !> Plot..., the NCIPLOT keyword): the density, derivatives and
+  !> Per-window state of the NCI plot window (Tools > Bonding Analysis >
+  !> NCI Plot..., the NCIPLOT keyword): the density, derivatives and
   !> cutoffs (opts; its grid and fragments are filled from the form
   !> when Calculate is pressed), the staged region and grid, the
   !> fragments (selected molecules and fragments picked in the view),
@@ -2812,6 +2833,8 @@ module windows
   public :: regenerate_window_pointers
   public :: objedit_cancel_views
   public :: objedit_busy
+  public :: why_if
+  public :: why_sys
   public :: atoms_moving
   public :: read_output_uout
   public :: fill_input_ci
@@ -2977,6 +3000,16 @@ module windows
        integer, intent(in) :: isys
        logical :: busy
      end function objedit_busy
+     module function why_if(cond,a,b) result(why)
+       logical, intent(in) :: cond
+       character(len=*), intent(in) :: a, b
+       character(len=:), allocatable :: why
+     end function why_if
+     module function why_sys(isys,none) result(why)
+       integer, intent(in) :: isys
+       character(len=*), intent(in) :: none
+       character(len=:), allocatable :: why
+     end function why_sys
      module function view_real(iview) result(ok)
        integer, intent(in) :: iview
        logical :: ok

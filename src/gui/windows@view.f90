@@ -115,6 +115,7 @@ contains
     type(ImVec4) :: tintcol, bgcol
     character(kind=c_char,len=:), allocatable, target :: str1, str2
     character(len=:), allocatable, target :: msg
+    character(len=:), allocatable :: whyr, whyc, whyk
     logical(c_bool) :: is_selected, lcombo
     logical :: hover, okmods, chbuild, chrender, goodsys, ldum, ok, ismol, isatom, isbond
     logical :: isuc, islabelsl, needpick, enabled, enabledr, ispoly, symenabled, istarget
@@ -295,12 +296,18 @@ contains
     ! the real-space toggles act on the objects of the structure, which a
     ! reciprocal-space scene does not have
     enabledr = enabled .and. .not.w%kspace
+    ! the reasons a button of the toolbar is disabled, if it needs a
+    ! scene in real space (whyr) and of a crystal (whyc), or the scene
+    ! of a crystal (whyk)
+    whyr = why_if(enabled,why_noreal,why_noscene)
+    whyk = why_if(enabled,why_nocrys,why_noscene)
+    whyc = why_if(enabled .and. ismol,why_nocrys,whyr)
     ldum = w%annot%shown
     if (iw_icon_togglebutton("annotbutton",icon_tex(icon_ui_annotate),"An",ldum,&
        disabled=.not.enabledr)) call annot_toggle(w)
     call iw_tooltip("Show or hide the annotation toolbar, with the tools that draw 2D and 3D &
        &shapes, texts, measurements, and axes in the view (" //&
-       trim(get_bind_keyname(BIND_VIEW_TOGGLE_ANNOTATE)) // ")",ttshown)
+       trim(get_bind_keyname(BIND_VIEW_TOGGLE_ANNOTATE)) // ")",ttshown,why=whyr)
     call igSameLine(0._c_float,-1._c_float)
     call igSeparatorEx(ImGuiSeparatorFlags_Vertical)
 
@@ -311,7 +318,7 @@ contains
        call note_undo("Show/hide atoms")
     end if
     call iw_tooltip("Show or hide the atoms ("//&
-       trim(get_bind_keyname(BIND_VIEW_TOGGLE_ATOMS)) // ").",ttshown)
+       trim(get_bind_keyname(BIND_VIEW_TOGGLE_ATOMS)) // ").",ttshown,why=whyr)
 
     if (iw_icon_togglebutton("bondstoggle",icon_tex(icon_ui_bonds),"Bn",isbond,disabled=.not.enabledr,&
        sameline=.true.,caption="Bonds")) then
@@ -320,7 +327,7 @@ contains
        call note_undo("Show/hide bonds")
     end if
     call iw_tooltip("Show or hide the bonds ("//&
-       trim(get_bind_keyname(BIND_VIEW_TOGGLE_BONDS)) // ").",ttshown)
+       trim(get_bind_keyname(BIND_VIEW_TOGGLE_BONDS)) // ").",ttshown,why=whyr)
 
     ! labels button: cycle through the label types, with an icon showing
     ! the current type (A = atom name, # = atom index, 4a = Wyckoff site).
@@ -339,7 +346,7 @@ contains
        call note_undo("Change labels")
     end if
     call iw_tooltip("Cycle the labels objects: none, atom name, atom index, Wyckoff site ("//&
-       trim(get_bind_keyname(BIND_VIEW_CYCLE_LABELS)) // ").",ttshown)
+       trim(get_bind_keyname(BIND_VIEW_CYCLE_LABELS)) // ").",ttshown,why=whyr)
 
     if (iw_icon_togglebutton("celltoggle",icon_tex(icon_ui_cell),"Cl",isuc,disabled=(.not.enabledr .or. ismol),&
        sameline=.true.,caption="Cell")) then
@@ -348,7 +355,7 @@ contains
        call note_undo("Show/hide unit cell")
     end if
     call iw_tooltip("Show or hide the unit cell ("//&
-       trim(get_bind_keyname(BIND_VIEW_TOGGLE_CELL)) // "; crystals only).",ttshown,whendisabled=.true.)
+       trim(get_bind_keyname(BIND_VIEW_TOGGLE_CELL)) // ").",ttshown,whendisabled=.true.,why=whyc)
 
     if (iw_icon_togglebutton("polytoggle",icon_tex(icon_ui_polyhedra),"Ph",ispoly,disabled=.not.enabledr,&
        sameline=.true.,caption="Poly")) then
@@ -357,7 +364,7 @@ contains
        call note_undo("Show/hide polyhedra")
     end if
     call iw_tooltip("Show or hide the atomic polyhedra ("//&
-       trim(get_bind_keyname(BIND_VIEW_TOGGLE_POLYHEDRA)) // ").",ttshown)
+       trim(get_bind_keyname(BIND_VIEW_TOGGLE_POLYHEDRA)) // ").",ttshown,why=whyr)
 
     ! toolbar: periodicity button with live a×b×c label
     if (associated(w%sc)) then
@@ -374,8 +381,8 @@ contains
     ldum = iw_button(msg // "###viewperiodicity",disabled=(.not.enabledr .or. ismol),popupcontext=ok,&
        popupflags=ImGuiPopupFlags_MouseButtonLeft,caption="Cells")
     call iw_pop_iconrow_frame()
-    call iw_tooltip("Number of unit cells displayed along the a, b, and c axes (crystals only)",ttshown,&
-       whendisabled=.true.)
+    call iw_tooltip("Number of unit cells displayed along the a, b, and c axes",ttshown,&
+       whendisabled=.true.,why=whyc)
     if (ok) then
        if (associated(w%sc)) then
           if (iw_periodicity_widget(w%sc%disp%ncell,ttshown)) then
@@ -389,7 +396,8 @@ contains
              call transform_to_supercell()
           call iw_tooltip("Apply the displayed periodicity as a cell transformation, so the "//&
              "supercell on screen becomes the new unit cell ("//&
-             trim(get_bind_keyname(BIND_VIEW_TRANSFORM_SUPERCELL))//")",ttshown)
+             trim(get_bind_keyname(BIND_VIEW_TRANSFORM_SUPERCELL))//")",ttshown,&
+             why="the view shows a single cell")
           if (len_trim(w%errmsg) > 0) &
              call iw_text(w%errmsg,danger=.true.,wrap=.true.)
        end if
@@ -402,15 +410,15 @@ contains
     if (iw_icon_togglebutton("kspacetoggle",0_c_int,"k",ldum,disabled=(.not.enabled .or. ismol),&
        sameline=.true.,caption="k-space")) call w%view_set_kspace(.not.w%kspace)
     call iw_tooltip("Switch between the real-space and the reciprocal-space objects of &
-       &this crystal (" // trim(get_bind_keyname(BIND_VIEW_TOGGLE_KSPACE)) // "; crystals only)",ttshown,&
-       whendisabled=.true.)
+       &this crystal (" // trim(get_bind_keyname(BIND_VIEW_TOGGLE_KSPACE)) // ")",ttshown,&
+       whendisabled=.true.,why=whyk)
 
     ! toolbar: camera button, with the projection, camera position, and
     ! camera lock controls in a popup
     call igSameLine(0._c_float,2._c_float * g%Style%ItemSpacing%x)
     ldum = iw_icon_togglebutton("camerabutton",icon_tex(icon_ui_camera),"Cam",&
        disabled=.not.enabled,popupcontext=ok,popupflags=ImGuiPopupFlags_MouseButtonLeft,caption="Camera")
-    call iw_tooltip("Change the camera and scene settings",ttshown)
+    call iw_tooltip("Change the camera and scene settings",ttshown,why=why_noscene)
     if (ok) then
        if (associated(w%sc)) then
           ! projection mode
@@ -520,7 +528,7 @@ contains
        end do
     end if
     call iw_tooltip("Apply the settings of this scene to the systems selected in the&
-       & tree, or to all systems if fewer than two are selected",ttshown)
+       & tree, or to all systems if fewer than two are selected",ttshown,why=whyr)
 
     ! toolbar: reset this scene to the default settings
     if (iw_icon_togglebutton("resetscenebutton",icon_tex(icon_ui_reset),"Rs",&
@@ -528,7 +536,7 @@ contains
        call w%sc%init(w%isys)
        chbuild = .true.
     end if
-    call iw_tooltip("Reset this scene to the default settings",ttshown)
+    call iw_tooltip("Reset this scene to the default settings",ttshown,why=why_noscene)
 
     ! toolbar: display selection button, opens the window that chooses the
     ! part of the system the objects of this view are drawn over
@@ -537,12 +545,12 @@ contains
     if (iw_icon_togglebutton("displaybutton",icon_tex(icon_ui_display),"Ds",&
        disabled=.not.enabledr,sameline=.true.,caption="Show")) &
        idum = stack_create_window(wintype_display,.true.,idparent=w%id,orraise=-1)
-    call iw_tooltip("Select the part of the system displayed in this view",ttshown)
+    call iw_tooltip("Select the part of the system displayed in this view",ttshown,why=whyr)
 
     ! toolbar: draw button, with a popup for adding new objects to the view
     ldum = iw_icon_togglebutton("drawbutton",icon_tex(icon_ui_draw),"Dw",sameline=.true.,&
        disabled=.not.enabled,popupcontext=ok,popupflags=ImGuiPopupFlags_MouseButtonLeft,caption="Draw")
-    call iw_tooltip("Add a new object to the view",ttshown)
+    call iw_tooltip("Add a new object to the view",ttshown,why=why_noscene)
     if (ok .and. w%kspace) then
        ! the reciprocal-space objects
        if (associated(w%sc)) then
@@ -657,7 +665,8 @@ contains
              if (sys(w%isys)%c%ismolecule) symenabled = sys(w%isys)%c%pg%avail
              if (iw_menuitem("Symmetry Elements",enabled=symenabled)) &
                 call w%add_rep_and_edit(reptype_symelem,repflavor_symelem)
-             call iw_tooltip("Display symmetry elements",ttshown)
+             call iw_tooltip("Display symmetry elements",ttshown,&
+                why="the point group of the molecule is not available")
 
              call igEndMenu()
           end if
@@ -671,7 +680,7 @@ contains
           if (iw_menuitem("Other System",enabled=ldum)) &
              call w%add_rep_and_edit(reptype_guest,repflavor_guest)
           call iw_tooltip("Draw another loaded system in this view, in its own coordinates or as placed&
-             & by the Compare Structures window",ttshown)
+             & by the Compare Structures window",ttshown,why="no other system is loaded")
 
           ! fields submenu
           if (iw_beginmenu("Fields")) then
@@ -696,7 +705,8 @@ contains
              if (iw_menuitem("Basin Surface",enabled=(size(imesh) > 0))) &
                 call w%add_rep_and_edit(reptype_surface,repflavor_surface)
              call iw_tooltip("Display the surface of an atomic basin calculated by bisection (Tools >&
-                & Integration > Atomic Properties...)",ttshown)
+                & Integration > Atomic Properties...)",ttshown,&
+                why="no atomic basin has been calculated by bisection")
 
              call igEndMenu()
           end if
@@ -758,7 +768,7 @@ contains
     ! toolbar: objects list button, with the list of objects in a popup
     ldum = iw_icon_togglebutton("objectsbutton",icon_tex(icon_ui_objects),"Ob",&
        disabled=.not.enabled,sameline=.true.,popupcontext=ok,popupflags=ImGuiPopupFlags_MouseButtonLeft,caption="Objects")
-    call iw_tooltip("Remove and modify the objects in the view",ttshown)
+    call iw_tooltip("Remove and modify the objects in the view",ttshown,why=why_noscene)
     if (ok) then
        if (associated(w%sc)) then
           call iw_separatortext("Objects")
@@ -810,7 +820,7 @@ contains
     ! toolbar: tools button
     ldum = iw_icon_togglebutton("toolsbutton",icon_tex(icon_ui_tools),"Tl",&
        disabled=.not.enabled,sameline=.true.,popupcontext=ok,popupflags=ImGuiPopupFlags_MouseButtonLeft,caption="Tools")
-    call iw_tooltip("Show various tools operating on the view of this system",ttshown)
+    call iw_tooltip("Show various tools operating on the view of this system",ttshown,why=why_noscene)
     if (ok) then
        call show_tools_menu(w%isys,w%id,ttshown)
        call igEndPopup()
@@ -837,7 +847,7 @@ contains
        win(idum)%isys = w%isys
        call win(idum)%sc%reset_animation()
     end if
-    call iw_tooltip("Create a new view for the current scene",ttshown)
+    call iw_tooltip("Create a new view for the current scene",ttshown,why=why_noscene)
 
     ! the selected system combo, at the end of the toolbar row: the
     ! system number and its name, shortened to fit a short width that
@@ -5463,6 +5473,7 @@ contains
 
     integer :: ig, i, k, itype
     logical :: enabled, openpop, ismol
+    character(len=:), allocatable :: whye
     type(ImVec2) :: p0
     integer, allocatable :: tools(:), icons(:)
     character(len=2), allocatable :: falls(:)
@@ -5481,11 +5492,13 @@ contains
 
     ! the editor of the object the tools work on, and the select and
     ! remove tools, for all the object types
+    whye = "the tools are not working on an object"
+    if (.not.enabled) whye = why_noscene
     if (iw_icon_togglebutton("annoteditbutton",icon_tex(icon_ui_objprops),"Ed",&
        disabled=.not.enabled .or. .not.annot_valid(w,annot_irep(w),0),caption="Edit")) &
        call w%annot_edit_object()
     call iw_tooltip("Open the editor of the object the tools are working on: the list of its &
-       &items, and their colors, sizes, and styles",ttshown)
+       &items, and their colors, sizes, and styles",ttshown,why=whye)
     call objtool_list(0,tools,icons,falls)
     do i = 1, size(tools)
        call tool_button(0,tools(i),icons(i),falls(i),.true.,"",caption=trim(rowcaps(i)))
@@ -5507,7 +5520,8 @@ contains
        call igGetItemRectMin(p0)
        call igSameLine(0._c_float,1._c_float)
        if (iw_flyout_button("##annotmore" // string(ig),disabled=.not.enabled)) openpop = .true.
-       call iw_tooltip("More " // trim(repflavor_name(annot_flavor(itype))) // " tools",ttshown)
+       call iw_tooltip("More " // trim(repflavor_name(annot_flavor(itype))) // " tools",ttshown,&
+          why=why_noscene)
        call iw_caption_below(trim(annot_caption(ig)),xmin=p0%x)
 
        strpop = "##annotpopup" // string(ig) // c_null_char
@@ -5565,8 +5579,10 @@ contains
          end if
       end if
       if (tooltip_enabled) then
-         if (igIsItemHovered(ImGuiHoveredFlags_None)) &
-            call iw_tooltip(objtool_hint(itype,itool) // more,ttshown)
+         if (igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) then
+            call iw_tooltip(objtool_hint(itype,itool) // more,ttshown,&
+               why=why_if(enabled,why_nocrys,why_noscene))
+         end if
       end if
 
     end subroutine tool_button
@@ -5655,8 +5671,8 @@ contains
             call igCloseCurrentPopup()
          end if
          call iw_tooltip("Lattice shift: click atoms to draw them one cell along " // dirs(k) //&
-            " (crystals only). Click the armed direction again to turn the tool off",ttshown,&
-            whendisabled=.true.)
+            ". Click the armed direction again to turn the tool off",ttshown,&
+            why=why_nocrys)
          if (k == 1) call igGetItemRectMin(pmin)
       end do
       call iw_caption_below("Lattice Shift",xmin=pmin%x)
