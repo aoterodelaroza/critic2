@@ -1,0 +1,21 @@
+## check: 010_grdvec_nonorth.cro -a1e-8
+## sed: 010_grdvec_nonorth.cro '/List of gradient paths traced/,/^$/d'
+## check: 010_grdvec_nonorth-gen-label.gnu -a1e-5
+## check: 010_grdvec_nonorth-gen.gnu -a1e-5
+## check: 010_grdvec_nonorth-gen.iso -a1e-5
+## delete: 010_grdvec_nonorth-gen.dat 010_grdvec_nonorth-gen.neg.iso
+## labels: regression quick nodata
+
+crystal library mgo
+grdvec
+ root 010_grdvec_nonorth-gen
+ plane -0.6 -0.6 0 0.6 -0.6 0 0 0.6 0
+ cpall
+ check
+  0.22384 0 0
+  -0.22384 0 0
+  0 0.22384 0
+  0 -0.22384 0
+ endcheck
+ contour f 21 21 log 5
+end

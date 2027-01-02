@@ -1,0 +1,16 @@
+## check: 012_grdvec_ring.cro -a1e-8
+## sed: 012_grdvec_ring.cro '/List of gradient paths traced/,/^$/d'
+## check: 012_grdvec_ring-gen-label.gnu -a1e-5
+## check: 012_grdvec_ring-gen.gnu -a1e-5
+## delete: 012_grdvec_ring-gen.dat
+## labels: regression quick nodata
+
+molecule library pyridine
+grdvec
+ root 012_grdvec_ring-gen
+ plane 0 -3 -3 0 3 -3 0 -3 3
+ cpall
+ check
+  0.5 0.5 0.522159
+ endcheck
+end

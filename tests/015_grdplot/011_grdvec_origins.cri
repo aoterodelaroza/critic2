@@ -1,0 +1,25 @@
+## check: 011_grdvec_origins.cro -a1e-8
+## sed: 011_grdvec_origins.cro '/List of gradient paths traced/,/^$/d'
+## check: 011_grdvec_origins-gen-label.gnu -a1e-5
+## check: 011_grdvec_origins-gen.gnu -a1e-5
+## delete: 011_grdvec_origins-gen.dat
+## labels: regression quick nodata
+
+crystal library mgo
+grdvec
+ root 011_grdvec_origins-gen
+ plane 0 0 0 1 0 0 0 1 0
+ extendx 0.5 0.5
+ extendy 0.2 0.3
+ outcp 1.2 1.2
+ hmax 0.2
+ cp 1 0 12
+ cp 5 0 6
+ orig 0.1 0.2 0 1 1 1
+ check
+  0.5 0 0
+  0.25 0.25 0
+  0 0.22384 0
+  0.1 0.2 0.3
+ endcheck
+end

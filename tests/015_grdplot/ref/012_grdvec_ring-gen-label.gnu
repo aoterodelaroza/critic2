@@ -1,0 +1,11 @@
+set label "N" at     3.000000,    4.417497 center front
+set label "C" at     3.000000,    1.617472 center front
+set label "C" at     4.139575,    3.720388 center front
+set label "C" at     1.860425,    3.720388 center front
+set label "C" at     1.804445,    2.328695 center front
+set label "C" at     4.195555,    2.328695 center front
+set label "H" at     3.000000,    0.532326 center front
+set label "H" at     5.056798,    4.305138 center front
+set label "H" at     0.943202,    4.305138 center front
+set label "H" at     0.846416,    1.820548 center front
+set label "H" at     5.153584,    1.820548 center front

@@ -1,0 +1,67 @@
+* GRDVEC: gradient paths and contours in 2d
+* Name of the output data file: 010_grdvec_nonorth-gen.dat
+  Plane origin:    -0.600000    -0.600000     0.000000 
+  Plane x-end:      0.600000    -0.600000     0.000000 
+  Plane y-end:     -0.000000     0.600000     0.000000 
+* Name of the contour lines file: 010_grdvec_nonorth-gen.iso
+* Name of the negative contour lines file: 010_grdvec_nonorth-gen.neg.iso
+* Plot of the gradient vector field in the plane:
+    r = r0 + u * (r1 - r0) + v * (r2 - r0)
+  where the parametric coordinates u and v go from 0 to 1.
++ Crystal coordinates of r0:    -0.600000     -0.600000      0.000000  
++ Crystal coordinates of r1:     0.600000     -0.600000      0.000000  
++ Crystal coordinates of r2:    -0.000000      0.600000      0.000000  
++ Cartesian coordinates of r0:    -4.774582    -4.774582     0.000000 
++ Cartesian coordinates of r1:     4.774582    -4.774582     0.000000 
++ Cartesian coordinates of r2:     0.000000     4.774582     0.000000 
++ List of candidate in-plane CPs
+# cp       x           y           z
+  1      0.000000    0.000000    0.000000  
+  2      0.000000    0.500000    0.500000  
+  3      0.500000    0.000000    0.500000  
+  4      0.500000    0.500000    0.000000  
+  5      0.500000    0.500000    0.500000  
+  6      0.500000    0.000000    0.000000  
+  7      0.000000    0.500000    0.000000  
+  8      0.000000    0.000000    0.500000  
+  9      0.223840    0.000000    0.000000  
+  10     0.776160    0.000000    0.000000  
+  11     0.000000    0.223840    0.000000  
+  12     0.000000    0.776160    0.000000  
+
++ Pruning actions on the in-plane CP list
+  CP 1 created 1 copies in plane (hmin = 0.000000)
+  CP 2 created 0 copies in plane (hmin = 3.978818)
+  CP 3 created 0 copies in plane (hmin = 3.978818)
+  CP 4 created 3 copies in plane (hmin = 0.000000)
+  CP 5 created 0 copies in plane (hmin = 3.978818)
+  CP 6 created 1 copies in plane (hmin = 0.000000)
+  CP 7 created 3 copies in plane (hmin = 0.000000)
+  CP 8 created 0 copies in plane (hmin = 3.978818)
+  CP 9 created 1 copies in plane (hmin = 0.000000)
+  CP 10 created 2 copies in plane (hmin = 0.000000)
+  CP 11 created 2 copies in plane (hmin = 0.000000)
+  CP 12 created 1 copies in plane (hmin = 0.000000)
+
++ List of critical points that act as in-plane gradient path generators
+# i       xcrys        ycrys        zcrys    iatr   up down     xplane       yplane
+1        0.000000     0.000000     0.000000     1    0   36    4.774582     4.774582   
+2       -0.500000    -0.500000     0.000000     1    0   36    0.795764     0.795764   
+3        0.500000    -0.500000     0.000000     1    0   36    8.753400     0.795764   
+4        0.500000     0.500000     0.000000     1    0   36    8.753400     8.753400   
+5        0.500000     0.000000     0.000000     1    0   36    8.753400     4.774582   
+6        0.000000    -0.500000     0.000000     1    0   36    4.774582     0.795764   
+7        0.000000     0.500000     0.000000     1    0   36    4.774582     8.753400   
+8        1.000000     0.500000     0.000000     1    0   36   12.732219     8.753400   
+9        0.223840     0.000000     0.000000     0    2    2    6.555819     4.774582   
+10      -0.223840     0.000000     0.000000     0    2    2    2.993345     4.774582   
+11       0.776160     0.000000     0.000000     0    2    2   10.950981     4.774582   
+12       0.000000     0.223840     0.000000     0    2    2    4.774582     6.555819   
+13       1.000000     0.223840     0.000000     0    2    2   12.732219     6.555819   
+14       0.000000    -0.223840     0.000000     0    2    2    4.774582     2.993345   
+
+* Name of the labels file: 010_grdvec_nonorth-gen-label.gnu
+
+* Name of the gnuplot script file: 010_grdvec_nonorth-gen.gnu
+
+

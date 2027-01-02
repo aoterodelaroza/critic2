@@ -1,0 +1,60 @@
+* GRDVEC: gradient paths and contours in 2d
+* Name of the output data file: 012_grdvec_ring-gen.dat
+  Plane origin:    -0.000000    -3.000000    -3.000000 
+  Plane x-end:     -0.000000     3.000000    -3.000000 
+  Plane y-end:      0.000000    -3.000000     3.000000 
+* Plot of the gradient vector field in the plane:
+    r = r0 + u * (r1 - r0) + v * (r2 - r0)
+  where the parametric coordinates u and v go from 0 to 1.
++ Coordinates of r0:    -0.000000    -3.000000    -3.000000 
++ Coordinates of r1:    -0.000000     3.000000    -3.000000 
++ Coordinates of r2:     0.000000    -3.000000     3.000000 
++ List of candidate in-plane CPs
+# cp       x           y           z
+  1      0.000000    0.000000    1.417497  
+  2      0.000000    0.000000   -1.382528  
+  3      0.000000    1.139575    0.720388  
+  4      0.000000   -1.139575    0.720388  
+  5      0.000000   -1.195555   -0.671305  
+  6      0.000000    1.195555   -0.671305  
+  7      0.000000    0.000000   -2.467674  
+  8      0.000000    2.056798    1.305138  
+  9      0.000000   -2.056798    1.305138  
+  10     0.000000   -2.153584   -1.179452  
+  11     0.000000    2.153584   -1.179452  
+  12     0.000000    0.000000    0.004183  
+
++ Pruning actions on the in-plane CP list
+  CP 1 created 1 copies in plane (hmin = 0.000000)
+  CP 2 created 1 copies in plane (hmin = 0.000000)
+  CP 3 created 1 copies in plane (hmin = 0.000000)
+  CP 4 created 1 copies in plane (hmin = 0.000000)
+  CP 5 created 1 copies in plane (hmin = 0.000000)
+  CP 6 created 1 copies in plane (hmin = 0.000000)
+  CP 7 created 1 copies in plane (hmin = 0.000000)
+  CP 8 created 1 copies in plane (hmin = 0.000000)
+  CP 9 created 1 copies in plane (hmin = 0.000000)
+  CP 10 created 1 copies in plane (hmin = 0.000000)
+  CP 11 created 1 copies in plane (hmin = 0.000000)
+  CP 12 created 1 copies in plane (hmin = 0.000000)
+
++ List of critical points that act as in-plane gradient path generators
+# i       xcrys        ycrys        zcrys    iatr   up down     xplane       yplane
+1        0.000000     0.000000     1.417497     1    0   36    3.000000     4.417497   
+2        0.000000     0.000000    -1.382528     1    0   36    3.000000     1.617472   
+3        0.000000     1.139575     0.720388     1    0   36    4.139575     3.720388   
+4        0.000000    -1.139575     0.720388     1    0   36    1.860425     3.720388   
+5        0.000000    -1.195555    -0.671305     1    0   36    1.804445     2.328695   
+6        0.000000     1.195555    -0.671305     1    0   36    4.195555     2.328695   
+7        0.000000     0.000000    -2.467674     1    0   36    3.000000     0.532326   
+8        0.000000     2.056798     1.305138     1    0   36    5.056798     4.305138   
+9        0.000000    -2.056798     1.305138     1    0   36    0.943202     4.305138   
+10       0.000000    -2.153584    -1.179452     1    0   36    0.846416     1.820548   
+11       0.000000     2.153584    -1.179452     1    0   36    5.153584     1.820548   
+12       0.000000     0.000000     0.004183     0    2    2    3.000000     3.004183   
+
+* Name of the labels file: 012_grdvec_ring-gen-label.gnu
+
+* Name of the gnuplot script file: 012_grdvec_ring-gen.gnu
+
+

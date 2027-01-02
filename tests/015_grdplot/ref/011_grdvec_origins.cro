@@ -1,0 +1,54 @@
+* GRDVEC: gradient paths and contours in 2d
+* Name of the output data file: 011_grdvec_origins-gen.dat
+  Plane origin:    -0.062833    -0.025133     0.000000 
+  Plane x-end:      1.062833    -0.025133     0.000000 
+  Plane y-end:     -0.062833     1.037700     0.000000 
+* Plot of the gradient vector field in the plane:
+    r = r0 + u * (r1 - r0) + v * (r2 - r0)
+  where the parametric coordinates u and v go from 0 to 1.
++ Crystal coordinates of r0:    -0.062833     -0.025133      0.000000  
++ Crystal coordinates of r1:     1.062833     -0.025133      0.000000  
++ Crystal coordinates of r2:    -0.062833      1.037700      0.000000  
++ Cartesian coordinates of r0:    -0.500000    -0.200000     0.000000 
++ Cartesian coordinates of r1:     8.457637    -0.200000     0.000000 
++ Cartesian coordinates of r2:    -0.500000     8.257637     0.000000 
++ List of candidate in-plane CPs
+# cp       x           y           z
+  1      0.000000    0.000000    0.000000  
+  2      0.500000    0.500000    0.500000  
+  3      0.500000    0.000000    0.000000  
+  4      0.250000    0.250000    0.000000  
+  5      0.000000    0.223840    0.000000  
+  6      0.100000    0.200000    0.300000  
+
++ Pruning actions on the in-plane CP list
+  CP 1 created 4 copies in plane (hmin = 0.000000)
+  CP 2 created 0 copies in plane (hmin = 3.978818)
+  CP 3 created 2 copies in plane (hmin = 0.000000)
+  CP 4 created 4 copies in plane (hmin = 0.000000)
+  CP 5 created 4 copies in plane (hmin = 0.000000)
+  CP 6 has a large gradient: 1.933116E-02 -> Rejected!
+
++ List of critical points that act as in-plane gradient path generators
+# i       xcrys        ycrys        zcrys    iatr   up down     xplane       yplane
+1        0.100000     0.200000     0.000000     1    1    1    1.295764     1.791527   
+2        0.000000     0.000000     0.000000     1    0   12    0.500000     0.200000   
+3        0.000000     1.000000     0.000000     1    0   12    0.500000     8.157637   
+4        1.000000     0.000000     0.000000     1    0   12    8.457637     0.200000   
+5        1.000000     1.000000     0.000000     1    0   12    8.457637     8.157637   
+6        0.500000     0.000000     0.000000     1    0   36    4.478818     0.200000   
+7        0.500000     1.000000     0.000000     1    0   36    4.478818     8.157637   
+8        0.250000     0.250000     0.000000     0    2    2    2.489409     2.189409   
+9        0.250000     1.250000     0.000000     0    2    2    2.489409    10.147046   
+10       1.250000     0.250000     0.000000     0    2    2   10.447046     2.189409   
+11       1.250000     1.250000     0.000000     0    2    2   10.447046    10.147046   
+12       0.000000     0.223840     0.000000     0    2    2    0.500000     1.981237   
+13       0.000000     1.223840     0.000000     0    2    2    0.500000     9.938874   
+14       1.000000     0.223840     0.000000     0    2    2    8.457637     1.981237   
+15       1.000000     1.223840     0.000000     0    2    2    8.457637     9.938874   
+
+* Name of the labels file: 011_grdvec_origins-gen-label.gnu
+
+* Name of the gnuplot script file: 011_grdvec_origins-gen.gnu
+
+

@@ -1,0 +1,9 @@
+set label "Mg" at     0.500000,    0.200000 center front
+set label "Mg" at     0.500000,    8.157637 center front
+set label "Mg" at     8.457637,    0.200000 center front
+set label "Mg" at     8.457637,    8.157637 center front
+set label "Mg" at     4.478818,    4.178818 center front
+set label "O" at     4.478818,    0.200000 center front
+set label "O" at     4.478818,    8.157637 center front
+set label "O" at     0.500000,    4.178818 center front
+set label "O" at     8.457637,    4.178818 center front

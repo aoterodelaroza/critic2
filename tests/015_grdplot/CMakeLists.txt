@@ -8,6 +8,9 @@ set(TESTS
   007_nciplot_mols     ## nciplot, for molecules
   008_prune_distance   ## prune_distance keyword
   009_ode_mode         ## ode_mode keyword
+  010_grdvec_nonorth   ## grdvec, plane around the origin with non-orthogonal axes
+  011_grdvec_origins   ## grdvec, origins of the paths (cp, orig, check)
+  012_grdvec_ring      ## grdvec, ring critical point in the plot plane
   )
 
 runtests(${TESTS})
