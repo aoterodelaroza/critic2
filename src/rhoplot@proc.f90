@@ -20,47 +20,39 @@ submodule (rhoplot) proc
   implicit none
 
   !xx! private procedures
-  ! subroutine contour(ff,r0,r1,r2,nx,ny,niso,ziso,rootname,dognu,dolabels)
+  ! subroutine contour(ff,rg,nx,ny,niso,ziso,rootname,dognu,dolabels,hmax,isneg)
   ! subroutine relief(rootname,outfile,zmin,zmax)
-  ! subroutine colormap(rootname,outfile,cmopt,r0,r1,r2,dolabels)
+  ! subroutine colormap(rootname,outfile,cmopt,rg,dolabels,hmax)
   ! subroutine hallarpuntos(ff,zc,x,y,nx,ny,np,xc,yc,pic,pjc)
   ! subroutine ordenarpuntos(np,xc,yc,pic,pjc,calpha,iso,nline,npt,lptr,xy,liso)
   ! subroutine linea (x,y,n,luw,ziso)
-  ! subroutine plotvec(r0,r1,r2,autocheck,udat)
-  ! subroutine wrtpath(xpath,nptf,udat,rp0,r01,r02,cosalfa,sinalfa)
-  ! subroutine autochk()
-  ! subroutine grdvec_add_candidate(x,typ,up,dn,fromlist)
-  ! subroutine grdvec_add_origin(x,atr,up,dn)
-  ! subroutine plane_translations(scx,scy,lo,hi)
-  ! function plane_in_region(xc,scx,scy,uvh)
-  ! subroutine write_fichlabel(rootname)
-  ! subroutine write_fichgnu(rootname,dolabels,docontour,dograds)
+  ! subroutine plotvec(rg,norig,orig,udat)
+  ! subroutine wrtpath(p,rg,udat)
+  ! subroutine autochk(rg,hmax,scx,scy,ncand,cand,norig,orig)
+  ! subroutine add_candidate(ncand,cand,x,typ,nup,ndown,fromlist)
+  ! subroutine add_origin(norig,orig,x,around,nup,ndown)
+  ! subroutine write_fichlabel(rootname,rg,hmax)
+  ! subroutine write_fichgnu(rootname,rg,dolabels,docontour,dograds,isneg)
 
-  ! gradient field walk paths database: the origins of the paths
-  ! (norig) and the candidate critical points they are made from
-  ! (newncriticp). The arrays grow as needed (grdvec_add_origin,
-  ! grdvec_add_candidate).
-  integer :: norig
-  integer, allocatable :: grpatr(:), grpup(:), grpdwn(:)
-  real*8, allocatable :: grpx(:,:)
-  real*8  :: grpcpeps
-  real*8  :: r01, r02, a012, sinalfa, cosalfa, cotgalfa
-  real*8  :: rp0(3), rp1(3), rp2(3), rp01(3), rp02(3), rpn(4)
-  real*8  :: amat(3,3), bmat(3,3)
-  real*8  :: outcpx, outcpy
-  integer :: newncriticp
-  integer, allocatable :: newtypcrit(:)
-  real*8, allocatable :: newcriticp(:,:)
-  integer, allocatable :: cpup(:), cpdn(:)
-  logical, allocatable :: newfromlist(:) ! the candidate comes from the CP list
-  logical :: isneg
+  !> A candidate to origin of gradient paths in GRDVEC.
+  type grdvec_candidate
+     real*8 :: x(3) ! position (crystallographic)
+     integer :: typ ! type of critical point (signature)
+     integer :: nup, ndown ! number of paths up and down (both zero: the default of its type)
+     logical :: fromlist ! it comes from the CP list
+  end type grdvec_candidate
 
-  ! label height
-  real*8 :: RHOP_Hmax = 1d-1
+  !> An origin of gradient paths in GRDVEC.
+  type grdvec_origin
+     real*8 :: x(3) ! position (crystallographic)
+     logical :: around ! the paths start around it on the plot plane (or along its eigenvectors)
+     integer :: nup, ndown ! number of paths up and down
+  end type grdvec_origin
 
+  real*8, parameter  :: hmax_def = 1d-1 !< default distance to the plane of the labels and origins (bohr)
+  real*8, parameter  :: grpcpeps = 1d-2 !< maximum gradient of the critical points entered by the user
   real*8, parameter  :: epsdis = 1d-4 !< tolerance of the limits of the plot region (fraction of its axes)
   real*8, parameter  :: epsf = 1d-5 !< distance cutoff (cryst) for strict tests
-  integer, parameter :: RHOP_Mstep = 4000 !< max. number of gp steps
 
 contains
 
@@ -1121,9 +1113,11 @@ contains
     real*8 :: x0(3), x1(3), x2(3), xp(3), du, dv
     real*8 :: uu(3), vv(3), fmin, fmax
     real*8 :: sx0, sy0, zx0, zx1, zy0, zy1, zmin, zmax, rdum
-    logical :: docontour, dorelief, docolormap, fset
+    real*8 :: hmax
+    logical :: docontour, dorelief, docolormap, fset, isneg
     character(len=:), allocatable :: word, outfile, root0, expr
     logical :: ok
+    type(plot_region) :: rg
     integer :: ix, iy, cmopt
     real*8, allocatable :: ff(:,:), ziso(:)
     character(len=:), allocatable :: errmsg
@@ -1161,7 +1155,7 @@ contains
     ny = max(ny,2)
 
     ! read additional options
-    RHOP_Hmax = 1d-1
+    hmax = hmax_def
     fset = .false.
     sx0 = 1d0
     sy0 = 1d0
@@ -1226,7 +1220,7 @@ contains
           zy0 = zy0 / dunit0(iunit)
           zy1 = zy1 / dunit0(iunit)
        elseif (equal(word,'labelz')) then
-          ok = eval_next(RHOP_Hmax,line,lp)
+          ok = eval_next(hmax,line,lp)
           if (.not. ok) then
              call ferror('rhoplot_plane','wrong LABELZ keyword in PLANE',faterr,line,syntax=.true.)
              return
@@ -1346,6 +1340,11 @@ contains
     x1 = sy%c%x2c(x1)
     x2 = sy%c%x2c(x2)
     call plane_scale_extend(x0,x1,x2,sx0,sy0,zx0,zx1,zy0,zy1)
+    if (docontour .or. docolormap) then
+       call rg%set(x0,x1,x2,ok)
+       if (.not.ok) &
+          call ferror('rhoplot_plane','The three points of the plane are on a line',faterr)
+    end if
     uu = (x1-x0) / real(nx-1,8)
     vv = (x2-x0) / real(ny-1,8)
     du = norm2(uu) * dunit0(iunit)
@@ -1395,10 +1394,10 @@ contains
           fmax = maxval(ff)
        end if
        call assign_ziso(niso_type,niso,ziso,fmin,fmax)
-       call contour(ff,x0,x1,x2,nx,ny,niso,ziso,root0,.true.,.true.)
+       call contour(ff,rg,nx,ny,niso,ziso,root0,.true.,.true.,hmax,isneg)
     end if
     if (dorelief) call relief(root0,string(outfile),zmin,zmax)
-    if (docolormap) call colormap(root0,string(outfile),cmopt,x0,x1,x2,.true.)
+    if (docolormap) call colormap(root0,string(outfile),cmopt,rg,.true.,hmax)
 
     if (len_trim(outfile) > 0) then
        call fclose(luout)
@@ -1538,22 +1537,26 @@ contains
     use global, only: fileroot, eval_next, dunit0, iunit
     use tools_io, only: uout, uin, ucopy, getline, lgetword, equal,&
        faterr, ferror, string, ioj_right, fopen_write, getword, fclose
-    use tools_math, only: plane_scale_extend, assign_ziso, cross, &
+    use tools_math, only: plane_scale_extend, assign_ziso, &
        niso_manual, niso_atan, niso_lin, niso_log, niso_bader
     use types, only: scalar_value, realloc, field_evaluation_avail
     character(len=:), allocatable :: line, word, datafile, rootname
     integer :: lpold, lp, udat, i, j
-    integer :: updum, dndum, updum1, dndum1, iatr
+    integer :: updum, dndum, updum1, dndum1, iatr, ncand, norig
     real*8  :: xp(3), rhopt
     logical :: doagain, ok, autocheck
     real*8  :: r0(3), r1(3), r2(3), xdum
-    real*8  :: xo0(3), xo1(3), xo2(3)
+    real*8  :: rx(3,0:2)
     integer :: cpid
     integer :: niso_type, nfi, ix, iy
     real*8 :: sx0, sy0, zx0, zx1, zy0, zy1, rdum
     real*8 :: x0(3), uu(3), vv(3), fmin, fmax
-    logical :: docontour, dograds, goodplane, fset
+    real*8 :: hmax, outcpx, outcpy
+    logical :: docontour, dograds, goodplane, fset, isneg
     integer :: n1, n2, niso
+    type(plot_region) :: rg
+    type(grdvec_candidate), allocatable :: cand(:)
+    type(grdvec_origin), allocatable :: orig(:)
     type(scalar_value) :: res
     real*8, allocatable :: ff(:,:), ziso(:)
     type(field_evaluation_avail) :: request
@@ -1562,13 +1565,13 @@ contains
     write (uout,'("* GRDVEC: gradient paths and contours in 2d")')
 
     ! Initialization
-    call request%field_nder2()
-    grpcpeps = 1d-2
     rootname = trim(fileroot)
     datafile = trim(fileroot) // ".dat"
     autocheck = .false.
     norig = 0
-    newncriticp = 0
+    ncand = 0
+    allocate(cand(10),orig(10))
+    isneg = .false.
     outcpx = 1d0
     outcpy = 1d0
     docontour = .false.
@@ -1580,7 +1583,7 @@ contains
     zx1 = 0d0
     zy0 = 0d0
     zy1 = 0d0
-    RHOP_Hmax = 1d-1
+    hmax = hmax_def
 
     !.Read user options:
     doagain = getline(uin,line,ucopy=ucopy)
@@ -1660,7 +1663,7 @@ contains
 
        else if (equal(word,'hmax')) then
           ok = eval_next (xdum, line, lp)
-          if (ok) RHOP_Hmax = xdum / dunit0(iunit)
+          if (ok) hmax = xdum / dunit0(iunit)
           if (.not. ok) then
              call ferror('rhoplot_grdvec','Wrong hmax line',faterr,line,syntax=.true.)
              return
@@ -1680,7 +1683,7 @@ contains
              call ferror('rhoplot_grdvec','cp not recognized',faterr,line,syntax=.true.)
              return
           end if
-          call grdvec_add_candidate(sy%f(sy%iref)%cpcel(cpid)%x,sy%f(sy%iref)%cpcel(cpid)%typ,&
+          call add_candidate(ncand,cand,sy%f(sy%iref)%cpcel(cpid)%x,sy%f(sy%iref)%cpcel(cpid)%typ,&
              updum,dndum,.true.)
           dograds = .true.
           autocheck = .true.
@@ -1690,7 +1693,7 @@ contains
        else if (equal(word,'cpall')) then
           ! copy cps
           do i = 1, sy%f(sy%iref)%ncpcel
-             call grdvec_add_candidate(sy%f(sy%iref)%cpcel(i)%x,sy%f(sy%iref)%cpcel(i)%typ,0,0,.true.)
+             call add_candidate(ncand,cand,sy%f(sy%iref)%cpcel(i)%x,sy%f(sy%iref)%cpcel(i)%typ,0,0,.true.)
           end do
           dograds = .true.
           autocheck = .true.
@@ -1706,7 +1709,7 @@ contains
           ! copy bcps
           do i = 1, sy%f(sy%iref)%ncpcel
              if (sy%f(sy%iref)%cpcel(i)%typ == -1) &
-                call grdvec_add_candidate(sy%f(sy%iref)%cpcel(i)%x,-1,updum,dndum,.true.)
+                call add_candidate(ncand,cand,sy%f(sy%iref)%cpcel(i)%x,-1,updum,dndum,.true.)
           end do
           dograds = .true.
           autocheck = .true.
@@ -1726,9 +1729,9 @@ contains
           ! copy rcps and bcps
           do i = 1, sy%f(sy%iref)%ncpcel
              if (sy%f(sy%iref)%cpcel(i)%typ == -1) then
-                call grdvec_add_candidate(sy%f(sy%iref)%cpcel(i)%x,-1,updum,dndum,.true.)
+                call add_candidate(ncand,cand,sy%f(sy%iref)%cpcel(i)%x,-1,updum,dndum,.true.)
              else if (sy%f(sy%iref)%cpcel(i)%typ == 1) then
-                call grdvec_add_candidate(sy%f(sy%iref)%cpcel(i)%x,1,updum1,dndum1,.true.)
+                call add_candidate(ncand,cand,sy%f(sy%iref)%cpcel(i)%x,1,updum1,dndum1,.true.)
              end if
           end do
           dograds = .true.
@@ -1752,7 +1755,7 @@ contains
              xp = sy%c%c2x(xp / dunit0(iunit) - sy%c%molx0)
           ok = check_no_extra_word()
           if (.not.ok) return
-          call grdvec_add_origin(xp,iatr,updum,dndum)
+          call add_origin(norig,orig,xp,iatr == 1,updum,dndum)
 
        elseif (equal (word,'check')) then
           ok = check_no_extra_word()
@@ -1773,7 +1776,9 @@ contains
              end if
              ok = check_no_extra_word()
              if (.not.ok) return
-             call grdvec_add_candidate(xp,0,0,0,.false.)
+             if (sy%c%ismolecule) &
+                xp = sy%c%c2x(xp / dunit0(iunit) - sy%c%molx0)
+             call add_candidate(ncand,cand,xp,0,0,0,.false.)
           enddo
           dograds = .true.
           autocheck = .true.
@@ -1908,35 +1913,34 @@ contains
     r1 = sy%c%x2c(r1)
     r2 = sy%c%x2c(r2)
     call plane_scale_extend(r0,r1,r2,sx0,sy0,zx0,zx1,zy0,zy1)
-    if (norm2(cross(r1-r0,r2-r0)) <= 1d-8 * norm2(r1-r0) * norm2(r2-r0)) then
+    call rg%set(r0,r1,r2,ok)
+    if (.not.ok) then
        call ferror('rhoplot_grdvec','The three points of PLANE are on a line',faterr,syntax=.true.)
        return
     end if
-    r0 = sy%c%c2x(r0)
-    r1 = sy%c%c2x(r1)
-    r2 = sy%c%c2x(r2)
 
     ! output the plane
     write (uout,'("* Name of the output data file: ",a)') string(datafile)
-    if (.not.sy%c%ismolecule) then
-       xo0 = r0
-       xo1 = r1
-       xo2 = r2
-    else
-       xo0 = (sy%c%x2c(r0) + sy%c%molx0) * dunit0(iunit)
-       xo1 = (sy%c%x2c(r1) + sy%c%molx0) * dunit0(iunit)
-       xo2 = (sy%c%x2c(r2) + sy%c%molx0) * dunit0(iunit)
-    end if
-    write (uout,'("  Plane origin: ",3(A," "))') (string(xo0(j),'f',12,6,ioj_right),j=1,3)
-    write (uout,'("  Plane x-end:  ",3(A," "))') (string(xo1(j),'f',12,6,ioj_right),j=1,3)
-    write (uout,'("  Plane y-end:  ",3(A," "))') (string(xo2(j),'f',12,6,ioj_right),j=1,3)
+    rx(:,0) = r0
+    rx(:,1) = r1
+    rx(:,2) = r2
+    do i = 0, 2
+       if (sy%c%ismolecule) then
+          rx(:,i) = (rx(:,i) + sy%c%molx0) * dunit0(iunit)
+       else
+          rx(:,i) = sy%c%c2x(rx(:,i))
+       end if
+    end do
+    write (uout,'("  Plane origin: ",3(A," "))') (string(rx(j,0),'f',12,6,ioj_right),j=1,3)
+    write (uout,'("  Plane x-end:  ",3(A," "))') (string(rx(j,1),'f',12,6,ioj_right),j=1,3)
+    write (uout,'("  Plane y-end:  ",3(A," "))') (string(rx(j,2),'f',12,6,ioj_right),j=1,3)
 
     ! calculate the contour plot
     if (docontour) then
        allocate(ff(n1,n2))
-       x0 = sy%c%x2c(r0)
-       uu = sy%c%x2c((r1-r0) / real(n1-1,8))
-       vv = sy%c%x2c((r2-r0) / real(n2-1,8))
+       x0 = rg%x0
+       uu = rg%a / real(n1-1,8)
+       vv = rg%b / real(n2-1,8)
        request = rhoplot_nti_request(nfi)
        !$omp parallel do private(xp,res,rhopt) schedule(dynamic)
        do ix = 1, n1
@@ -1953,23 +1957,50 @@ contains
           fmax = maxval(ff)
        end if
        call assign_ziso(niso_type,niso,ziso,fmin,fmax)
-       call contour(ff,r0,r1,r2,n1,n2,niso,ziso,rootname,.false.,.false.)
+       call contour(ff,rg,n1,n2,niso,ziso,rootname,.false.,.false.,hmax,isneg)
        if (allocated(ziso)) deallocate(ziso)
        deallocate(ff)
     end if
 
+    ! the origins of the gradient paths, and the paths
+    call print_plane()
+    if (autocheck) call autochk(rg,hmax,outcpx,outcpy,ncand,cand,norig,orig)
     udat = fopen_write(datafile)
-    call plotvec(r0,r1,r2,autocheck,udat)
+    call plotvec(rg,norig,orig,udat)
     call fclose(udat)
 
-    ! print labels (plane info is common)
-    call write_fichlabel(rootname)
+    ! print labels
+    call write_fichlabel(rootname,rg,hmax)
 
-    ! print gnuplot (plane info is common)
-    call write_fichgnu(rootname,.true.,docontour,dograds)
+    ! print gnuplot
+    call write_fichgnu(rootname,rg,.true.,docontour,dograds,isneg)
     write (uout,*)
 
   contains
+
+    !> Write the plane to the output.
+    subroutine print_plane()
+      character*2, parameter :: lbl(0:2) = (/"r0","r1","r2"/)
+      integer :: k
+
+      write (uout,'("* Plot of the gradient vector field in the plane:")')
+      write (uout,'("    r = r0 + u * (r1 - r0) + v * (r2 - r0)")')
+      write (uout,'("  where the parametric coordinates u and v go from 0 to 1.")')
+      if (.not.sy%c%ismolecule) then
+         do k = 0, 2
+            write (uout,'("+ Crystal coordinates of ",A,": ",3(A,"  "))') lbl(k), (string(rx(j,k),'f',12,6,ioj_right),j=1,3)
+         end do
+         do k = 0, 2
+            xp = sy%c%x2c(rx(:,k))
+            write (uout,'("+ Cartesian coordinates of ",A,": ",3(A," "))') lbl(k), (string(xp(j),'f',12,6,ioj_right),j=1,3)
+         end do
+      else
+         do k = 0, 2
+            write (uout,'("+ Coordinates of ",A,": ",3(A," "))') lbl(k), (string(rx(j,k),'f',12,6,ioj_right),j=1,3)
+         end do
+      end if
+
+    end subroutine print_plane
 
     function check_no_extra_word()
       character(len=:), allocatable :: aux2
@@ -1984,31 +2015,190 @@ contains
 
   end subroutine rhoplot_grdvec
 
+  !> Set the plot region from its origin (x0), the end of the first
+  !> side (x1), and the end of the second side (x2), in Cartesian
+  !> coordinates (bohr). Returns ok = .false. if the three points are on
+  !> a line.
+  module subroutine plot_region_set(rg,x0,x1,x2,ok)
+    use tools_math, only: cross, matinv
+    class(plot_region), intent(inout) :: rg
+    real*8, intent(in) :: x0(3), x1(3), x2(3)
+    logical, intent(out) :: ok
+
+    real*8 :: xn(3), xnn
+
+    rg%x0 = x0
+    rg%a = x1 - x0
+    rg%b = x2 - x0
+    rg%ra = norm2(rg%a)
+    rg%rb = norm2(rg%b)
+    xn = cross(rg%a,rg%b)
+    xnn = norm2(xn)
+    ok = (xnn > 1d-8 * rg%ra * rg%rb)
+    if (.not.ok) return
+
+    rg%cosab = dot_product(rg%a,rg%b) / (rg%ra * rg%rb)
+    rg%sinab = xnn / (rg%ra * rg%rb)
+    rg%en = xn / xnn
+    rg%e1 = rg%a / rg%ra
+    rg%e2 = cross(rg%en,rg%e1)
+    rg%c2p(:,1) = rg%a
+    rg%c2p(:,2) = rg%b
+    rg%c2p(:,3) = rg%en
+    call matinv(rg%c2p,3)
+
+  end subroutine plot_region_set
+
+  !> The coordinates in the region of a point x (Cartesian, bohr): the
+  !> fractions of the two sides and the height over the plane (bohr).
+  pure module function plot_region_uvh(rg,x) result(uvh)
+    class(plot_region), intent(in) :: rg
+    real*8, intent(in) :: x(3)
+    real*8 :: uvh(3)
+
+    uvh = matmul(rg%c2p,x - rg%x0)
+
+  end function plot_region_uvh
+
+  !> The position in the plot (bohr; x along the first side, from the
+  !> origin of the region) of the point with coordinates uvh.
+  pure module function plot_region_xy(rg,uvh) result(xy)
+    class(plot_region), intent(in) :: rg
+    real*8, intent(in) :: uvh(3)
+    real*8 :: xy(2)
+
+    xy(1) = uvh(1) * rg%ra + uvh(2) * rg%rb * rg%cosab
+    xy(2) = uvh(2) * rg%rb * rg%sinab
+
+  end function plot_region_xy
+
+  !> Clip the segment between two points, given by their coordinates in
+  !> the region (uvh0 and uvh1), at the limits of the region. Returns
+  !> whether any part of it is inside (visible) and, if so, that part:
+  !> from t0 to t1, with t = 0 at the first point and t = 1 at the
+  !> second. The height over the plane is not used.
+  pure module subroutine plot_region_clip(rg,uvh0,uvh1,visible,t0,t1)
+    class(plot_region), intent(in) :: rg
+    real*8, intent(in) :: uvh0(3), uvh1(3)
+    logical, intent(out) :: visible
+    real*8, intent(out) :: t0, t1
+
+    integer :: k
+    real*8 :: d, ta, tb
+
+    t0 = 0d0
+    t1 = 1d0
+    visible = .true.
+    do k = 1, 2
+       d = uvh1(k) - uvh0(k)
+       if (d == 0d0) then
+          visible = visible .and. (uvh0(k) >= -epsdis) .and. (uvh0(k) <= 1d0 + epsdis)
+       else
+          ta = (-epsdis - uvh0(k)) / d
+          tb = (1d0 + epsdis - uvh0(k)) / d
+          t0 = max(t0,min(ta,tb))
+          t1 = min(t1,max(ta,tb))
+       end if
+    end do
+    visible = visible .and. (t0 <= t1)
+
+  end subroutine plot_region_clip
+
+  !> Find the lattice copies of point x (crystallographic coordinates
+  !> of crystal c) closer than hmax (bohr) to the plane and inside the
+  !> region with its sides scaled by scx and scy: between 1-scx and scx
+  !> along the first, and 1-scy and scy along the second. Returns
+  !> the number of copies (n), the lattice vectors (lvec(:,1:n)), their
+  !> coordinates in the region (uvh(:,1:n)), and the minimum distance to
+  !> the plane of the copies tried (hmin, bohr). In a molecule, the only
+  !> copy is the point itself.
+  module subroutine plot_region_copies(rg,c,x,scx,scy,hmax,n,lvec,uvh,hmin)
+    use crystalmod, only: crystal
+    use types, only: realloc
+    class(plot_region), intent(in) :: rg
+    type(crystal), intent(in) :: c
+    real*8, intent(in) :: x(3)
+    real*8, intent(in) :: scx, scy, hmax
+    integer, intent(out) :: n
+    integer, allocatable, intent(inout) :: lvec(:,:)
+    real*8, allocatable, intent(inout) :: uvh(:,:)
+    real*8, intent(out) :: hmin
+
+    integer :: i, j, k, lo(3), hi(3)
+    real*8 :: u(0:1), v(0:1), xc(3), xmin(3), xmax(3), p(3)
+
+    n = 0
+    hmin = huge(1d0)
+    if (.not.allocated(lvec)) allocate(lvec(3,10))
+    if (.not.allocated(uvh)) allocate(uvh(3,10))
+
+    ! the limits of the scaled region
+    u = (/1d0 - scx - epsdis, scx + epsdis/)
+    v = (/1d0 - scy - epsdis, scy + epsdis/)
+
+    ! the lattice translations to try, from the extent of the corners of
+    ! the region: a point of the main cell plus the translation must be
+    ! between xmin and xmax
+    lo = 0
+    hi = 0
+    if (.not.c%ismolecule) then
+       xmin = huge(1d0)
+       xmax = -huge(1d0)
+       do i = 0, 1
+          do j = 0, 1
+             do k = -1, 1, 2
+                xc = c%c2x(rg%x0 + u(i) * rg%a + v(j) * rg%b + real(k,8) * hmax * rg%en)
+                xmin = min(xmin,xc)
+                xmax = max(xmax,xc)
+             end do
+          end do
+       end do
+       lo = floor(xmin) - 1 - floor(x)
+       hi = ceiling(xmax) - floor(x)
+    end if
+
+    do i = lo(1), hi(1)
+       do j = lo(2), hi(2)
+          do k = lo(3), hi(3)
+             p = rg%uvh(c%x2c(x + real((/i,j,k/),8)))
+             hmin = min(hmin,abs(p(3)))
+             if (p(1) < u(0) .or. p(1) > u(1) .or. p(2) < v(0) .or. p(2) > v(1) .or.&
+                abs(p(3)) > hmax) cycle
+             n = n + 1
+             if (n > size(lvec,2)) call realloc(lvec,3,2*n)
+             if (n > size(uvh,2)) call realloc(uvh,3,2*n)
+             lvec(:,n) = (/i,j,k/)
+             uvh(:,n) = p
+          end do
+       end do
+    end do
+
+  end subroutine plot_region_copies
+
   !xx! private procedures
 
-  !> Contour plots using the 2d-field ff, defined on a plane
-  !> determined by poitns r0, r1, r2 (crystallographic coords.). The
-  !> number of points in each direction is nx and ny. ziso(1:niso) is the
+  !> Contour plots using the 2d-field ff, defined on the plot region
+  !> rg. The number of points in each direction is nx and ny. ziso(1:niso) is the
   !> array contaiing the contour levels. rootname is the root for all
   !> the files generated (.iso, .neg.iso, -grd.dat, -label.gnu,
-  !> .gnu). If dolabels, write the labels file. If dognu, write the
-  !> gnu file.
-  subroutine contour(ff,r0,r1,r2,nx,ny,niso,ziso,rootname,dognu,dolabels)
-    use systemmod, only: sy
-    use tools_io, only: fopen_write, uout, string, faterr, ferror, fclose
-    use tools_math, only: cross, det3, matinv
+  !> .gnu). If dolabels, write the labels file, with the critical
+  !> points closer than hmax to the plane. If dognu, write the gnu
+  !> file. Returns in isneg whether ff has negative values.
+  subroutine contour(ff,rg,nx,ny,niso,ziso,rootname,dognu,dolabels,hmax,isneg)
+    use tools_io, only: fopen_write, uout, string, fclose
     integer, intent(in) :: nx, ny
     real*8, intent(in) :: ff(nx,ny)
-    real*8, intent(in) :: r0(3), r1(3), r2(3)
+    type(plot_region), intent(in) :: rg
     integer, intent(in) :: niso
     real*8, intent(in) :: ziso(niso)
     character*(*), intent(in) :: rootname
     logical, intent(in) :: dognu, dolabels
+    real*8, intent(in) :: hmax
+    logical, intent(out) :: isneg
 
     character(len=:), allocatable :: root0, fichiso, fichiso1, fichgnu
     integer :: lud, lud1
     integer :: i, j, nline
-    real*8 :: r012, ua, va, ub, vc
     integer, allocatable :: lptr(:), liso(:)
     real*8, allocatable :: xy(:,:), x(:), y(:)
 
@@ -2027,44 +2217,10 @@ contains
     write (uout,'("* Name of the contour lines file: ",a)') string(fichiso)
     write (uout,'("* Name of the negative contour lines file: ",a)') string(fichiso1)
 
-    ! geometry
-    rp0 = sy%c%x2c(r0)
-    rp1 = sy%c%x2c(r1)
-    rp2 = sy%c%x2c(r2)
-    rp01 = rp1 - rp0
-    rp02 = rp2 - rp0
-    r01 = norm2(rp01)
-    r02 = norm2(rp02)
-    r012 = dot_product(rp01,rp02)
-    cosalfa = r012/r01/r02
-    sinalfa = sqrt(max(1-cosalfa**2,0d0))
-
-    ! unit normal vector and plane equation
-    rpn(1:3) = cross(rp01,rp02)
-    rpn(4) = -dot_product(rpn(1:3),rp0)
-    rpn = rpn / max(norm2(rpn(1:3)),tiny(1d0))
-
-    ! plane to cartesian
-    amat(:,1) = rp01
-    amat(:,2) = rp02
-    amat(:,3) = rpn(1:3)
-
-    ! cartesian to plane
-    if (abs(det3(amat)) < 1d-15) &
-       call ferror('contour','Error in the input plane: singular matrix',faterr)
-    bmat = amat
-    call matinv(bmat,3)
-
-    ! define plane limits
-    ua = 0d0
-    ub = r01
-    va = 0d0
-    vc = r02
-
     ! the contour lines: the positive isovalues in one file and the
     ! rest in the other
     isneg = minval(ff) < 0d0
-    call rhoplot_contour_lines(ff,nx,ny,ub-ua,vc-va,cosalfa,niso,ziso,nline,lptr,xy,liso)
+    call rhoplot_contour_lines(ff,nx,ny,rg%ra,rg%rb,rg%cosab,niso,ziso,nline,lptr,xy,liso)
     do i = 1, nline
        j = lptr(i+1) - lptr(i)
        x = xy(1,lptr(i):lptr(i+1)-1)
@@ -2078,8 +2234,8 @@ contains
     call fclose(lud)
     call fclose(lud1)
 
-    if (dolabels) call write_fichlabel(root0)
-    if (dognu) call write_fichgnu(root0,dolabels,.true.,.false.)
+    if (dolabels) call write_fichlabel(root0,rg,hmax)
+    if (dognu) call write_fichgnu(root0,rg,dolabels,.true.,.false.,isneg)
 
   end subroutine contour
 
@@ -2135,49 +2291,19 @@ contains
   end subroutine relief
 
   !> Write a gnuplot template for the color map plot
-  subroutine colormap(rootname,outfile,cmopt,r0,r1,r2,dolabels)
-    use systemmod, only: sy
-    use tools_math, only: cross, det3, matinv
-    use tools_io, only: fopen_write, uout, string, fclose, ferror ,faterr
+  subroutine colormap(rootname,outfile,cmopt,rg,dolabels,hmax)
+    use tools_io, only: fopen_write, uout, string, fclose
     character*(*), intent(in) :: rootname, outfile
     integer, intent(in) :: cmopt
-    real*8, intent(in) :: r0(3), r1(3), r2(3)
-    logical :: dolabels
+    type(plot_region), intent(in) :: rg
+    logical, intent(in) :: dolabels
+    real*8, intent(in) :: hmax
 
     character(len=:), allocatable :: file, fichlabel
     integer :: lu
-    real*8 :: r012
 
     ! file name
     file = trim(rootname) // '-colormap.gnu'
-
-    ! geometry
-    rp0 = sy%c%x2c(r0)
-    rp1 = sy%c%x2c(r1)
-    rp2 = sy%c%x2c(r2)
-    rp01 = rp1 - rp0
-    rp02 = rp2 - rp0
-    r01 = norm2(rp01)
-    r02 = norm2(rp02)
-    r012 = dot_product(rp01,rp02)
-    cosalfa = r012/r01/r02
-    sinalfa = sqrt(max(1-cosalfa**2,0d0))
-
-    ! unit normal vector and plane equation
-    rpn(1:3) = cross(rp01,rp02)
-    rpn(4) = -dot_product(rpn(1:3),rp0)
-    rpn = rpn / max(norm2(rpn(1:3)),tiny(1d0))
-
-    ! plane to cartesian
-    amat(:,1) = rp01
-    amat(:,2) = rp02
-    amat(:,3) = rpn(1:3)
-
-    ! cartesian to plane
-    if (abs(det3(amat)) < 1d-15) &
-       call ferror('colormap','Error in the input plane: singular matrix',faterr)
-    bmat = amat
-    call matinv(bmat,3)
 
     ! connect unit
     lu = fopen_write(file)
@@ -2215,7 +2341,7 @@ contains
     if (dolabels) then
        fichlabel = trim(rootname) // "-label.gnu"
        write (lu,'("load ''",A,"''")') string(fichlabel)
-       call write_fichlabel(rootname)
+       call write_fichlabel(rootname,rg,hmax)
     end if
 
     if (cmopt == 1) then
@@ -2530,278 +2656,111 @@ contains
 
   end subroutine linea
 
-  !> Plot of the gradient vector field in the plane defined
-  !> by the vectors (r1-r0) & (r2-r0).
-  subroutine plotvec(r0,r1,r2,autocheck,udat)
+  !> Trace the gradient paths of the reference field from the origins
+  !> (orig(1:norig)) and write them to the udat logical unit, on the
+  !> plot region rg.
+  subroutine plotvec(rg,norig,orig,udat)
     use systemmod, only: sy
-    use global, only: dunit0, iunit, iunitname0, prunedist, gcpchange
-    use tools_math, only: cross, matinv
+    use flux, only: flux_seed, flux_path, flux_seeds_circle, flux_seeds_cut, flux_trace
+    use global, only: dunit0, iunit, iunitname0, prunedist
     use tools_io, only: uout, string, ioj_right, ioj_left
-    use param, only: pi
-    use types, only: scalar_value, gpathp, field_evaluation_avail
+    type(plot_region), intent(in) :: rg
+    integer, intent(in) :: norig
+    type(grdvec_origin), intent(in) :: orig(:)
     integer, intent(in) :: udat
-    logical, intent(in) :: autocheck
-    real*8, dimension(3), intent(in) :: r0, r1, r2
 
-    integer :: nptf, i, j, iorig, up1d, up2d, ntotpts, nindex, ntype
-    real*8  :: xstart(3), phii, u1, v1, u, v
-    real*8  :: r012, v1d(3), v2da(3), v2db(3), xo0(3), xo1(3), xo2(3)
-    real*8  :: xtemp(3), xprint(3), c1coef, c2coef, plen
-    integer :: ier
-    type(scalar_value) :: res
-    type(gpathp), allocatable :: xpath(:)
-    type(field_evaluation_avail) :: request
+    integer :: i, j, iorig, ntotpts
+    real*8 :: xy(2), xc(3)
+    integer, allocatable :: nseed(:), irank(:), isig(:)
+    real*8, allocatable :: xprint(:,:)
+    type(flux_seed), allocatable :: seeds(:)
+    type(flux_path), allocatable :: paths(:)
 
-    ! plane metrics
-    rp0 = sy%c%x2c(r0)
-    rp1 = sy%c%x2c(r1)
-    rp2 = sy%c%x2c(r2)
-    r01 = 0d0
-    r02 = 0d0
-    r012 = 0d0
-    do i = 1, 3
-       rp01(i) = rp1(i) - rp0(i)
-       rp02(i) = rp2(i) - rp0(i)
-       r01 = r01 + rp01(i) * rp01(i)
-       r02 = r02 + rp02(i) * rp02(i)
-       r012 = r012 + rp01(i) * rp02(i)
-    enddo
-    r01 = sqrt(r01)
-    r02 = sqrt(r02)
-    cosalfa = r012 / (r01*r02)
-    a012 = acos(cosalfa)
-    sinalfa = sin(a012)
-    cotgalfa = cosalfa / sinalfa
+    allocate(nseed(0:norig),irank(norig),isig(norig),xprint(3,norig),seeds(0))
 
-    ! unit normal vector
-    rpn(1:3) = cross(rp01,rp02)
-    rpn(4) = -dot_product(rpn(1:3),rp0)
-    rpn = rpn / max(norm2(rpn(1:3)),tiny(1d0))
-
-    ! plane to cartesian
-    amat(:,1) = rp01
-    amat(:,2) = rp02
-    amat(:,3) = rpn(1:3)
-
-    ! cartesian to plane
-    bmat = amat
-    call matinv(bmat,3)
-
-    write (uout,'("* Plot of the gradient vector field in the plane:")')
-    write (uout,'("    r = r0 + u * (r1 - r0) + v * (r2 - r0)")')
-    write (uout,'("  where the parametric coordinates u and v go from 0 to 1.")')
-    if (.not.sy%c%ismolecule) then
-       write (uout,'("+ Crystal coordinates of r0: ",3(A,"  "))') (string(r0(j),'f',12,6,ioj_right),j=1,3)
-       write (uout,'("+ Crystal coordinates of r1: ",3(A,"  "))') (string(r1(j),'f',12,6,ioj_right),j=1,3)
-       write (uout,'("+ Crystal coordinates of r2: ",3(A,"  "))') (string(r2(j),'f',12,6,ioj_right),j=1,3)
-       write (uout,'("+ Cartesian coordinates of r0: ",3(A," "))') (string(rp0(j),'f',12,6,ioj_right),j=1,3)
-       write (uout,'("+ Cartesian coordinates of r1: ",3(A," "))') (string(rp1(j),'f',12,6,ioj_right),j=1,3)
-       write (uout,'("+ Cartesian coordinates of r2: ",3(A," "))') (string(rp2(j),'f',12,6,ioj_right),j=1,3)
-    else
-       xo0 = (sy%c%x2c(r0) + sy%c%molx0) * dunit0(iunit)
-       xo1 = (sy%c%x2c(r1) + sy%c%molx0) * dunit0(iunit)
-       xo2 = (sy%c%x2c(r2) + sy%c%molx0) * dunit0(iunit)
-       write (uout,'("+ Coordinates of r0: ",3(A," "))') (string(xo0(j),'f',12,6,ioj_right),j=1,3)
-       write (uout,'("+ Coordinates of r1: ",3(A," "))') (string(xo1(j),'f',12,6,ioj_right),j=1,3)
-       write (uout,'("+ Coordinates of r2: ",3(A," "))') (string(xo2(j),'f',12,6,ioj_right),j=1,3)
-    endif
-    ! Check the in-plane CPs
-    if (autocheck) call autochk()
-
-    !.Run over the points defined as origins:
+    ! the list of origins, and the seeds of their paths: those of
+    ! origin i are nseed(i-1)+1 to nseed(i)
     write (uout,'("+ List of critical points that act as in-plane gradient path generators")')
     write (uout,'("# i       xcrys        ycrys        zcrys    iatr   up down     xplane       yplane")')
+    nseed = 0
     do iorig = 1, norig
-       ! calculate in-plane coordinates
-       xtemp = sy%c%x2c(grpx(:,iorig))
-       xtemp = xtemp - rp0
-       xtemp = matmul(bmat,xtemp)
-       u = (xtemp(1)*r01 + xtemp(2)*r02*cosalfa) * dunit0(iunit)
-       v = xtemp(2)*r02*sinalfa * dunit0(iunit)
+       xc = sy%c%x2c(orig(iorig)%x)
+       xy = rg%xy(rg%uvh(xc)) * dunit0(iunit)
 
-       xtemp = grpx(:,iorig)
-       if (sy%c%ismolecule) &
-          xtemp = (sy%c%x2c(xtemp) + sy%c%molx0) * dunit0(iunit)
+       ! the coordinates of the origin in the output: crystallographic
+       ! (crystals) or molecular (molecules)
+       xprint(:,iorig) = orig(iorig)%x
+       if (sy%c%ismolecule) xprint(:,iorig) = (xc + sy%c%molx0) * dunit0(iunit)
        write (uout,'(99(A,"  "))') string(iorig,length=5,justify=ioj_left), &
-          (string(xtemp(j),'f',decimal=6,length=11,justify=4),j=1,3),&
-          string(grpatr(iorig),length=3,justify=ioj_right), &
-          string(grpup(iorig),length=3,justify=ioj_right), &
-          string(grpdwn(iorig),length=3,justify=ioj_right), &
-          string(u,'f',decimal=6,length=11,justify=4), string(v,'f',decimal=6,length=11,justify=4)
-    enddo
+          (string(xprint(j,iorig),'f',decimal=6,length=11,justify=4),j=1,3),&
+          string(merge(1,0,orig(iorig)%around),length=3,justify=ioj_right), &
+          string(orig(iorig)%nup,length=3,justify=ioj_right), &
+          string(orig(iorig)%ndown,length=3,justify=ioj_right), &
+          (string(xy(j),'f',decimal=6,length=11,justify=4),j=1,2)
+
+       if (orig(iorig)%around) then
+          irank(iorig) = 3
+          isig(iorig) = merge(3,-3,orig(iorig)%nup > 0)
+          call flux_seeds_circle(xc,+1,orig(iorig)%nup,rg%e1,rg%e2,seeds)
+          call flux_seeds_circle(xc,-1,orig(iorig)%ndown,rg%e1,rg%e2,seeds)
+       else
+          call flux_seeds_cut(sy%f(sy%iref),xc,orig(iorig)%nup,orig(iorig)%ndown,rg%en,seeds,&
+             irank(iorig),isig(iorig))
+       end if
+       nseed(iorig) = size(seeds,1)
+    end do
     write (uout,*)
 
-    ! write the data file header
+    ! trace the paths
+    call flux_trace(sy%f(sy%iref),seeds,paths,prunedist)
+
+    ! write the data file
     write (udat,'("# Gradient path information")')
     write (udat,'("# u(",A,") v(",A,") x(",A,") y(",A,") z(",A,") color")') (trim(iunitname0(iunit)),j=1,5)
-    call request%field_nder2()
 
     write (uout,'("+ List of gradient paths traced")')
     write (uout,'("# i       xcrys        ycrys        zcrys        type    up down    pts")')
     do iorig = 1, norig
        ntotpts = 0
-       ! the coordinates of the origin in the output: crystallographic
-       ! (crystals) or molecular (molecules), as in the list above
-       xprint = grpx(:,iorig)
-       grpx(:,iorig) = sy%c%x2c(grpx(:,iorig))
-       if (sy%c%ismolecule) xprint = (grpx(:,iorig) + sy%c%molx0) * dunit0(iunit)
-
-       if (grpatr(iorig) .eq. 1) then
-          ! 3D attraction or repulsion critical points:
-          do i = 1, grpup(iorig)
-             phii = real(i-1,8) * 2d0 * pi / real(grpup(iorig),8)
-             u1 = gcpchange * sin(phii)
-             v1 = gcpchange * cos(phii)
-             u = (u1 - v1 * cotgalfa) / r01
-             v = v1 / (r02 * sinalfa)
-             xstart = grpx(:,iorig) + u * rp01 + v * rp02
-             call sy%f(sy%iref)%gradient(xstart,+1,nptf,ier,.false.,plen,xpath,prunedist,pathini=grpx(:,iorig))
-             nptf = size(xpath,1)
-             call wrtpath(xpath,nptf,udat,rp0,r01,r02,cosalfa,sinalfa)
-             ntotpts = ntotpts + nptf
-          enddo
-          do i = 1, grpdwn(iorig)
-             phii = real(i-1,8) * 2d0 * pi / real(grpdwn(iorig),8)
-             u1 = gcpchange * sin(phii)
-             v1 = gcpchange * cos(phii)
-             u = (u1 - v1 * cotgalfa) / r01
-             v = v1 / (r02 * sinalfa)
-             xstart = grpx(:,iorig) + u * rp01 + v * rp02
-             call sy%f(sy%iref)%gradient(xstart,-1,nptf,ier,.false.,plen,xpath,prunedist,pathini=grpx(:,iorig))
-             nptf = size(xpath,1)
-             call wrtpath(xpath,nptf,udat,rp0,r01,r02,cosalfa,sinalfa)
-             ntotpts = ntotpts + nptf
-          enddo
-          nindex = 3
-          if (grpup(iorig) > 0) then
-             ntype = 3
-          else
-             ntype = -3
-          end if
-
-          write (uout,'(4(A,"  "),"(",A,",",A,") ",3(A,"  "))') &
-             string(iorig,length=5,justify=ioj_left), &
-             (string(xprint(j),'f',decimal=6,length=11,justify=4),j=1,3),&
-             string(nindex,length=3,justify=ioj_right),&
-             string(ntype,length=3,justify=ioj_right),&
-             string(grpup(iorig),length=3,justify=ioj_right),&
-             string(grpdwn(iorig),length=3,justify=ioj_right),&
-             string(ntotpts,length=5,justify=ioj_right)
-       else
-          ! A (3,-1) or (3,+3) critical point:
-          xstart = grpx(:,iorig)
-          call sy%f(sy%iref)%grd(xstart,request,res,periodic=.not.sy%c%ismolecule)
-          if (res%r .eq. 3) then
-             if (res%s .eq. -1) then
-                up1d = +1
-                up2d = -1
-                if (grpup(iorig)  .eq. 0) up1d = 0
-                if (grpdwn(iorig) .eq. 0) up2d = 0
-                v2da(1) = res%hfevec(1,1)
-                v2da(2) = res%hfevec(2,1)
-                v2da(3) = res%hfevec(3,1)
-                v2db(1) = res%hfevec(1,2)
-                v2db(2) = res%hfevec(2,2)
-                v2db(3) = res%hfevec(3,2)
-                v1d(1)  = res%hfevec(1,3)
-                v1d(2)  = res%hfevec(2,3)
-                v1d(3)  = res%hfevec(3,3)
-             else if (res%s .eq. +1) then
-                up1d = -1
-                up2d = +1
-                if (grpup(iorig)  .eq. 0) up2d = 0
-                if (grpdwn(iorig) .eq. 0) up1d = 0
-                v1d(1)  = res%hfevec(1,1)
-                v1d(2)  = res%hfevec(2,1)
-                v1d(3)  = res%hfevec(3,1)
-                v2da(1) = res%hfevec(1,2)
-                v2da(2) = res%hfevec(2,2)
-                v2da(3) = res%hfevec(3,2)
-                v2db(1) = res%hfevec(1,3)
-                v2db(2) = res%hfevec(2,3)
-                v2db(3) = res%hfevec(3,3)
-             else
-                up1d = 0
-                up2d = 0
-             endif
-             if (up2d .ne. 0) then
-                !.2D walk:
-                c1coef = dot_product(v2db,rpn(1:3))
-                c2coef = -dot_product(v2da,rpn(1:3))
-
-                ! the direction where the plane of the two eigenvectors (the
-                ! interatomic surface of a bcp, the ring surface of a rcp)
-                ! cuts the plot plane
-                if (abs(c1coef) < 1d-10 .and. abs(c2coef) < 1d-10) then
-                   ! the two planes coincide: use v2da
-                   xtemp = v2da
-                else
-                   xtemp = c1coef * v2da + c2coef * v2db
-                   xtemp = xtemp / norm2(xtemp)
-                end if
-                xstart = grpx(:,iorig) + gcpchange * xtemp
-                call sy%f(sy%iref)%gradient(xstart,up2d,nptf,ier,.false.,plen,xpath,prunedist,pathini=grpx(:,iorig))
-                nptf = size(xpath,1)
-                call wrtpath(xpath,nptf,udat,rp0,r01,r02,cosalfa,sinalfa)
-                ntotpts = ntotpts + nptf
-                xstart = grpx(:,iorig) - gcpchange * xtemp
-                call sy%f(sy%iref)%gradient(xstart,up2d,nptf,ier,.false.,plen,xpath,prunedist,pathini=grpx(:,iorig))
-                nptf = size(xpath,1)
-                call wrtpath(xpath,nptf,udat,rp0,r01,r02,cosalfa,sinalfa)
-                ntotpts = ntotpts + nptf
-
-             endif
-             if (up1d .ne. 0) then
-                !
-                !.................1D walk:
-                !
-                xstart = grpx(:,iorig) + gcpchange * v1d
-                call sy%f(sy%iref)%gradient(xstart,up1d,nptf,ier,.false.,plen,xpath,prunedist,pathini=grpx(:,iorig))
-                nptf = size(xpath,1)
-                call wrtpath(xpath,nptf,udat,rp0,r01,r02,cosalfa,sinalfa)
-                ntotpts = ntotpts + nptf
-                xstart = grpx(:,iorig) - gcpchange * v1d
-                call sy%f(sy%iref)%gradient(xstart,up1d,nptf,ier,.false.,plen,xpath,prunedist,pathini=grpx(:,iorig))
-                nptf = size(xpath,1)
-                call wrtpath(xpath,nptf,udat,rp0,r01,r02,cosalfa,sinalfa)
-                ntotpts = ntotpts + nptf
-             endif
-          endif
-
-          write (uout,'(4(A,"  "),"(",A,",",A,") ",3(A,"  "))') &
-             string(iorig,length=5,justify=ioj_left), &
-             (string(xprint(j),'f',decimal=6,length=11,justify=4),j=1,3),&
-             string(res%r,length=3,justify=ioj_right),&
-             string(res%s,length=3,justify=ioj_right),&
-             string(grpup(iorig),length=3,justify=ioj_right),&
-             string(grpdwn(iorig),length=3,justify=ioj_right),&
-             string(ntotpts,length=5,justify=ioj_right)
-       endif
-    enddo
+       do i = nseed(iorig-1)+1, nseed(iorig)
+          call wrtpath(paths(i)%p,rg,udat)
+          ntotpts = ntotpts + size(paths(i)%p,1)
+       end do
+       write (uout,'(4(A,"  "),"(",A,",",A,") ",3(A,"  "))') &
+          string(iorig,length=5,justify=ioj_left), &
+          (string(xprint(j,iorig),'f',decimal=6,length=11,justify=4),j=1,3),&
+          string(irank(iorig),length=3,justify=ioj_right),&
+          string(isig(iorig),length=3,justify=ioj_right),&
+          string(orig(iorig)%nup,length=3,justify=ioj_right),&
+          string(orig(iorig)%ndown,length=3,justify=ioj_right),&
+          string(ntotpts,length=5,justify=ioj_right)
+    end do
     write (uout,*)
 
   end subroutine plotvec
 
-  !> Write the gradient path to the udat logical unit, projected on
-  !> the plot plane and clipped at the limits of the plot region.
-  subroutine wrtpath(xpath,nptf,udat,rp0,r01,r02,cosalfa,sinalfa)
+  !> Write the gradient path p to the udat logical unit, projected on
+  !> the plot plane and clipped at the limits of the plot region rg.
+  subroutine wrtpath(p,rg,udat)
     use systemmod, only: sy
     use global, only: prunedist, dunit0, iunit
     use types, only: gpathp
     use param, only: jmlcol, icrd_crys
-    type(gpathp) :: xpath(*)
-    integer, intent(in) :: nptf
+    type(gpathp), intent(in) :: p(:)
+    type(plot_region), intent(in) :: rg
     integer, intent(in) :: udat
-    real*8, intent(in) :: rp0(3), r01, r02, cosalfa, sinalfa
 
-    integer :: i, k, nid1, nid2, iz, rgb(3), icol
+    integer :: i, n, nid1, nid2, iz, rgb(3), icol
     real*8 :: dist1, dist2, dd
-    real*8 :: uv0(2), uv1(2), duv(2), dx(3), t0, t1
+    real*8 :: uvh0(3), uvh1(3), dx(3), t0, t1
     logical :: wasblank, visible
 
+    n = size(p,1)
+    if (n == 0) return
+
     ! identify the endpoints
-    nid1 = sy%c%identify_atom(xpath(1)%x,icrd_crys,dist=dist1,distmax=1.1d0*prunedist)
-    nid2 = sy%c%identify_atom(xpath(nptf)%x,icrd_crys,dist=dist2,distmax=1.1d0*prunedist)
+    nid1 = sy%c%identify_atom(p(1)%x,icrd_crys,dist=dist1,distmax=1.1d0*prunedist)
+    nid2 = sy%c%identify_atom(p(n)%x,icrd_crys,dist=dist2,distmax=1.1d0*prunedist)
     rgb = (/0,0,0/)
     if (nid1 > 0 .and. (dist1 < dist2 .or. nid2 == 0)) then
        iz = sy%c%spc(sy%c%atcel(nid1)%is)%z
@@ -2817,33 +2776,23 @@ contains
     dd = dunit0(iunit)
 
     ! a path with only one point
-    if (nptf == 1) then
-       uv1 = matmul(bmat(1:2,:),xpath(1)%r - rp0)
-       if (all(uv1 >= -epsdis) .and. all(uv1 <= 1d0 + epsdis)) call write_point(xpath(1)%r)
+    uvh1 = rg%uvh(p(1)%r)
+    if (n == 1) then
+       if (all(uvh1(1:2) >= -epsdis) .and. all(uvh1(1:2) <= 1d0 + epsdis)) call write_point(p(1)%r)
        return
     end if
 
     ! run over the segments of the path
     wasblank = .true.
-    uv1 = matmul(bmat(1:2,:),xpath(1)%r - rp0)
-    do i = 2, nptf
+    do i = 2, n
        ! the segment from point i-1 to point i in the coordinates of
-       ! the plot plane (0 to 1 along each axis of the region)
-       uv0 = uv1
-       uv1 = matmul(bmat(1:2,:),xpath(i)%r - rp0)
-       duv = uv1 - uv0
+       ! the plot region
+       uvh0 = uvh1
+       uvh1 = rg%uvh(p(i)%r)
 
        ! the part of the segment inside the plot region: from t0 to
        ! t1, with t = 0 at point i-1 and t = 1 at point i
-       t0 = 0d0
-       t1 = 1d0
-       visible = .true.
-       do k = 1, 2
-          call clip_edge(-duv(k),uv0(k) + epsdis)
-          call clip_edge(duv(k),1d0 + epsdis - uv0(k))
-       end do
-       visible = visible .and. (t0 <= t1)
-
+       call rg%clip(uvh0,uvh1,visible,t0,t1)
        if (.not.visible) then
           ! the whole segment is outside
           if (.not.wasblank) write (udat,*)
@@ -2851,40 +2800,19 @@ contains
        else
           ! the start of a new piece of the path, then the end of
           ! the segment; the piece ends here if the path leaves the region
-          dx = xpath(i)%r - xpath(i-1)%r
-          if (wasblank) then
-             if (t0 > 0d0) then
-                call write_point(xpath(i-1)%r + t0 * dx)
-             else
-                call write_point(xpath(i-1)%r)
-             end if
-          end if
+          dx = p(i)%r - p(i-1)%r
+          if (wasblank) call write_point(p(i-1)%r + t0 * dx)
           wasblank = (t1 < 1d0)
           if (wasblank) then
-             call write_point(xpath(i-1)%r + t1 * dx)
+             call write_point(p(i-1)%r + t1 * dx)
              write (udat,*)
           else
-             call write_point(xpath(i)%r)
+             call write_point(p(i)%r)
           end if
        end if
     enddo
 
   contains
-
-    !> Clip the segment with one of the limits of the region, written
-    !> as p * t <= q: tighten the interval from t0 to t1.
-    subroutine clip_edge(p,q)
-      real*8, intent(in) :: p, q
-
-      if (p == 0d0) then
-         visible = visible .and. (q >= 0d0)
-      elseif (p < 0d0) then
-         t0 = max(t0,q / p)
-      else
-         t1 = min(t1,q / p)
-      end if
-
-    end subroutine clip_edge
 
     !> Write the point x0 (Cartesian) of the path: its coordinates
     !> in the plot, and in space.
@@ -2892,34 +2820,41 @@ contains
       real*8, intent(in) :: x0(3)
 
       integer :: j
-      real*8 :: x(3), uvh(3), uort, vort
+      real*8 :: x(3), xy(2)
 
-      uvh = matmul(bmat,x0 - rp0)
-      uort = uvh(1)*r01 + uvh(2)*r02*cosalfa
-      vort = uvh(2)*r02*sinalfa
+      xy = rg%xy(rg%uvh(x0))
       ! Cartesian coordinates: those of the molecule, in a molecule
       x = x0 + sy%c%molx0
-      write (udat,'(2f15.9,1p,3e15.6,I10)') uort*dd, vort*dd, (x(j)*dd, j = 1, 3), icol
+      write (udat,'(2f15.9,1p,3e15.6,I10)') xy*dd, (x(j)*dd, j = 1, 3), icol
 
     end subroutine write_point
 
   end subroutine wrtpath
 
-  !> Check the candidate critical points: remove repeated points,
-  !> check that those entered by the user (CHECK) are critical
-  !> points, and find the copies of each that lie on the plotting
-  !> plane, which become origins of gradient paths. The candidates
-  !> from the list of critical points are not tested: a critical
-  !> point of a field on a grid that comes from a symmetry operation
-  !> may not have a zero gradient.
-  subroutine autochk()
+  !> Check the candidate critical points (cand(1:ncand)): remove
+  !> repeated points, check that those entered by the user (CHECK)
+  !> are critical points, and find the copies of each that are closer
+  !> than hmax to the plot region rg with its sides scaled by scx and
+  !> scy, which are added to the origins of gradient paths
+  !> (orig(1:norig)). The candidates from the list of critical points
+  !> are not tested: a critical point of a field on a grid that comes
+  !> from a symmetry operation may not have a zero gradient.
+  subroutine autochk(rg,hmax,scx,scy,ncand,cand,norig,orig)
     use systemmod, only: sy
     use global, only: dunit0, iunit
     use tools_io, only: uout, string, ioj_left, ioj_right
     use types, only: scalar_value, field_evaluation_avail
-    integer :: i, j, l1, l2, l3, ncopies, lo(3), hi(3), iatr, iup, idn
-    real*8  :: xp(3), xout(3), xl(3), uvh(3), hmin
-    logical :: inside
+    type(plot_region), intent(in) :: rg
+    real*8, intent(in) :: hmax, scx, scy
+    integer, intent(in) :: ncand
+    type(grdvec_candidate), allocatable, intent(inout) :: cand(:)
+    integer, intent(inout) :: norig
+    type(grdvec_origin), allocatable, intent(inout) :: orig(:)
+
+    integer :: i, j, ncopies, iup, idn
+    integer, allocatable :: lvec(:,:)
+    real*8  :: xp(3), xout(3), hmin
+    real*8, allocatable :: uvh(:,:)
     type(scalar_value) :: res
     type(field_evaluation_avail) :: request
     logical, allocatable :: rejected(:)
@@ -2927,49 +2862,45 @@ contains
     !
     write (uout,'("+ List of candidate in-plane CPs")')
     write (uout,'("# cp       x           y           z")')
-    do i = 1, newncriticp
-       newcriticp(:,i) = newcriticp(:,i) - floor(newcriticp(:,i))
-       xout = newcriticp(:,i)
+    do i = 1, ncand
+       if (.not.sy%c%ismolecule) cand(i)%x = cand(i)%x - floor(cand(i)%x)
+       xout = cand(i)%x
        if (sy%c%ismolecule) xout = (sy%c%x2c(xout) + sy%c%molx0) * dunit0(iunit)
        write (uout,'("  ",4(A,"  "))') string(i,length=3,justify=ioj_left), &
           (string(xout(j),'f',10,6,ioj_right),j=1,3)
     enddo
     write (uout,*)
 
-    ! the lattice translations that can bring a point to the region
-    call plane_translations(outcpx,outcpy,lo,hi)
-
     write (uout,'("+ Pruning actions on the in-plane CP list")')
     call request%field_nder2()
-    allocate(rejected(newncriticp))
+    allocate(rejected(ncand))
     rejected = .false.
-    do i = 1, newncriticp
+    do i = 1, ncand
        if (rejected(i)) cycle
-       xp = newcriticp(:,i)
 
        !.discard repeated points; the one that stays is from the CP
        !.list if any of them is, and takes the number of paths of a
        !.repeated point if it has none of its own
-       do j = i+1, newncriticp
+       do j = i+1, ncand
           if (rejected(j)) cycle
-          if (sy%c%are_close(newcriticp(:,j),xp,epsf)) then
+          if (sy%c%are_close(cand(j)%x,cand(i)%x,epsf)) then
              write (uout,'("  CP ",A," is equivalent to ",A," -> Rejected!")') string(j), string(i)
              rejected(j) = .true.
-             if (newfromlist(j)) newfromlist(i) = .true.
-             if (cpup(i) == 0 .and. cpdn(i) == 0) then
-                cpup(i) = cpup(j)
-                cpdn(i) = cpdn(j)
+             if (cand(j)%fromlist) cand(i)%fromlist = .true.
+             if (cand(i)%nup == 0 .and. cand(i)%ndown == 0) then
+                cand(i)%nup = cand(j)%nup
+                cand(i)%ndown = cand(j)%ndown
              end if
           endif
        enddo
 
        !.Get the properties
-       xp = sy%c%x2c(newcriticp(:,i))
+       xp = sy%c%x2c(cand(i)%x)
        call sy%f(sy%iref)%grd(xp,request,res,periodic=.not.sy%c%ismolecule)
-       if (newfromlist(i)) then
+       if (cand(i)%fromlist) then
           ! from the CP list: its type is that of the field at the
           ! point or, failing that, the type in the list
-          if (res%valid .and. res%r == 3) newtypcrit(i) = res%s
+          if (res%valid .and. res%r == 3) cand(i)%typ = res%s
        elseif (.not.res%valid) then
           write (uout,'("  CP ",A," has an invalid value -> Rejected!")') string(i)
           cycle
@@ -2978,44 +2909,29 @@ contains
              string(i), string(res%gfmod,'e',decimal=6)
           cycle
        else
-          newtypcrit(i) = res%s
+          cand(i)%typ = res%s
        endif
 
        !.The paths from each copy of this point: those given by the
        !.user or the default of its type
-       iatr = 0
-       if (abs(newtypcrit(i)) == 3) iatr = 1
        iup = 2
        idn = 2
-       if (cpup(i) > 0 .or. cpdn(i) > 0) then
-          iup = cpup(i)
-          idn = cpdn(i)
-       elseif (newtypcrit(i) == -3) then
+       if (cand(i)%nup > 0 .or. cand(i)%ndown > 0) then
+          iup = cand(i)%nup
+          idn = cand(i)%ndown
+       elseif (cand(i)%typ == -3) then
           iup = 0
           idn = 36
-       elseif (newtypcrit(i) == +3) then
+       elseif (cand(i)%typ == +3) then
           iup = 36
           idn = 0
        end if
 
-       !.Determine the points to be added as gradient path origins:
-       ncopies = 0
-       hmin = 1d30
-       do l1 = lo(1), hi(1)
-          do l2 = lo(2), hi(2)
-             do l3 = lo(3), hi(3)
-                xl = newcriticp(:,i) + real((/l1,l2,l3/),8)
-
-                !.clip if out of the plotting area
-                inside = plane_in_region(sy%c%x2c(xl),outcpx,outcpy,uvh)
-                hmin = min(hmin,abs(uvh(3)))
-                if (inside) then
-                   ncopies = ncopies + 1
-                   call grdvec_add_origin(xl,iatr,iup,idn)
-                endif
-             end do
-          end do
-       enddo
+       !.The copies close to the plot region are origins of gradient paths
+       call rg%copies(sy%c,cand(i)%x,scx,scy,hmax,ncopies,lvec,uvh,hmin)
+       do j = 1, ncopies
+          call add_origin(norig,orig,cand(i)%x + real(lvec(:,j),8),abs(cand(i)%typ) == 3,iup,idn)
+       end do
        write (uout,'("  CP ",A," created ",A," copies in plane (hmin = ",A,")")') &
           string(i), string(ncopies), string(hmin,'f',decimal=6)
     end do
@@ -3023,137 +2939,65 @@ contains
 
   end subroutine autochk
 
-  !> Add a point to the list of candidate critical points of GRDVEC:
-  !> crystallographic coordinates (x), type in the CP list (typ), number
-  !> of paths up and down (up, dn; both zero for the default of its
-  !> type), and whether it comes from the CP list (fromlist).
-  subroutine grdvec_add_candidate(x,typ,up,dn,fromlist)
-    use types, only: realloc
+  !> Add a point to the list of candidate critical points of GRDVEC
+  !> (cand(1:ncand)); see grdvec_candidate for the rest of the arguments.
+  subroutine add_candidate(ncand,cand,x,typ,nup,ndown,fromlist)
+    integer, intent(inout) :: ncand
+    type(grdvec_candidate), allocatable, intent(inout) :: cand(:)
     real*8, intent(in) :: x(3)
-    integer, intent(in) :: typ, up, dn
+    integer, intent(in) :: typ, nup, ndown
     logical, intent(in) :: fromlist
 
-    integer :: n
+    type(grdvec_candidate), allocatable :: aux(:)
 
-    n = 0
-    if (allocated(newtypcrit)) n = size(newtypcrit,1)
-    if (newncriticp >= n) then
-       n = max(2 * n,100)
-       call realloc(newcriticp,3,n)
-       call realloc(newtypcrit,n)
-       call realloc(cpup,n)
-       call realloc(cpdn,n)
-       call realloc(newfromlist,n)
+    if (ncand >= size(cand,1)) then
+       allocate(aux(2*ncand+10))
+       aux(1:ncand) = cand(1:ncand)
+       call move_alloc(aux,cand)
     end if
-    newncriticp = newncriticp + 1
-    newcriticp(:,newncriticp) = x
-    newtypcrit(newncriticp) = typ
-    cpup(newncriticp) = up
-    cpdn(newncriticp) = dn
-    newfromlist(newncriticp) = fromlist
+    ncand = ncand + 1
+    cand(ncand) = grdvec_candidate(x,typ,nup,ndown,fromlist)
 
-  end subroutine grdvec_add_candidate
+  end subroutine add_candidate
 
-  !> Add an origin of gradient paths to the list of GRDVEC:
-  !> crystallographic coordinates (x), whether the paths start around
-  !> it in the plot plane (atr = 1) or along its eigenvectors (0), and
-  !> the number of paths up and down (up, dn).
-  subroutine grdvec_add_origin(x,atr,up,dn)
-    use types, only: realloc
+  !> Add a point to the list of origins of gradient paths of GRDVEC
+  !> (orig(1:norig)); see grdvec_origin for the rest of the arguments.
+  subroutine add_origin(norig,orig,x,around,nup,ndown)
+    integer, intent(inout) :: norig
+    type(grdvec_origin), allocatable, intent(inout) :: orig(:)
     real*8, intent(in) :: x(3)
-    integer, intent(in) :: atr, up, dn
+    logical, intent(in) :: around
+    integer, intent(in) :: nup, ndown
 
-    integer :: n
+    type(grdvec_origin), allocatable :: aux(:)
 
-    n = 0
-    if (allocated(grpatr)) n = size(grpatr,1)
-    if (norig >= n) then
-       n = max(2 * n,100)
-       call realloc(grpx,3,n)
-       call realloc(grpatr,n)
-       call realloc(grpup,n)
-       call realloc(grpdwn,n)
+    if (norig >= size(orig,1)) then
+       allocate(aux(2*norig+10))
+       aux(1:norig) = orig(1:norig)
+       call move_alloc(aux,orig)
     end if
     norig = norig + 1
-    grpx(:,norig) = x
-    grpatr(norig) = atr
-    grpup(norig) = up
-    grpdwn(norig) = dn
+    orig(norig) = grdvec_origin(x,around,nup,ndown)
 
-  end subroutine grdvec_add_origin
-
-  !> The lattice translations (lo to hi along each axis) that can
-  !> bring a point of the main cell closer than RHOP_Hmax to the
-  !> plot region with its two axes scaled by scx and scy. The plane
-  !> is the one last set (rp0, rp01, rp02 and the unit normal
-  !> rpn). No translations for a molecule.
-  subroutine plane_translations(scx,scy,lo,hi)
-    use systemmod, only: sy
-    real*8, intent(in) :: scx, scy
-    integer, intent(out) :: lo(3), hi(3)
-
-    integer :: i, j, k
-    real*8 :: u, v, xc(3), xmin(3), xmax(3)
-
-    lo = 0
-    hi = 0
-    if (sy%c%ismolecule) return
-
-    ! the extent of the corners of the region in crystallographic
-    ! coordinates
-    xmin = huge(1d0)
-    xmax = -huge(1d0)
-    do i = 0, 1
-       u = merge(scx + epsdis,1d0 - scx - epsdis,i == 1)
-       do j = 0, 1
-          v = merge(scy + epsdis,1d0 - scy - epsdis,j == 1)
-          do k = -1, 1, 2
-             xc = sy%c%c2x(rp0 + u * rp01 + v * rp02 + real(k,8) * RHOP_Hmax * rpn(1:3))
-             xmin = min(xmin,xc)
-             xmax = max(xmax,xc)
-          end do
-       end do
-    end do
-
-    ! a point of the main cell (0 <= x <= 1) plus the translation is
-    ! between xmin and xmax: from floor(xmin) - 1 to floor(xmax). One
-    ! more cell above is a margin.
-    lo = floor(xmin) - 1
-    hi = ceiling(xmax)
-
-  end subroutine plane_translations
-
-  !> Whether the point xc (Cartesian) is closer than RHOP_Hmax to
-  !> the plot region with its two axes scaled by scx and scy.
-  !> Returns in uvh its coordinates along the two axes of the region
-  !> (0 to 1 inside the unscaled region) and its height over the
-  !> plane (bohr). The plane is the one last set (rp0, bmat).
-  function plane_in_region(xc,scx,scy,uvh)
-    real*8, intent(in) :: xc(3), scx, scy
-    real*8, intent(out) :: uvh(3)
-    logical :: plane_in_region
-
-    uvh = matmul(bmat,xc - rp0)
-    plane_in_region = uvh(1) >= 1d0 - scx - epsdis .and. uvh(1) <= scx + epsdis .and.&
-       uvh(2) >= 1d0 - scy - epsdis .and. uvh(2) <= scy + epsdis .and.&
-       abs(uvh(3)) <= RHOP_Hmax
-
-  end function plane_in_region
+  end subroutine add_origin
 
   !> Writes the "label" file to rootname-label.gnu. The labels file
   !> contains the list of critical points contained in the plot
-  !> plane, ready to be read in gnuplot.
-  subroutine write_fichlabel(rootname)
+  !> region rg and closer than hmax to its plane, ready to be read in
+  !> gnuplot.
+  subroutine write_fichlabel(rootname,rg,hmax)
     use global, only: dunit0, iunit
     use systemmod, only: sy
     use tools_io, only: uout, string, fopen_write, fclose, nameguess
     character*(*), intent(in) :: rootname
+    type(plot_region), intent(in) :: rg
+    real*8, intent(in) :: hmax
 
     character(len=:), allocatable :: fichlabel
-    integer :: i, l1, l2, l3, lo(3), hi(3)
-    integer :: lul
-    real*8 :: xcp(3), uvh(3), u, v
-    logical :: inside
+    integer :: i, j, n, lul
+    integer, allocatable :: lvec(:,:)
+    real*8 :: xy(2), hmin
+    real*8, allocatable :: uvh(:,:)
     character*2 :: cpletter
 
     fichlabel = trim(rootname) // "-label.gnu"
@@ -3163,41 +3007,29 @@ contains
 
     ! Create labels file
     lul = fopen_write(fichlabel)
-
-    ! the lattice translations that can bring a point to the region
-    call plane_translations(1d0,1d0,lo,hi)
-
     do i = 1, sy%f(sy%iref)%ncpcel
-       xcp = sy%f(sy%iref)%cpcel(i)%x
-       xcp = xcp - floor(xcp)
-       do l1 = lo(1), hi(1)
-          do l2 = lo(2), hi(2)
-             do l3 = lo(3), hi(3)
-                inside = plane_in_region(sy%c%x2c(xcp + real((/l1,l2,l3/),8)),1d0,1d0,uvh)
-                u = uvh(1)*r01 + uvh(2)*r02*cosalfa
-                v = uvh(2)*r02*sinalfa
+       call rg%copies(sy%c,sy%f(sy%iref)%cpcel(i)%x,1d0,1d0,hmax,n,lvec,uvh,hmin)
+       if (n == 0) cycle
 
-                if (inside) then
-                   ! assign cp letter, check if it is a nucleus
-                   select case (sy%f(sy%iref)%cpcel(i)%typ)
-                   case (3)
-                      cpletter = "c"
-                   case (1)
-                      cpletter = "r"
-                   case (-1)
-                      cpletter = "b"
-                   case (-3)
-                      if (sy%f(sy%iref)%cpcel(i)%isnuc) then
-                         cpletter = nameguess(sy%c%spc(sy%c%at(sy%f(sy%iref)%cpcel(i)%idx)%is)%z,.true.)
-                      else
-                         cpletter = "n"
-                      endif
-                   end select
-                   write (lul,'(3a,f12.6,a,f12.6,a)') 'set label "',trim(cpletter),'" at ',u * dunit0(iunit),&
-                      ',',v * dunit0(iunit),' center front'
-                end if
-             end do
-          end do
+       ! assign cp letter, check if it is a nucleus
+       select case (sy%f(sy%iref)%cpcel(i)%typ)
+       case (3)
+          cpletter = "c"
+       case (1)
+          cpletter = "r"
+       case (-1)
+          cpletter = "b"
+       case default
+          if (sy%f(sy%iref)%cpcel(i)%isnuc) then
+             cpletter = nameguess(sy%c%spc(sy%c%at(sy%f(sy%iref)%cpcel(i)%idx)%is)%z,.true.)
+          else
+             cpletter = "n"
+          endif
+       end select
+       do j = 1, n
+          xy = rg%xy(uvh(:,j)) * dunit0(iunit)
+          write (lul,'(3a,f12.6,a,f12.6,a)') 'set label "',trim(cpletter),'" at ',xy(1),&
+             ',',xy(2),' center front'
        end do
     end do
     call fclose(lul)
@@ -3207,12 +3039,14 @@ contains
   !> Writes the gnuplot file rootname.gnu. If dolabels, write the
   !> labels file too. If docontour, write the .iso (postivie iso
   !> -values) and the .neg.iso (negative iso-values). If dograds,
-  !> write the file containing the gradient paths.
-  subroutine write_fichgnu(rootname,dolabels,docontour,dograds)
+  !> write the file containing the gradient paths. isneg = there are
+  !> negative contours.
+  subroutine write_fichgnu(rootname,rg,dolabels,docontour,dograds,isneg)
     use global, only: iunitname0, iunit, dunit0
     use tools_io, only: uout, string, fopen_write, string, fclose
     character*(*), intent(in) :: rootname
-    logical, intent(in) :: dolabels, docontour, dograds
+    type(plot_region), intent(in) :: rg
+    logical, intent(in) :: dolabels, docontour, dograds, isneg
 
     integer :: lun
     character(len=:), allocatable :: fichgnu, fichlabel, fichiso, fichiso1, fichgrd
@@ -3241,7 +3075,8 @@ contains
     write (lun,*) 'set xlabel "x (',trim(iunitname0(iunit)),' )"'
     write (lun,*) 'set ylabel "y (',trim(iunitname0(iunit)),' )"'
     ! ranges
-    write (lun,18) min(0d0,r02*cosalfa)*dd, max(r01,r01+r02*cosalfa)*dd, 0d0, r02*sinalfa*dd
+    write (lun,18) min(0d0,rg%rb*rg%cosab)*dd, max(rg%ra,rg%ra+rg%rb*rg%cosab)*dd, 0d0,&
+       rg%rb*rg%sinab*dd
     ! labels
     if (dolabels) &
        write (lun,*) 'load "',string(fichlabel),'"'

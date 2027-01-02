@@ -11,6 +11,6 @@ grdvec
  plane 0 -3 -3 0 3 -3 0 -3 3
  cpall
  check
-  0.5 0.5 0.522159
+  0 0 0.004179
  endcheck
 end

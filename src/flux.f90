@@ -57,6 +57,8 @@ module flux
   public  :: flux_seeds_point
   public  :: flux_seeds_sphere
   public  :: flux_seeds_axis
+  public  :: flux_seeds_circle
+  public  :: flux_seeds_cut
   public  :: flux_trace
 
   interface
@@ -81,6 +83,21 @@ module flux
        real*8, intent(in) :: prune
        character(len=:), allocatable, intent(out) :: errmsg
      end subroutine flux_seeds_axis
+     module subroutine flux_seeds_circle(x,iup,npts,e1,e2,seeds)
+       real*8, intent(in) :: x(3)
+       integer, intent(in) :: iup, npts
+       real*8, intent(in) :: e1(3), e2(3)
+       type(flux_seed), allocatable, intent(inout) :: seeds(:)
+     end subroutine flux_seeds_circle
+     module subroutine flux_seeds_cut(f,x,nup,ndown,en,seeds,irank,isig)
+       use fieldmod, only: field
+       type(field), intent(inout) :: f
+       real*8, intent(in) :: x(3)
+       integer, intent(in) :: nup, ndown
+       real*8, intent(in) :: en(3)
+       type(flux_seed), allocatable, intent(inout) :: seeds(:)
+       integer, intent(out) :: irank, isig
+     end subroutine flux_seeds_cut
      module subroutine flux_trace(f,seeds,paths,prune,abortable)
        use fieldmod, only: field
        type(field), intent(inout) :: f

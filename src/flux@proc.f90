@@ -34,6 +34,7 @@ submodule (flux) proc
   ! subroutine flx_graph(flxsym,igraph,cpid,lvec,rgb)
   ! subroutine flx_findthetagrid(lx,ly,r0,R,n,thetavec)
   ! subroutine add_seed(seeds,s)
+  ! subroutine add_seeds(seeds,s)
   ! function cp_seed(x,dir,iup) result(s)
   ! function ball_radius(i,cel)
 
@@ -638,10 +639,7 @@ contains
     if (iup == 0 .or. iup == -ircp) then
        if (method == flux_method_braindead) then
           ! braindead: use an uniform distribution
-          do i = 1, npts
-             angle = 2d0 * pi * real(i-1,8)/real(npts,8)
-             call add_seed(seeds,cp_seed(x,v1 * sin(angle) + v2 * cos(angle),-ircp))
-          end do
+          call flux_seeds_circle(x,-ircp,npts,v1,v2,seeds)
        else if (method == flux_method_quotient) then
           ! use eigenvalue quotient to remap the uniform point distribution
           n = npts / 2
@@ -691,6 +689,107 @@ contains
     end if
 
   end subroutine flux_seeds_axis
+
+  !> Append to seeds npts gradient paths that leave the point at x
+  !> (Cartesian, bohr) in direction iup, with their starting
+  !> directions uniformly spread over the circle in the plane of the
+  !> orthonormal vectors e1 and e2. The first one is along e2.
+  module subroutine flux_seeds_circle(x,iup,npts,e1,e2,seeds)
+    use param, only: pi
+    real*8, intent(in) :: x(3)
+    integer, intent(in) :: iup, npts
+    real*8, intent(in) :: e1(3), e2(3)
+    type(flux_seed), allocatable, intent(inout) :: seeds(:)
+
+    integer :: i
+    real*8 :: phi
+    type(flux_seed), allocatable :: s(:)
+
+    if (npts <= 0) return
+    allocate(s(npts))
+    do i = 1, npts
+       phi = 2d0 * pi * real(i-1,8) / real(npts,8)
+       s(i) = cp_seed(x,sin(phi) * e1 + cos(phi) * e2,iup)
+    end do
+    call add_seeds(seeds,s)
+
+  end subroutine flux_seeds_circle
+
+  !> Append to seeds the gradient paths of field f that leave the BCP
+  !> or RCP at x (Cartesian, bohr) and belong in a plot on the plane
+  !> that contains x and has unit normal en: the two lines where the
+  !> surface of the CP (the interatomic surface of a BCP, down; the
+  !> ring surface of an RCP, up) cuts the plane, and the two paths
+  !> along its axis (the bond paths of a BCP, up; the ring paths of
+  !> an RCP, down), which are in the plane only if the axis is. nup and
+  !> ndown are the number of paths up and down: zero for none, and
+  !> otherwise two, except if the surface is tangent to the plane. In
+  !> that case, that number of paths start uniformly around the CP on
+  !> the surface. Returns the rank (irank) and signature (isig) of
+  !> the CP; no seeds are added if it is not a BCP or an RCP.
+  module subroutine flux_seeds_cut(f,x,nup,ndown,en,seeds,irank,isig)
+    use fieldmod, only: field
+    use types, only: scalar_value, field_evaluation_avail
+    type(field), intent(inout) :: f
+    real*8, intent(in) :: x(3)
+    integer, intent(in) :: nup, ndown
+    real*8, intent(in) :: en(3)
+    type(flux_seed), allocatable, intent(inout) :: seeds(:)
+    integer, intent(out) :: irank, isig
+
+    ! the surface is tangent to the plane if the sine of their angle
+    ! is less than this
+    real*8, parameter :: epstan = 1d-2
+
+    integer :: nsurf, naxis, iaxis
+    real*8 :: va(3), vb(3), vaxis(3), ca, cb, dir(3)
+    type(scalar_value) :: res
+    type(field_evaluation_avail) :: request
+
+    call request%field_nder2()
+    call f%grd(x,request,res,periodic=.not.f%c%ismolecule)
+    irank = res%r
+    isig = res%s
+    if (irank /= 3 .or. abs(isig) /= 1) return
+
+    ! va and vb are the eigenvectors on the surface, vaxis the axis
+    if (isig == -1) then
+       va = res%hfevec(:,1)
+       vb = res%hfevec(:,2)
+       vaxis = res%hfevec(:,3)
+       iaxis = 1
+       naxis = nup
+       nsurf = ndown
+    else
+       va = res%hfevec(:,2)
+       vb = res%hfevec(:,3)
+       vaxis = res%hfevec(:,1)
+       iaxis = -1
+       naxis = ndown
+       nsurf = nup
+    end if
+
+    ! the paths on the surface
+    if (nsurf > 0) then
+       ca = dot_product(vb,en)
+       cb = -dot_product(va,en)
+       if (ca*ca + cb*cb < epstan*epstan) then
+          call flux_seeds_circle(x,-iaxis,max(nsurf,2),vb,va,seeds)
+       else
+          dir = ca * va + cb * vb
+          dir = dir / norm2(dir)
+          call add_seed(seeds,cp_seed(x,dir,-iaxis))
+          call add_seed(seeds,cp_seed(x,-dir,-iaxis))
+       end if
+    end if
+
+    ! the paths along the axis
+    if (naxis > 0) then
+       call add_seed(seeds,cp_seed(x,vaxis,iaxis))
+       call add_seed(seeds,cp_seed(x,-vaxis,iaxis))
+    end if
+
+  end subroutine flux_seeds_cut
 
   !> Trace the gradient paths of field f from seeds, in parallel, and
   !> return them in paths (same order). The points are pruned so that
@@ -1537,17 +1636,26 @@ contains
     type(flux_seed), allocatable, intent(inout) :: seeds(:)
     type(flux_seed), intent(in) :: s
 
+    call add_seeds(seeds,(/s/))
+
+  end subroutine add_seed
+
+  !> Append the seeds in s to the seeds array.
+  subroutine add_seeds(seeds,s)
+    type(flux_seed), allocatable, intent(inout) :: seeds(:)
+    type(flux_seed), intent(in) :: s(:)
+
     type(flux_seed), allocatable :: aux(:)
     integer :: n
 
     if (.not.allocated(seeds)) allocate(seeds(0))
     n = size(seeds,1)
-    allocate(aux(n+1))
+    allocate(aux(n+size(s,1)))
     aux(1:n) = seeds
-    aux(n+1) = s
+    aux(n+1:) = s
     call move_alloc(aux,seeds)
 
-  end subroutine add_seed
+  end subroutine add_seeds
 
   !> The seed of a path that leaves the CP at x (Cartesian) in
   !> direction dir (unit vector) and direction iup.

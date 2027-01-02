@@ -38,6 +38,26 @@ module rhoplot
   public :: rhoplot_nti_value
   public :: rhoplot_grdvec
 
+  !> The region of a plane plot: the parallelogram with origin x0 and
+  !> sides a and b (Cartesian, bohr). The coordinates of a point (uvh)
+  !> are u and v, the fractions of the sides (0 to 1 inside the
+  !> region), and h, its height over the plane (bohr).
+  type plot_region
+     real*8 :: x0(3) = 0d0 ! origin
+     real*8 :: a(3) = 0d0, b(3) = 0d0 ! sides
+     real*8 :: ra = 0d0, rb = 0d0 ! lengths of the sides
+     real*8 :: cosab = 0d0, sinab = 1d0 ! cosine and sine of the angle between the sides
+     real*8 :: e1(3) = 0d0, e2(3) = 0d0, en(3) = 0d0 ! orthonormal frame: e1 along a, e2 on the plane, en normal
+     real*8 :: c2p(3,3) = 0d0 ! from Cartesian (minus x0) to uvh
+   contains
+     procedure :: set => plot_region_set ! set the region from three points
+     procedure :: uvh => plot_region_uvh ! coordinates of a point
+     procedure :: xy => plot_region_xy ! position of a point in the plot, from its uvh
+     procedure :: clip => plot_region_clip ! part of a segment inside the region
+     procedure :: copies => plot_region_copies ! lattice copies of a point close to the region
+  end type plot_region
+  public :: plot_region
+
   ! formats of the files written by rhoplot_cube_write
   integer, parameter, public :: cubefmt_cube = 1 ! Gaussian cube
   integer, parameter, public :: cubefmt_bincube = 2 ! binary cube
@@ -151,6 +171,38 @@ module rhoplot
      end subroutine rhoplot_contour_lines
      module subroutine rhoplot_grdvec()
      end subroutine rhoplot_grdvec
+     module subroutine plot_region_set(rg,x0,x1,x2,ok)
+       class(plot_region), intent(inout) :: rg
+       real*8, intent(in) :: x0(3), x1(3), x2(3)
+       logical, intent(out) :: ok
+     end subroutine plot_region_set
+     pure module function plot_region_uvh(rg,x) result(uvh)
+       class(plot_region), intent(in) :: rg
+       real*8, intent(in) :: x(3)
+       real*8 :: uvh(3)
+     end function plot_region_uvh
+     pure module function plot_region_xy(rg,uvh) result(xy)
+       class(plot_region), intent(in) :: rg
+       real*8, intent(in) :: uvh(3)
+       real*8 :: xy(2)
+     end function plot_region_xy
+     pure module subroutine plot_region_clip(rg,uvh0,uvh1,visible,t0,t1)
+       class(plot_region), intent(in) :: rg
+       real*8, intent(in) :: uvh0(3), uvh1(3)
+       logical, intent(out) :: visible
+       real*8, intent(out) :: t0, t1
+     end subroutine plot_region_clip
+     module subroutine plot_region_copies(rg,c,x,scx,scy,hmax,n,lvec,uvh,hmin)
+       use crystalmod, only: crystal
+       class(plot_region), intent(in) :: rg
+       type(crystal), intent(in) :: c
+       real*8, intent(in) :: x(3)
+       real*8, intent(in) :: scx, scy, hmax
+       integer, intent(out) :: n
+       integer, allocatable, intent(inout) :: lvec(:,:)
+       real*8, allocatable, intent(inout) :: uvh(:,:)
+       real*8, intent(out) :: hmin
+     end subroutine plot_region_copies
   end interface
 
 end module rhoplot
